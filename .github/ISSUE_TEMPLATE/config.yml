@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Get the beta
+    url: https://moduleone.ai/os
+    about: The modularOS site and live demo. The download asks for an invite code.
+  - name: Join the list
+    url: https://moduleone.ai/#join
+    about: Ask for an invite code and hear about new versions.
+  - name: Message Klemens on LinkedIn
+    url: https://www.linkedin.com/in/klemensgc/
+    about: No invite code yet, or a question that is not a bug or an idea.
+  - name: Report a vulnerability
+    url: https://github.com/klemensgc/modular-os/security/advisories/new
+    about: Security problems go here privately, not in a public issue.

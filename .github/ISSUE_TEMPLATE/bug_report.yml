@@ -1,0 +1,56 @@
+name: Bug report
+description: Something in modularOS did not work the way you expected.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing modularOS. Never paste session files, prompts, keys or tokens here.
+        For a security problem, use a private report instead: https://github.com/klemensgc/modular-os/security/advisories/new
+  - type: textarea
+    id: what-you-did
+    attributes:
+      label: What you did
+      description: The steps, in order, so we can do the same.
+      placeholder: |
+        1. Started a Claude Code session in Terminal
+        2. The agent asked for permission
+        3. Clicked Allow on the card
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: A screenshot of the notch or the window helps. Check that it shows no private text first.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: modularOS version
+      description: The Version line in the menu bar icon menu.
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent
+      options:
+        - Claude Code
+        - Codex
+        - Both
+        - Not related to an agent
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac and macOS version
+      placeholder: MacBook Air with a notch, macOS 15.1
