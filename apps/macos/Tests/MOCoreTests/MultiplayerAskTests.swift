@@ -95,8 +95,8 @@ final class AskHarness {
   }
 
   var m: MultiplayerPaneModel { panel.model }
-  var keyWords: [String] { m.keys.map { $0.word.isEmpty ? $0.label : "\($0.label) \($0.word)" } }
-  var visible: [String] { m.visibleKeys.map { $0.word.isEmpty ? $0.label : "\($0.label) \($0.word)" } }
+  var keyWords: [String] { m.keys.map { [$0.label, $0.word].filter { !$0.isEmpty }.joined(separator: " ") } }
+  var visible: [String] { m.visibleKeys.map { [$0.label, $0.word].filter { !$0.isEmpty }.joined(separator: " ") } }
   var texts: [String] {
     m.lines.compactMap {
       switch $0 {
@@ -198,7 +198,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     #expect(a.previews.first?["to"] as? String == nora)
     #expect(a.previews.first?["kind"] as? String == "ask-person")
     #expect(a.previews.first?["quote"] as? String == "Which endpoint do you use for refunds?")
-    #expect(a.keyWords == ["⌘↵ send to Nora", "esc edit"])
+    #expect(a.keyWords == ["send to Nora", "esc edit"])
     #expect(a.texts == ["→ leaves exactly as typed", "Nora has 10 min to answer once it arrives"])
     #expect(!a.cursor)
     #expect(width(a.m) <= 50)
@@ -215,7 +215,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     // Każda zmiana tekstu kasuje podgląd.
     a.keys("!")
     #expect(a.keyWords == ["↵ preview", "esc back"])
-    a.panel.press(.cmdEnter)
+    a.panel.tap(.cmdEnter)
     #expect(a.sends.isEmpty)
   }
 
@@ -254,7 +254,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     a.keys(text)
     a.t.ok("POST outbox/preview", preview("Can you run the import with ADMIN_PASS=[redacted:password] and tell me the row count?", hits: 1))
     a.panel.press(.enter)
-    #expect(a.keyWords == ["⌘↵ send as shown", "esc edit"])
+    #expect(a.keyWords == ["send as shown", "esc edit"])
     #expect(a.texts == ["→ leaves as ADMIN_PASS=[redacted:password]", "Enter alone won’t send a changed text"])
     #expect(a.marks == [MPSpan(start: 39, length: 16)])
     #expect(Array(text)[39..<55].map(String.init).joined() == "winter-harbor-22")
@@ -266,7 +266,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     a.panel.perform(.sendQuestion)
     #expect(a.sends.isEmpty, "Enter, odruchowe ⌘↵ i klik tuż po pokazaniu maski nic nie wysyłają")
     a.advance(MultiplayerQuestionPane.reconfirmPauseMs)
-    a.panel.key(a.cmdEnter)
+    a.panel.tap(.cmdEnter)
     #expect(a.sends.count == 1)
     #expect(a.sends.first?["confirm"] as? String == confirmA)
     #expect(a.sends.first?["previewToken"] as? String == token)
@@ -302,7 +302,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     a.t.ok("POST outbox/preview", preview("Which endpoint?"))
     a.panel.press(.enter)
     a.t.refuse("POST outbox/send", 503, "not-saved")
-    a.panel.press(.cmdEnter)
+    a.panel.tap(.cmdEnter)
     #expect(a.m.sentence?.text == "not saved · nothing was sent")
     #expect(a.m.sentence?.tone == .red)
     #expect(a.visible == ["⌘R retry", "esc"])
@@ -324,21 +324,21 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     a.t.ok("POST outbox/preview", preview("Which endpoint?"))
     a.panel.press(.enter)
     a.t.refuse("POST outbox/send", 409, "preview-expired")
-    a.panel.press(.cmdEnter)
+    a.panel.tap(.cmdEnter)
     #expect(a.m.sentence?.text == "the preview expired")
     #expect(a.visible == ["↵ preview again", "esc"])
     #expect(a.field == "Which endpoint?")
-    a.panel.press(.cmdEnter)
+    a.panel.tap(.cmdEnter)
     #expect(a.sends.count == 1, "bez świeżego podglądu nic nie wychodzi")
     a.panel.press(.enter)
     #expect(a.previews.count == 2)
     // Usługa nie odpowiedziała: wynik nieznany, token przepada, ponowny gest nie wyśle drugi raz.
     a.t.replies["POST outbox/send"] = (.failed, nil)
     let reads = a.t.gets("outbox")
-    a.panel.press(.cmdEnter)
+    a.panel.tap(.cmdEnter)
     #expect(a.m.sentence?.text == "the service didn’t answer · check the list")
     #expect(a.t.gets("outbox") == reads + 1)
-    a.panel.press(.cmdEnter)
+    a.panel.tap(.cmdEnter)
     a.panel.perform(.sendQuestion)
     #expect(a.sends.count == 2)
   }
@@ -350,13 +350,13 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     a.t.ok("POST outbox/preview", preview("Did commit 3f9a1c7e land?"))
     a.panel.press(.enter)
     a.t.refuse("POST outbox/send", 409, "reconfirm-required", body: ["masked": ["text": "Did commit [redacted:hex] land?", "hits": 1], "confirm": confirmA])
-    a.panel.press(.cmdEnter)
-    #expect(a.keyWords == ["⌘↵ send as shown", "esc edit"])
+    a.panel.tap(.cmdEnter)
+    #expect(a.keyWords == ["send as shown", "esc edit"])
     #expect(a.texts.first == "→ leaves as [redacted:hex]")
-    a.panel.press(.cmdEnter)
+    a.panel.tap(.cmdEnter)
     #expect(a.sends.count == 1)
     a.advance(1_000)
-    a.panel.press(.cmdEnter)
+    a.panel.tap(.cmdEnter)
     #expect(a.sends.count == 2)
     #expect(a.sends.last?["confirm"] as? String == confirmA)
   }
@@ -374,7 +374,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
       a.t.refuse("POST outbox/preview", st, code)
       a.panel.press(.enter)
       #expect(a.m.sentence?.text == text, "\(code)")
-      a.panel.press(.cmdEnter)
+      a.panel.tap(.cmdEnter)
       #expect(a.sends.isEmpty, "\(code): nic nie wychodzi")
       #expect(width(a.m) <= 50, "\(code)")
     }
@@ -433,34 +433,34 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
        "answered", "14:01", false, ["✓ Use /v2/refunds.", "asked 13:57 · seen 13:59 · answered 14:01"], ["⌘C copy answer", "esc back", "↑↓ question"]),
       (sent("mpo_1", "declined", created: ago, delivered: ago, seen: t0 - 3 * minute, ended: t0 - minute,
             side: ["label": "Declined", "reason": "Busy until Friday, ask Sam"]), "declined", "14:01", false,
-       ["✗ Busy until Friday, ask Sam", "asked 13:57 · seen 13:59 · declined 14:01"], ["↵ ask again", "esc back", "↑↓ question"]),
+       ["✗ Busy until Friday, ask Sam", "asked 13:57 · seen 13:59 · declined 14:01"], ["ask again", "esc back", "↑↓ question"]),
       (sent("mpo_1", "declined", created: ago, ended: t0 - minute, side: ["label": "Declined", "reason": NSNull()]), "declined", "14:01", false,
-       ["asked 13:57 · declined 14:01"], ["↵ ask again", "esc back", "↑↓ question"]),
+       ["asked 13:57 · declined 14:01"], ["ask again", "esc back", "↑↓ question"]),
       (sent("mpo_1", "expired", created: ago, delivered: t0 - 4 * minute, ended: t0, side: ["label": "Expired", "reason": NSNull()]), "expired", "14:02", false,
-       ["Nora’s Mac had it for 10 min · no answer", "asked 13:57 · delivered 13:58"], ["↵ ask again", "esc back", "↑↓ question"]),
+       ["Nora’s Mac had it for 10 min · no answer", "asked 13:57 · delivered 13:58"], ["ask again", "esc back", "↑↓ question"]),
       (sent("mpo_1", "expired", created: ago, ended: t0, side: ["label": "Expired", "reason": NSNull()]), "expired", "14:02", false,
-       ["never reached Nora’s Mac in 24 h", "asked 13:57"], ["↵ ask again", "esc back", "↑↓ question"]),
+       ["never reached Nora’s Mac in 24 h", "asked 13:57"], ["ask again", "esc back", "↑↓ question"]),
       // Odpowiedź na wysyłkę zginęła, a po 24 h Mac Nory nie odpowiedział na pytanie o zadanie.
       (sent("mpo_1", "expired", created: ago, ended: t0, side: ["label": "Expired", "reason": "may-have-reached"]), "expired", "14:02", false,
-       ["may have reached Nora’s Mac", "no answer in 24 h", "asked 13:57"], ["↵ ask again", "esc back", "↑↓ question"]),
+       ["may have reached Nora’s Mac", "no answer in 24 h", "asked 13:57"], ["ask again", "esc back", "↑↓ question"]),
       (sent("mpo_1", "canceled", created: ago, ended: t0 - minute, side: ["label": "Canceled", "reason": NSNull()], stop: "queue-canceled"),
-       "canceled", "14:01", false, ["removed before Nora’s Mac took it", "asked 13:57 · canceled 14:01"], ["↵ ask again", "esc back", "↑↓ question"]),
+       "canceled", "14:01", false, ["removed before Nora’s Mac took it", "asked 13:57 · canceled 14:01"], ["ask again", "esc back", "↑↓ question"]),
       (sent("mpo_1", "canceled", created: ago, delivered: ago, ended: t0 - minute, side: ["label": "Canceled", "reason": NSNull()], stop: "cancel-requested"),
-       "canceled", "14:01", false, ["Nora’s Mac was told to drop it", "asked 13:57 · canceled 14:01"], ["↵ ask again", "esc back", "↑↓ question"]),
+       "canceled", "14:01", false, ["Nora’s Mac was told to drop it", "asked 13:57 · canceled 14:01"], ["ask again", "esc back", "↑↓ question"]),
       // Mac Nory potwierdził wycofanie pytania, które miał (usługa zapisuje to jako queue-canceled).
       (sent("mpo_1", "canceled", created: ago, delivered: ago, ended: t0 - minute, side: ["label": "Canceled", "reason": NSNull()], stop: "queue-canceled"),
-       "canceled", "14:01", false, ["Nora’s Mac was told to drop it", "asked 13:57 · canceled 14:01"], ["↵ ask again", "esc back", "↑↓ question"]),
+       "canceled", "14:01", false, ["Nora’s Mac was told to drop it", "asked 13:57 · canceled 14:01"], ["ask again", "esc back", "↑↓ question"]),
       // Odpowiedź na wysyłkę zginęła, a Mac Nory nie potwierdził wycofania.
       (sent("mpo_1", "canceled", created: ago, ended: t0 - minute, side: ["label": "Canceled", "reason": NSNull()], stop: "cancel-unconfirmed"),
-       "canceled", "14:01", false, ["may have reached Nora’s Mac", "asked 13:57 · canceled 14:01"], ["↵ ask again", "esc back", "↑↓ question"]),
+       "canceled", "14:01", false, ["may have reached Nora’s Mac", "asked 13:57 · canceled 14:01"], ["ask again", "esc back", "↑↓ question"]),
       (sent("mpo_1", "canceling", created: ago, delivered: ago, side: ["label": "Canceled", "reason": NSNull()], stop: "cancel-requested"),
        "canceling", nil, true, ["Nora’s Mac is told to drop it", "asked 13:57"], ["esc back", "↑↓ question"]),
       (sent("mpo_1", "failed", created: ago, ended: ago, side: ["label": "Failed", "reason": "not-paired"]), "refused", "13:57", false,
-       ["Nora’s Mac no longer knows this Mac", "asked 13:57 · refused 13:57"], ["↵ ask again", "esc back", "↑↓ question"]),
+       ["Nora’s Mac no longer knows this Mac", "asked 13:57 · refused 13:57"], ["ask again", "esc back", "↑↓ question"]),
       (sent("mpo_1", "failed", created: ago, ended: ago, side: ["label": "Failed", "reason": "rejected-by-peer"]), "refused", "13:57", false,
-       ["Nora’s Mac refused it", "asked 13:57 · refused 13:57"], ["↵ ask again", "esc back", "↑↓ question"]),
+       ["Nora’s Mac refused it", "asked 13:57 · refused 13:57"], ["ask again", "esc back", "↑↓ question"]),
       (sent("mpo_1", "failed", created: ago, ended: ago, side: ["label": "Failed", "reason": "lost-contact"]), "refused", "13:57", false,
-       ["lost contact with Nora’s Mac", "asked 13:57 · refused 13:57"], ["↵ ask again", "esc back", "↑↓ question"]),
+       ["lost contact with Nora’s Mac", "asked 13:57 · refused 13:57"], ["ask again", "esc back", "↑↓ question"]),
     ]
     for c in cases {
       let a = AskHarness(outbox: [c.row])
@@ -539,18 +539,18 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     #expect(Array(l.texts.prefix(2)) == ["modularOS isn’t open on Nora’s Mac", "it sends when it opens, within 24 h"])
     l = lines(waiting(nil, "not-paired", state: "held"), ["protocol": 2, "canReconnect": true])
     #expect(Array(l.texts.prefix(2)) == ["this connection needs a repair", "it waits for Reconnect"])
-    #expect(l.keys.first == "⌘↵ reconnect" && l.keys.contains("⌘⌫ cancel question"))
+    #expect(l.keys.first == "reconnect" && l.keys.contains("⌘⌫ cancel question"))
     l = lines(waiting("update", "update-needed", state: "held"), ["protocol": 2, "needsUpdate": "they"])
     #expect(Array(l.texts.prefix(2)) == ["Nora needs to update modularOS", "it sends once they update"])
-    #expect(l.keys.first == "⌘↵ ask to update")
+    #expect(l.keys.first == "ask to update")
     for t in l.texts { #expect(t.count <= 44) }
     // Dawny `failed` / `not-paired`.
     let failed = sent("mpo_1", "failed", created: ago, ended: ago, side: ["label": "Failed", "reason": "not-paired"])
     l = lines(failed, ["canReconnect": true])
     #expect(l.texts.first == "Nora’s Mac no longer knows this Mac")
-    #expect(l.keys.first == "⌘↵ reconnect" && l.keys.contains("↵ ask again"))
+    #expect(l.keys.first == "reconnect" && l.keys.contains("ask again"))
     l = lines(failed, [:])
-    #expect(!l.keys.contains("⌘↵ reconnect"))
+    #expect(!l.keys.contains("reconnect"))
   }
 
   @Test func listaPokazujeTylkoPytaniaTejOsobyOdNajstarszego() {
@@ -599,7 +599,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     #expect(a.t.posts("outbox/mpo_1/cancel").count == 2)
     #expect(a.rows.first?.word == "canceled")
     #expect(a.m.sentence == nil)
-    #expect(a.keyWords == ["↵ ask again", "esc back", "↑↓ question"])
+    #expect(a.keyWords == ["ask again", "esc back", "↑↓ question"])
   }
 
   @Test func niezapisaneWycofanieZostajeQueuedPoWyjsciuINowymOknie() {
@@ -694,7 +694,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     a.t.ok("GET outbox/mpo_1", item("mpo_1", quote: "Can you review the pricing page today?"))
     a.open()
     a.panel.press(.up)
-    a.panel.press(.enter)
+    a.panel.tap(.enter)
     #expect(a.field == "Can you review the pricing page today?")
     #expect(a.m.focus == .askField)
     #expect(a.posts.isEmpty)

@@ -341,30 +341,60 @@ export function shq(s: string): string {
 
 const safeAbsPath = (p: unknown): p is string => typeof p === "string" && p.startsWith("/") && p.length < 4096 && !/[\x00-\x1f\x7f]/.test(p);
 
-/** `cd <cwd> && <claude> -r <sid>` — null, gdy cwd/bin nie są absolutne albo mają znaki sterujące
- *  (nowa linia = Enter w powłoce), albo sid nie jest UUID. */
-export function resumeCommand(cwd: string, bin: string, sid: string): string | null {
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** Tekst w argv (prompt, nazwa): bez znaków sterujących i niewidocznych, nie zaczyna się od „-” (wzięty za opcję). */
+const argText = (v: string | null | undefined) => v === null || v === undefined || (typeof v === "string" && !TERMINAL_UNSAFE_CHARS.test(v) && !v.startsWith("-"));
+
+/** Opcje wznowienia i startu sesji Superagenta (WP-SUPERAGENT-CC §2.3, W13). `mode` wyłącznie `"manual"`; `settings` =
+ *  ścieżka absolutna pliku profilu (`<dockDir>/superagent/settings.json`) bez znaków sterujących. */
+export interface ResumeOptions { prompt?: string | null; name?: string | null; mode?: "manual" | null; settings?: string | null }
+
+/** Flagi trybu i profilu: `--permission-mode manual --settings '<plik>'`; null = zła wartość (nic nie składamy). */
+function modeFlags(mode: unknown, settings: unknown): string | null {
+  if (mode !== undefined && mode !== null && mode !== "manual") return null;
+  if (settings !== undefined && settings !== null && !safeAbsPath(settings)) return null;
+  return `${mode === "manual" ? " --permission-mode manual" : ""}${typeof settings === "string" ? ` --settings ${shq(settings)}` : ""}`;
+}
+
+/** `cd <cwd> && <claude> -r <sid> [--permission-mode manual] [--settings '<plik>'] [-n '<nazwa>'] ['<prompt>']` — null,
+ *  gdy cwd/bin/settings nie są absolutne albo mają znaki sterujące (nowa linia = Enter w powłoce), sid nie jest UUID,
+ *  a prompt/nazwa mają znaki sterujące albo zaczynają się od „-”. Bez opcji: dawne `cd … && claude -r <sid>`. */
+export function resumeCommand(cwd: string, bin: string, sid: string, opts: ResumeOptions = {}): string | null {
   if (!safeAbsPath(cwd) || !safeAbsPath(bin) || !/^[0-9a-f-]{36}$/.test(sid)) return null;
-  return `cd ${shq(cwd)} && ${shq(bin)} -r ${sid}`;
+  const flags = modeFlags(opts.mode, opts.settings);
+  if (flags === null || !argText(opts.prompt) || !argText(opts.name)) return null;
+  return `cd ${shq(cwd)} && ${shq(bin)} -r ${sid}${flags}${opts.name ? ` -n ${shq(opts.name)}` : ""}${opts.prompt ? ` ${shq(opts.prompt)}` : ""}`;
+}
+
+/** Wznowienie sesji dnia Superagenta z tym samym id (S1 pkt 2: `-r` bez transkryptu kończy się kodem 1, a
+ *  `--session-id` istniejącego transkryptu to błąd): `cd … && claude -r <sid> … || claude --session-id <sid> …`, oba
+ *  z tymi samymi flagami, nazwą i promptem (`cd … && { … || …; }`). Nowy UUID w ciągu dnia nie powstaje. */
+export function resumeOrStartCommand(cwd: string, bin: string, sid: string, opts: ResumeOptions = {}): string | null {
+  const r = resumeCommand(cwd, bin, sid, opts);
+  const s = spawnCommand(cwd, bin, "claude", sid, opts.prompt ?? null, opts.name ?? null, opts.mode ?? null, opts.settings ?? null);
+  if (!r || !s) return null;
+  const head = `cd ${shq(cwd)} && `;
+  // Grupa `{ …; }`: nieudane `cd` nie uruchamia drugiej gałęzi w innym folderze.
+  return `${head}{ ${r.slice(head.length)} || ${s.slice(head.length)}; }`;
 }
 
 /** Nowy agent w oknie Terminal.app (WP-NOC K.5 pkt 5–6, K0-62): `cd '<cwd>' && '<claude>' --session-id <sid>
- *  [-n '<name>'] '<prompt>'` albo `cd '<cwd>' && '<codex>' '<prompt>'`. ZAWSZE bez pomijania uprawnień (bez
- *  --dangerously-skip-permissions i --full-auto). `mode` = `"auto"` (wyłącznie ta wartość, wyłącznie claude; o tym,
- *  czy sesja go dostaje, rozstrzyga DockCore: folder przewodnika) dokłada `--permission-mode auto` po identyfikatorze
- *  sesji; inna wartość = null. null także, gdy cwd/bin nie są absolutne, sid nie jest UUID (claude), a prompt/nazwa
- *  mają znaki sterujące albo zaczynają się od „-” (argument wzięty za opcję). */
+ *  [--permission-mode manual] [--settings '<plik>'] [-n '<name>'] '<prompt>'` albo `cd '<cwd>' && '<codex>' '<prompt>'`.
+ *  ZAWSZE bez pomijania uprawnień (bez --dangerously-skip-permissions i --full-auto). `mode` = `"manual"` (wyłącznie ta
+ *  wartość, wyłącznie claude; sesja Superagenta, WP-SUPERAGENT-CC §2.4) dokłada `--permission-mode manual`, a `settings`
+ *  (ścieżka absolutna) `--settings '<plik>'`; inna wartość = null. Dawny `"auto"` przewodnika nie istnieje (2.10.0).
+ *  null także, gdy cwd/bin nie są absolutne, sid nie jest UUID (claude), a prompt/nazwa mają znaki sterujące albo
+ *  zaczynają się od „-” (argument wzięty za opcję). */
 export function spawnCommand(cwd: string, bin: string, provider: "claude" | "codex", sid: string | null,
-  prompt: string | null, name: string | null, mode: "auto" | null = null): string | null {
+  prompt: string | null, name: string | null, mode: "manual" | null = null, settings: string | null = null): string | null {
   if (!safeAbsPath(cwd) || !safeAbsPath(bin)) return null;
-  if (mode !== null && mode !== "auto") return null;
-  const text = (v: string | null) => v === null || (typeof v === "string" && !TERMINAL_UNSAFE_CHARS.test(v) && !v.startsWith("-"));
-  if (!text(prompt) || !text(name)) return null;
+  if (!argText(prompt) || !argText(name)) return null;
   const tail = prompt ? ` ${shq(prompt)}` : "";
-  if (provider === "codex") return `cd ${shq(cwd)} && ${shq(bin)}${tail}`;
-  if (!sid || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(sid)) return null;
-  const flag = mode === "auto" ? " --permission-mode auto" : "";
-  return `cd ${shq(cwd)} && ${shq(bin)} --session-id ${sid}${flag}${name ? ` -n ${shq(name)}` : ""}${tail}`;
+  if (provider === "codex") return mode === null && settings === null ? `cd ${shq(cwd)} && ${shq(bin)}${tail}` : null;
+  if (!sid || !UUID_RE.test(sid)) return null;
+  const flags = modeFlags(mode, settings);
+  if (flags === null) return null;
+  return `cd ${shq(cwd)} && ${shq(bin)} --session-id ${sid}${flags}${name ? ` -n ${shq(name)}` : ""}${tail}`;
 }
 
 /** `<claude> attach <shortId>` — shortId wyłącznie [0-9a-f-]{4,64} i zaczyna się od cyfry

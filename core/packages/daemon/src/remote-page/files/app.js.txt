@@ -326,7 +326,8 @@
         }
         // Furtka po restarcie odrzuca koperty sprzed otwarcia (409 replay): jedno ponowienie z nowym seq i ts (szlif 6).
         if (code === "replay" && !opts.retried) return call(kind, body, { signal: opts.signal, retried: true });
-        if (code === "no-session" || code === "device-revoked" || code === "unknown-device" || code === "wrong-mac" || code === "bad-signature") {
+        // „no-session” wylogowuje tylko jako 401 furtki; 409 „no-session” z `glauka.ask` = sesja dnia nie jest otwarta na Macu.
+        if ((code === "no-session" && res.status === 401) || code === "device-revoked" || code === "unknown-device" || code === "wrong-mac" || code === "bad-signature") {
           signedOut(code);
         }
         throw new RemoteError(code, res.status, j || {});
@@ -2794,7 +2795,7 @@
     if (sc && bottom) sc.scrollTop = sc.scrollHeight;
   }
 
-  /* ── Glauka (glauka.js): brief, rozmowa, szkic z Send; app.js daje tylko wąskie wejścia ── */
+  /* ── Glauka (glauka.js): brief i pytanie do sesji dnia Superagenta; app.js daje tylko wąskie wejścia ── */
   var GL = window.moGlauka ? window.moGlauka({ S: S, call: call, el: el, add: add, button: button, glauka: glauka, icon: icon, toast: toast,
     errorText: errorText, errors: ERRORS, refreshNow: refreshNow, online: online, hhmm: hhmm, grow: grow, kget: kget, kset: kset,
     setAddressee: setAddressee, pollNow: pollNow, arm: arm, armed: armed }) : null;

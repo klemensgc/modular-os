@@ -89,8 +89,4 @@ private func asking(_ id: String) -> WidgetAgent {
     #expect(WidgetGlaukaYield.move(opening: false, oldTop: 785, newTop: 700) == .animate)
     #expect(WidgetGlaukaYield.moveSeconds == 0.18)
   }
-
-  @Test func podswietlenieGasniePrzezOstatnie400ms() {
-    #expect(GlaukaDraftCard.highlightFadeMs == 800)
-  }
 }

@@ -551,11 +551,13 @@ struct HubScreensTests {
     let off = AdvisorsStep.make(AdvisorsStepInput(advisors: [.host, adv("First principles", false), adv("Leverage", false)]))
     #expect(off.primary?.enabled == false && off.secondary.map(\.label) == ["Skip"])
     #expect(!off.allText.contains("Glauka"), "gospodyni nie jest doradcą do włączenia")
-    let on = AdvisorsStep.make(AdvisorsStepInput(advisors: [adv("First principles", true)], contextPath: "~/notes", contextChars: 30_000,
-                                                 contextSkipped: 2))
+    let on = AdvisorsStep.make(AdvisorsStepInput(advisors: [adv("First principles", true)], contextPath: "~/notes"))
     #expect(on.primary?.enabled == true)
-    #expect(on.allText.contains("~/notes · 24,000 of 24,000 characters"))
-    #expect(on.allText.contains("Only the first 24,000 characters are read. 2 files were left out."))
+    #expect(on.allText.contains("~/notes"))
+    // 2.10.0: raportu kontekstu nie ma (trasa `/advisors/context` usunięta), więc krok nie obiecuje licznika znaków.
+    #expect(!on.allText.contains("characters"))
+    let part = AdvisorsStep.make(AdvisorsStepInput(advisors: [adv("First principles", true)], contextPath: "~/notes", contextAdded: 1, contextOf: 2))
+    #expect(part.allText.contains("~/notes · added for 1 of 2"))
   }
 
   @Test func doradcyPoInstalacjiWlaczeniKrokZrobionyIOsiagalny() {
@@ -637,7 +639,7 @@ struct HubScreensTests {
   @Test func glaukaKlikWybieraKtoOdpowiadaWriteISpeak() {
     // Klik w postać otwiera wybór perspektywy; pisanie i mówienie są pod Write i Speak obok niej.
     let all = [HubCopy.glaukaTypeText, HubCopy.glaukaTalkText, HubCopy.glaukaTry, HubCopy.talkSheetLead, HubCopy.try3,
-               HubCopy.drumAnswer].joined(separator: "\n")
+               HubCopy.advisorAnswer].joined(separator: "\n")
     for stare in ["Click her", "click her", "click the owl", "Click the owl", "bubble"] {
       #expect(!all.contains(stare), "\(stare)")
     }
@@ -714,6 +716,7 @@ struct HubMenuTests {
                          changes: HooksFileChanges(added: ["a"], replaced: ["b", "c"]))
     _ = f.handle(.previewOutput(.success(HooksDocument(command: .install, dryRun: true, result: .preview, exitCode: 0,
                                                        expect: String(repeating: "a", count: 64), files: [file], summary: ""))))
+    f.confirmLinkPreviewForTests()
     let s = ConnectScreen.make(f, hooks: .outdated)
     #expect(s.lead == HubCopy.hooksOutdatedLead)
     #expect(s.primary?.label == "Update" && s.primary?.event == .connect)
@@ -738,8 +741,9 @@ struct HubMenuTests {
     let a = Advisor(id: "x", name: "X", perspective: "p", kind: "builtin", enabled: true)
     let s = AdvisorsStep.make(AdvisorsStepInput(advisors: [Advisor.host, a]))
     #expect(s.secondary.isEmpty)
-    #expect(s.blocks.contains { if case let .drum(l, _) = $0 { return l.map(\.id) == ["x"] }; return false })
-    #expect(s.allText.contains { $0.contains(HubCopy.drumAnswer) })
+    // 2.10.0: bez bębna — zdanie o pytaniu doradcy z menu sowy i z galerii (WP-SUPERAGENT-CC §16.2).
+    #expect(s.allText.contains { $0.contains(HubCopy.advisorAskText) && $0.contains(HubCopy.advisorAnswer) })
+    #expect(!s.allText.contains { $0.contains("drum") || $0.contains("Tab") })
     var off = a; off.enabled = false
     #expect(AdvisorsStep.make(AdvisorsStepInput(advisors: [off])).secondary.first?.label == HubCopy.skip)
   }

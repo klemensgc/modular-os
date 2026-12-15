@@ -1,40 +1,55 @@
-// Etap 2: część „What my agent may read for others” strony Settings › Multiplayer (miejsce `agentRead` strony
-// etapu 5). Osobny plik, bo strona klasyczna ma test źródła, który liczy jej kontrolki. Twarda linia ta sama: żaden
-// przełącznik ani przycisk tej części nie bierze fokusu klawiatury (`.focusable(false)`), więc ani Enter, ani spacja
-// nie zaznacza projektu i nie zmienia ustawień osoby. Na końcu części jeden wiersz „/ask in Claude” (etap 4): „Install /ask”
-// albo „Remove /ask”, ten sam egzemplarz co People pod wcięciem i polecenie (`AskCommandInstall`).
+// WP-MP6 (F): grupa „Your agent” strony Settings › Multiplayer (miejsce `agentRead` strony etapu 5). Wyboru silnika
+// odpowiedzi już nie ma (WP-SUPERAGENT-CC §7.2: odpowiada wyłącznie Claude Code). Trzy wiersze —
+// „What your agent knows” (stan `superagent.md`, „Open in guide”), „Review answers before sending” („On” albo „Off for N”,
+// „Review answers for everyone” tylko gdy ktoś ma wysyłkę bez przeglądu) i „/ask” (Claude Code, Codex; „Install /ask”
+// albo „Remove /ask”, ten sam egzemplarz co People pod wcięciem i polecenie, `AskCommandInstall`); czwarty, „Always allow”
+// (licznik „Answered today” i „Turn off Always allow for everyone”), tylko gdy ktoś je ma. Bez listy projektów
+// i bez menu „…”. Osobny plik, bo strona klasyczna ma test źródła, który liczy jej kontrolki. Twarda linia ta sama:
+// żaden przycisk tej grupy nie bierze fokusu klawiatury (`.focusable(false)`). Wartości liczy `MPYourAgent` (MOCore).
+import AppKit
 import Combine
 import MOCore
 import SwiftUI
 
-/// Etap 2: agent, który odpowiada innym — lista projektów, które może czytać, i ustawienia jednej osoby. Każda zmiana
-/// to kliknięcie (nigdy klawisz). Zaznaczenie projektu podnosi zaufanie: usługa przyjmuje je tylko z procesu aplikacji
-/// i dopiero po zapisie. „Always allow” włącza się wyłącznie na karcie prośby; tu tylko je wyłączasz.
+/// Akcje grupy „Your agent” i ustawień jednej osoby. Każda zmiana to kliknięcie (nigdy klawisz). „Always allow” włącza
+/// się wyłącznie na karcie prośby; tu tylko się je wyłącza. „Send without asking” (przegląd wyłączony) tylko z aplikacji.
 struct MultiplayerAgentAnswerActions {
-  var tickProject: (String, Bool) -> Void = { _, _ in }
   var alwaysAllow: (String, Bool) -> Void = { _, _ in }
   var holdAnswers: (String, Bool) -> Void = { _, _ in }
-  /// Etap 4: „Install /ask” (skill i hook dla Claude Code, pytania agentów włączone) i „Remove /ask”.
+  /// „Review answers for everyone”: przegląd z powrotem u każdej osoby.
+  var reviewAll: () -> Void = {}
+  /// „Open in guide”: plik `superagent.md` (zakłada go z szablonu, gdy go nie ma) i przewodnik z pierwszym promptem.
+  var openGuide: () -> Void = {}
+  /// Etap 4: „Install /ask” (Claude Code i Codex, pytania agentów włączone) i „Remove /ask”.
   var askInstall: () -> Void = {}
   var askUninstall: () -> Void = {}
 }
 
-/// Stan części „Your agent” (z usługi; w testach bez połączenia).
+/// Stan grupy „Your agent” (z usługi i z dysku; w testach bez połączenia i bez odczytu pliku).
 final class MultiplayerAgentAnswerBox: ObservableObject {
   static let shared = MultiplayerAgentAnswerBox()
-  @Published var projects: [MPAgentProject] = []
   @Published var people: [MultiplayerPeer] = []
+  @Published var knows: SuperagentFile.Status?
+  @Published private(set) var guideReady = false
   @Published var sentence: String?
   private let client: MultiplayerClient? = TestRun.isActive ? nil
     : MultiplayerClient(transport: LocalMultiplayerTransport(port: { AppConfig.paths.port }))
 
   func refresh() {
-    client?.agentProjects { r in DispatchQueue.main.async { if case let .success(p) = r { self.projects = p.projects } } }
+    refreshKnows()
     client?.peers { r in
       DispatchQueue.main.async {
         if case let .success(ps) = r { self.people = ps.filter { $0.role != "own" && $0.state == "active" } }
       }
     }
+  }
+
+  /// Sam stan `superagent.md` (odczyt pliku, bez usługi): przy pokazaniu grupy i przy każdym powrocie do okna, bo
+  /// „Open in guide” zmienia plik w sesji przewodnika, a okno Settings przez ten czas stoi.
+  func refreshKnows() {
+    guard !TestRun.isActive else { return }
+    knows = SuperagentFile.status(file: SuperagentFile.path(home: NSHomeDirectory()))
+    guideReady = HubController.guideAvailable() && HubController.sources.notchReady() && !HubController.sources.plusBusy()
   }
 
   private func done(_ r: MultiplayerCallResult) {
@@ -46,123 +61,142 @@ final class MultiplayerAgentAnswerBox: ObservableObject {
     }
   }
 
+  /// Plik `superagent.md` istnieje (szablon, gdy go nie było), potem przewodnik z pierwszym promptem.
+  /// Bez przewodnika lub bez widgetu ten sam plik można otworzyć w edytorze, jak w Settings › Agents.
+  /// Klik w „Open file” nigdy nie uruchamia przewodnika, nawet jeśli widget wrócił w międzyczasie.
+  static func openNotes(guide: Bool, openGuide: () -> Bool, openFile: () -> SuperagentFileOpener.Outcome) -> String? {
+    if guide && openGuide() { return nil }
+    return openFile() == .failed ? "Couldn’t open your agent’s notes. Try again." : nil
+  }
+
   var actions: MultiplayerAgentAnswerActions {
     MultiplayerAgentAnswerActions(
-      tickProject: { [weak self] path, on in self?.client?.setAgentProject(path: path, on: on) { self?.done($0) } },
       alwaysAllow: { [weak self] id, on in self?.client?.setAlwaysAllow(peerId: id, on: on) { self?.done($0) } },
       holdAnswers: { [weak self] id, on in self?.client?.setHoldAnswers(peerId: id, on: on) { self?.done($0) } },
+      reviewAll: { [weak self] in
+        guard let self else { return }
+        for p in self.people where p.holdAnswers == false { self.client?.setHoldAnswers(peerId: p.peerId, on: true) { self.done($0) } }
+      },
+      openGuide: { [weak self, guideReady] in
+        self?.sentence = Self.openNotes(guide: guideReady, openGuide: {
+          guard !TestRun.isActive, (try? SuperagentFile.ensure(folder: AgentGuideSkill.folder(home: NSHomeDirectory()))) != nil else { return false }
+          return HubController.askClaudeAbout(MPYourAgent.guidePrompt)
+        }, openFile: { SuperagentFileOpener.open() })
+        self?.refreshKnows()
+      },
       askInstall: { AskCommandInstall.shared.install() },
       askUninstall: { AskCommandInstall.shared.uninstall() })
   }
 }
 
-/// Część „What my agent may read for others” strony Multiplayer (miejsce `MPClassicPart.agentRead`): jedno zdanie, menu
-/// „…” z dwoma obniżeniami dla wszystkich naraz i projekty z podpisanymi przełącznikami. Ustawienia jednej osoby
-/// (Always allow, Hold answers for review, „answered N today”) stoją w rozwinięciu osoby w People i w menu osoby pod
-/// wcięciem (etap 3). Bez ramek; pigułki rysowane jednym obrazem (`fullOutline`), bez kresek przy bokach.
+/// Grupa „Your agent” strony Multiplayer (miejsce `MPClassicPart.agentRead`): trzy wiersze, każdy z jednym zdaniem
+/// wartości. Bez ramek.
 struct MultiplayerAgentAnswerSection: View {
   @ObservedObject var box = MultiplayerAgentAnswerBox.shared
   @ObservedObject var ask = AskCommandInstall.shared
+  @State private var install = InstallReview()
+  var now: () -> Date = Date.init
   typealias UI = SettingsClassicUI
 
   private var rule: some View { Rectangle().fill(UI.rowLine).frame(height: 1) }
 
-  /// Pozycje menu „…” (puste = menu nie stoi).
-  static let answeredWord = "Answered today"
-  static func answeredToday(_ people: [MultiplayerPeer]) -> String {
-    "\(answeredWord) · \(people.reduce(0) { $0 + max(0, $1.agentAnswers24h ?? 0) })"
-  }
-
-  static func moreItems(_ people: [MultiplayerPeer], _ a: MultiplayerAgentAnswerActions) -> [(String, () -> Void)] {
-    var items: [(String, () -> Void)] = []
-    if people.contains(where: { $0.alwaysAllow == true }) {
-      items.append((MPAgentPerson.allOff, { for p in people where p.alwaysAllow == true { a.alwaysAllow(p.peerId, false) } }))
-    }
-    if people.contains(where: { $0.holdAnswers != true }) {
-      items.append((MPAgentPerson.allHold, { for p in people where p.holdAnswers != true { a.holdAnswers(p.peerId, true) } }))
-    }
-    return items
-  }
-
   var body: some View {
     let a = box.actions
-    let more = Self.moreItems(box.people, a)
+    let review = MPYourAgent.reviewValue(MPYourAgent.unreviewed(box.people))
     VStack(alignment: .leading, spacing: 0) {
-      HStack(alignment: .firstTextBaseline, spacing: 8) {
-        Text(verbatim: MPAgentPerson.sectionLine)
-          .font(UI.help()).foregroundStyle(UI.muted).fixedSize(horizontal: false, vertical: true)
-        Spacer(minLength: 6)
-        if !more.isEmpty {
-          // Pierwsza linia menu (nieklikalna): ile odpowiedzi agent wysłał bez kliknięcia przez ostatnie 24 h.
-          Button(action: { MPMoreMenu.show(lines: [(Self.answeredToday(box.people), nil)] + more.map { ($0.0, Optional($0.1)) }) }) {
-            Text(verbatim: "…").font(UI.body(.semibold)).foregroundStyle(UI.muted).frame(width: 22, height: 16)
-          }
-          .buttonStyle(.plain).focusable(false).help("Everyone at once").accessibilityLabel("More")
+      row(MPYourAgent.knows, MPYourAgent.knowsValue(box.knows, now: now()),
+          button: box.guideReady ? MPYourAgent.openGuide : "Open file") { a.openGuide() }
+      rule
+      row(MPYourAgent.review, review.value, button: review.button) { a.reviewAll() }
+      if let v = MPYourAgent.alwaysValue(box.people) {
+        rule
+        row(MPYourAgent.always, v, button: MPYourAgent.allOff) {
+          for p in box.people where p.alwaysAllow == true { a.alwaysAllow(p.peerId, false) }
         }
       }
-      .padding(.bottom, 2)
-      if box.projects.isEmpty {
-        Text(verbatim: "No projects yet · add one with + at the notch").font(UI.help()).foregroundStyle(UI.muted)
-          .padding(.top, 4)
-      }
-      ForEach(Array(box.projects.enumerated()), id: \.element.id) { i, p in
-        if i > 0 { rule }
-        HStack(spacing: WindowTokens.Classic.rowGap) {
-          VStack(alignment: .leading, spacing: 1) {
-            Text(verbatim: p.label).font(UI.body(.semibold)).foregroundStyle(UI.text)
-            Text(verbatim: p.known ? p.shown : "\(p.shown) · gone from the board").font(UI.help()).foregroundStyle(UI.muted).lineLimit(1)
+      if let r = Self.askLine(ask.phase, codex: ask.codex, claude: ask.claude) {
+        rule
+        let phase = ask.phase
+        if install.pending == phase {
+          // „Not now” zajmuje miejsce pierwszego kliknięcia. Podwójny klik nie potwierdzi instalacji.
+          row(MPYourAgent.ask, AskCommandModel.installInfo, button: "Not now",
+              extra: (MPYourAgent.install, { install.confirm(ask.phase, run: a.askInstall) })) { install.cancel() }
+        } else {
+          row(MPYourAgent.ask, r.line, button: r.button, extra: install.extra(phase, start: { install.begin(phase) })) {
+            guard ask.phase == phase else { return }
+            if r.button == MPYourAgent.remove { a.askUninstall() } else { install.begin(phase) }
           }
-          .frame(maxWidth: .infinity, alignment: .leading)
-          Text(verbatim: p.on ? "Can read" : "Can’t read").font(UI.help()).foregroundStyle(UI.muted).fixedSize()
-          Toggle(isOn: Binding(get: { p.on }, set: { a.tickProject(p.path, $0) })) { Text(verbatim: p.label) }
-            .toggleStyle(SettingsSwitchStyle()).labelsHidden().focusable(false).accessibilityLabel("Let my agent read \(p.label)")
         }
-        .padding(.vertical, WindowTokens.Classic.rowPad)
       }
       if let t = box.sentence { Text(verbatim: t).font(UI.help()).foregroundStyle(UI.muted).padding(.top, 4) }
-      askRow(a)
     }
     .onAppear {
       box.refresh()
       ask.refresh()
     }
+    .onDisappear { install.cancel() }
+    .onChange(of: ask.phase) { install.cancel() }
+    // Powrót z przewodnika („Open in guide”): okno znów kluczowe albo aplikacja znów aktywna = świeży odczyt pliku.
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in box.refreshKnows() }
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in box.refreshKnows() }
   }
 
-  /// Etap 4: jeden wiersz „/ask in Claude” — jedno zdanie i jeden przycisk; stan nieznany (brak CLI usługi) = nic.
-  @ViewBuilder private func askRow(_ a: MultiplayerAgentAnswerActions) -> some View {
-    if let r = Self.askLine(ask.phase) {
-      rule.padding(.top, 10)
-      HStack(spacing: WindowTokens.Classic.rowGap) {
-        VStack(alignment: .leading, spacing: 1) {
-          Text(verbatim: "/ask in Claude").font(UI.body(.semibold)).foregroundStyle(UI.text)
-          Text(verbatim: r.line).font(UI.help()).foregroundStyle(UI.muted).fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        if let b = r.button {
-          Button(action: { b == "Remove /ask" ? a.askUninstall() : a.askInstall() }) { Text(verbatim: b) }
-            .moButton(.secondary, size: .small, arrow: false).fixedSize().focusable(false)
-        }
+  /// Wiersz: etykieta, wartość drobno pod nią, akcje po prawej.
+  private func row(_ label: String, _ value: String, button: String?, extra: (String, () -> Void)? = nil,
+                   _ act: @escaping () -> Void) -> some View {
+    HStack(spacing: WindowTokens.Classic.rowGap) {
+      VStack(alignment: .leading, spacing: 1) {
+        Text(verbatim: label).font(UI.body(.semibold)).foregroundStyle(UI.text)
+        Text(verbatim: value).font(UI.help()).foregroundStyle(UI.muted).fixedSize(horizontal: false, vertical: true)
       }
-      .padding(.vertical, WindowTokens.Classic.rowPad)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      if let (b, run) = extra { actionButton(b, run) }
+      if let b = button { actionButton(b, act) }
+    }
+    .padding(.vertical, WindowTokens.Classic.rowPad)
+  }
+
+  private func actionButton(_ label: String, _ action: @escaping () -> Void) -> some View {
+    Button(action: action) { Text(verbatim: label) }
+      .moButton(.secondary, size: .small, arrow: false).fixedSize().focusable(false)
+  }
+
+  /// Zgoda w ustawieniach, niezależna od kart w widgecie. Zmiana stanu unieważnia poprzednią prośbę.
+  struct InstallReview {
+    private(set) var pending: AskCommandModel.Phase?
+
+    func extra(_ phase: AskCommandModel.Phase, start: @escaping () -> Void) -> (String, () -> Void)? {
+      if case .filesOnly = phase { return ("Turn on /ask", start) }
+      return nil
+    }
+
+    mutating func begin(_ phase: AskCommandModel.Phase) {
+      switch phase {
+      case .offer, .filesOnly, .failed: pending = phase
+      default: pending = nil
+      }
+    }
+
+    mutating func cancel() { pending = nil }
+
+    mutating func confirm(_ phase: AskCommandModel.Phase, run: () -> Void) {
+      let accepted = pending == phase
+      cancel()
+      if accepted { run() }
     }
   }
 
-  /// Zdanie i przycisk wiersza „/ask in Claude” dla stanu instalacji; nil = wiersza nie ma.
-  static func askLine(_ p: AskCommandModel.Phase) -> (line: String, button: String?)? {
-    switch p {
-    case .unknown: return nil
-    case .offer: return (AskCommandModel.offerLine, AskCommandModel.button)
-    case .working: return ("One moment…", nil)
-    case .done, .installed: return ("On · type /ask NAME question in Claude.", "Remove /ask")
-    case let .failed(line): return (line, AskCommandModel.button)
-    }
+  /// Wartość i przycisk wiersza „/ask” dla stanu instalacji; nil = wiersza nie ma.
+  static func askLine(_ p: AskCommandModel.Phase, codex: String? = nil, claude: Bool = false) -> (line: String, button: String?)? {
+    MPYourAgent.askValue(p, codex: codex, claude: claude).map { (line: $0.value, button: $0.button) }
   }
 }
 
-/// Etap 3: ustawienia agenta dla jednej osoby w jej rozwinięciu (People w Ustawieniach): jedna linia stanu z „Turn off”
-/// przy Always allow i podpisany przełącznik „Hold answers for review”.
+/// Ustawienia agenta dla jednej osoby w jej rozwinięciu (People w Ustawieniach): jedna linia stanu z „Turn off” przy
+/// Always allow i podpisany przełącznik „Send without asking” (włączony = odpowiedzi wychodzą przed przeczytaniem).
 struct MultiplayerAgentPersonRows: View {
   let person: MPAgentPerson
+  var name = ""
   var actions = MultiplayerAgentAnswerBox.shared.actions
   typealias UI = SettingsClassicUI
 
@@ -178,13 +212,13 @@ struct MultiplayerAgentPersonRows: View {
         }
       }
       HStack(spacing: 8) {
-        Text(verbatim: MPAgentPerson.holdLabel).font(UI.help()).foregroundStyle(UI.muted).lineLimit(1)
+        Text(verbatim: MPAgentPerson.sendWithoutAsking).font(UI.help()).foregroundStyle(UI.muted).lineLimit(1)
         Spacer(minLength: 6)
-        Toggle(isOn: Binding(get: { person.hold }, set: { actions.holdAnswers(person.peerId, $0) })) {
-          Text(verbatim: MPAgentPerson.holdLabel)
+        Toggle(isOn: Binding(get: { !person.hold }, set: { actions.holdAnswers(person.peerId, !$0) })) {
+          Text(verbatim: MPAgentPerson.sendWithoutAsking)
         }
         .toggleStyle(SettingsSwitchStyle()).labelsHidden().focusable(false)
-        .help(MPAgentPerson.holdHelp).accessibilityLabel(MPAgentPerson.holdLabel)
+        .help(MPAgentPerson.noReviewHelp(name)).accessibilityLabel(MPAgentPerson.sendWithoutAsking)
       }
     }
   }

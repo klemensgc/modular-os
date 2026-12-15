@@ -429,9 +429,9 @@ test("three Macs: a person paired with A cannot reach A's own Mac through A's ag
     await delivered(b, t.id);
     await settle(a);
     const inbound = a.core.store.listInbound().find((x) => x.senderTaskId === t.id)!;
-    const card = await apiA.call("GET", `inbox/${inbound.id}`);
-    await apiA.call("POST", `inbox/${inbound.id}/allow`, { contentHash: card.json.card.contentHash, agent: SID_A });
-    await settle(a);
+    // A request an older build already handed to A's session (2.10 hands a person's request to no session).
+    a.core.store.updateInbound(inbound.id, { state: "allowed", allowedAt: r.clock.now(), agentSid: SID_A, executor: { kind: "claude-session", sid: SID_A } } as never, { expectState: "received" });
+    a.core.store.updateInbound(inbound.id, { state: "working", workingAt: r.clock.now(), handedOffAt: r.clock.now() } as never, { expectState: "allowed" });
     assert.equal(a.core.store.getInbound(inbound.id)!.state, "working");
     apiA.who.peer = { pid: 11, kind: "agent", agent: "claude", agentSid: SID_A } as PeerInfo;
     const toD = peerAt(a, d).peerId;

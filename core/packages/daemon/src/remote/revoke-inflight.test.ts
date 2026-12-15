@@ -1,5 +1,5 @@
 /** Odwołanie albo wylogowanie urządzenia w trakcie wywołania: furtka przerywa jego `signal` i po wykonaniu sprawdza
- *  żeton jeszcze raz, więc odwołany telefon nie dostaje wyniku (dotyczy każdego rodzaju, także planu Glauki). */
+ *  żeton jeszcze raz, więc odwołany telefon nie dostaje wyniku (dotyczy każdego rodzaju, także wpisu do sesji dnia). */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { installRemoteApi } from "./api";
@@ -9,21 +9,19 @@ import type { RemoteState } from "./state-schema";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-test("Revoke during glauka.ask aborts the plan and the revoked phone gets no reply", async (t) => {
+test("Revoke during glauka.ask: the revoked phone gets no reply (WP-SUPERAGENT-CC §16.5: a write to the session of the day)", async (t) => {
   const clock = { now: Date.now() };
   const r = await makeRig(t, clock);
   let release!: () => void;
-  let planSignal: AbortSignal | null = null;
-  let planCalled = false;
+  let asked = false;
   const fakeGlauka = {
-    ready: () => true,
-    plan: async (_m: string, cid: string, signal: AbortSignal) => {
-      planCalled = true; planSignal = signal;
+    ask: async () => {
+      asked = true;
       await new Promise<void>((res) => { release = res; });
-      return { reply: "x", glauka: { conversationId: cid, lang: "en", say: "Deck is refactoring the billing module.", points: ["Billing tests: 3 failing"] } } as never;
+      return { status: 200, body: { ok: true, result: "sent", sentAt: clock.now } };
     },
-    draft: () => null, mark: () => null, send: async () => ({ status: 200, body: {} }), discard: async () => ({ status: 200, body: {} }),
-    card: async () => null, work: async () => [], brief: async () => "", lang: () => "en" as const,
+    session: () => ({ talk: true, session: { state: "working", lastReply: "Deck is refactoring the billing module.", lastReplyAt: clock.now } }),
+    card: async () => null, work: async () => [], lang: () => "en" as const,
   };
   const core = { agents: () => ({ now: clock.now, agents: [] }), glauka: () => fakeGlauka, viewerLease: () => undefined, inputStatus: () => null } as unknown as RemoteCoreApi;
   const api = installRemoteApi({ gate: r.gate, authority: r.authority, core: () => core, feedTickMs: 20 });
@@ -33,10 +31,9 @@ test("Revoke during glauka.ask aborts the plan and the revoked phone gets no rep
   assert.equal(l.status, 200);
   const dev = l.json.device.id as string, sess = l.json.session.token as string;
   const pending = r.post("/r/api/call", await envelope(keys, { dev, sess, seq: 1, ts: clock.now, kind: "glauka.ask", body: { text: "What is Deck doing?" } }));
-  for (let i = 0; i < 100 && !planCalled; i++) await sleep(10);
-  assert.ok(planCalled, "plan called");
+  for (let i = 0; i < 100 && !asked; i++) await sleep(10);
+  assert.ok(asked, "ask called");
   await r.revoke(dev);
-  assert.equal(planSignal!.aborted, true, "Revoke aborts the running plan");
   release();
   const res = await pending;
   assert.deepEqual([res.status, res.json?.error, res.json?.body], [403, "device-revoked", undefined]);

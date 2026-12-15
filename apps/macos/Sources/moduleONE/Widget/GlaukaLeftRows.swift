@@ -1,4 +1,4 @@
-// Lewa powierzchnia Glauki (W8–W11): wiersz Look, wiersz „Thinking…”, kilka szkiców naraz i odpowiedź z cofnięciem
+// Lewa powierzchnia Glauki (W8–W11): wiersz Look, kilka szkiców naraz i odpowiedź z cofnięciem
 // jako wiersze rozmowy na tej samej czarnej powierzchni co rozmowa. Bez ramek w środku, bez dymków i bez obrysów.
 // Linia klawiszy: lewa część i pozycja poboczna dosunięta do prawej; każda pozycja jest też przyciskiem
 // (odrzucenie i usuwanie zostają klikalne, skrót stoi obok). Logika i teksty: `GlaukaLeftRows.swift` w MOCore.
@@ -49,95 +49,65 @@ struct GlaukaColumnWave: View {
   }
 }
 
-// MARK: - W8 Look i W9 Thinking w miejscu wiersza pytania
+// MARK: - Look w miejscu wiersza pytania (WP-SUPERAGENT-CC §16.2)
 
-/// Wiersze pętli Look/szkicu, które zastępują wiersz pytania i linię klawiszy rozmowy.
+/// Wiersze Look, które zastępują wiersz pytania i linię klawiszy rozmowy: zrzut w toku („Looking…”) albo pytanie
+/// o sekret na zrzucie. Odpowiedzi na pytanie wyłącznie kursorem: przyciski bez fokusu klawiatury i bez skrótów,
+/// pozycja domyślna („Send text only”) wyróżniona samym kolorem, bez znaku `↵` (§16.6). `esc` anuluje.
 struct GlaukaLoopRows: View {
-  @ObservedObject var store: GlaukaCardStore
-  let actions: GlaukaCardActions
-  var lookKey: String = ""
-  var advisor: String?
+  @ObservedObject var store: GlaukaLookStore
+  let actions: GlaukaLookActions
   var width: CGFloat = GlaukaSurface.maxWidth
 
-  static func active(_ s: GlaukaCardStore) -> Bool { s.look.active || s.card.phase == .thinking }
+  static func active(_ s: GlaukaLookStore) -> Bool { s.look.active }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      rows
-      GlaukaKeyLineView(line: keys, width: width, run: run).padding(.top, 3)
-    }
-  }
-
-  private var keys: GlaukaKeyLine {
-    if store.look.active { return GlaukaLookRow.keys(phase: store.look.phase, lookKey: lookKey) }
-    return GlaukaThinkingRow.keys
-  }
-
-  @ViewBuilder private var rows: some View {
-    if store.look.active, case .askingSecret = store.look.phase {
-      sentWords
-      VStack(alignment: .leading, spacing: 2) {
-        Text(verbatim: GlaukaLookPolicy.secretQuestion).foregroundStyle(WidgetUI.tx)
-        Text(verbatim: GlaukaLookPolicy.secretNote).foregroundStyle(WidgetUI.tx2)
-      }
-      .font(WidgetUI.mono(12)).fixedSize(horizontal: false, vertical: true)
-      .padding(.leading, GlaukaSurfaceStyle.column).padding(.top, 6)
-    } else if store.look.active, store.look.phase != .sent {
-      lookRow
-    } else {
-      // Po wysłaniu: Twoje słowa z miniaturą w rozmowie, pod nimi „Looking…” albo „Thinking…”.
-      sentWords
-      Text(verbatim: waitingLine).font(WidgetUI.mono(12)).foregroundStyle(WidgetUI.dim)
-        .padding(.leading, GlaukaSurfaceStyle.column)
-    }
-  }
-
-  private var waitingLine: String {
-    if store.thumb != nil || store.look.active { return GlaukaLookRow.looking(advisor: advisor) }
-    return GlaukaThinkingRow.text(since: store.card.phaseAt, now: store.now)
-  }
-
-  private var lookRow: some View {
-    let w = GlaukaLookRow.words(phase: store.look.phase, heard: store.heard, livePartials: store.look.livePartials,
-                                spoke: store.look.lastVoiceAt != nil)
-    return HStack(alignment: .center, spacing: 6) {
-      GlaukaColumnWave(levels: store.levels)
-      if store.thumb != nil, !store.look.shotDropped {
-        GlaukaSmallThumb(image: store.thumb)
-        Button(action: actions.dropShot) {
-          Text(verbatim: "×").font(WidgetUI.mono(12)).foregroundStyle(WidgetUI.dim)
+      if case .askingSecret = store.look.phase {
+        thumbRow(nil)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(verbatim: GlaukaLookPolicy.secretQuestion).foregroundStyle(WidgetUI.tx)
+          Text(verbatim: GlaukaLookPolicy.secretNote).foregroundStyle(WidgetUI.tx2)
         }
-        .buttonStyle(.plain).help("Drop the shot").accessibilityLabel("Drop the shot")
+        .font(WidgetUI.mono(12)).fixedSize(horizontal: false, vertical: true)
+        .padding(.leading, GlaukaSurfaceStyle.column).padding(.top, 6)
+        HStack(spacing: 12) {
+          choice("Send text only", primary: true) { actions.secret(.textOnly) }
+          choice("Send anyway", primary: false) { actions.secret(.anyway) }
+          choice("Cancel", primary: false) { actions.secret(.cancel) }
+          Spacer(minLength: 0)
+        }
+        .padding(.leading, GlaukaSurfaceStyle.column).padding(.top, 3)
+      } else {
+        thumbRow(GlaukaLookRow.looking)
       }
-      Text(verbatim: w.text).font(WidgetUI.mono(12)).foregroundStyle(w.live ? WidgetUI.tx : WidgetUI.dim)
-        .lineLimit(2)
+    }
+  }
+
+  /// Miniatura zrzutu i zdanie stanu (nil = sama miniatura).
+  @ViewBuilder private func thumbRow(_ line: String?) -> some View {
+    HStack(alignment: .center, spacing: 6) {
+      Text(verbatim: "›").font(WidgetUI.mono(12)).foregroundStyle(WidgetUI.dim)
+        .frame(width: GlaukaSurfaceStyle.column, alignment: .leading)
+      if store.thumb != nil { GlaukaSmallThumb(image: store.thumb) }
+      if let line { Text(verbatim: line).font(WidgetUI.mono(12)).foregroundStyle(WidgetUI.dim) }
       Spacer(minLength: 0)
-    }
-  }
-
-  @ViewBuilder private var sentWords: some View {
-    let words = store.heard.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !words.isEmpty || store.thumb != nil {
-      HStack(alignment: .firstTextBaseline, spacing: 0) {
-        Text(verbatim: "›").font(WidgetUI.mono(12)).foregroundStyle(WidgetUI.dim)
-          .frame(width: GlaukaSurfaceStyle.column, alignment: .leading)
-        if store.thumb != nil, !store.look.shotDropped {
-          GlaukaSmallThumb(image: store.thumb).padding(.trailing, 6).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
-        }
-        Text(verbatim: words).font(WidgetUI.mono(12)).foregroundStyle(WidgetUI.tx2)
-          .fixedSize(horizontal: false, vertical: true)
+      Button(action: actions.cancel) {
+        Text(verbatim: "×").font(WidgetUI.mono(12)).foregroundStyle(WidgetUI.dim)
       }
+      .buttonStyle(.plain).focusable(false).help("Cancel").accessibilityLabel("Cancel Look")
     }
   }
 
-  private func run(_ k: GlaukaSurface.Key) {
-    switch (k.key, k.word) {
-    case ("↵", "send text only"): actions.secret(.textOnly)
-    case ("", "send anyway"): actions.secret(.anyway)
-    case ("↵", _): actions.submitLook()
-    case (_, "again sends"): actions.submitLook()
-    default: actions.escape()
+  /// Przycisk odpowiedzi na pytanie o sekret: tylko kursor (bez fokusu, bez `keyboardShortcut`).
+  private func choice(_ title: String, primary: Bool, run: @escaping () -> Void) -> some View {
+    Button(action: run) {
+      Text(verbatim: title).font(WidgetUI.mono(12)).foregroundStyle(primary ? WidgetUI.tx : WidgetUI.tx2)
+        .contentShape(Rectangle())
     }
+    .buttonStyle(.plain)
+    .focusable(false)
+    .accessibilityLabel(title)
   }
 }
 
@@ -497,8 +467,6 @@ struct GlaukaReplySurface: View {
   private var shortcuts: some View {
     ZStack {
       Button("") { once(onUndo) }.keyboardShortcut("z", modifiers: .command).disabled(state.undo == nil)
-      Button("") { run(.init("⌘↵", "send as shown")) }.keyboardShortcut(.return, modifiers: .command)
-        .disabled(!GlaukaReplyRows.sendAsShownEnabled(state: state, list: list, own: own, askFocus: askFocus))
       Button("") { run(.init("esc", "")) }.keyboardShortcut(.cancelAction)
       Button("") { once(onCancel) }.keyboardShortcut(.delete, modifiers: .command).disabled(!state.parked)
       Button("") { once { focusAsk(!askFocus) } }.keyboardShortcut(.tab, modifiers: []).disabled(!hasDrafts || state.parked)

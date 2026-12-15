@@ -4,7 +4,7 @@
  *  Linia pliku to `{timestamp, ordinal, type, payload}`. Do skrótu trafiają wyłącznie:
  *  - wiadomości człowieka: `response_item` → `message` z rolą `user`, w której element treści ma rodzaj `user.text`
  *    (`internal_chat_message_metadata_passthrough.content_item_kinds`, ta sama pozycja co element `content`);
- *  - odpowiedzi agenta: `response_item` → `message` z rolą `assistant` (`output_text`), a gdy tura nie miała żadnej,
+ *  - odpowiedzi agenta: `response_item` → `message` z rolą `assistant` (`output_text`), a gdy tura nie miała końcowej,
  *    `event_msg` → `task_complete.last_agent_message` (koniec tury);
  *  - nazwy narzędzi (`function_call`, `custom_tool_call`), bez argumentów i wyników; przerwanie tury.
  *  Wstrzyknięty kontekst (AGENTS.md, środowisko, instrukcje, skille), `session_meta` (identyfikatory konta i
@@ -161,7 +161,7 @@ function condenseCodex(body: Buffer, maxChars: number, lineMax: number, scanSecr
   const out: string[] = [];
   const links: string[] = [], users: string[] = [];
   let prompts = 0, model = "";
-  let agentInTurn = false;
+  let finalInTurn = false, lastText = "";
   let fold: { name: string; n: number; idx: number } | null = null;
   const push = (line: string) => { out.push(line); fold = null; };
   const addLink = (u: string) => { const i = links.indexOf(u); if (i >= 0) links.splice(i, 1); links.unshift(u); if (links.length > 5) links.length = 5; };
@@ -169,7 +169,7 @@ function condenseCodex(body: Buffer, maxChars: number, lineMax: number, scanSecr
     scan(t);
     push(`${ts}AGENT: ${oneLine(t, 600)}`);
     for (const u of t.match(URL_RE) ?? []) addLink(u.replace(/[?#].*$/, "").replace(/[.,;:]+$/, "").slice(0, 200));
-    agentInTurn = true;
+    lastText = t;
   };
   for (const line of splitLines(body, lineMax).complete) {
     const v = parse(line);
@@ -181,11 +181,12 @@ function condenseCodex(body: Buffer, maxChars: number, lineMax: number, scanSecr
       continue;
     }
     if (v.type === "event_msg") {
-      if (p.type === "task_started") agentInTurn = false;
+      if (p.type === "task_started") { finalInTurn = false; lastText = ""; }
       else if (p.type === "task_complete") {
-        if (!agentInTurn && typeof p.last_agent_message === "string" && p.last_agent_message.trim()) agent(ts, p.last_agent_message);
-        agentInTurn = false;
-      } else if (p.type === "turn_aborted") { push(`${ts}TURN STOPPED`); agentInTurn = false; }
+        if (!finalInTurn && typeof p.last_agent_message === "string" && p.last_agent_message.trim()
+            && p.last_agent_message !== lastText) agent(ts, p.last_agent_message);
+        finalInTurn = false; lastText = "";
+      } else if (p.type === "turn_aborted") { push(`${ts}TURN STOPPED`); finalInTurn = false; lastText = ""; }
       continue;
     }
     // response_item
@@ -199,7 +200,10 @@ function condenseCodex(body: Buffer, maxChars: number, lineMax: number, scanSecr
       prompts++;
       users.push(shown);
     } else if (p.type === "message" && p.role === "assistant") {
-      for (const t of agentTexts(p)) agent(ts, t);
+      for (const t of agentTexts(p)) {
+        agent(ts, t);
+        if (p.phase !== "commentary") finalInTurn = true;
+      }
     } else if (p.type === "function_call" || p.type === "custom_tool_call") {
       const name = typeof p.name === "string" && TOOL_NAME_RE.test(p.name) ? p.name : "tool";
       const f = fold as { name: string; n: number; idx: number } | null;

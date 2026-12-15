@@ -18,11 +18,12 @@ import { buildSendBody } from "../outbox-runner";
 import { EXEC_CONFIRM_GRACE_MS } from "../constants";
 import { sanitizeVersion } from "../schema";
 import type { OutboundTask } from "../types";
-import type { DraftSource } from "../host";
-import { startDraftDock, type DraftDock } from "./draft-dock";
+import type { AnswererSource } from "../host";
+import { newMarker } from "../prompt-templates";
 
 export { startFakeServe } from "./fake-serve";
 export { writeFakeCodex } from "./fake-codex";
+export { writeFakeClaude } from "./fake-claude";
 
 export interface NodeOptions {
   name: string; dir: string; localPort: number; peerPort: number; serves: Record<string, number>; offset: number;
@@ -71,19 +72,13 @@ export async function runNode(o: NodeOptions): Promise<void> {
     await new Promise<void>((r) => setTimeout(r, Math.min(ms ?? 0, 200)));
   };
   host.onTyped = () => save();
-  // A draft of an answer (scenarios 63–64): the executor is a stand-in script written by the trial (never a real
-  // `claude`), screens and prompts are fixed texts per session; `/lab/draft` sets them, null = no source.
-  let draftLab: { bin: string | null; consent: boolean; screens: Record<string, string>; prompts: Record<string, string[]> } | null = null;
-  // Scenarios 66–67: the draft sources of the service's own composition (DockCore with its real board server on a port
-  // of the trial, stand-in terminals; `/lab/draft-real`), used before the fixed texts above.
-  let draftReal: DraftDock | null = null;
-  (host as unknown as { draft: () => DraftSource | null }).draft = () => draftReal ? draftReal.draft() : draftLab ? {
-    pastPromptsAllowed: () => draftLab!.consent,
-    recentPrompts: async (sid: string) => draftLab!.prompts[sid] ?? [],
-    screenTail: async (sid: string) => draftLab!.screens[sid] ?? "",
-    claudeBin: () => draftLab!.bin,
-  } : null;
-  const flow = new MultiplayerFlow(core, host, { now, tapMs: 100, draft: { timeoutMs: 6_000 } });
+  // The answerer's Claude Code: a stand-in script written by the trial (never a real `claude`); `/lab/superagent`
+  // sets it, null = no executor. WP-SUPERAGENT-CC §16.3: the draft of an answer and its lab routes are gone.
+  let answererLab: { bin: string | null } | null = null;
+  (host as unknown as { answerer: () => AnswererSource | null }).answerer = () => answererLab ? { claudeBin: () => answererLab!.bin } : null;
+  // The session of the day of the Superagent (P3 knows it in the real service; `/lab/superagent-sid` here).
+  let sidOfDay: string | null = null;
+  const flow = new MultiplayerFlow(core, host, { now, tapMs: 100, superagentSid: () => sidOfDay });
   host.grants = flow.grants;
   const routes = new LocalRoutes(core, now);
   flow.install(routes);
@@ -115,6 +110,49 @@ export async function runNode(o: NodeOptions): Promise<void> {
           case "/lab/session": host.addSession(b as never); save(); return out(200, { ok: true });
           case "/lab/codex": host.codexPath = typeof b.bin === "string" ? b.bin : null; host.projectList = Array.isArray(b.projects) ? b.projects : host.projectList;
             return out(200, { ok: true, live: flow.codex?.live ?? 0 });
+          case "/lab/legacy-allow": {
+            // WP-SUPERAGENT-CC §7.4: a request 2.9 approved for a Claude Code session and handed off (2.10 no longer
+            // types a request into a session). The state 2.9 left on disk, then the recovery 2.10 runs for it.
+            const id = String(b.id), sid = String(b.sid), t = core.store.getInbound(id);
+            if (!t) return out(404, { error: "no-task" });
+            const at = now(), marker = newMarker();
+            const live = b.live === false || !flow.consent.liveView(t) ? "off" : "ready";
+            core.store.updateInbound(id, { state: "allowed", allowedAt: at, agentSid: sid, live, executor: { kind: "claude-session", permissions: "asks" } } as never,
+              { expectState: "received" });
+            if (b.handedOff === false) { save(); return out(200, { ok: true, state: "allowed" }); }
+            core.store.updateInbound(id, { state: "working", workingAt: at, promptMarker: marker, handedOffAt: at } as never, { expectState: "allowed" });
+            host.push(sid, { type: "user", message: { role: "user", content: `[modularOS Multiplayer MP-${marker}] ${t.quote}` } });
+            const s = host.sessions().find((x) => x.sid === sid);
+            host.addSession({ ...(s ?? { sid }), sid, idle: false } as never);
+            await flow.exec.recover();
+            // The board reads the session as before (a turn that still runs stays busy; Stop or its end finishes it).
+            host.addSession({ ...host.sessions().find((x) => x.sid === sid)!, idle: (s as { idle?: boolean } | undefined)?.idle ?? true } as never);
+            save();
+            return out(200, { ok: true, state: core.store.getInbound(id)?.state ?? null });
+          }
+          case "/lab/bridge": {
+            // Scenarios 71–82: what `modularos ask` and the hook intake call on this Mac (the dock server is not here).
+            const bridge = flow.askBridge() as unknown as Record<string, (...a: unknown[]) => unknown>;
+            const op = String(b.op), args = Array.isArray(b.args) ? b.args : [];
+            if (typeof bridge[op] !== "function") return out(404, { error: "no-op" });
+            if (op === "noteRequest" || op === "noteWindow") args.push(now());
+            return out(200, { value: (await bridge[op](...args)) ?? null });
+          }
+          case "/lab/superagent": {
+            // The agent that answers: the stand-in `claude` (never a real one) and the folders it may read.
+            answererLab = { bin: typeof b.bin === "string" ? b.bin : null };
+            if (Array.isArray(b.projects)) host.projectList = b.projects;
+            if (flow.superagent) flow.superagent.limits.sweepMs = 0;
+            return out(200, { available: flow.superagent ? await flow.superagent.available() : null });
+          }
+          case "/lab/superagent-sid": sidOfDay = typeof b.sid === "string" ? b.sid : null; return out(200, { ok: true });
+          case "/lab/peer-protocol": {
+            const p = core.trust.byId(String(b.peerId)) as unknown as Record<string, unknown> | null;
+            if (!p) return out(404, { error: "no-peer" });
+            if (typeof b.protocol === "number") p.peerProtocol = b.protocol; else delete p.peerProtocol;
+            if (typeof b.version === "string") p.peerVersion = b.version;
+            return out(200, { ok: true });
+          }
           case "/lab/remove-session": host.removeSession(String(b.sid)); save(); return out(200, { ok: true });
           case "/lab/refuse": host.refuse = Array.isArray(b.reasons) ? b.reasons.map(String) : []; return out(200, { ok: true });
           // The terminal and its hook: whether the hook confirms a send, when the prompt lands in the transcript, and
@@ -138,17 +176,6 @@ export async function runNode(o: NodeOptions): Promise<void> {
             interrupts: host.interrupts, watcher: core.watcher !== null });
           case "/lab/stop": host.stop(String(b.sid), b.failed === true); return out(200, { ok: true });
           case "/lab/who": who = b as PeerInfo; return out(200, { ok: true });
-          case "/lab/draft": draftLab = b.off === true ? null : { bin: typeof b.bin === "string" ? b.bin : null, consent: b.consent === true,
-            screens: (b.screens ?? {}) as Record<string, string>, prompts: (b.prompts ?? {}) as Record<string, string[]> };
-            return out(200, { ok: true });
-          case "/lab/draft-pid": return out(200, { pid: flow.drafts?.pidOf(String(b.id)) ?? null });
-          case "/lab/draft-real": {
-            draftReal?.stop();
-            draftReal = null;
-            if (b.off !== true) draftReal = await startDraftDock({ port: Number(b.port), bin: typeof b.bin === "string" ? b.bin : null, sessionsRoot: o.dir, consent: b.consent === true });
-            return out(200, { ok: true, calls: draftReal?.lab.calls.length ?? 0 });
-          }
-          case "/lab/draft-real-calls": return out(200, { calls: draftReal?.lab.calls ?? [] });
           // Stage 1c helpers: journal text, the `mpControl` trail, listing our tasks at another node, and an own-prompt
           // built by hand (a node that tries to send one without the role or without being the same person).
           case "/lab/journal": { await core.journal.flush(); const { readdirSync } = await import("node:fs");
@@ -193,7 +220,6 @@ export async function runNode(o: NodeOptions): Promise<void> {
     srv.closeAllConnections?.();
     srv.close();
     flow.stop();
-    draftReal?.stop();
     await core.close();
     process.exit(0);
   };

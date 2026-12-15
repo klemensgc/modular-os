@@ -46,6 +46,19 @@ test("koniec tury bez odpowiedzi w response_item: tekst agenta z task_complete.l
   assert.equal((await readCodexIncrement(file, null))!.text.match(/AGENT:/g)?.length, 1);
 });
 
+test("Codex Desktop: sam komentarz nie wypiera odpowiedzi końcowej z task_complete", async t => {
+  const dir = box();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "rollout-commentary.jsonl");
+  const comment = JSON.stringify({ type: "response_item", payload: {
+    type: "message", role: "assistant", phase: "commentary", content: [{ type: "output_text", text: "Running tests." }],
+  } });
+  const complete = JSON.stringify({ type: "event_msg", payload: { type: "task_complete", last_agent_message: "Tests passed." } });
+  writeFileSync(file, comment + "\n" + complete + "\n");
+  const inc = (await readCodexIncrement(file, null))!;
+  assert.equal(inc.text, "AGENT: Running tests.\nAGENT: Tests passed.");
+});
+
 test("kursor: druga tura czytana od kursora; niedokończona linia zostaje na następny raz", async (t) => {
   const dir = box();
   t.after(() => rmSync(dir, { recursive: true, force: true }));

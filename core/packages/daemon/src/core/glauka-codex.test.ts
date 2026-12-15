@@ -1,4 +1,4 @@
-/** Glauka bez Claude Code, z Codexem: rozmowa przez prawdziwą trasę usługi (`POST /api/commander/plan`) i karta agenta
+/** Planer bez Claude Code, z Codexem: plan przez prawdziwą trasę usługi (`POST /api/commander/plan`) i karta agenta
  *  idą przez `codex exec` (atrapa binarki z nagranym wynikiem, nigdy prawdziwy Codex). Sprawdza argumenty tylko do
  *  odczytu i bez zapisu sesji, wyłączone hooki i sprawdzanie aktualizacji, środowisko bez kluczy, wspólny licznik
  *  wywołań, koniec całego drzewa procesów po rozłączeniu klienta i po limicie czasu, a przy Claude Code — brak Codexa. */
@@ -65,17 +65,16 @@ async function server(commander: Commander) {
   return { s, base, post, row };
 }
 
-const glaukaDeps = (journalDir: string) => ({ readDay: async () => ({ entries: [], state: "empty" as const }), agentLog: async () => [], journalOn: () => true, journalDir });
+const glaukaDeps = (journalDir: string) => ({ readDay: async () => ({ entries: [], state: "empty" as const }), journalOn: () => true, journalDir });
 
-test("bez Claude, z Codexem: rozmowa przez trasę usługi odpowiada z `codex exec` (tylko odczyt, bez zapisu, bez hooków, bez kluczy, licznik)", async (t) => {
+test("bez Claude, z Codexem: plan przez trasę usługi odpowiada z `codex exec` (tylko odczyt, bez zapisu, bez hooków, bez kluczy, licznik)", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "mo-glauka-codex-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const rec = join(dir, "rec");
   mkdirSync(rec);
   const bin = fakeCodex(rec);
   // Odpowiedź w kształcie trybu ścisłego: pola opcjonalne jako null (wracają do aplikacji bez nich).
-  writeFileSync(join(rec, "answer.json"), JSON.stringify({ say: "Invoices fixed the VAT rounding.", intent: "done", lang: "en", points: [], refs: null,
-    suggestions: [{ kind: "open", agentId: "p:0:3", option: null, delivery: null, text: null, now: null }], deliveries: [] }));
+  writeFileSync(join(rec, "answer.json"), JSON.stringify({ reply: "Invoices fixed the VAT rounding.", deliveries: [], actions: null }));
   const engine = new CodexEngine({ env: { HOME: dir, PATH: "/usr/bin:/bin", OPENAI_API_KEY: "sk-" + "test-not-real", ANTHROPIC_API_KEY: "ant-" + "not-real", CODEX_HOME: join(dir, "cx") }, tmp: dir });
   const commander = new Commander({ bin: null, codexBin: () => bin, codexEngine: engine, listAgents: () => [], deliver: async () => ({ ok: false, message: "never" }),
     glauka: glaukaDeps(join(dir, "journal")) });
@@ -84,10 +83,15 @@ test("bez Claude, z Codexem: rozmowa przez trasę usługi odpowiada z `codex exe
   const caps = await (await fetch(base + "/api/capabilities")).json();
   assert.equal(caps.commander.plannerAvailable, true, "silnik działa: bez „Needs Claude”");
   assert.equal(caps.commander.engine, "codex");
-  const r = await post("/api/commander/plan", { message: "What did we do today?", mode: "model", persona: "glauka" });
+  // §16.3: rozmowa z personą przeszła do sesji dnia (410, bez wywołania Codexa).
+  const retired = await post("/api/commander/plan", { message: "What did we do today?", mode: "model", persona: "glauka" });
+  assert.deepEqual([retired.status, await retired.json()], [410, { ok: false, error: "retired", field: "persona" }]);
+  assert.deepEqual(calls(rec), []);
+  const r = await post("/api/commander/plan", { message: "What did we do today?", mode: "model" });
   assert.equal(r.status, 200);
-  const g = (await r.json()).plan.glauka;
-  assert.equal(g.say, "Invoices fixed the VAT rounding.");
+  const plan = (await r.json()).plan;
+  assert.equal(plan.reply, "Invoices fixed the VAT rounding.");
+  assert.deepEqual(plan.actions, []);
   const [c] = calls(rec);
   assert.ok(c, "codex exec started once");
   const a = c.argv;
@@ -109,7 +113,7 @@ test("bez Claude, z Codexem: rozmowa przez trasę usługi odpowiada z `codex exe
   // Schemat ścisły: każde pole wymagane, opcjonalne z null, obiekty zamknięte.
   assert.deepEqual(c.schema.required, Object.keys(c.schema.properties));
   assert.equal(c.schema.additionalProperties, false);
-  assert.deepEqual(c.schema.properties.refs.anyOf.at(-1), { type: "null" });
+  assert.deepEqual(c.schema.properties.actions.anyOf.at(-1), { type: "null" });
   // Ta sama pula licznika co droga Claude.
   const view = await commander.glaukaFiles()!.calls();
   assert.equal(view.hour, 1);
@@ -128,14 +132,14 @@ test("bez Claude i bez Codexa: „Needs Claude or Codex” (no-claude), nic nie 
   assert.equal(caps.commander.plannerAvailable, false);
   assert.equal(caps.commander.directAvailable, true);
   assert.equal(caps.commander.engine, undefined);
-  const r = await post("/api/commander/plan", { message: "hello", persona: "glauka" });
+  const r = await post("/api/commander/plan", { message: "hello" });
   assert.equal(r.status, 503);
   const b = await r.json();
   assert.equal(b.error, "Glauka needs Claude Code or Codex. Nothing was sent.");
   assert.equal(b.reason, "no-claude");
 });
 
-test("Codex: nieudana tura i odpowiedź spoza schematu to błąd z kodem, nie odpowiedź Glauki", async (t) => {
+test("Codex: nieudana tura i odpowiedź spoza schematu to błąd z kodem, nie odpowiedź planera", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "mo-glauka-codex-fail-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const rec = join(dir, "rec");
@@ -144,33 +148,33 @@ test("Codex: nieudana tura i odpowiedź spoza schematu to błąd z kodem, nie od
   const commander = new Commander({ bin: null, codexBin: () => bin, codexEngine: new CodexEngine({ tmp: dir }), listAgents: () => [],
     deliver: async () => ({ ok: false, message: "never" }), glauka: glaukaDeps(join(dir, "journal")) });
   t.after(() => commander.close());
-  const fail = async () => commander.plan({ message: "hello", persona: "glauka" }).then(() => null, (e) => e as CommanderError);
+  const fail = async () => commander.plan({ message: "hello" }).then(() => null, (e) => e as CommanderError);
   writeFileSync(join(rec, "mode"), "fail");
   const e1 = await fail();
   assert.equal(e1?.status, 503);
-  assert.equal(e1?.message, "Glauka got an error from the model. Nothing was sent.");
+  assert.match(String(e1?.message), /Nic nie wysłano/);
   writeFileSync(join(rec, "mode"), "junk");
   const e2 = await fail();
   assert.equal(e2?.status, 502);
-  assert.equal(e2?.message, "Glauka could not read the model's answer. Nothing was sent.");
+  assert.equal(e2?.message, "The model's answer could not be read. Nothing was sent.");
 });
 
-test("z Claude Code: rozmowa idzie przez claude, Codex nie startuje", async (t) => {
+test("z Claude Code: plan idzie przez claude, Codex nie startuje", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "mo-glauka-codex-claude-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const rec = join(dir, "rec");
   mkdirSync(rec);
   const codex = fakeCodex(rec);
   const js = join(dir, "fake-claude.js");
-  writeFileSync(js, 'process.stdin.resume(); process.stdin.on("end", () => process.stdout.write(JSON.stringify({ structured_output: { say: "From Claude.", intent: "chat", lang: "en", points: [], suggestions: [], deliveries: [] } })));');
+  writeFileSync(js, 'process.stdin.resume(); process.stdin.on("end", () => process.stdout.write(JSON.stringify({ structured_output: { reply: "From Claude.", deliveries: [] } })));');
   const claude = join(dir, "claude");
   writeFileSync(claude, `#!/bin/sh\nexec '${process.execPath}' '${js}' "$@"\n`);
   chmodSync(claude, 0o755);
   const commander = new Commander({ bin: claude, codexBin: () => codex, listAgents: () => [], deliver: async () => ({ ok: false, message: "never" }), glauka: glaukaDeps(join(dir, "journal")) });
   t.after(() => commander.close());
   assert.equal(commander.capabilities().engine, "claude");
-  const plan = await commander.plan({ message: "hello", persona: "glauka" });
-  assert.equal(plan.glauka?.say, "From Claude.");
+  const plan = await commander.plan({ message: "hello" });
+  assert.equal(plan.reply, "From Claude.");
   assert.deepEqual(calls(rec), []);
 });
 
@@ -196,7 +200,7 @@ test("Codex: rozłączony klient i limit czasu kończą całe drzewo procesów; 
   };
   // Klient odchodzi.
   const ac = new AbortController();
-  const p = commander.plan({ message: "hello", persona: "glauka" }, { signal: ac.signal }).then(() => null, (e) => e);
+  const p = commander.plan({ message: "hello" }, { signal: ac.signal }).then(() => null, (e) => e);
   const pids = await waitPids();
   ac.abort();
   const e = await p;

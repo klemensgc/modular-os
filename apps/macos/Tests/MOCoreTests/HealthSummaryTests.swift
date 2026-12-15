@@ -40,7 +40,7 @@ private func w(_ id: String, _ i: HealthInput) -> (StatusLevel?, String?, Status
     #expect(w("claude", HealthInput(claude: .tooOld(version: "1.0.2")))
             == (.warn, "Version 1.0.2 is older than modularOS needs. Run claude update.", nil))
     // Bez Claude Code (Mac tylko z Codexem) to informacja, nie błąd: widget działa, Glauka i doradcy czekają.
-    #expect(w("claude", HealthInput(claude: .missing)) == (.info, "Not on this Mac. Glauka and advisors can use Codex instead.", .copyClaudeInstall))
+    #expect(w("claude", HealthInput(claude: .missing)) == (.info, "Not on this Mac. Your Superagent, the owl and the advisors need it; agent cards can use Codex.", .copyClaudeInstall))
     #expect(w("claude", HealthInput(claude: .checking)) == (.info, "Checking…", nil))
   }
 

@@ -1,0 +1,573 @@
+(function () {
+  "use strict";
+  var COPPER = [235, 103, 15], PEACH = [255, 157, 107], CREAM = [255, 232, 217], AMBER = [243, 187, 82];
+  var RUST = [176, 98, 78], GREY = [150, 138, 126];
+  var TAU = Math.PI * 2, MIN = 60000;
+  var DONE_KEEP = 8 * MIN, STALE_NEEDS = 20 * MIN, SHEEN_GAP = 3500;
+  var FONT = "400 13px \"JetBrains Mono\", ui-monospace, Menlo, monospace";
+
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function sstep(a, b, x) { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); }
+  function hashStr(s) { var h = 2166136261; s = String(s); for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } h ^= h >>> 13; h = Math.imul(h, 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967296; }
+  function mix(a, b, f) { return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]; }
+  function rgba(c, a) { return "rgba(" + (c[0] | 0) + "," + (c[1] | 0) + "," + (c[2] | 0) + "," + clamp(a, 0, 1).toFixed(3) + ")"; }
+  function parseColor(s, fb) {
+    s = String(s || "").trim(); var m = /^#([0-9a-f]{6})$/i.exec(s);
+    if (m) { var n = parseInt(m[1], 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+    m = /rgba?\(\s*(\d+)[ ,]+(\d+)[ ,]+(\d+)/.exec(s);
+    return m ? [+m[1], +m[2], +m[3]] : fb;
+  }
+  function perfNow() { return window.performance ? performance.now() : Date.now(); }
+  // a colour scaled so its brightest channel sits at v (0..1) of full scale: "25-45% brightness"
+  function atV(c, v) { var mx = Math.max(c[0], c[1], c[2], 1), k = v * 255 / mx; return [c[0] * k, c[1] * k, c[2] * k]; }
+  var NEEDS_C = mix(mix(COPPER, PEACH, 0.35), AMBER, 0.4), SHEEN_C = atV(PEACH, 0.6);
+
+  function create() {
+    var canvas = null, ctx = null, mode = "band", W = 720, H = 120, ratio = 1;
+    var running = false, raf = 0, lastFrame = -1e9, lastT = -1;
+    var lastNow = Date.now(), lastPerf = perfNow();
+    var rows = {}, order = [], seq = 0, ownerIdle = null, quietF = 0, flashId = null;
+    var G = null, bg = [20, 19, 18], fadeK = null;
+    var XS = new Float32Array(200), CY = new Float32Array(200), A = new Float32Array(200), B = new Float32Array(200), NX = 0;
+    var AGG = newRow({ id: "__agg", name: "" }, 0); AGG.isAgg = true; AGG.members = []; AGG.present = false;
+
+    function newRow(a, now) {
+      var h = hashStr(a.id), h2 = hashStr(a.id + "~"), h3 = hashStr(a.id + "#");
+      return { id: a.id, name: "", label: null, labelFor: "", seq: seq++, h: h, h2: h2, h3: h3,
+        st: "working", lastAt: -1, histMax: -1, doneAt: 0, born: now, present: true, hidden: false, placed: false,
+        y: 0, ty: 0, la: 0, lx: 0, lxT: 0, lhome: -1, lhomeT: 0, lcf: 1, lhold: 0, lhi: 0, lq: null, lA: 0, ltw: 0, cyb: null, cyIs: 0, cyOk: false, boostAt: -1e9, vis: 0, tw: 1, spr: 1, lum: 0.3, c: COPPER.slice(), amb: 0, thin: 1, sag: 0, act: 0,
+        drift: h * 400, ph: h2 * TAU, phC: h3 * TAU, brP: h * TAU, ambP: h2 * TAU,
+        lam: 0, kt: 0, kc: 0, kap: 0.7 + 0.5 * h3, kx: 0, N: 0, sk: null, sheens: [], lastSheenAt: -1e12, isAgg: false, members: null };
+    }
+
+    // ---------- geometry per mode ----------
+    function layout() {
+      var g = { mode: mode };
+      if (mode === "ambient") {
+        g.top = 312; g.bottom = 640; g.gapMax = 130; g.maxRows = 7; g.jit = 0.16;   // the stack sits under the ambient clock: top row minus jitter, spread and wave stays below y 230
+        g.labelW = 180; g.kx = 56; g.kxVar = 8; g.gather = 170; g.widen = 0.55;
+        g.lHome0 = 92; g.lHomeSpan = 190;   // label home along the calm left stretch of its ribbon
+        // v14: the saver's silk reads from across the desk: thicker, brighter threads, wider bundles, a deeper sway
+        g.S = 26; g.N0 = 26; g.N1 = 36; g.lw = 1.15; g.alpha = 0.5; g.wave = 12; g.step = 10; g.lumK = 1.35; g.lumMax = 0.85;
+        g.lamA = 430; g.lamB = 620; g.lamC = 900; g.sheenV = 34; g.sheenW = 150; g.sheenA = 0.5;
+        g.fadeL = 90; g.fadeR = 200;
+      } else if (mode === "inline") {
+        g.top = H / 2; g.bottom = H / 2; g.gapMax = 0; g.maxRows = 1; g.jit = 0;
+        g.kx = -10; g.kxVar = 0; g.gather = 0; g.widen = 0; g.S = Math.min(7, H * 0.2); g.N0 = 10; g.N1 = 12; g.lw = 0.6; g.alpha = 0.3; g.wave = 1.5; g.step = 8;
+        g.lamA = 240; g.lamB = 340; g.lamC = 600; g.sheenV = 46; g.sheenW = 90; g.sheenA = 0.4;
+        g.fadeL = 50; g.fadeR = 50;
+      } else {
+        g.top = 16; g.bottom = H - 16; g.gapMax = 18; g.maxRows = 7; g.jit = 0.1;
+        g.kx = -10; g.kxVar = 0; g.gather = 0; g.widen = 0; g.S = 5.5; g.N0 = 11; g.N1 = 14; g.lw = 0.6; g.alpha = 0.3; g.wave = 1.6; g.step = 14;
+        g.lamA = 280; g.lamB = 400; g.lamC = 760; g.sheenV = 46; g.sheenW = 110; g.sheenA = 0.42;
+        g.fadeL = 90; g.fadeR = 90;
+      }
+      var x0 = mode === "ambient" ? g.kx - 2 : g.kx, n = Math.min(199, Math.ceil((W + 4 - x0) / g.step));
+      for (var i = 0; i <= n; i++) XS[i] = x0 + (W + 4 - x0) * i / n;
+      NX = n + 1;
+      G = g;
+      for (var k = 0; k < order.length; k++) prep(rows[order[k]]);
+      prep(AGG);
+      buildBg();
+    }
+    // strand constants of one bundle (thread count, twist helix, rim brightness, thinning rank)
+    function prep(R) {
+      if (!G) return;
+      var g = G, N = R.isAgg ? Math.max(8, Math.round(g.N0 * 0.6)) : Math.round(g.N0 + (g.N1 - g.N0) * R.h);
+      R.N = N; R.lam = g.lamA + (g.lamB - g.lamA) * R.h2; R.kt = TAU / R.lam; R.kc = TAU / (g.lamC * (0.8 + 0.4 * R.h3));
+      R.kx = g.kx + (R.h3 - 0.5) * 2 * g.kxVar;
+      var sk = { a: new Float32Array(N), b: new Float32Array(N), al: new Float32Array(N), rank: new Float32Array(N) };
+      for (var k = 0; k < N; k++) {
+        var u = N > 1 ? -1 + 2 * k / (N - 1) : 0, au = Math.abs(u);
+        sk.a[k] = u * Math.cos(R.kap * u); sk.b[k] = u * Math.sin(R.kap * u);
+        sk.al[k] = (0.5 + 0.5 * Math.pow(au, 1.6)) * (0.8 + 0.4 * hashStr(R.id + ":" + k));
+        sk.rank[k] = hashStr(R.id + "/" + k);
+      }
+      R.sk = sk;
+    }
+    // v15: the background is the flat stage colour, nothing else — no haze, no noise, no background-coloured overlay at the ends: on the
+    // module's compressed USB picture every full-stage gradient breaks into rings. The soft ends of the bundles are the threads' own
+    // opacity (fadeStroke: a horizontal ramp on the thin strokes only), so the empty background stays one flat colour
+    function buildBg() { fadeK = null; }
+    // the ramp of the ends (x in css px, opacity): in from just left of the bundle start, out over the last fadeR px of the stage
+    function fadeStops() {
+      if (fadeK) return fadeK;
+      var xa = Math.max(0, G.kx - 8), xb = Math.max(xa + 1, G.kx + G.fadeL), xc = Math.max(xb, W - G.fadeR), st = [], k, f;
+      for (k = 0; k <= 8; k++) { f = k / 8; st.push([xa + (xb - xa) * f, f * f * (3 - 2 * f)]); }
+      for (k = 0; k <= 8; k++) { f = k / 8; st.push([xc + (W - xc) * f, 1 - f * f * (3 - 2 * f)]); }
+      return (fadeK = st);
+    }
+    function fadeStroke(c) {
+      var st = fadeStops(), gr = ctx.createLinearGradient(0, 0, W, 0);
+      for (var i = 0; i < st.length; i++) gr.addColorStop(clamp(st[i][0] / W, 0, 1), rgba(c, st[i][1]));
+      return gr;
+    }
+    function edgeAt(R, x) { var g = G; return sstep(R.kx, R.kx + g.fadeL, x) * (1 - sstep(W - g.fadeR, W, x)); }
+
+    // ---------- rows: priority, stacking, label rows ----------
+    function prio(R) { return R.st === "needs" ? 0 : R.st === "working" ? 1 : R.st === "stuck" ? 2 : R.st === "stale" ? 3 : 4; }
+    function arrange() {
+      if (!G) return;
+      var vis = [], i, R, g = G;
+      for (i = 0; i < order.length; i++) { R = rows[order[i]]; if (R && R.present) vis.push(R); }
+      vis.sort(function (a, b) { return prio(a) - prio(b) || a.seq - b.seq; });
+      var shown = vis, agg = [];
+      if (vis.length > g.maxRows) { shown = vis.slice(0, Math.max(0, g.maxRows - 1)); agg = vis.slice(Math.max(0, g.maxRows - 1)); if (mode === "inline") { shown = vis.slice(0, 1); agg = []; for (i = 1; i < vis.length; i++) vis[i].hidden = true; } }
+      var n = shown.length + (agg.length ? 1 : 0), cy = (g.top + g.bottom) / 2, gap = n > 1 ? Math.min(g.gapMax, (g.bottom - g.top) / (n - 1)) : 0;
+      var list = [];
+      for (i = 0; i < shown.length; i++) {
+        R = shown[i]; R.hidden = false;
+        R.ty = cy + (i - (n - 1) / 2) * gap + (R.h2 - 0.5) * 2 * g.jit * gap;
+        if (!R.placed) { R.y = R.ty; R.placed = true; }
+        list.push(R);
+      }
+      for (i = 0; i < agg.length; i++) { agg[i].hidden = true; if (!agg[i].placed) { agg[i].placed = true; agg[i].y = cy + (n - 1) / 2 * gap; } }
+      AGG.members = agg; AGG.present = agg.length > 0; AGG.hidden = false; AGG.name = "+" + agg.length + " more"; AGG.label = null;
+      if (AGG.present) { AGG.ty = cy + (n - 1) / 2 * gap; if (!AGG.placed) { AGG.y = AGG.ty; AGG.placed = true; } list.push(AGG); }
+      G.gapNow = gap || g.gapMax || 16;
+      // label homes: each name rides its own ribbon at a spot along the calm left stretch; neighbours
+      // (in y order) are staggered by >= 64 px so the names never line up into a column
+      if (mode === "ambient") {
+        list.sort(function (a, b) { return a.ty - b.ty; });
+        var prevH = -1e9, span = g.lHomeSpan;
+        for (i = 0; i < list.length; i++) {
+          R = list[i]; if (R.isAgg) continue;
+          var f = R.h3 * span;
+          for (var tries = 0; tries < 4 && Math.abs(g.lHome0 + f - prevH) < 64; tries++) f = (f + 97) % span;
+          R.lhomeT = g.lHome0 + f; prevH = R.lhomeT;
+          R.lhome = R.lhomeT;   // ambient draws no labels (v11), so the home needs no easing — and busy() must never wait for it
+        }
+      }
+    }
+
+    // ---------- data ----------
+    function event(R, now) {
+      R.act = Math.min(1, R.act + 0.24);
+      if (R.st !== "working") return;
+      var s = R.sheens;
+      if (now - R.lastSheenAt > SHEEN_GAP && s.length < 2) { s.push({ t: now, a: 1 }); R.lastSheenAt = now; }
+      else if (s.length) s[s.length - 1].a = Math.min(1.35, s[s.length - 1].a + 0.12);
+    }
+    function update(list, now, extra) {
+      if (!Array.isArray(list)) return;
+      if (!Number.isFinite(now)) now = Date.now();
+      lastNow = now; lastPerf = perfNow();
+      if (extra && extra.owner && Number.isFinite(extra.owner.idleMs)) ownerIdle = extra.owner.idleMs;
+      else if (extra && extra.owner === null) ownerIdle = null;
+      var seen = {}, i, j, R;
+      for (i = 0; i < list.length; i++) {
+        var a = list[i];
+        if (!a || a.empty || !a.id || a.kind === "terminal" || a.group === "terminal") continue;
+        var age = Number(a.ageMs); if (!Number.isFinite(age) || age < 0) age = 0;
+        var lastAt = now - age, g = a.group, dk = a.detail && a.detail.kind;
+        R = rows[a.id];
+        var st = g === "needs" ? (dk === "error" || dk === "stuck" ? "stuck" : "needs") : g === "working" ? "working" : g === "done" ? "done" : (g === "idle" && R && R.present ? "done" : null);
+        if (!st) continue;
+        if (st === "done") {
+          var doneAt = R ? (R.st === "done" ? R.doneAt : now) : lastAt;
+          if (now - doneAt > DONE_KEEP) continue;
+        }
+        // needs-input older than 20 min goes grey, unless the owner has been away from the Mac the whole time
+        if (st === "needs" && !a.pendingCodexAction && age > STALE_NEEDS && !(ownerIdle !== null && ownerIdle >= age - MIN)) st = "stale";
+        var fresh = !R;
+        if (fresh) {
+          R = newRow(a, now); rows[a.id] = R; order.push(a.id); prep(R);
+          R.lastAt = lastAt; R.histMax = lastAt;
+          if (Array.isArray(a.activity)) for (j = 0; j < a.activity.length; j++) { var t0 = Number(a.activity[j]); if (t0 > R.histMax) R.histMax = t0; if (now - t0 < 5 * MIN) R.act = Math.min(0.7, R.act + 0.05); }
+          R.st = st;
+        } else if (Array.isArray(a.activity)) {
+          var mx = R.histMax, nNew = 0;
+          for (j = 0; j < a.activity.length; j++) { var ts = Number(a.activity[j]); if (ts > R.histMax && ts <= now + 1000) { nNew++; if (ts > mx) mx = ts; } }
+          R.histMax = mx; R.lastAt = Math.max(R.lastAt, lastAt);
+          R.st = st;
+          for (j = 0; j < Math.min(nNew, 4); j++) event(R, now);
+        } else {
+          R.st = st;
+          if (lastAt > R.lastAt + 400) { event(R, now); R.lastAt = lastAt; }
+        }
+        if (st === "done" && !R.doneAt) R.doneAt = fresh ? lastAt : now;
+        if (st !== "done") R.doneAt = 0;
+        var nm = String(a.name || a.id).replace(/\s+/g, " ").trim(); if (nm !== R.name) { R.name = nm; R.label = null; }
+        R.present = true; seen[a.id] = 1;
+      }
+      for (i = 0; i < order.length; i++) { R = rows[order[i]]; if (R && !seen[R.id]) R.present = false; }
+      arrange();
+    }
+
+    function labelOf(R) {
+      var key = R.name + "|" + mode;
+      if (R.label !== null && R.labelFor === key) return R.label;
+      var s = R.name;
+      if (s.length > 24) { var cut = s.slice(0, 24), sp = cut.lastIndexOf(" "); s = (sp >= 12 ? cut.slice(0, sp) : cut.slice(0, 23)).replace(/[\s,.:;·-]+$/, "") + "…"; }
+      if (ctx.measureText(s).width > G.labelW) { while (s.length > 2 && ctx.measureText(s + "…").width > G.labelW) s = s.slice(0, -1); s = s.replace(/\s+$/, "") + "…"; }
+      R.label = s; R.labelFor = key; R.ltw = ctx.measureText(s).width; return s;
+    }
+
+    // ---------- one bundle ----------
+    function drawRow(R, nowD, dt) {
+      var g = G, st = R.st, tc, tl, ttw = 1, tspr = 1, tamb = 0, tthin = 1, tsag = 0, tauL = 3;
+      if (R.isAgg) { tc = GREY; tl = 0.2; ttw = 0.3; tspr = 0.7; }
+      else if (st === "working") {
+        var stall = sstep(3 * MIN, 10 * MIN, nowD - R.lastAt);
+        tc = mix(COPPER, PEACH, 0.2 + 0.5 * R.act);
+        tl = 0.31 + 0.14 * R.act - 0.07 * stall; tl += (0.25 - tl) * quietF;
+        ttw = 1 - 0.55 * stall;
+      } else if (st === "needs") { tc = NEEDS_C; tl = 0.36; ttw = 0; tspr = 0.8; tamb = 1; }
+      else if (st === "stale") { tc = GREY; tl = 0.2; ttw = 0; tspr = 0.45; }
+      else if (st === "stuck") { tc = RUST; tl = 0.21; ttw = 0; tspr = 0.34; tsag = g.S * 0.22; }
+      else {
+        var sd = Math.max(0, nowD - R.doneAt), cool = sstep(0, 30000, sd), fade = sstep(30000, DONE_KEEP, sd);
+        tc = mix(mix(COPPER, PEACH, 0.45), CREAM, cool); tl = 0.34 - 0.06 * cool - 0.16 * fade; tthin = 1 - (mode === "ambient" ? 0.45 : 0.7) * cool; ttw = 0.85 - 0.55 * cool; tspr = 1 - 0.25 * cool; tauL = 5;
+      }
+      var eC = 1 - Math.exp(-dt / tauL), eT = 1 - Math.exp(-dt / 4), eA = 1 - Math.exp(-dt / 2.5), eY = 1 - Math.exp(-dt / 2.2), eV = 1 - Math.exp(-dt / 2);
+      R.c[0] += (tc[0] - R.c[0]) * eC; R.c[1] += (tc[1] - R.c[1]) * eC; R.c[2] += (tc[2] - R.c[2]) * eC;
+      R.lum += (tl - R.lum) * eC; R.tw += (ttw - R.tw) * eT; R.spr += (tspr - R.spr) * eT; R.amb += (tamb - R.amb) * eA;
+      R.thin += (tthin - R.thin) * (1 - Math.exp(-dt / 1.5)); R.sag += (tsag - R.sag) * eT;
+      R.y += (R.ty - R.y) * eY;
+      R.vis += ((R.present && !R.hidden ? 1 : 0) - R.vis) * eV;
+      R.act *= Math.exp(-dt / 12);
+      var calm = 1 - 0.72 * quietF;
+      R.drift += 6 * (0.3 + 0.7 * R.tw) * calm * dt;      // the twist pattern glides ~6 px/s
+      R.phC += dt * TAU / 52 * calm;                        // the whole bundle sways, 52 s
+      R.brP += dt * TAU / 25 * calm;                        // spread breathes, 25 s
+      R.ambP += dt * TAU / 20;                              // needs-you core, 20 s (nothing cycles faster)
+      R.cyOk = false;
+      if (R.vis < 0.004) return;
+      var boost = boostOf(R);
+
+      // centre line + twist (A: in-plane, B: out-of-plane) per x sample
+      var kx = R.kx, tw = R.tw, flat = 0.62, i, k;
+      var S = (mode === "ambient" ? clamp((G.gapNow || 90) * 0.42, 28, 54) : g.S) * R.spr * (1 + 0.12 * Math.sin(R.brP) * (0.35 + 0.65 * tw)), waveA = g.wave * (0.35 + 0.65 * tw);
+      var is = 0; while (is < NX - 1 && XS[is + 1] <= kx) is++;
+      var span = Math.max(1, W - kx), sag = R.sag;
+      for (i = is; i < NX; i++) {
+        var x = XS[i], gx = g.gather > 0 ? sstep(kx, kx + g.gather, x) : 1, ga = (0.18 + 0.82 * gx) * (1 + g.widen * (x - kx) / span);
+        var th = (x - R.drift) * R.kt + R.ph, c = Math.cos(th), s = Math.sin(th), sx = S * ga;
+        CY[i] = R.y + waveA * Math.sin(x * R.kc + R.phC) * gx + (sag ? sag * Math.sin(Math.PI * clamp((x - kx) / span, 0, 1)) : 0);
+        A[i] = sx * (flat + (c - flat) * tw); B[i] = sx * s * tw;
+      }
+      // keep this bundle's centre line: its label rides on it
+      if (mode === "ambient") {
+        if (!R.cyb) R.cyb = new Float32Array(200);
+        for (i = is; i < NX; i++) R.cyb[i] = CY[i];
+        R.cyIs = is; R.cyOk = true;
+      }
+      var vis = R.vis, sk = R.sk, N = R.N, col = atV(R.c, Math.min(g.lumMax || 0.75, R.lum * (g.lumK || 1) * (1 + 0.6 * boost)));
+      ctx.strokeStyle = fadeStroke(col);
+      ctx.lineWidth = g.lw;
+      var base = g.alpha * vis * (R.isAgg ? 0.8 : 1) * (1 + 1.4 * (1 - R.spr) * (1 - R.tw)) * (1 + 0.9 * boost), x0 = Math.max(XS[is], kx);
+      for (k = 0; k < N; k++) {
+        var al = base * sk.al[k];
+        if (R.thin < 0.999) al *= clamp((R.thin - sk.rank[k]) * 10, 0, 1);
+        if (al < 0.004) continue;
+        var ka = sk.a[k], kb = sk.b[k];
+        ctx.globalAlpha = al > 1 ? 1 : al;
+        ctx.beginPath();
+        ctx.moveTo(x0, CY[is] + ka * A[is] - kb * B[is]);
+        for (i = is + 1; i < NX; i++) ctx.lineTo(XS[i], CY[i] + ka * A[i] - kb * B[i]);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      // needs you: a faint warm core that breathes every 20 s
+      if (R.amb > 0.01) {
+        var br = (0.74 + 0.26 * Math.sin(R.ambP)) * R.amb * vis;
+        ctx.strokeStyle = fadeStroke(AMBER);
+        var widths = [S * 1.5, S * 0.55, 1.1], alphas = [0.03, 0.055, 0.2];
+        for (var w = 0; w < 3; w++) {
+          ctx.lineWidth = widths[w]; ctx.globalAlpha = alphas[w] * br;
+          ctx.beginPath(); ctx.moveTo(x0, CY[is]); for (i = is + 1; i < NX; i++) ctx.lineTo(XS[i], CY[i]); ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      // activity: a soft sheen glides along the silk (never more than 2, never closer than 3.5 s)
+      var sh = R.sheens;
+      for (var q = sh.length - 1; q >= 0; q--) {
+        var sq = sh[q], age = nowD - sq.t, xs = kx - 40 + age / 1000 * g.sheenV;
+        if (xs - g.sheenW > W || age < 0 && age < -5000) { sh.splice(q, 1); continue; }
+        var sa = sq.a * sstep(0, 1800, age) * vis * g.sheenA * (1 - 0.5 * quietF) * edgeAt(R, xs);
+        if (sa < 0.01) continue;
+        // a bell of 5 overlapping solid segments (cheap) instead of a gradient shader
+        ctx.strokeStyle = fadeStroke(SHEEN_C); ctx.lineWidth = g.lw * 1.1;
+        for (var b5 = 1; b5 <= 5; b5++) {
+          var hw = g.sheenW * b5 / 5, xa = xs - hw, xb = xs + hw, i0 = is, i1 = NX - 1;
+          while (i0 < NX - 1 && XS[i0 + 1] < xa) i0++;
+          while (i1 > i0 && XS[i1 - 1] > xb) i1--;
+          if (i1 - i0 < 1) continue;
+          ctx.globalAlpha = sa * 0.24;
+          ctx.beginPath();
+          for (k = 0; k < N; k += 2) {
+            var ka2 = sk.a[k], kb2 = sk.b[k];
+            ctx.moveTo(XS[i0], CY[i0] + ka2 * A[i0] - kb2 * B[i0]);
+            for (i = i0 + 1; i <= i1; i++) ctx.lineTo(XS[i], CY[i] + ka2 * A[i] - kb2 * B[i]);
+          }
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+      }
+    }
+
+    // ---------- names ride their own ribbons: dormant since v11 (ambient draws no names, see draw) ----------
+    // A name sits on the calm left stretch of its ribbon, rotated to the ribbon's chord under the text
+    // (max 12 deg), led by a small state dot. Names are separated by the ribbons themselves, never by a
+    // column. Placement runs in arrival order: an earlier name keeps its spot, a later one that would
+    // touch it slides right along its own ribbon (x only) until clear, and glides back when the way is free.
+    var LEAD = 10, HH = 10, PADX = 12, PADY = 6, MAXANG = 12 * Math.PI / 180;
+    var tip = null, placed = [], aggBox = null, aggA = 0, aggTxt = "", QC = new Float64Array(10), hideEvents = 0;
+    function boostOf(R) { var a = perfNow() - R.boostAt; return a < 0 || a > 2000 ? 0 : sstep(0, 150, a) * (1 - sstep(1400, 2000, a)); }
+    function cyAt(R, x) {
+      var f = (x - XS[0]) / (XS[1] - XS[0]), i = Math.floor(f);
+      if (i < R.cyIs) { i = R.cyIs; f = i; }
+      if (i > NX - 2) { i = NX - 2; f = i + 1; }
+      return R.cyb[i] + (R.cyb[i + 1] - R.cyb[i]) * (f - i);
+    }
+    // oriented box of a name whose dot sits at x on its ribbon: out[0..7] corners, out[8] angle, out[9] anchor y
+    function labelBox(R, x, out, padX, padY) {
+      var tw = LEAD + R.ltw, y0 = cyAt(R, x), y1 = cyAt(R, x + tw), ang = clamp(Math.atan2(y1 - y0, tw), -MAXANG, MAXANG);
+      var c = Math.cos(ang), s = Math.sin(ang), a0 = -7 - padX, a1 = tw + 3 + padX, hh = HH + padY;
+      out[0] = x + c * a0 + s * hh; out[1] = y0 + s * a0 - c * hh;
+      out[2] = x + c * a1 + s * hh; out[3] = y0 + s * a1 - c * hh;
+      out[4] = x + c * a1 - s * hh; out[5] = y0 + s * a1 + c * hh;
+      out[6] = x + c * a0 - s * hh; out[7] = y0 + s * a0 + c * hh;
+      out[8] = ang; out[9] = y0;
+      return out;
+    }
+    function sepAxis(P, Q, k) {
+      var nx = P[2 * k + 1] - P[2 * k + 3], ny = P[2 * k + 2] - P[2 * k], pa = 1e9, pb = -1e9, qa = 1e9, qb = -1e9;
+      for (var j = 0; j < 4; j++) {
+        var p = P[2 * j] * nx + P[2 * j + 1] * ny, q = Q[2 * j] * nx + Q[2 * j + 1] * ny;
+        if (p < pa) pa = p; if (p > pb) pb = p; if (q < qa) qa = q; if (q > qb) qb = q;
+      }
+      return pb < qa || qb < pa;
+    }
+    function quadsOverlap(P, Q) { return !(sepAxis(P, Q, 0) || sepAxis(P, Q, 1) || sepAxis(Q, P, 0) || sepAxis(Q, P, 1)); }
+    function xMin(q) { return Math.min(q[0], q[2], q[4], q[6]); }
+    function xMax(q) { return Math.max(q[0], q[2], q[4], q[6]); }
+    // a spot is clear of every earlier name now AND on the way: two ribbons glide to their targets with
+    // the same easing, so the gap between them moves monotonically; a sign change means they will cross
+    function clearOf(R, q) {
+      var x0 = xMin(q), x1 = xMax(q), yc = (q[1] + q[3] + q[5] + q[7]) / 4, dyR = R.ty - R.y;
+      for (var j = 0; j < placed.length; j++) {
+        var o = placed[j];
+        if (quadsOverlap(q, o.q)) return false;
+        if (x1 < o.x0 || x0 > o.x1) continue;
+        var d0 = yc - o.yc, d1 = d0 + dyR - o.dy;
+        if ((d0 > 0) !== (d1 > 0) || Math.abs(d1) < 2 * HH + PADY) return false;
+      }
+      return true;
+    }
+    function wrap(text, maxW) {
+      var words = String(text).split(" "), lines = [], cur = "";
+      for (var i = 0; i < words.length; i++) {
+        var w = words[i], tryS = cur ? cur + " " + w : w;
+        if (ctx.measureText(tryS).width <= maxW) { cur = tryS; continue; }
+        if (cur) lines.push(cur);
+        cur = w;
+        while (ctx.measureText(cur).width > maxW && cur.length > 4) { var k = cur.length - 1; while (k > 4 && ctx.measureText(cur.slice(0, k)).width > maxW) k--; lines.push(cur.slice(0, k)); cur = cur.slice(k); }
+      }
+      if (cur) lines.push(cur);
+      if (lines.length > 2) { var l2 = lines[1]; while (l2.length > 2 && ctx.measureText(l2 + "…").width > maxW) l2 = l2.slice(0, -1); lines = [lines[0], l2.replace(/\s+$/, "") + "…"]; }
+      return lines;
+    }
+    function rrect(x, y, w, h, r) {
+      ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+    }
+    function drawLabels(dt) {
+      ctx.font = FONT; ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.lineJoin = "round"; ctx.globalAlpha = 1;
+      var list = [], i, j, R;
+      for (i = 0; i < order.length; i++) list.push(rows[order[i]]);
+      // names that stay go first (in arrival order); a name on its way out never pushes anyone aside
+      list.sort(function (a, b) { return (b.present && !b.hidden ? 1 : 0) - (a.present && !a.hidden ? 1 : 0) || a.seq - b.seq; });
+      placed.length = 0;
+      var eH = 1 - Math.exp(-dt / 0.8), eHi = 1 - Math.exp(-dt / 1);
+      for (i = 0; i < list.length; i++) {
+        R = list[i];
+        var want = R.present && !R.hidden, fresh = R.la <= 0;
+        R.la = want ? Math.min(1, R.la + dt / 1.5) : Math.max(0, R.la - dt / 2);   // in over 1.5 s, out over 2 s
+        if (R.la <= 0 || !R.cyOk) { if (R.la <= 0) { R.lx = R.lxT = 0; R.lcf = 1; } R.lA = 0; continue; }
+        labelOf(R);
+        if (R.lhome < 0) R.lhome = R.lhomeT;
+        R.lhome += (R.lhomeT - R.lhome) * eH;
+        R.lhi += ((R.st === "needs" ? 1 : R.st === "working" ? clamp(R.act * 2.5, 0, 1) : 0) - R.lhi) * eHi;
+        var maxD = Math.max(0, W - 18 - (LEAD + R.ltw + 3) - R.lhome), tgt = -1;
+        if (want) for (var d = 0; d <= maxD + 0.01; d += 8) { labelBox(R, R.lhome + d, QC, PADX, PADY); if (clearOf(R, QC)) { tgt = d; break; } }
+        if (tgt < 0) tgt = R.lxT;   // nowhere clear: hold course, the overlap guard below hides it
+        R.lxT = tgt;
+        if (fresh) R.lx = tgt;   // a name that is not on screen yet starts at its clear spot
+        R.lx += (tgt - R.lx) * (1 - Math.exp(-dt / (tgt > R.lx ? 0.22 : 0.6)));
+        if (!R.lq) R.lq = new Float64Array(10);
+        labelBox(R, R.lhome + R.lx, R.lq, 0, 0);
+        var hit = false;
+        for (j = 0; j < placed.length; j++) if (placed[j].a > 0.004 && quadsOverlap(R.lq, placed[j].q)) { hit = true; break; }
+        // last resort: never draw two names over each other; a hidden name waits 0.6 s clear before it returns
+        if (hit) { if (R.lcf > 0) hideEvents++; R.lcf = 0; R.lhold = perfNow() + 600; }
+        else if (!(perfNow() < R.lhold)) R.lcf += (1 - R.lcf) * (1 - Math.exp(-dt / 0.4));
+        var a = (0.4 + 0.2 * R.lhi + 0.25 * boostOf(R)) * sstep(0, 1, R.la) * R.lcf;
+        R.lA = a;
+        placed.push({ q: R.lq, x0: xMin(R.lq), x1: xMax(R.lq), yc: (R.lq[1] + R.lq[3] + R.lq[5] + R.lq[7]) / 4, dy: R.ty - R.y, a: sstep(0, 1, R.la) });
+        if (a < 0.004) continue;
+        ctx.save();
+        ctx.translate(R.lhome + R.lx, R.lq[9]); ctx.rotate(R.lq[8]);
+        var dc = R.st === "needs" ? AMBER : R.st === "working" ? COPPER : R.st === "stuck" ? RUST : R.st === "stale" ? GREY : null;
+        if (dc) {
+          ctx.fillStyle = rgba(bg, 0.85 * Math.min(1, a * 2.4)); ctx.beginPath(); ctx.arc(0, 0.5, 5.5, 0, TAU); ctx.fill();
+          ctx.fillStyle = rgba(dc, 0.95 * Math.min(1, a * 1.9)); ctx.beginPath(); ctx.arc(0, 0.5, 2.6, 0, TAU); ctx.fill();
+        }
+        ctx.lineWidth = 6; ctx.strokeStyle = rgba(bg, 0.9 * Math.min(1, a * 2.4));
+        ctx.strokeText(R.label, LEAD, 0.5);
+        ctx.fillStyle = rgba(CREAM, a);
+        ctx.fillText(R.label, LEAD, 0.5);
+        ctx.restore();
+      }
+      // overflow: one quiet "+N" in the bottom-right corner
+      var nAgg = AGG.present ? AGG.members.length : 0;
+      aggA = nAgg ? Math.min(1, aggA + dt / 1.5) : Math.max(0, aggA - dt / 2);
+      if (nAgg) aggTxt = "+" + nAgg;
+      aggBox = null;
+      if (aggA > 0.004 && aggTxt) {
+        var ax = W - 20, ay = H - 20, atw = ctx.measureText(aggTxt).width;
+        aggBox = { x0: ax - atw - 12, y0: ay - 16, x1: ax + 12, y1: ay + 16 };
+        ctx.textAlign = "right";
+        ctx.fillStyle = rgba(CREAM, (0.3 + 0.25 * boostOf(AGG)) * sstep(0, 1, aggA));
+        ctx.fillText(aggTxt, ax, ay + 0.5);
+        ctx.textAlign = "left";
+      }
+      // tap: the full name in a small tooltip near the touch point for 2 s
+      if (tip) {
+        var age = perfNow() - tip.at;
+        if (age > 2000) tip = null;
+        else {
+          var ta = sstep(0, 150, age) * (1 - sstep(1500, 2000, age)), mw = 0;
+          for (i = 0; i < tip.lines.length; i++) mw = Math.max(mw, ctx.measureText(tip.lines[i]).width);
+          var bw = Math.ceil(mw) + 20, bh = tip.lines.length * 16 + 12;
+          var bx = clamp(tip.x - bw / 2, 12, W - 12 - bw), by = tip.y - bh - 22;
+          if (by < 8) by = tip.y + 22;
+          if (by + bh > H - 8) by = H - 8 - bh;
+          rrect(bx + 0.5, by + 0.5, bw, bh, 6);
+          ctx.fillStyle = "rgba(32,30,27," + (0.94 * ta).toFixed(3) + ")"; ctx.fill();
+          ctx.lineWidth = 1; ctx.strokeStyle = rgba(CREAM, 0.14 * ta); ctx.stroke();
+          ctx.fillStyle = rgba(CREAM, 0.88 * ta);
+          for (i = 0; i < tip.lines.length; i++) ctx.fillText(tip.lines[i], bx + 10, by + 14 + i * 16);
+        }
+      }
+    }
+    function inLabel(R, x, y, pad) {
+      if (!R.lq || R.lA < 0.05) return false;
+      var c = Math.cos(R.lq[8]), s = Math.sin(R.lq[8]), dx = x - (R.lhome + R.lx), dy = y - R.lq[9];
+      var al = dx * c + dy * s, pp = -dx * s + dy * c;
+      return al >= -7 - pad && al <= LEAD + R.ltw + 3 + pad && Math.abs(pp) <= HH + pad;
+    }
+    // tap: the ribbon brightens for 2 s; no tooltip (ambient shows no names)
+    function tapFeedback(R) {
+      if (mode !== "ambient" || !R) return;
+      R.boostAt = perfNow();
+    }
+
+    function draw(t) {
+      if (!ctx || !G) return;
+      if (!Number.isFinite(t)) t = perfNow();
+      var dt = lastT < 0 ? 0.033 : clamp((t - lastT) / 1000, 0, 0.1); lastT = t;
+      var nowD = lastNow + clamp(t - lastPerf, 0, 60000), i, R;
+      // all quiet: the summed activity of every bundle decides how awake the field is
+      var e = 0; for (i = 0; i < order.length; i++) { R = rows[order[i]]; if (R.present && R.st === "working") e += R.act; }
+      var tq = 1 - clamp(e / 0.5, 0, 1);
+      quietF += (tq - quietF) * (1 - Math.exp(-dt / (tq > quietF ? 5 : 2)));
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+      ctx.fillStyle = rgba(bg, 1); ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.lineJoin = "round";
+      var dead = null;
+      for (i = 0; i < order.length; i++) {
+        R = rows[order[i]];
+        drawRow(R, nowD, dt);
+        if (!R.present && R.vis < 0.004) (dead || (dead = [])).push(R.id);
+      }
+      if (AGG.present || AGG.vis > 0.004) drawRow(AGG, nowD, dt);
+      if (dead) for (i = 0; i < dead.length; i++) { delete rows[dead[i]]; order.splice(order.indexOf(dead[i]), 1); }
+      // ambient draws neither names nor the signet (v11): the stage carries the shared watermark and the big clock instead
+    }
+
+    function busy() {
+      if (quietF < 0.9) return true;
+      if (tip || (aggA > 0 && aggA < 1 && mode === "ambient")) return true;
+      for (var i = 0; i < order.length; i++) { var R = rows[order[i]]; if (R.sheens.length || Math.abs(R.y - R.ty) > 0.3 || Math.abs(R.vis - (R.present && !R.hidden ? 1 : 0)) > 0.01 || R.amb > 0.01) return true;
+        // the label state (la, lx, lhome, lcf) is asleep in ambient — drawLabels no longer runs — so only a tap boost keeps the field at 30 fps
+        if (mode === "ambient" && boostOf(R) > 0) return true; }
+      return false;
+    }
+    function loop(t) {
+      if (!running) return;
+      raf = requestAnimationFrame(loop);
+      if (document.hidden) { lastT = -1; return; }
+      if (t - lastFrame < (busy() ? 32 : 66)) return;   // 30 fps when something moves, 15 fps at rest
+      lastFrame = t; draw(t);
+    }
+    function nearest(x, y) {
+      if (!G) return null;
+      var best = null, bd = Math.max(12, (G.gapNow || 16) * 0.5), i, R, list = order.map(function (id) { return rows[id]; });
+      if (mode === "ambient") {
+        // the "+N" corner resolves the aggregate, a name (box + 8 px) resolves its own ribbon
+        if (aggBox && AGG.present && x >= aggBox.x0 && x <= aggBox.x1 && y >= aggBox.y0 && y <= aggBox.y1) return AGG;
+        for (i = 0; i < list.length; i++) if (!list[i].hidden && inLabel(list[i], x, y, 8)) return list[i];
+      }
+      if (AGG.present) list.push(AGG);
+      for (i = 0; i < list.length; i++) {
+        R = list[i]; if (R.vis < 0.3 || R.hidden) continue;
+        var d = Math.abs((R.cyOk && mode === "ambient" && x > R.kx ? cyAt(R, x) : R.y) - y);
+        if (d < bd) { bd = d; best = R; }
+      }
+      return best;
+    }
+
+    var api = {
+      name: "Desktop ribbons",
+      mount: function (cv) { canvas = cv; ctx = canvas.getContext("2d"); bg = parseColor(getComputedStyle(canvas).getPropertyValue("--bg"), bg); if (G) buildBg(); },
+      resize: function (cssW, cssH, r) {
+        W = cssW || W; H = cssH || H; ratio = r || 1;
+        if (canvas) { canvas.width = Math.max(1, Math.round(W * ratio)); canvas.height = Math.max(1, Math.round(H * ratio)); ctx = canvas.getContext("2d"); }
+        layout(); arrange();
+        for (var i = 0; i < order.length; i++) { var R = rows[order[i]]; R.y = R.ty; R.lhome = R.lhomeT; R.label = null; }
+        AGG.y = AGG.ty;
+        if (ctx) draw(perfNow());
+      },
+      update: update,
+      start: function () { if (!canvas) return; ctx = canvas.getContext("2d"); lastT = -1; running = true; cancelAnimationFrame(raf); raf = requestAnimationFrame(loop); if (G) draw(perfNow()); },
+      stop: function () { running = false; cancelAnimationFrame(raf); },
+      draw: draw,
+      setMode: function (m) {
+        if (m !== "band" && m !== "ambient" && m !== "inline") return;
+        if (m === mode && G) return;
+        mode = m;
+        tip = null;
+        if (G) { layout(); arrange(); for (var i = 0; i < order.length; i++) { var R = rows[order[i]]; R.y = R.ty; R.lhome = R.lhomeT; R.lx = R.lxT = 0; R.label = null; } AGG.y = AGG.ty; }
+      },
+      // which agent is at (x, y) in canvas css px (the nearest ribbon); a tap in ambient brightens that ribbon for 2 s
+      pick: function (x, y) {
+        var R = nearest(x, y); if (!R) return null;
+        tapFeedback(R);
+        if (R.isAgg) return { id: null, name: R.name, ids: R.members.map(function (m) { return m.id; }) };
+        return { id: R.id, name: R.name, state: R.st };
+      },
+      hit: function (x, y) { var R = nearest(x, y); if (R) tapFeedback(R); return R && !R.isAgg ? R.id : null; },
+      // test hook: the name boxes as drawn (corners in canvas css px) + the "+N" corner
+      labels: function () {
+        var out = [];
+        for (var i = 0; i < order.length; i++) { var R = rows[order[i]]; if (R.lq && R.lA > 0.004) out.push({ id: R.id, text: R.label, alpha: +R.lA.toFixed(3), angle: +(R.lq[8] * 180 / Math.PI).toFixed(2), x: +(R.lhome + R.lx).toFixed(1), slide: +R.lx.toFixed(1), q: Array.prototype.slice.call(R.lq, 0, 8).map(function (v) { return +v.toFixed(1); }) }); }
+        return { labels: out, agg: aggBox ? { text: aggTxt, box: [aggBox.x0, aggBox.y0, aggBox.x1, aggBox.y1] } : null, hideEvents: hideEvents, signet: null };
+      },
+      highlight: function (id) { var R = rows[id]; if (!R) return; flashId = { id: id, at: perfNow() }; R.boostAt = perfNow(); R.sheens.push({ t: lastNow + clamp(perfNow() - lastPerf, 0, 60000), a: 0.8 }); },
+      // the colour preset (rgb arrays): the silk, the needs-you mix, the sheen and the signet follow it; amber and rust stay
+      setTheme: function (cu, cu2, cream) {
+        COPPER = cu.slice(); PEACH = cu2.slice(); CREAM = cream.slice();
+        NEEDS_C = mix(mix(COPPER, PEACH, 0.35), AMBER, 0.4); SHEEN_C = atV(PEACH, 0.6);
+        if (G) buildBg();
+      },
+      create: create
+    };
+    return api;
+  }
+
+  (window.BoardAnims = window.BoardAnims || {}).ribbons = create();
+})();

@@ -225,9 +225,11 @@ public enum AgentCardSurface {
       let at = c.resumesAt.map { hhmm($0, calendar: calendar) } ?? "05:00"
       let text: String
       switch c.limit {
-      case "day": text = "Glauka used today’s calls. Reading resumes at \(at)."
+      // 2.10.2: karta nie zna liczby wywołań, a samoczynne czytanie staje już przy połowie godziny i 80% dnia — więc
+      // „paused”, nie „used” (Settings › Agents › Details mówi „30 of 60”).
+      case "day": text = "Glauka paused reading agents for today. Reading resumes at \(at)."
       case "session": text = "Glauka read \(agent) often today. Reading resumes at \(at)."
-      default: text = "Glauka used this hour’s calls. Reading resumes at \(at)."
+      default: text = "Glauka paused reading agents for this hour. Reading resumes at \(at)."
       }
       return TimeLine(sign: .question, text: text, tone: .text)
     }

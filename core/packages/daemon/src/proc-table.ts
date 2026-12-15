@@ -95,6 +95,9 @@ export function exeOf(args: string): string {
   const bundle = /^(\/(?:(?! -| \/).)*?\.app\/Contents\/MacOS\/)(.*)$/.exec(args);
   if (bundle) {
     const rest = bundle[2];
+    // Wewnątrz ChatGPT.app znajduje się zagnieżdżona CodexCLI.app. Jej binarka ma stałą
+    // nazwę, a bez flag przed podkomendą „codex app-server” nie jest nazwą ze spacją.
+    if (bundle[1].endsWith("/CodexCLI.app/Contents/MacOS/") && /^codex(?:\s|$)/.test(rest)) return bundle[1] + "codex";
     const cut = rest.search(/ -| \//);
     const name = (cut === -1 ? rest : rest.slice(0, cut)).trim();
     return bundle[1] + name;

@@ -1,0 +1,60 @@
+{
+  "about": "WP-SUPERAGENT-CC §10.4 (owner: P1). Answers of the agent ask routes that change in 2.10.0, as exact examples. Answers not listed here keep today's shape (agent-ask-routes.ts). The question leaves at once only with an approval (via approved: the service saw the Claude Code window for exactly this command, §4.2); otherwise it waits for Send in modularOS People.",
+  "enums": {
+    "via": ["approved"],
+    "why": ["no-approval"],
+    "approval": ["claude-dialog", "people"],
+    "returns": ["text", "people"]
+  },
+  "answers": [
+    {
+      "name": "sent-approved",
+      "route": "POST /api/agent/ask",
+      "status": 200,
+      "answer": { "result": "sent", "name": "Sam", "masked": 0, "via": "approved" }
+    },
+    {
+      "name": "sent-as-update",
+      "route": "POST /api/agent/ask (the other Mac speaks protocol < 3: the question went as a plain message with a request to update)",
+      "status": 200,
+      "answer": { "result": "sent", "name": "Sam", "masked": 0, "via": "approved", "asUpdate": true, "updateAsked": true }
+    },
+    {
+      "name": "sent-as-plain",
+      "route": "POST /api/agent/ask (protocol < 3 and no request to update this time: protocol 1, or one already went to this pair in the last 7 days)",
+      "status": 200,
+      "answer": { "result": "sent", "name": "Sam", "masked": 0, "via": "approved", "asUpdate": true }
+    },
+    {
+      "name": "waiting-no-approval",
+      "route": "POST /api/agent/ask",
+      "status": 200,
+      "answer": { "result": "waiting", "name": "Sam", "why": "no-approval" }
+    },
+    {
+      "name": "refused-ambiguous-person",
+      "route": "POST /api/agent/ask",
+      "status": 200,
+      "answer": { "result": "refused", "code": "ambiguous-person", "candidates": ["Sam", "Samuel"] }
+    },
+    {
+      "name": "check-ready",
+      "route": "POST /api/agent/ask/check (adds approval: may questions of this session leave after the Claude Code window; returns: does an answer come back as text, only in a safe mode, §4.4)",
+      "status": 200,
+      "answer": { "result": "ready", "agent": "claude", "replies": "session", "approval": "claude-dialog", "returns": "text" }
+    },
+    {
+      "name": "check-ready-unsafe-mode",
+      "route": "POST /api/agent/ask/check",
+      "status": 200,
+      "answer": { "result": "ready", "agent": "claude", "replies": "session", "approval": "people", "returns": "people" }
+    }
+  ],
+  "lines": {
+    "sent": "sent: Sam’s agent got your question. Run ask --wait.",
+    "sent-as-update": "sent: Sam has an older modularOS, so your question went as a plain message (asked to update). Run ask --wait.",
+    "sent-as-plain": "sent: Sam has an older modularOS, so your question went as a plain message. Run ask --wait.",
+    "waiting": "waiting: click Send in modularOS People to send it to Sam. Then run ask --wait.",
+    "answered-not-returned": "answered: Sam answered (A7). Read it in modularOS People."
+  }
+}

@@ -27,8 +27,21 @@ export async function startFlowRig(names: string[], base?: number, opts: RigOpti
   return { rig, clock: rig.clock, n, close: async () => { for (const x of Object.values(n)) x.flow.stop(); await rig.close(); } };
 }
 
-/** Pairs two nodes the way the apps do: a invites, b accepts with the code, and (another person) a compares b's code. */
-export async function pairNodes(r: { clock: FakeClock }, a: Node, b: Node): Promise<void> {
+/** Pairs two nodes the way the apps do: a invites, b accepts with the code, and (another person) a compares b's code.
+ *  Etap 6 (WP-MP6 §5.1): answers wait for review by default; older tests keep their meaning because this helper then
+ *  sets an explicit `holdAnswers: false` ("Send without review") on both sides. New tests ask for the default pair
+ *  with `{ review: true }`. */
+export async function pairNodes(r: { clock: FakeClock }, a: Node, b: Node, o: { review?: boolean } = {}): Promise<void> {
+  await pairOnly(r, a, b);
+  if (o.review) return;
+  const appr = (act: ApprovalAction, s: string) => mintHumanApproval(APP, act, s, r.clock.now(), { sealed: true })!;
+  for (const [x, y] of [[a, b], [b, a]] as const) {
+    const p = x.core.trust.list().find((q) => q.address === y.address);
+    if (p && p.holdAnswers !== false) await x.core.trust.commit(x.core.trust.planHold(appr("always-open", p.peerId), p.peerId, false));
+  }
+}
+
+async function pairOnly(r: { clock: FakeClock }, a: Node, b: Node): Promise<void> {
   const appr = (act: ApprovalAction, s: string) => mintHumanApproval(APP, act, s, r.clock.now(), { sealed: true })!;
   await a.core.invite(appr("invite", b.address), { address: b.address, displayName: b.name.toUpperCase() });
   const incoming = b.core.trust.list().find((p) => p.address === a.address && p.state === "invited-in")!;

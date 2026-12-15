@@ -1,5 +1,5 @@
 {
-  "schema_version": 8,
+  "schema_version": 9,
   "notice_version": 1,
   "buckets": {
     "duration": [
@@ -1672,7 +1672,7 @@
       },
       "sample": 1,
       "since": 1,
-      "deprecated": false
+      "deprecated": true
     },
     {
       "name": "glauka_send_finished",
@@ -1698,7 +1698,7 @@
       },
       "sample": 1,
       "since": 1,
-      "deprecated": false
+      "deprecated": true
     },
     {
       "name": "look_used",
@@ -1765,7 +1765,7 @@
       },
       "sample": 1,
       "since": 1,
-      "deprecated": false
+      "deprecated": true
     },
     {
       "name": "gallery_agent_enabled",

@@ -90,7 +90,7 @@ private func katalog() -> String {
     #expect(m.values["experimental.pulpit"] as? Bool == true) // flagi spoza rejestru nietknięte
     // Pola widgetu ustawione przez człowieka zostają; układ pasa z pliku v4 to dawna domyślna, więc nowy układ.
     let w = WidgetSettings.load(FileManager.default.contents(atPath: path))
-    #expect(!w.readAloud && w.readRemarks && w.soundsOn && w.lookHotkey == nil && w.sides == .dotsFollowing)
+    #expect(!w.readAloud && w.readRemarks && w.soundsOn && w.sides == .dotsFollowing)
 
     // Ręczne włączenie w Plugins i drugi start: nic nie wraca do wyłączonych.
     for id in PluginID.allCases { p.set(id, true) }
@@ -208,14 +208,14 @@ private func katalog() -> String {
 
   @Test func sekcjeUstawienDodatkowZnikajaPoWylaczeniu() {
     let off = Dictionary(uniqueKeysWithValues: PluginID.allCases.map { ($0, false) })
-    let s = SettingsSection.visible(superagent: true, remote: true, multiplayer: true, plugins: off)
+    let s = SettingsSection.visible(remote: true, multiplayer: true, plugins: off)
     #expect(!s.contains(.glauka) && !s.contains(.models) && !s.contains(.voice) && !s.contains(.remote)
       && !s.contains(.multiplayer))
     #expect(s.contains(.plugins))
     #expect(Array(SettingsSection.allCases.suffix(2)) == [.plugins, .about])    // przedostatnia
     #expect(TelemetryMapping.settingsSection(.plugins) == "general")             // zamknięta lista schematu bez zmian
     // Bez filtra dodatków podpis i wynik jak dotąd.
-    #expect(SettingsSection.visible(superagent: true, remote: true, multiplayer: true) == SettingsSection.allCases)
+    #expect(SettingsSection.visible(remote: true, multiplayer: true) == SettingsSection.allCases)
     #expect(SettingsPage.sidebar.map(\.title) == ["Notch", "Agents", "Plugins", "General", "About"])
     #expect(SettingsSection.customize.page == .notch)
     #expect(Set(SettingsPage.allCases.flatMap(\.sections)) == Set(SettingsSection.allCases))

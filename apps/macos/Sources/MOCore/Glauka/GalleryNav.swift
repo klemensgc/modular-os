@@ -30,6 +30,9 @@ public enum GalleryTone: Equatable, Sendable { case value, muted, waiting, faile
 public struct GalleryRow: Equatable, Sendable, Identifiable {
   public enum Kind: Equatable, Sendable {
     public var isPath: Bool { if case .path = self { return true }; return false }
+    /// Lista: „Superagent” — Open otwiera sesję dnia (`from:"menu"`, WP-SUPERAGENT-CC §16.2). Tylko klik: agent rusza
+    /// wyłącznie po kliknięciu człowieka, Enter i spacja nic nie robią.
+    case superagent
     case agent(String)
     case newAgent
     case section(GlaukaDeskTab)
@@ -44,8 +47,9 @@ public struct GalleryRow: Equatable, Sendable, Identifiable {
     case path(String)
     case addPath
     case duplicate
-    /// Karta Glauki: warstwa promptu (edycja w oknie warstw).
-    case layer(String)
+    /// Karta doradcy: „Ask” — pytanie do sesji dnia Superagenta (`from:"advisor"`, WP-SUPERAGENT-CC §16.2). Tylko klik:
+    /// może otworzyć sesję, a agent rusza wyłącznie po kliknięciu człowieka.
+    case ask
   }
 
   public var id: String
@@ -74,6 +78,8 @@ public struct GalleryRow: Equatable, Sendable, Identifiable {
 /// Co aplikacja ma zrobić po geście.
 public enum GalleryEffect: Equatable, Sendable {
   case close
+  /// „Open” przy wierszu Superagenta (tylko klik): sesja dnia jak „Open Superagent…” z menu paska.
+  case openSuperagent
   case openAgent(String)
   case openSection(GlaukaDeskTab)
   case newAgent
@@ -87,8 +93,9 @@ public enum GalleryEffect: Equatable, Sendable {
   case removePath(String)
   case addPath
   case duplicate(String)
+  /// „Ask” na karcie doradcy (tylko klik).
+  case ask(String)
   case copyPath(String)
-  case editLayer(String)
   case save
   case discard
   case work(WorkKey, isRepeat: Bool)
@@ -145,13 +152,17 @@ public struct GalleryNav: Equatable, Sendable {
   public static let windowName = "gallery"
 }
 
-/// Wiersze ekranów z modelu galerii i warstw Glauki.
+/// Wiersze ekranów z modelu galerii.
 public enum GalleryRows {
-  /// Lista: Glauka, doradcy (wartość: w menu, wyłączony, stan ochronny, brak Claude Code), „new agent…”, potem
-  /// sekcje okna. Bez usługi: zdanie i „try again”.
+  public static let superagentHelp = "One Claude Code session for the day. Open shows it in Terminal."
+  public static let newAgentHelp = "An advisor gives you a second opinion through your Superagent. It never sends anything."
+
+  /// Lista: Superagent (zawsze, także bez usługi), doradcy bez Glauki (wartość: w menu, wyłączony, stan ochronny, brak
+  /// Claude Code), „new agent…”, potem sekcje okna. Bez usługi: zdanie i „try again”. Karty Glauki z warstwami
+  /// nie ma (WP-SUPERAGENT-CC §16.2).
   /// `desk` = wiersze biurka superagenta (your prompts, vault, sent). Domyślnie ukryte; ekrany i ich kod zostają.
   public static func list(_ g: GalleryModel, work: GalleryWorkModel?, workAvailable: Bool?, desk: Bool = false) -> [GalleryRow] {
-    var out: [GalleryRow] = []
+    var out: [GalleryRow] = [GalleryRow(id: "superagent", kind: .superagent, label: "superagent", help: superagentHelp)]
     switch g.availability {
     case .unreachable:
       out.append(GalleryRow(id: "retry", kind: .retry, label: "try again", help: GalleryFailure.unreachable.sentence))
@@ -161,17 +172,16 @@ public enum GalleryRows {
       if g.needsClaude {
         out.append(GalleryRow(id: "install", kind: .install, label: "install Claude Code", help: NeedsClaude.advisors))
       }
-      for a in g.rows {
+      for a in g.advisorRows {
         out.append(GalleryRow(id: "a:\(a.id)", kind: .agent(a.id), label: a.name, value: listValue(a, g),
                               tone: listTone(a, g), help: listHelp(a, g)))
       }
-      out.append(GalleryRow(id: "new", kind: .newAgent, label: "new agent…",
-                            help: "An advisor gives you a second opinion. It never sends anything; Glauka writes and you send."))
+      out.append(GalleryRow(id: "new", kind: .newAgent, label: "new agent…", help: newAgentHelp))
     }
     let workValue = (work?.loaded ?? false) ? GalleryWorkModel.entriesWord(work?.total ?? 0) : ""
     out.append(GalleryRow(id: "s:work", kind: .section(.work), label: "work", value: workAvailable == false ? "needs update" : workValue,
                           tone: workAvailable == false ? .muted : .value,
-                          help: "What your finished agents did, by project.", groupStart: !out.isEmpty))
+                          help: "What your finished agents did, by project.", groupStart: true))
     guard desk else { return out }
     out.append(GalleryRow(id: "s:prompts", kind: .section(.prompts), label: "your prompts", value: "›",
                           help: "Your prompts to Claude Code and Codex, collected only after you allow it."))
@@ -221,6 +231,11 @@ public enum GalleryRows {
       let help = a.state == .pausedPaths ? waiting.joined(separator: "\n") : (a.promptText.isEmpty ? warning(a) : a.promptText)
       out.append(GalleryRow(id: "confirm", kind: .confirm(c.what), label: c.label.lowercased(), tone: .waiting, help: help))
     }
+    if !a.isHost, a.enabled, a.state == .ready, !g.needsClaude {
+      out.append(GalleryRow(id: "ask", kind: .ask, label: "ask",
+                            help: "Your Superagent answers in this advisor's style. The answer appears in its window.",
+                            groupStart: !out.isEmpty))
+    }
     let block = g.toggleBlock(a)
     out.append(GalleryRow(id: "menu", kind: .inMenu, label: "in the menu", value: a.enabled ? "on" : "off",
                           tone: a.enabled ? .value : .muted,
@@ -235,23 +250,21 @@ public enum GalleryRows {
     out.append(GalleryRow(id: "recent", kind: .recent, label: "recent prompts", value: recent ? "on" : "off", tone: recent ? .value : .muted,
                           help: "Your last prompts across every Claude Code and Codex session."))
     let paths = e.map { ed in ed.paths.map { p in a.paths.first { $0.path == p } ?? AdvisorPath(path: p, kind: "dir", confirmed: true) } } ?? a.paths
-    let report = g.reports[a.id]
     for p in paths {
-      let (v, t) = pathValue(p, report: report)
+      let (v, t) = pathValue(p)
       out.append(GalleryRow(id: "p:\(p.path)", kind: .path(p.path), label: GlaukaDeskText.shortPath(p.path, home: home, max: 30),
                             value: v, tone: t, help: p.path))
     }
-    out.append(GalleryRow(id: "add", kind: .addPath, label: "add path…", help: report?.summary ?? "\(paths.count) path\(paths.count == 1 ? "" : "s")"))
+    out.append(GalleryRow(id: "add", kind: .addPath, label: "add path…", help: "\(paths.count) path\(paths.count == 1 ? "" : "s")"))
     out.append(GalleryRow(id: "duplicate", kind: .duplicate, label: "duplicate", help: "A copy of this advisor that you can change.",
                           groupStart: true))
     return out
   }
 
-  static func pathValue(_ p: AdvisorPath, report: ContextReport?) -> (String, GalleryTone) {
+  static func pathValue(_ p: AdvisorPath) -> (String, GalleryTone) {
     if p.kind == "denied" { return ("never read", .failed) }
     if p.kind == "missing" { return ("missing", .waiting) }
     if !p.confirmed { return ("waiting", .waiting) }
-    if let u = report?.under(p.path) { return (ContextReport.filesLine(files: u.files, chars: u.chars), .muted) }
     return ("", .muted)
   }
 
@@ -269,14 +282,6 @@ public enum GalleryRows {
     }
   }
 
-  /// Karta Glauki: warstwy promptu.
-  public static func host(_ desk: GlaukaDeskModel) -> [GalleryRow] {
-    (desk.snapshot?.layers ?? []).map { l in
-      GalleryRow(id: "l:\(l.id)", kind: .layer(l.id), label: l.title.lowercased(),
-                 value: l.editable ? "\(GlaukaDeskText.grouped(l.bytes)) B" : "read only", tone: l.editable ? .value : .muted,
-                 help: l.text.isEmpty ? "Empty." : l.text)
-    }
-  }
 }
 
 /// Klawiatura okna: klawisz → zmiana nawigacji i skutek. `editing` = pole tekstu ma klawiaturę.
@@ -341,6 +346,7 @@ public enum GalleryKeys {
   /// Enter albo klik w wiersz z fokusem. Wiersz zgody: tylko klik (`click: true`); Enter nic nie robi.
   public static func activate(_ r: GalleryRow, nav: GalleryNav, gallery: GalleryModel, click: Bool = false) -> GalleryEffect? {
     switch r.kind {
+    case .superagent: return click ? .openSuperagent : nil
     case let .agent(id): return .openAgent(id)
     case .newAgent: return .newAgent
     case let .section(t): return .openSection(t)
@@ -354,7 +360,9 @@ public enum GalleryKeys {
     case .path: return nil
     case .addPath: return .addPath
     case .duplicate: if case let .agent(id) = nav.screen { return .duplicate(id) }; return nil
-    case let .layer(id): return .editLayer(id)
+    case .ask:
+      guard click, case let .agent(id) = nav.screen else { return nil }
+      return .ask(id)
     }
   }
 
@@ -395,7 +403,8 @@ public enum GalleryKeys {
           if let a = gallery.list.advisors.first(where: { $0.id == id }), !a.isHost, a.enabled || gallery.toggleBlock(a) == nil {
             left.append(.init("space", a.enabled ? "off" : "on"))
           }
-        case .newAgent, .section, .addPath, .duplicate, .layer: left.append(.init("↵", "open"))
+        case .newAgent, .section, .addPath, .duplicate: left.append(.init("↵", "open"))
+        case .ask, .superagent: break
         case .install: left.append(.init("↵", "install"))
         case .retry: left.append(.init("↵", "try again"))
         case .confirm(let what):
@@ -426,7 +435,7 @@ public enum GalleryPage: String, CaseIterable, Equatable, Sendable {
 
 /// Słowa okna klasycznego: nazwy wierszy pełnymi słowami (te same wiersze i gesty co w `GalleryRows`).
 public enum GalleryClassic {
-  /// Nagłówek grupy Glauki na stronie Agents.
+  /// Nagłówek grupy wiersza Superagenta na stronie Agents.
   public static let hostSection = "Superagent"
   public static let advisorsSection = "Advisors"
 
@@ -436,28 +445,14 @@ public enum GalleryClassic {
     return f.uppercased() + s.dropFirst()
   }
 
-  /// Warstwa promptu Glauki pod własną nazwą: `Rules`, `Character`, `Your style`.
-  public static func layerTitle(_ id: String) -> String {
-    switch id {
-    case "rules": return "Rules"
-    case "character": return "Character"
-    case "style": return "Your style"
-    default: return capitalized(id)
-    }
-  }
-
-  /// Nazwa wiersza: ścieżka bez zmian, warstwa pod własną nazwą, reszta z wielkiej litery i bez wielokropka w nazwie
-  /// przycisku („new agent…” → „New agent”).
+  /// Nazwa wiersza: ścieżka bez zmian, reszta z wielkiej litery i bez wielokropka w nazwie przycisku
+  /// („new agent…” → „New agent”).
   public static func title(_ r: GalleryRow) -> String {
     switch r.kind {
     case .path: return r.label
-    case let .layer(id): return layerTitle(id)
     default: return capitalized(r.label)
     }
   }
-
-  /// Słowo przycisku warstwy: edytowalna „Edit”, z kodu „View” (obie otwierają okno warstw).
-  public static func layerButton(editable: Bool) -> String { editable ? "Edit" : "View" }
 
   /// Zdanie liczby doradców w menu (strona Agents).
   public static func inMenuSentence(_ g: GalleryModel) -> String {

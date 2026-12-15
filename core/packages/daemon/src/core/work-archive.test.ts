@@ -324,7 +324,7 @@ async function http(guard: PeerGuard) {
   const root = tmp();
   const commander = new Commander({ bin: null, listAgents: () => [], deliver: async () => ({ ok: false, message: "never" }),
     planner: async () => ({ reply: "x", deliveries: [] }), galleryHome: root, promptSources: { claudeDir: join(root, "c"), codexDir: join(root, "x") }, glaukaVaultModel: "dummy",
-    glauka: { readDay: async () => ({ entries: [], state: "empty" }), agentLog: async () => [], journalOn: () => true, journalDir: join(root, "journal") } });
+    glauka: { readDay: async () => ({ entries: [], state: "empty" }), journalOn: () => true, journalDir: join(root, "journal") } });
   const hooks: DockServerHooks = { listAgents: () => [], focusAgent: () => "gone", master: () => ({ judge: false, nudges: false }),
     setMaster: async () => ({ judge: false, nudges: false }), nudgeAction: () => false, commander: () => commander };
   const server = await startDockServer(0, hooks, { peerGuard: guard });

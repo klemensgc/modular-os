@@ -10,10 +10,11 @@ export const REQUIRED_EXTENSIONS: readonly string[] = Object.freeze([EXT_MP, EXT
 export const EXT_OWN = "urn:modularos:a2a:ext:own-control:v1";
 
 export const A2A_VERSION = "1.0";
-/** Protocol number of this build (etap 1: 2). Everything up to 2.6.1 is protocol 1 and sends no header. It travels in
- *  an UNSIGNED header on every request and answer (never in `REQUEST_COMPONENTS`, so the signature base stays as it
- *  was): a hint for wording and for the form of a refusal, never for trust. */
-export const MP_PROTOCOL = 2;
+/** Protocol number of this build (etap 1: 2; 2.10, WP-SUPERAGENT-CC §5.1: 3 = its agent answers questions of agents
+ *  of another Mac). Everything up to 2.6.1 is protocol 1 and sends no header. It travels in an UNSIGNED header on every
+ *  request and answer (never in `REQUEST_COMPONENTS`, so the signature base stays as it was): a hint for wording, for
+ *  the form of a refusal and for the frame of a question of an agent (§5.2), never for trust. */
+export const MP_PROTOCOL = 3;
 /** The lowest protocol of the other Mac this build still talks to. */
 export const MP_PROTOCOL_MIN = 1;
 /** Highest protocol number read from a header (anything else, or no header, reads as 1). */
@@ -209,8 +210,6 @@ export const EXEC_CONFIRM_GRACE_MS = 20_000;
 /** After a restart, how long terminals have to show their sessions again once the board is up: until then a session
  *  missing from the list is not taken as gone (a working request and an answer to hand over wait). */
 export const BOARD_GRACE_MS = 30_000;
-/** How long an answer waits for the sender's session to become idle before it stays a card only. */
-export const ANSWER_DELIVERY_WAIT_MS = 30 * 60 * 1000;
 /** One-time consent grant lifetime (InputService callers `peer` and `peer-answer`). Minted right before each send and
  *  spent on it, so it stays short: the 24-hour decision window lives in DECIDE_MS, not here. */
 export const GRANT_TTL_MS = 10 * 60 * 1000;
@@ -295,25 +294,6 @@ export const OWN_SENT_SKEW_MS = 60_000;
 /** Own-prompts per pair per minute (target side). */
 export const OWN_PER_MIN = 30;
 
-// ── Draft of an answer (recipient side): the owner's agent writes a draft locally, nothing leaves ──
-/** One draft may run this long; then its process tree is ended and the draft fails `timeout`. */
-export const DRAFT_TIMEOUT_MS = 90_000;
-/** Characters of one agent's data in the draft's input (state, prompts and screen together, after masking). */
-export const DRAFT_AGENT_CHARS = 2_000;
-/** Characters of all agents' data in the draft's input. */
-export const DRAFT_TOTAL_CHARS = 12_000;
-/** Agents read for one draft (the board's order). */
-export const DRAFT_AGENTS_MAX = 12;
-/** Past prompts of one agent (newest), only with the person's consent to read past prompts. */
-export const DRAFT_PROMPTS_MAX = 3;
-/** Characters of the question in the draft's input. */
-export const DRAFT_QUESTION_MAX = 4_000;
-/** How long one source (prompts, screen) of one agent is waited for. */
-export const DRAFT_SOURCE_MS = 3_000;
-/** Output of the executor read at most; more = the draft fails `too-long`. */
-export const DRAFT_STDOUT_MAX = 256 * 1024;
-/** Drafts running at once on this Mac. */
-export const DRAFT_RUNNING_MAX = 2;
 // ── Etap 2: the agent that answers other people (Superagent) ──
 /** Wall-clock limit of one run of the agent (`claude -p` has no turn limit flag in 2.1.341); past it the process group
  *  ends and the request fails `timeout`. */
@@ -327,19 +307,27 @@ export const AGENT_STDOUT_MAX = 256 * 1024;
 export const AGENT_CONTEXT_MAX = 120_000;
 export const AGENT_CONTEXT_SESSION_MAX = 8_000;
 export const AGENT_CONTEXT_MESSAGE_MAX = 2_000;
-export const AGENT_CONTEXT_SESSIONS_PER_PROJECT = 20;
+/** Past sessions in the data file at most (all folders of the read scope together, newest first). */
+export const AGENT_CONTEXT_SESSIONS = 40;
 export const AGENT_CONTEXT_DAYS = 30;
 /** Bytes read from the end of one session file at most. */
 export const AGENT_CONTEXT_TAIL_BYTES = 512 * 1024;
 /** Environment marker of the agent's process (the peer guard reads it as an agent). */
 export const AGENT_TASK_ENV = "MC_MP_AGENT_TASK";
-/** The agent asks its own person at most this many times per request. */
-export const AGENT_OWNER_ASK_MAX = 1;
 /** Runs of one request at most (a restart puts a run back in the queue once). */
 export const AGENT_TRIES_MAX = 2;
-/** How long "Start an agent" waits for the new session to show on the board. */
-export const AGENT_START_WAIT_MS = 60_000;
-/** One line of the agent's proposal and of its question to its person, after masking. */
-export const AGENT_PROPOSAL_MAX = 300;
-/** Projects on the list "What my agent may read for others" at most. */
-export const AGENT_PROJECTS_MAX = 50;
+/** Etap 6: folders the agent may read at most (`ReadScope.folders()`: open sessions, board projects, folders of
+ *  Claude Code sessions of the last AGENT_CONTEXT_DAYS days). */
+export const AGENT_SCOPE_MAX = 50;
+/** Etap 6: session files looked at for their folder when the read scope is built (newest first). */
+export const AGENT_SCOPE_FILES_MAX = 400;
+/** Etap 6: the owner's notes (superagent.md) handed to one run at most (bytes of text, after masking). */
+export const AGENT_NOTES_MAX = 8 * 1024;
+/** Etap 6: lines of the visible steps of one run kept in memory at most. */
+export const AGENT_TRACE_LINES = 200;
+/** Etap 6: one step line at most (characters). */
+export const AGENT_TRACE_LINE_MAX = 160;
+/** Etap 6: the whole stream of one run (stream-json) read at most; more = the request fails `too-much-output`. The
+ *  final `result` event alone stays under AGENT_STDOUT_MAX; any other event over AGENT_EVENT_MAX is skipped unread. */
+export const AGENT_STREAM_MAX = 16 * 1024 * 1024;
+export const AGENT_EVENT_MAX = 64 * 1024;

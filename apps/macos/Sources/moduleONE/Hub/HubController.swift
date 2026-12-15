@@ -81,6 +81,8 @@ final class HubController: ObservableObject {
   private(set) var connectShown = false
   /// Claude Code w znanych miejscach na dysku (odczyt przy każdym odpytaniu, nie przy każdym przeliczeniu).
   private var claudeFound: Bool?
+  /// Wynik tego samego odczytu PATH co w kroku Connect albo katalog powstały po otwarciu okna.
+  private var codexFound: Bool { connect.flow.codexFound || ConnectController.sources.codexDir() }
   /// Okno klasyczne pokazuje listę (true) albo ekran wybranego kroku z powrotem do listy.
   @Published var listShown = true { didSet { syncPlayer(); noteNotices() } }
   /// Pokaz „How modularOS works” zamiast listy (nil = lista).
@@ -111,8 +113,6 @@ final class HubController: ObservableObject {
   private var advisors: [Advisor] = []
   private var advisorsUnavailable = false
   private var contextPath: String?
-  private var contextChars = 0
-  private var contextSkipped = 0
   private var contextAdded = 0
   private var contextOf = 0
   private var selected: HubStepID
@@ -249,8 +249,16 @@ final class HubController: ObservableObject {
       p.arguments = ["-a", "Terminal"]
       try? p.run()
     }
-    /// Przełącznik sterowania przez agenta (pozycja menu „Talk to the modularOS guide…”).
+    /// Przełącznik sterowania przez agenta (pole przewodnika z tematem; „Open Superagent…” od niego nie zależy).
     var agentSwitchOn: () -> Bool = { AgentSwitch.standard.enabled }
+    /// Folder Superagenta i trasa sesji dnia po kliknięciu (WP-SUPERAGENT-CC §2.2); podmiana w testach.
+    var openSuperagent: (GuideLaunchRequest, SuperagentSessionRequest, DaemonPoster,
+                         @escaping @Sendable (Result<SuperagentSessionReply, SuperagentSessionFailure>) -> Void) -> Void = { req, s, poster, done in
+      DispatchQueue.global(qos: .userInitiated).async {
+        if case .failure = GuideLaunch.install(req) { return done(.failure(.hostError)) }
+        SuperagentSessionClient.open(s, poster: poster, done: done)
+      }
+    }
     /// Port usługi dla odczytów bez okna (pole przewodnika z menu paska czyta świeży stan zgody).
     var port: () -> Int = { AppConfig.paths.port }
     /// Okno „Get started” z listą (pole przewodnika nie mogło się otworzyć: wiersz kroku 3 mówi dlaczego).
@@ -302,6 +310,7 @@ final class HubController: ObservableObject {
     connect = ConnectController(hasNotch: OnboardingController.builtInNotch(), storage: storage)
     model = HubModel(rows: [], selected: start, screen: nil, connect: nil)
     connect.closeWindow = { [weak self] in self?.closeWindow?() }
+    connect.codexPresenceChanged = { [weak self] in self?.refreshFacts(); self?.rebuild() }
     connect.goNext = { [weak self] in self?.goNext(from: .connect) }
     connect.meetGuide = { [weak self] in self?.connectMeetGuide() }
     connect.showList = { [weak self] in self?.perform(.showList) }
@@ -685,31 +694,26 @@ final class HubController: ObservableObject {
     guard let notes = guideNotes(s) else { return false }
     let home = sources.home()
     guard AgentGuideSkill.awaitsNotes(folder: AgentGuideSkill.folder(home: home), home: home, fm: fm) else { return false }
-    guard let port = GuideLaunch.hookPort(sources.poster(sources.port())) else {
-      log("hub.guide notes no-port")
-      return false
-    }
-    guard case let .success(i) = GuideLaunch.install(GuideLaunchRequest(home: home, notes: notes), hookPort: port, fm: fm),
+    // Od 2.10.0 reguły sesji (z hookiem strażnika) podaje usługa przez `--settings`: dostarczenie nie zależy od portu.
+    guard case let .success(i) = GuideLaunch.install(GuideLaunchRequest(home: home, notes: notes), fm: fm),
           i.notesSkillDir != nil else { return false }
     log("hub.guide notes delivered")
     return true
   }
 
-  /// Menu paska „Talk to the modularOS guide…”: pole przewodnika przy wcięciu z przygotowanym tekstem. Niczego nie
-  /// zakłada i nie uruchamia (agent rusza dopiero po „Start” w polu). Przełącznik i Claude Code sprawdzane drugi raz przy
-  /// kliknięciu; bez Claude Code okno „Get started” z listą. Stan zgody czytany świeżo z usługi przy kliknięciu; odczyt
-  /// nieudany albo nieznany stan: pole bez notatek. Wcięcie niegotowe albo pole zajęte: okno z listą, wiersz kroku 3 mówi,
-  /// co zrobić.
+  /// Menu paska „Open Superagent…” (WP-SUPERAGENT-CC §2.2): folder Superagenta (skill, CLAUDE.md, plik notatek; skill
+  /// notatek tylko po zgodzie, czytanej świeżo z usługi), potem `POST /api/superagent/session {from:"menu"}`: usługa
+  /// otwiera, wznawia albo wysuwa sesję dnia w Terminal.app. Nie zależy od przełącznika sterowania. Bez Claude Code okno
+  /// „Get started” z listą.
   static func askClaudeFromMenu() {
-    guard sources.agentSwitchOn() else { return log("hub.ask switch-off") }
     guard sources.claudeInstalled() else {
-      log("hub.ask no-claude")
+      log("hub.superagent no-claude")
       _ = sources.showList()
       return
     }
-    // Okno po odpowiedzi usługi: zamiar z chwili kliknięcia w menu.
-    let intent = WindowRegistry.shared.intent()
-    OnboardingClient(poster: sources.poster(sources.port())).status { r in
+    let poster = sources.poster(sources.port())
+    let home = sources.home()
+    OnboardingClient(poster: poster).status { r in
       DispatchQueue.main.async {
         var learn: LearnStatus?
         if case let .success(s) = r {
@@ -717,7 +721,25 @@ final class HubController: ObservableObject {
           HubMenuState.shared.update(s.learn)
           deliverNotesToGuide(s.learn)
         }
-        WindowRegistry.shared.raising(intent) { openAskClaude(notes: guideNotes(learn)) }
+        openSuperagent(GuideLaunchRequest(home: home, notes: guideNotes(learn)), .menu)
+      }
+    }
+  }
+
+  /// Kliknięcie otwierające sesję dnia (menu, Learn, Settings „Open”): folder, potem trasa. Odmowa = klasa w dzienniku;
+  /// brak Claude Code = okno z listą.
+  static func openSuperagent(_ req: GuideLaunchRequest, _ s: SuperagentSessionRequest,
+                             done: @escaping (Result<SuperagentSessionReply, SuperagentSessionFailure>) -> Void = { _ in }) {
+    sources.openSuperagent(req, s, sources.poster(sources.port())) { r in
+      DispatchQueue.main.async {
+        defer { done(r) }
+        switch r {
+        case let .success(reply): log("hub.superagent \(reply.result.rawValue) from=\(s.from.rawValue)")
+        case .failure(.noClaude):
+          log("hub.superagent no-claude")
+          _ = sources.showList()
+        case .failure: log("hub.superagent failed from=\(s.from.rawValue)")
+        }
       }
     }
   }
@@ -887,6 +909,14 @@ final class HubController: ObservableObject {
     case .unskip: HubFlags.unskip(.learn, storage); refreshFacts(); rebuild()
     case .next: goNext(from: .learn)
     case .refresh: poll()
+    case let .notes(.open, paths):
+      // WP-SUPERAGENT-CC §2.2: „Open in Terminal” przy notatkach = skill notatek w folderze Superagenta i
+      // `/modularos-notes` w sesji dnia (trasa sesji, `from:"learn"`); bez osobnego okna z plikiem `.command`.
+      Self.openSuperagent(GuideLaunchRequest(home: Self.sources.home(), notes: paths), .learn) { [weak self] r in
+        guard let self else { return }
+        _ = self.learn.handle(.notesDone((try? r.get()) != nil ? .opened : .failed))
+        self.rebuild()
+      }
     case let .notes(a, paths):
       let o = NotesTerminal.run(a, paths)
       _ = learn.handle(.notesDone(o))
@@ -970,24 +1000,17 @@ final class HubController: ObservableObject {
     addPath(path, to: on[...], added: [], failed: [], failure: nil)
   }
 
-  /// Ścieżka po kolei u każdego doradcy; na końcu zdanie o odmowie, raport kontekstu i świeża lista.
+  /// Ścieżka po kolei u każdego doradcy; na końcu zdanie o odmowie i świeża lista (raportu kontekstu nie ma od 2.10.0:
+  /// trasa raportu kontekstu doradcy zniknęła, ścieżki czyta sama sesja Superagenta).
   private func addPath(_ path: String, to rest: ArraySlice<Advisor>, added: [String], failed: [String], failure: GalleryFailure?) {
     guard let a = rest.first else {
       log("hub.addFolder added=\(added.count) failed=\(failed.count)")
       if let f = failure { advisorsProblem = HubWindowText.addFolderFailed(failed, f) }
-      if let first = added.first {
+      if !added.isEmpty {
         contextPath = path
         contextAdded = added.count
         contextOf = added.count + failed.count
-        gallery.context(id: first) { [weak self] r in
-          DispatchQueue.main.async {
-            if case let .success(rep) = r {
-              self?.contextChars = rep.chars
-              self?.contextSkipped = rep.skipped.filter { $0.why == "limit" || $0.why == "too-large" }.count
-            }
-            self?.rebuild()
-          }
-        }
+        rebuild()
       }
       loadAdvisors()
       return
@@ -1105,7 +1128,7 @@ final class HubController: ObservableObject {
     facts.whatsNewPending = !WhatsNew.pending(seenLevel: HubFlags.seenLevel(storage)).isEmpty || telemetryNotice != nil
     facts.flags = HubFlags.load(storage)
     if let o = facts.onboarding { facts.claude = o.claudeAvailable }
-    facts.codexOnly = facts.claude == false && ConnectController.sources.codexDir()
+    facts.codexOnly = facts.claude == false && codexFound
   }
 
   // MARK: model
@@ -1124,7 +1147,6 @@ final class HubController: ObservableObject {
                                 shown: Self.sources.showRequest(LearnScreen.agentScreen), guideRunning: terminalAgent != nil)
     case .advisors:
       screen = AdvisorsStep.make(AdvisorsStepInput(advisors: advisors, needsClaude: facts.needsClaude, contextPath: contextPath,
-                                                   contextChars: contextChars, contextSkipped: contextSkipped,
                                                    contextAdded: contextAdded, contextOf: contextOf,
                                                    unavailable: advisorsUnavailable))
     case .tryNow:
@@ -1143,7 +1165,7 @@ final class HubController: ObservableObject {
       let codexFile = HooksMonitor.shared.snapshot.document?.files.first {
         $0.target == "codex" || ($0.target == nil && $0.path.contains("/.codex/"))
       }
-      screen = ThisMac.make(ThisMacInput(facts: facts, codexConnected: CodexChoice.selected(storage: storage, detected: ConnectController.sources.codexDir())
+      screen = ThisMac.make(ThisMacInput(facts: facts, codexConnected: CodexChoice.selected(storage: storage, detected: codexFound)
                                            && [.current, .outdated, .failed].contains(facts.hooks),
                                          codexLastEventAgo: StatusMenu.shared.codexLastEvent?.ago(now: Date()),
                                          codexHookEntries: codexFile.flatMap { $0.after?.ours ?? $0.before?.ours }))
@@ -1179,7 +1201,7 @@ final class HubController: ObservableObject {
     let missing = FirstLaunchFacts.claudeMissing(helper: facts.onboarding.map(\.claudeAvailable), onDisk: claudeFound)
     let done = firstAnswered || Self.firstAgentSeen(storage)
     return FirstLaunchFacts(service: service, hub: facts, claudeMissing: missing,
-                            codex: ConnectController.sources.codexDir(),
+                            codex: codexFound,
                             firstAgent: done, showMeProblem: showMeProblem, moreOpen: moreOpen,
                             guideWaiting: !done && Self.guideWatch.waiting(now: Self.sources.now()),
                             reportsNotice: Self.sources.noticeNeeded() || (reportsLineShown && Self.sources.reportsOn()))

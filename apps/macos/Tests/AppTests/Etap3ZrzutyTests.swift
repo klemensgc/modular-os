@@ -156,4 +156,78 @@ private func peerJSON(_ id: String, _ name: String, state: String = "active") ->
   try render("superagent-stop", dir, width: 340, VStack(spacing: 0) {
     ForEach(runs, id: \.taskId) { r in MPRunLineView(run: r, now: t0, open: { _ in }, stop: { _ in }) }
   }.background(Color.black))
+
+  try etap6Zrzuty(dir, m: m, utc: utc)
+}
+
+/// WP-MP6 / WP-SUPERAGENT-CC: krótka rozmowa (pole przy dolnej krawędzi), karta szkicu, „nie wiem”, kroki agenta,
+/// wysłana odpowiedź, „… is checking the answer”, wiersz tablicy z `now` / `review` i grupa „Your agent” w Ustawieniach.
+@MainActor private func etap6Zrzuty(_ dir: String, m: RightPeople, utc: TimeZone) throws {
+  let w = SurfaceTokens.peopleWidth
+  func with(_ items: [MPThread.Item]) -> RightPeople {
+    var x = m
+    x.threadRead(.success(MPThread(peerId: nora, displayName: "Nora", items: items)), peerId: nora, at: t0)
+    return x
+  }
+  let ask = MPThread.Item(id: "mpi_6", dir: "in", kind: "ask-agent", quote: "Check our recent chats: what did we settle on voicebot pricing?",
+                          at: t0 - 6 * 60_000, state: "answer-ready", needs: "send", executor: .init(kind: "superagent"))
+
+  // Krótka rozmowa: dwie wiadomości stoją nisko, przy polu.
+  try render("e6-krotka-rozmowa", dir, width: w, RightSurfacePeopleView(model: with([
+    MPThread.Item(id: "mpo_7", dir: "out", kind: "ask-person", quote: "Lunch at 1?", at: t0 - 3 * 60_000, state: "answered",
+                  answer: MPThread.Answer(text: "Yes, see you there.", at: t0 - 2 * 60_000, viaAgent: false)),
+  ]), now: t0, width: w, zone: utc))
+
+  // Karta szkicu z metką źródła i z metką bursztynową.
+  func draft(_ source: String?, tone: MPTone) -> (RightThreadEntry) -> RightThreadConsentView? {
+    { e in
+      var v = RightThreadConsentView(entry: e, loaded: true, scopeLine: nil, scope: [], scopeOpen: false, allow: false, canAllow: false,
+                                     alwaysOn: false, bar: nil, text: "Voicebot is 30% off for the first year, then the list price.",
+                                     busy: false, said: nil)
+      v.title = "Draft for Nora"; v.source = source; v.sourceTone = tone
+      return v
+    }
+  }
+  try render("e6-szkic", dir, width: w, RightSurfacePeopleView(model: with([ask]), now: t0, width: w,
+             consent: draft("From shop-site · “pricing v2” · yesterday", tone: .dim), zone: utc))
+  try render("e6-szkic-bez-zrodla", dir, width: w, RightSurfacePeopleView(model: with([ask]), now: t0, width: w,
+             consent: draft(RightThread.sourceUnnamed, tone: .amber), zone: utc))
+
+  // „Nie wiem” (WP-SUPERAGENT-CC §1.3 pkt 4): bez „Send” szkicu, tylko „Answer yourself…” i „Don’t send”.
+  var unknown = ask
+  unknown.state = "needs-owner"; unknown.needs = "needs-owner"; unknown.agent = .init(stage: "needs-owner", since: t0 - 60_000)
+  try render("e6-nie-wie", dir, width: w, RightSurfacePeopleView(model: with([unknown]), now: t0, width: w, consent: { e in
+    var v = RightThreadConsentView(entry: e, loaded: true, scopeLine: nil, scope: [], scopeOpen: false, allow: false, canAllow: false,
+                                   alwaysOn: false, bar: nil, text: "I couldn’t find what you settled on.", busy: false, said: nil)
+    v.title = RightThread.doesntKnow; v.needsOwner = true; v.asker = "Nora"
+    return v
+  }, zone: utc))
+
+  // Kroki agenta rozwinięte pod dymkiem roboczym.
+  var work = ask
+  work.state = "working"; work.needs = nil; work.workingAt = t0 - 60_000
+  try render("e6-kroki", dir, width: w, RightSurfacePeopleView(model: with([work]), now: t0, width: w,
+             steps: { _ in ["Read recent sessions", "Read shop-site/pricing.md", "Search “pricing” in shop-site"] }, zone: utc))
+
+  // Wysłana odpowiedź agenta i „Nora is checking the answer” po stronie pytającego.
+  var sent = ask
+  sent.state = "answered"; sent.needs = nil
+  sent.answer = MPThread.Answer(text: "Voicebot is 30% off in year one.", at: t0 - 60_000, viaAgent: true)
+  try render("e6-wyslana", dir, width: w, RightSurfacePeopleView(model: with([sent]), now: t0, width: w, zone: utc))
+  try render("e6-reviewing", dir, width: w, RightSurfacePeopleView(model: with([
+    MPThread.Item(id: "mpo_8", dir: "out", kind: "ask-agent", quote: "What did we settle on voicebot pricing?", at: t0 - 2 * 60_000,
+                  state: "working", agent: .init(stage: "needs-person", since: t0 - 60_000), workingAt: t0 - 60_000),
+  ]), now: t0, width: w, zone: utc))
+
+  // Wiersz tablicy: krok z `now` i szkic gotowy (bez „Stop”).
+  let runs = [MPRunLine(taskId: "mpi_1", name: "Nora", state: "working", since: t0 - 60_000, peerId: nora, now: "Read shop-site/pricing.md"),
+              MPRunLine(taskId: "mpi_2", name: "Sam", state: "review", since: t0, peerId: sam)]
+  try render("e6-tablica", dir, width: 340, VStack(spacing: 0) {
+    ForEach(runs, id: \.taskId) { r in MPRunLineView(run: r, now: t0, open: { _ in }, stop: { _ in }) }
+  }.background(Color.black))
+
+  // Ustawienia: grupa „Your agent”.
+  let box = MultiplayerAgentAnswerBox.shared
+  box.knows = SuperagentFile.Status(state: .notes, bytes: 900, modified: Date(timeIntervalSince1970: t0 / 1000 - 3 * 86_400))
+  try render("e6-ustawienia", dir, width: 520, MultiplayerAgentAnswerSection(now: { Date(timeIntervalSince1970: t0 / 1000) }))
 }

@@ -10,8 +10,9 @@
 //      TEMPO (16.11): dotknięcie zielonego „Done” skacze do sesji, a koniec przebiegu czeka na OK w znaczniku (t-tempo-koniec.mjs).
 // Użycie: node packages/daemon/scripts/t-focus-wf.mjs [--shots <katalog>] [--root <drzewo core>] (--root: strona z innego drzewa,
 // np. moduleone/v1 sprzed poprawki — do odtworzenia błędu). Kody: 0 PASS, 1 FAIL, 77 NOT_RUN (brak Chrome).
+import { pageHtml } from './board-html.mjs';
 import { spawn } from 'node:child_process';
-import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -28,13 +29,6 @@ function findChrome() {
   const exe = (p) => { try { accessSync(p, constants.X_OK); return statSync(p).isFile(); } catch { return false; } };
   if (process.env.CHROME_PATH) return exe(process.env.CHROME_PATH) ? process.env.CHROME_PATH : null;
   return ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium'].find(exe) ?? null;
-}
-function pageHtml() {
-  const src = readFileSync(join(ROOT, 'src/core/dock-page.ts'), 'utf8');
-  const head = 'export const DOCK_PAGE_HTML = String.raw`';
-  const a = src.indexOf(head), b = src.lastIndexOf('`;');
-  if (a < 0 || b < a) throw new Error('nie znaleziono DOCK_PAGE_HTML');
-  return src.slice(a + head.length, b);
 }
 class Cdp {
   constructor(child) {
@@ -275,7 +269,7 @@ async function main() {
   const temp = mkdtempSync(join(tmpdir(), 't-focus-wf-'));
   if (shotsDir) mkdirSync(shotsDir, { recursive: true });
   const file = join(temp, 'board.html');
-  writeFileSync(file, pageHtml());
+  writeFileSync(file, await pageHtml(ROOT));
   const child = spawn(chrome, ['--headless=new', `--user-data-dir=${join(temp, 'profile')}`, '--remote-debugging-pipe', '--no-first-run', '--no-default-browser-check',
     '--use-mock-keychain', '--password-store=basic', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-extensions',
     '--mute-audio', '--hide-scrollbars', '--force-device-scale-factor=1', '--host-resolver-rules=MAP * ~NOTFOUND', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });

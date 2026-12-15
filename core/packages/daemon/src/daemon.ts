@@ -15,8 +15,7 @@ import { collectReportNames } from "./telemetry/agent-report";
 import { SNAPSHOT_KEYS } from "./telemetry/snapshot";
 import { noteSwallowed } from "./telemetry/counters";
 import { createHash, randomBytes } from "node:crypto";
-import { constants } from "node:fs";
-import { access, chmod, lstat, mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { Readable } from "node:stream";
 import type { ConfigAccess, DockCoreDeps } from "./dock-core";
@@ -46,7 +45,8 @@ import { DockLogger, errorClass, formatLogLine, hardenLogFiles, routeConsole, ty
 import { installFatalHandlers } from "./fatal";
 import { probeDaemon } from "./doctor";
 import { MacBannerNotifier } from "./notify";
-import { plistPathDirs } from "./launchd";
+import { isExecutableFile, codexDefaultBin } from "./codex-bin";
+export { codexDefaultBin } from "./codex-bin";
 import type { DockPaths } from "./paths";
 // WP-REMOTE: zdalny dostęp tylko w trybie demona (dock-core.ts nic z src/remote nie importuje).
 import { Remote } from "./remote/remote";
@@ -54,6 +54,7 @@ import { AGENT_SWITCH, SupervisorFrameDecoder, type SupervisorFrame } from "./re
 // Multiplayer (experimental, off by default): only with a supervisor on stdin, switched on only by its frame.
 import { MultiplayerCore, type MultiplayerCoreOptions } from "./multiplayer/core";
 import { LocalRoutes } from "./multiplayer/local-routes";
+import { refreshAskSkillAtStart } from "./ask-link/cli";
 import { boardFlowHost } from "./multiplayer/board-host";
 import { MultiplayerFlow } from "./multiplayer/flow";
 import type { FlowHost } from "./multiplayer/host";
@@ -183,20 +184,7 @@ export interface DaemonCoreDeps extends DockCoreDeps {
   projects: AgentProjects;
 }
 
-async function isExecutableFile(path: string): Promise<boolean> {
-  try {
-    await access(path, constants.X_OK);
-    return (await stat(path)).isFile();
-  } catch { return false; }
-}
-
-/** Pierwszy wykonywalny `codex` z PATH plista (jak doctor); null = brak. */
-export async function codexDefaultBin(home: string): Promise<string | null> {
-  for (const dir of plistPathDirs(home)) if (await isExecutableFile(join(dir, "codex"))) return join(dir, "codex");
-  return null;
-}
-
-/** Binarka codex dla spawn (WP-NOC K.5) i silnika Glauki: `bins.codex` z settings.json (gdy wykonywalna), inaczej z PATH plista. */
+/** Binarka codex dla spawn (WP-NOC K.5) i silnika Glauki: `bins.codex` z settings.json (gdy wykonywalna), inaczej PATH plista, potem podpisana aplikacja. */
 export async function resolveCodexBin(bins: DockBins, home: string): Promise<string | null> {
   if (bins.codex) return (await isExecutableFile(bins.codex)) ? bins.codex : null;
   return codexDefaultBin(home);
@@ -204,7 +192,7 @@ export async function resolveCodexBin(bins: DockBins, home: string): Promise<str
 
 /** Binarki dla GET /api/config (spec D5 §8.4; tylko do odczytu): ścieżka, której użyje runtime —
  *  claude rozwiązany przy starcie (`null` w settings = wyłączony), whisper/ffmpeg jak CommanderVoice
- *  (brak albo `null` → ścieżka domyślna), codex pierwszy wykonywalny z PATH plista (jak doctor).
+ *  (brak albo `null` → ścieżka domyślna), codex jak w doctor.
  *  Bez spawnu, bez *Sync. */
 export async function configBins(bins: DockBins, claudeBin: string | null, home: string): Promise<Record<BinKey, DockConfigBin>> {
   const probe = async (path: string | null, source: DockConfigBin["source"]): Promise<DockConfigBin> =>
@@ -285,6 +273,10 @@ export function buildDaemonCoreDeps(i: DaemonCoreDepsInput): DaemonCoreDeps {
     r3StateDir: join(paths.dir, "r3"),
     // WP-GLAUKA-ROZMOWA §2.1: dziennik pracy obok katalogu demona (~/.modular-context/journal); MC_DOCK_DIR przenosi go do <dir>/journal.
     journalDir: journalDirFor(paths),
+    // WP-SUPERAGENT-CC: sesja dnia Superagenta — <dockDir>/superagent (session.json, profil settings.json).
+    superagentDir: join(paths.dir, "superagent"),
+    superagentVersion: DOCKD_VERSION,
+    superagentCodexRoot: join(paths.codexDir, "sessions"),
     glaukaSettings: { get: () => store.glauka, set: (patch) => store.setGlauka(patch) },
     glaukaModels: { get: () => store.glaukaModels, set: (patch) => store.setGlaukaModels(patch) },
     // Opcje z rdzenia (karty, wspólny licznik, model czytania) plus neutralny katalog wywołań.
@@ -417,6 +409,10 @@ export async function runDaemon(paths: DockPaths, opts: RunDaemonOptions = {}): 
   }
   const supervisor = supervisorMode(process.env);
   log("daemon.start", { pid: process.pid, version: DOCKD_VERSION, port: paths.port, custom: paths.custom, supervisor });
+  // WP-SUPERAGENT-CC §4.1 (P1, podpięte w kroku I): po zdobyciu locka skill `/ask` w katalogu Claude przechodzi na
+  // bieżący tekst, ale tylko gdy plik jest bajt w bajt jedną z wersji własnych. Usługa z MC_DOCK_DIR (testy) = skipped.
+  void refreshAskSkillAtStart({ env: process.env, home: paths.home, clientDir: paths.dir, custom: paths.custom })
+    .then((result) => log("ask-skill.refresh", { result }), () => log("ask-skill.refresh", { result: "skipped" }));
   // Strażnik nadzorcy od zdobycia locka (D5-24). Koniec rury przed startem serwera (aplikacja padła
   // w trakcie uruchamiania) = stop bez próby bindu; potem stop z twardym limitem SUPERVISOR_HARD_MS.
   let requestStop: ((signal: string, hardMs: number) => void) | null = null;
@@ -614,13 +610,28 @@ export async function runDaemon(paths: DockPaths, opts: RunDaemonOptions = {}): 
   let mpHost: FlowHost | null = null;
   const sessionsRoot = paths.multiplayerSessionsRoot;
   const hostNow = (): FlowHost | null => (mpHost ??= core ? core.multiplayerHost(sessionsRoot) : null);
+  // WP-SUPERAGENT-CC §10.5/§10.6 (P3 → P1): brief `peer` ukrytego odpowiadającego i sid sesji dnia. Przez zmienną,
+  // nie świeży literał: przed scaleniem P1 opcje flow nie mają tych pól (bez błędu nadmiarowej właściwości).
+  const flowOpts = { log, sessionsRoot, codexSessionsRoot: paths.multiplayerCodexSessionsRoot,
+    offline: () => offlineFlag(process.env),
+    brief: async (profile: "peer") => (core ? core.superagentBrief(profile).catch(() => null) : null),
+    superagentSid: () => core?.superagentSid() ?? null };
   const mpFlow = multiplayer && mpRoutes ? new MultiplayerFlow(multiplayer, boardFlowHost({
     host: hostNow,
     servingSince: () => core?.servingSince ?? null,
     // A new Codex task for another person's request: the binary from settings or the service's PATH (never the request).
     codexBin: () => resolveCodexBin(store.bins, paths.home),
-    // Etap 2: past sessions the agent that answers others may learn from (only in the projects the person ticked).
-  }), { log, sessionsRoot }) : null;
+  }), flowOpts) : null;
+  // Sesja dnia: imię pary do prefiksu People i most „Continue in Superagent” (`bind`, §10.5).
+  deps.superagentPeerName = (peerId) => {
+    const p = multiplayer?.enabled ? multiplayer.trust?.byId(peerId) : null;
+    return p && (p.state === "active" || p.state === "paused") && !p.untrusted ? p.displayName : null;
+  };
+  deps.superagentOwnerFallback = () => (multiplayer?.enabled ? multiplayer.displayName.split(/\s+/)[0] || null : null);
+  deps.superagentBind = () => {
+    const b = multiplayer?.enabled && mpFlow ? mpFlow.askBridge() as unknown as { bind?: (sid: string, outId: string) => Promise<"bound" | "unknown" | "not-answered" | "returned"> } | null : null;
+    return b && typeof b.bind === "function" ? b.bind.bind(b) : null;
+  };
   if (mpFlow && mpRoutes) {
     mpFlow.install(mpRoutes);
     mpRoutes.originOf = (sid) => mpFlow.originOf(sid);

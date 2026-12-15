@@ -1,5 +1,5 @@
 {
-  "route": "GET /api/multiplayer/inbox",
+  "route": "GET /api/multiplayer/inbox (ownerActionNeeded: true while the answerer's stage is review or needs-owner)",
   "sample": {
     "ok": true,
     "inbox": [
@@ -20,7 +20,8 @@
           "reason": "busy",
           "since": 1800000000000
         },
-        "note": "update"
+        "note": "update",
+        "ownerActionNeeded": true
       }
     ]
   },
@@ -29,6 +30,7 @@
     "inbox[].wait"
   ],
   "optional": [
-    "inbox[].note"
+    "inbox[].note",
+    "inbox[].ownerActionNeeded"
   ]
 }

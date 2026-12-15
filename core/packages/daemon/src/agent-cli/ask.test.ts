@@ -37,9 +37,11 @@ test("ask --typed: one line for the skill and always exit 0", async () => {
     [{ result: "waiting", name: "Sam" }, /^waiting: Waiting for you · click Send in modularOS \(to Sam\)\n$/],
     [{ result: "none" }, /^none: /],
     [{ result: "refused", code: "unknown-person" }, /^stopped: nobody paired with this Mac has that name\. run modularos people/],
-    // 2.7.3: the people to ask, and the candidates of an ambiguous name, as safe names only.
-    [{ result: "refused", code: "unknown-person", names: ["MacBook Pro Nora", "Pat\u001b[2J", 7] }, /^stopped: nobody paired with this Mac has that name\. you can ask: MacBook Pro Nora, Pat2J\.\n$/],
-    [{ result: "refused", code: "ambiguous-person", names: ["MacBook Pro Nora", "Nora Kowal"] }, /^stopped: more than one person matches: MacBook Pro Nora, Nora Kowal\. use more of the name/],
+    // WP-MP6 §8 p. 5: who the name could mean, who one may ask; names and Macs cleaned again here.
+    [{ result: "refused", code: "ambiguous-person", candidates: ["Anna\u001b[2J", "Anna Nowak", { name: "x" }] },
+      /^stopped: more than one person has that name: Anna2J, Anna Nowak\. ask again with one of these names; if two are the same, ask the person which one\.\n$/],
+    [{ result: "refused", code: "unknown-person", people: ["Tadeusz", "Nora\u0007"] }, /^stopped: nobody paired with this Mac has that name\. you can ask: Tadeusz, Nora\. Pick the closest name\.\n$/],
+    [{ result: "refused", code: "ambiguous-person" }, /^stopped: more than one person has that name\. use the full name/],
     [{ result: "refused", code: "<script>" }, /^stopped: the question was not sent/],
   ];
   for (const [reply, want] of cases) {
@@ -94,24 +96,58 @@ test("ask --wait ends: declined 5, nothing to wait for 3, the limit 4, answered 
   assert.deepEqual([(await one({ result: "position", stage: "declined", name: "Sam" })).code], [5]);
   assert.equal((await one({ result: "none" })).code, 3);
   const perms = await one({ result: "answered-elsewhere", reason: "permissions" });
-  assert.deepEqual([perms.code, perms.out], [0, "Answered · the answer is in modularOS\n"]);
+  const receipt = await one({ result: "answered-elsewhere", reason: "not-saved" });
+  assert.equal(receipt.code, 4);
+  assert.match(receipt.out, /People/);
+  assert.match(receipt.out, /ask --wait/);
+  // WP-SUPERAGENT-CC §4.4: a session outside the safe modes reads one line, never the text.
+  assert.deepEqual([perms.code, perms.out], [0, "answered: They answered. Read it in modularOS People.\n"]);
+  const named = await one({ result: "answered-elsewhere", reason: "permissions", name: "Sam", ref: "A7" });
+  assert.deepEqual([named.code, named.out], [0, "answered: Sam answered (A7). Read it in modularOS People.\n"]);
+  const forged = await one({ result: "answered-elsewhere", reason: "permissions", name: "Sam", ref: "A7; rm -rf ~" });
+  assert.equal(forged.out, "answered: Sam answered. Read it in modularOS People.\n", "a ref that is not A<digits> is left out");
   assert.equal((await one({ result: "position", stage: "bogus" })).code, 1);
   let now = 0;
   const lim = await one({ result: "position", stage: "sent", name: "Sam", key: "sent:" }, { now: () => (now += 100_000), waitTotalMs: 300_000 });
   assert.deepEqual([lim.code, lim.out.endsWith("Still waiting · the answer will show in modularOS\n")], [4, true]);
 });
 
-test("Ctrl+C during --wait: stops at once, a request not sent yet is withdrawn", async () => {
-  let fire: () => void = () => {};
-  const t = io((method, path) => {
-    if (path.startsWith("/api/agent/ask/detach")) return { result: "withdrawn" };
-    if (t.calls.length === 1) return { result: "position", stage: "needs-send", name: "Sam", key: "needs-send:" };
-    setTimeout(() => fire(), 5);
-    return new Promise(() => {}); // the service holds the poll
-  }, { onSignal: (fn) => { fire = fn; return () => {}; } });
-  assert.equal(await t.run((i) => cmdAsk(i, ["--wait"])), EXIT_INTERRUPTED);
-  assert.equal(t.out.join(""), "Waiting for you · click Send in modularOS\nStopped · the question was not sent\n");
-  assert.equal(t.calls.at(-1)?.method, "POST");
+test("ask --wait --long (WP-SUPERAGENT-CC §4.1, T8): the same polls for up to 4 hours, no line until the end; plain --wait stops under 10 minutes", async () => {
+  // A clock that moves by one poll (25 s) per call to the service.
+  const run = async (args: string[]) => {
+    let now = 0;
+    let polls = 0;
+    const t = io(() => { polls++; now += 25_000; return { result: "position", stage: "delivered", name: "Sam", key: "delivered:" }; }, { now: () => now });
+    const code = await t.run((i) => cmdAsk(i, args));
+    return { code, out: t.out.join(""), now, polls };
+  };
+  const long = await run(["--wait", "--long"]);
+  assert.equal(long.code, 4);
+  assert.equal(long.out, "Still waiting · the answer will show in modularOS\n", "a background command prints only its end");
+  assert.ok(long.now >= 4 * 60 * 60_000 && long.now < 4 * 60 * 60_000 + 30_000, `ends after 4 h, at ${long.now} ms`);
+  const short = await run(["--wait"]);
+  assert.equal(short.code, 4);
+  assert.ok(short.now >= 570_000 && short.now < 600_000, `ends under one Bash call's 10 minutes, at ${short.now} ms`);
+  assert.ok(short.out.startsWith("Delivered"), "plain --wait shows the stage");
+});
+
+test("Ctrl+C during --wait: only a confirmed withdrawal means the question was not sent", async () => {
+  for (const result of ["withdrawn", "kept", "none", "offline"]) {
+    let fire: () => void = () => {};
+    const t = io((_method, path) => {
+      if (path === "/api/agent/ask/detach") {
+        if (result === "offline") throw new Error("service unavailable");
+        return { result };
+      }
+      if (t.calls.length === 1) return { result: "position", askId: "mpa_0123456789abcdef01234567", stage: "needs-send", name: "Sam", key: "needs-send:" };
+      queueMicrotask(fire); // interrupt the open poll, even on a busy machine
+      return new Promise(() => {});
+    }, { onSignal: (fn) => { fire = fn; return () => {}; } });
+    assert.equal(await t.run((i) => cmdAsk(i, ["--wait"])), EXIT_INTERRUPTED);
+    const last = result === "withdrawn" ? "Stopped · the question was not sent" : "Stopped waiting · check modularOS before asking again";
+    assert.equal(t.out.join(""), `Waiting for you · click Send in modularOS\n${last}\n`, result);
+    assert.deepEqual(t.calls.at(-1), { method: "POST", path: "/api/agent/ask/detach", body: { askId: "mpa_0123456789abcdef01234567" } });
+  }
 });
 
 test("answerBlock: the header says data, not instructions; the name is cleaned", () => {

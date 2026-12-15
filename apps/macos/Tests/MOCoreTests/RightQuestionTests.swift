@@ -85,7 +85,7 @@ private func keyWidth(_ k: RightQuestionKeys) -> CGFloat {
     let s = screen(q)
     #expect(s.name == "Nora")
     #expect(s.state == "Asks you a question")
-    #expect(s.keys.text == "⌘↵ send|⌘⌫ decline|esc later|expires 8:42")
+    #expect(s.keys.text == "send|⌘⌫ decline|esc later|expires 8:42")
     // Ustawienia mają tę samą kartę z drogą `Multiplayer ›`; akcje linii są te same.
     #expect(q.panel.model.title == "Multiplayer › Nora")
     #expect(q.panel.model.keys.map(\.action) == q.panel.questionModel(notch: 360)!.keys.map(\.action))
@@ -94,7 +94,7 @@ private func keyWidth(_ k: RightQuestionKeys) -> CGFloat {
     q.t.ok("POST inbox/\(qa)/decline", ["ok": true, "state": "declined"])
     q.t.ok("GET inbox/\(qa)", cardBody(state: "declined", decided: t0 + 60_000))
     q.panel.key(ev("\u{7F}", cmd: true))
-    q.panel.key(ev("\r"))
+    q.panel.tap(.enter)
     #expect(screen(q).state.hasPrefix("Declined"))
     #expect(screen(q).keys.text == "esc")
   }
@@ -179,12 +179,12 @@ private func keyWidth(_ k: RightQuestionKeys) -> CGFloat {
 
   @Test func ustepowanieLiniiKlawiszyPrzy300pt() {
     let q = notchCard()
-    #expect(screen(q, 360).keys.text == "⌘↵ send|⌘⌫ decline|esc later|expires 8:42")
-    #expect(screen(q, 300).keys.text == "⌘↵ send|⌘⌫ decline|esc|expires 8:42")
+    #expect(screen(q, 360).keys.text == "send|⌘⌫ decline|esc later|expires 8:42")
+    #expect(screen(q, 300).keys.text == "send|⌘⌫ decline|esc|expires 8:42")
     // Zapis nieudany: najpierw ustępuje część zdania po ` · `; pełne zdanie zostaje w podpowiedzi.
     q.type("Use /v2/refunds")
     q.t.refuse("POST inbox/\(qa)/answer", 503, "not-saved")
-    q.panel.key(ev("\r", cmd: true))
+    q.panel.tap(.cmdEnter)
     let s = screen(q, 300)
     #expect(s.keys.sentence == "not saved")
     #expect(s.keys.sentenceFull == "not saved · nothing was sent")
@@ -233,7 +233,7 @@ private func keyWidth(_ k: RightQuestionKeys) -> CGFloat {
     #expect(q.t.posts("inbox/\(qa)/answer").isEmpty, "Enter, Enter z klawiatury numerycznej, spacja i powtórzenie ⌘↵ nic nie wysyłają")
     q.t.ok("POST inbox/\(qa)/answer", ["ok": true, "state": "answered", "masked": 0])
     q.t.ok("GET inbox/\(qa)", cardBody(state: "answered", answer: "Use v2 ", decided: t0 + 7 * 60_000))
-    q.panel.key(ev("\r", cmd: true))
+    q.panel.tap(.cmdEnter)
     q.panel.key(ev("\r", cmd: true, rep: true))
     let sent = q.t.posts("inbox/\(qa)/answer")
     #expect(sent.count == 1, "⌘↵ wysyła raz, powtórzenie przytrzymanego ⌘↵ nie wysyła drugi raz")
@@ -253,7 +253,7 @@ private func keyWidth(_ k: RightQuestionKeys) -> CGFloat {
     q.type("Use v2")
     q.t.ok("POST inbox/\(qa)/answer", ["ok": true, "state": "answered", "masked": 0])
     q.t.ok("GET inbox/\(qa)", cardBody(state: "answered", answer: "Use v2", decided: t0 + 7 * 60_000))
-    q.panel.key(ev("\r", cmd: true))
+    q.panel.tap(.cmdEnter)
     let notch = q.panel.questionModel(notch: 360)!
     #expect(notch.state == MultiplayerSettingsClassic.screenState(q.panel.model.state))
     let said = notch.lines.compactMap { if case let .text(t, .dim) = $0 { return t } else { return nil } }
@@ -286,7 +286,7 @@ private func keyWidth(_ k: RightQuestionKeys) -> CGFloat {
     q.type("my code 1234")
     q.t.refuse("POST inbox/\(qa)/answer", 409, "reconfirm-required",
                body: ["masked": ["text": "my code [redacted:number]", "hits": 1], "confirm": String(repeating: "K", count: 43)])
-    q.panel.key(ev("\r", cmd: true))
+    q.panel.tap(.cmdEnter)
     for w in widths { #expect(screen(q, w).keys.keys.contains { $0.word == "decline" }, "maska, \(w) pt") }
   }
 
@@ -359,7 +359,7 @@ private func keyWidth(_ k: RightQuestionKeys) -> CGFloat {
     #expect(s.name == "…" && s.state == "…" && s.keys.text == "esc", "\(how): \(s.keys.text)")
     // Klik w pozycję karty: bez pytania żadna akcja; `esc` zamyka.
     #expect(q.panel.questionRun(MPKey(.cmdDelete, "⌘⌫", "decline", .armDecline, keeps: true)) == .taken)
-    #expect(q.panel.questionRun(MPKey(.cmdEnter, "⌘↵", "send", .sendAnswer)) == .taken)
+    #expect(q.panel.questionRun(MPKey.click("send", .sendAnswer)) == .taken)
     // Akcje sekcji nigdy nie idą z karty (karta ich nie ma; klik z nimi nic nie robi).
     for k in [MPKey(.space, "space", "turn off", .turnOff), MPKey(.cmdDelete, "⌘⌫", "reset key…", .armReset, keeps: true)] {
       #expect(q.panel.questionRun(k) == .taken)
@@ -386,7 +386,7 @@ private func keyWidth(_ k: RightQuestionKeys) -> CGFloat {
     q.type("Use v2")
     #expect(q.panel.questionKey(ev("\u{7F}", cmd: true)) == .taken)
     #expect(screen(q).state == "Declining")
-    #expect(q.panel.questionRun(MPKey(.cmdEnter, "⌘↵", "send", .sendAnswer)) == .taken)
+    #expect(q.panel.questionRun(MPKey.click("send", .sendAnswer)) == .taken)
     #expect(q.t.posts("inbox/\(qa)/answer").isEmpty, "send z poprzedniej linii nic nie wysyła")
     // Akcja sekcji przy stojącym pytaniu też nie: tylko to, co stoi w linii klawiszy pytania.
     let vault = q.h.c.vaultState, frames = q.h.sink.lines.count
@@ -396,7 +396,7 @@ private func keyWidth(_ k: RightQuestionKeys) -> CGFloat {
     // `esc` z karty idzie drogą klawisza: wraca z kroku powodu, pytanie stoi.
     #expect(q.panel.questionRun(MPKey(.esc, "esc", "back", .back)) == .taken)
     #expect(screen(q).state == "Asks you a question")
-    #expect(q.panel.questionRun(MPKey(.cmdEnter, "⌘↵", "send", .sendAnswer)) == .taken)
+    #expect(q.panel.questionRun(MPKey.click("send", .sendAnswer)) == .taken)
     #expect(q.t.posts("inbox/\(qa)/answer").count == 1, "send z bieżącej linii wysyła raz")
   }
 
@@ -427,10 +427,10 @@ private func keyWidth(_ k: RightQuestionKeys) -> CGFloat {
   }
 }
 
-// MARK: - karta wiadomości (pytanie od osoby jako rozmowa, szkic agenta)
+// MARK: - karta wiadomości (pytanie od osoby jako rozmowa; WP-SUPERAGENT-CC §16: bez szkicu agenta)
 
-private let replyScope = ["You reply yourself, or your agent drafts a reply for you.", "The reply leaves only when you send it."]
-private let draftText = "Three threads are open: the Save fix, the changelog section, the test list."
+private let replyScope = ["You reply yourself.", "The reply leaves only when you send it."]
+private let replyText = "Three threads are open: the Save fix, the changelog section, the test list."
 
 private func messageCard(quote: String = "what are you working on right now?") -> [String: Any] {
   var c = cardBody(quote: quote)
@@ -440,33 +440,11 @@ private func messageCard(quote: String = "what are you working on right now?") -
   return c
 }
 
-private func draftReply(_ state: String, text: String? = nil, error: String? = nil, limited: Bool = false,
-                        agents: Int = 6) -> [String: Any] {
-  var d: [String: Any] = ["taskId": qa, "state": state, "truncated": false, "masked": 0, "limited": limited,
-                          "agentsRead": agents, "startedAt": t0]
-  if let text { d["text"] = text }
-  if let error { d["error"] = error }
-  return ["ok": true, "draft": d]
-}
-
 private func posts(_ q: QuestionHarness, _ path: String) -> [[String: Any]] {
   q.t.calls.filter { $0.method == "POST" && $0.path == path }.map(\.body)
 }
 
-private func fire(_ q: QuestionHarness) {
-  let l = q.laters
-  q.laters = []
-  l.forEach { $0.1() }
-}
-
 private func message(_ q: QuestionHarness, _ w: CGFloat = 360) -> RightMessageScreen { q.panel.messageScreen(width: w)! }
-
-private func readyDraft(_ q: QuestionHarness, limited: Bool = false) {
-  q.t.ok("POST inbox/\(qa)/draft", draftReply("drafting"))
-  q.t.ok("GET inbox/\(qa)/draft", draftReply("ready", text: draftText, limited: limited))
-  _ = q.panel.messageRun(.draft)
-  fire(q)
-}
 
 @Suite struct RightMessageTests {
   @Test func wiadomoscBezStalychZdanINizszaNizDawnaKarta() {
@@ -476,11 +454,11 @@ private func readyDraft(_ q: QuestionHarness, limited: Bool = false) {
       #expect(s.name == "Nora" && s.shield && !s.shieldOpen && s.corner == "9 min")
       #expect(s.bubbles.map(\.text) == ["what are you working on right now?"])
       #expect(s.field?.placeholder == "Write a reply…")
-      #expect(s.buttons.map(\.title) == ["Draft with agent", "Decline", "Later"])
+      #expect(s.buttons.map(\.title) == ["Decline", "Later"], "bez „Draft with agent” (§16)")
       #expect(s.notes.isEmpty && s.identity.isEmpty, "no fixed sentences, identity only under the shield")
       #expect(s.height < 245 && s.height <= SurfaceTokens.maxHeight, "\(w): \(s.height)")
     }
-    #expect(!q.t.calls.contains { $0.path.hasSuffix("/draft") }, "the card never starts a draft by itself")
+    #expect(!q.t.calls.contains { $0.path.contains("/draft") }, "the card never starts a draft")
   }
 
   @Test func tarczaPokazujeTozsamoscIZakresZUslugi() {
@@ -501,89 +479,37 @@ private func readyDraft(_ q: QuestionHarness, limited: Bool = false) {
     #expect(s.corner == "1:42" && s.cornerTone == .amber && s.queue == "1 of 2")
   }
 
-  @Test func szkicTylkoZKliknieciaCzytaStopWraca() {
+  /// Odpowiada człowiek: wpisany tekst wychodzi strzałką pola tą samą trasą co ekran w Ustawieniach; nic nie idzie
+  /// do `inbox/{id}/draft*`.
+  @Test func odpowiedzCzlowiekaIstniejacaDroga() {
     let q = notchCard(card: messageCard())
-    q.panel.poll(); q.panel.tick(); fire(q)
-    #expect(posts(q, "inbox/\(qa)/draft").isEmpty)
-    q.t.ok("POST inbox/\(qa)/draft", draftReply("drafting", agents: 0))
-    _ = q.panel.messageRun(.draft)
-    #expect(posts(q, "inbox/\(qa)/draft").map { $0["contentHash"] as? String } == [hash])
-    var s = message(q)
-    #expect(s.bubbles.last?.text == "Reading your agents…" && s.buttons.map(\.title) == ["Stop"] && s.notes == ["Nothing is sent yet."])
-    q.t.ok("GET inbox/\(qa)/draft", draftReply("drafting", agents: 6))
-    fire(q)
-    #expect(message(q).bubbles.last?.text == "Reading 6 agents…")
-    q.t.ok("POST inbox/\(qa)/draft/stop", draftReply("stopped"))
-    _ = q.panel.messageRun(.stop)
-    s = message(q)
-    #expect(s.buttons.map(\.title) == ["Draft with agent", "Decline", "Later"])
-    #expect(posts(q, "inbox/\(qa)/answer").isEmpty)
-  }
-
-  @Test func szkicGotowyEdycjaIWyslanieIstniejacaDroga() {
-    let q = notchCard(card: messageCard())
-    readyDraft(q, limited: true)
-    var s = message(q)
-    #expect(s.buttons.map(\.title) == ["Send", "Draft again", "Discard"])
-    #expect(s.notes == ["Draft · not sent · click the text to edit", "Written without your past prompts."])
-    #expect(s.bubbles.last?.text == draftText && s.bubbles.last?.editable == true && s.field == nil)
-    // Bez kliknięcia w tekst pisanie, Enter, spacja i ⌘↵ nie zmieniają szkicu i nic nie wysyłają.
-    for e in [ev("x"), ev("\r"), ev(" "), ev("\r", cmd: true)] { _ = q.panel.questionKey(e) }
-    #expect(q.panel.answerDraft?.text == draftText)
-    #expect(posts(q, "inbox/\(qa)/answer").isEmpty, "nothing leaves before Send")
-    _ = q.panel.messageRun(.editDraft)
-    for ch in " Back at four." { _ = q.panel.questionKey(ev(String(ch))) }
-    s = message(q)
-    #expect(s.notes.first == "Draft · not sent · type to change it")
-    #expect(posts(q, "inbox/\(qa)/answer").isEmpty)
+    q.type(replyText)
+    #expect(posts(q, "inbox/\(qa)/answer").isEmpty, "pisanie nic nie wysyła")
     q.t.ok("POST inbox/\(qa)/answer", ["ok": true, "state": "answered", "masked": 0])
-    _ = q.panel.messageRun(.send)
-    #expect(posts(q, "inbox/\(qa)/answer").map { $0["text"] as? String } == [draftText + " Back at four."])
+    _ = q.panel.messageRun(.sendReply)
+    #expect(posts(q, "inbox/\(qa)/answer").map { $0["text"] as? String } == [replyText])
     #expect(posts(q, "inbox/\(qa)/answer").first?["contentHash"] as? String == hash)
+    #expect(!q.t.calls.contains { $0.path.contains("/draft") })
   }
 
-  @Test func odrzucenieWracaDoWiadomosci() {
+  @Test func maskaWysylaTekstPoDrugiejZgodzie() {
     let q = notchCard(card: messageCard())
-    readyDraft(q)
-    q.t.ok("POST inbox/\(qa)/draft/discard", ["ok": true])
-    _ = q.panel.messageRun(.discard)
-    #expect(message(q).buttons.map(\.title) == ["Draft with agent", "Decline", "Later"])
-    #expect(posts(q, "inbox/\(qa)/draft/discard").count == 1 && posts(q, "inbox/\(qa)/answer").isEmpty)
-  }
-
-  @Test func maskaWysylaTekstSzkicuPoDrugiejZgodzie() {
-    let q = notchCard(card: messageCard())
-    readyDraft(q)
+    q.type(replyText)
     q.t.refuse("POST inbox/\(qa)/answer", 409, "reconfirm-required",
                body: ["masked": ["text": "Key is [redacted:token]", "hits": 1], "confirm": "c1"])
-    _ = q.panel.messageRun(.send)
+    _ = q.panel.messageRun(.sendReply)
     let s = message(q)
     #expect(s.buttons.map(\.title) == ["Send as shown", "Edit"] && s.notes.contains("Nothing was sent yet. Only this text leaves."))
     q.clock += 1_500
     q.t.ok("POST inbox/\(qa)/answer", ["ok": true, "state": "answered", "masked": 1])
     _ = q.panel.messageRun(.sendAsShown)
     let sent = posts(q, "inbox/\(qa)/answer")
-    #expect(sent.count == 2 && sent[1]["text"] as? String == draftText && sent[1]["confirm"] as? String == "c1")
-  }
-
-  @Test func nieudanySzkicZdanieWedlugKlasy() {
-    for (code, text, again) in [("no-agents", "No agents are running on this Mac. Write the reply yourself.", false),
-                                ("runner-missing", "modularOS can’t find Claude Code to write a draft.", true),
-                                ("timeout", "The draft took too long.", true), ("too-long", "The draft came out too long.", true),
-                                ("other", "The draft didn’t work.", true)] {
-      let q = notchCard(card: messageCard())
-      q.t.ok("POST inbox/\(qa)/draft", draftReply("failed", error: code))
-      _ = q.panel.messageRun(.draft)
-      let s = message(q)
-      #expect(s.notes == [text], "\(code)")
-      #expect(s.buttons.contains { $0.title == "Try again" } == again, "\(code)")
-      #expect(s.field != nil, "\(code): the reply field stays")
-    }
+    #expect(sent.count == 2 && sent[1]["text"] as? String == replyText && sent[1]["confirm"] as? String == "c1")
   }
 
   @Test func wyslaneSentIDelivered() {
     for (read, want) in [(nil as Double?, "Sent ✓"), (t0 + 1, "Delivered ✓✓")] {
-      var c = cardBody(state: "answered", answer: draftText, decided: t0 + 60_000)
+      var c = cardBody(state: "answered", answer: replyText, decided: t0 + 60_000)
       var inner = c["card"] as! [String: Any]
       inner["answerReadAt"] = read ?? NSNull()
       c["card"] = inner
@@ -594,24 +520,20 @@ private func readyDraft(_ q: QuestionHarness, limited: Bool = false) {
   }
 
   @Test func przyciskiBezFokusuIBezEnteraISpacji() {
-    for a in [RightMessageAction.draft, .send, .decline, .stop, .draftAgain, .discard, .sendReply, .sendAsShown, .sendDecline, .tryAgain] {
+    for a in [RightMessageAction.decline, .sendReply, .sendAsShown, .sendDecline, .retry] {
       #expect(!RightQuestion.takesKeyboardFocus(message: a), "\(a)")
     }
     let q = notchCard(card: messageCard())
     for e in [ev("\r"), ev(" "), ev(" ", rep: true)] { _ = q.panel.questionKey(e) }
     #expect(!q.t.calls.contains { $0.method == "POST" && $0.path != "inbox/\(qa)/seen" }, "Enter and space press nothing")
-    readyDraft(q)
     for s in [message(q, 360), message(q, 300)] {
       #expect(s.buttons.allSatisfy { !$0.takesKeyboardFocus || [.later, .done, .copy, .back, .edit].contains($0.action) })
     }
   }
 
-  @Test func dlugaWiadomoscIDlugiSzkicMieszczaSieW320() {
+  @Test func dlugaWiadomoscIDlugaOdpowiedzMieszczaSieW320() {
     let q = notchCard(card: messageCard(quote: String(repeating: "Which part of the release checklist is still open? ", count: 12)))
-    q.t.ok("POST inbox/\(qa)/draft", draftReply("drafting"))
-    q.t.ok("GET inbox/\(qa)/draft", draftReply("ready", text: String(repeating: draftText + "\n", count: 12)))
-    _ = q.panel.messageRun(.draft)
-    fire(q)
+    q.type(String(repeating: replyText + " ", count: 12))
     _ = q.panel.messageRun(.shield)
     for w in widths {
       let s = message(q, w)
@@ -620,59 +542,11 @@ private func readyDraft(_ q: QuestionHarness, limited: Bool = false) {
     }
   }
 
-  /// Gotowy szkic zasłania pole odpowiedzi: tekst wpisany wcześniej do ukrytego pola nie wychodzi przez `.sendAnswer`
-  /// (`⌘↵` ekranu w Ustawieniach). Pada po zdjęciu `!draftCovers(q)` z gałęzi `.sendAnswer`.
-  @Test func gotowySzkicZaslaniaPoleSendAnswerNicNieWysyla() {
-    let q = notchCard(card: messageCard())
-    q.type("Use v2")
-    readyDraft(q)
-    #expect(message(q).field == nil, "pole odpowiedzi ukryte pod szkicem")
-    q.t.ok("POST inbox/\(qa)/answer", ["ok": true, "state": "answered", "masked": 0])
-    q.panel.perform(.sendAnswer)
-    #expect(posts(q, "inbox/\(qa)/answer").isEmpty, "ukryte pole nie wysyła niczego przy gotowym szkicu")
-    #expect(q.panel.answerDraft?.phase == .ready)
-  }
-
-  /// Reset panelu (zamknięcie karty) zapomina szkice: pisany dostaje stop, po ponownym otwarciu karta zaczyna od
-  /// „Draft with agent”.
-  @Test func resetPaneluZapominaSzkic() {
-    let q = notchCard(card: messageCard())
-    q.t.ok("POST inbox/\(qa)/draft", draftReply("drafting"))
-    q.t.ok("POST inbox/\(qa)/draft/stop", draftReply("stopped"))
-    _ = q.panel.messageRun(.draft)
-    #expect(q.panel.answerDraft?.isDrafting == true)
-    q.panel.closed()
-    #expect(posts(q, "inbox/\(qa)/draft/stop").count == 1, "pisany szkic dostaje stop")
-    q.panel.opened(refresh: false)
-    q.panel.openQuestion(qa)
-    #expect(q.panel.answerDraft == nil)
-    #expect(message(q).buttons.map(\.title) == ["Draft with agent", "Decline", "Later"])
-    fire(q)
-    #expect(q.t.calls.filter { $0.method == "GET" && $0.path == "inbox/\(qa)/draft" }.isEmpty, "zapomniany szkic nie jest już odpytywany")
-  }
-
-  /// Wiadomość w stanie końcowym (wygasła, zamknięta po drugiej stronie) zabiera swój szkic z modelu, także gdy
-  /// stan przychodzi z listy skrzynki.
-  @Test func stanKoncowyZabieraSzkic() {
-    let q = notchCard(card: messageCard())
-    readyDraft(q)
-    #expect(q.panel.answerDraft?.phase == .ready)
-    q.t.ok("GET inbox/\(qa)", cardBody(state: "expired"))
-    q.panel.openQuestion(qa)
-    #expect(q.panel.answerDraft == nil)
-    let r = notchCard(card: messageCard())
-    readyDraft(r)
-    var row = rowBody(qa)
-    row["state"] = "declined"
-    r.t.ok("GET inbox", ["ok": true, "inbox": [row]])
-    r.panel.poll()
-    #expect(r.panel.answerDraft == nil)
-  }
-
   @Test func klikSprzedZmianyStanuNicNieRobi() {
     let q = notchCard(card: messageCard())
-    _ = q.panel.messageRun(.send)
-    _ = q.panel.messageRun(.stop)
+    _ = q.panel.messageRun(.sendAsShown)
+    _ = q.panel.messageRun(.sendDecline)
+    _ = q.panel.messageRun(.sendReply)
     #expect(!q.t.calls.contains { $0.method == "POST" && $0.path != "inbox/\(qa)/seen" })
   }
 }

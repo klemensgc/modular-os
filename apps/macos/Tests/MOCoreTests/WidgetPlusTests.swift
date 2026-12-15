@@ -1,6 +1,6 @@
 // „+” przy kropkach (nowy agent z wcięcia), czysty automat `WidgetPlus` i klient: agent startuje WYŁĄCZNIE z „Start”
-// (nigdy z „Prepare”, wyniku przygotowania, zamknięcia ani drugi raz przy podwójnym kliknięciu), plan przygotowania
-// idzie bez persony z `spawnFor`, porażka modelu daje kartę z tekstem człowieka, „Edit” uruchamia dokładnie tekst
+// (nigdy z „Prepare”, wyniku przygotowania, zamknięcia ani drugi raz przy podwójnym kliknięciu), „Prepare” idzie do
+// sesji dnia Superagenta (§16.2), porażka daje kartę z tekstem człowieka, „Edit” uruchamia dokładnie tekst
 // z pola, „+” w pasie nie przesuwa kropek, przypiętego ani sowy People. Pole wyboru „Add context from my other agents”:
 // odznaczone (domyślnie) = „Start” z dosłownym tekstem od razu, bez modelu; zaznaczone = „Prepare” i karta; Enter =
 // główny przycisk, ale tekst superagenta nigdy nie rusza z Enter.
@@ -23,12 +23,6 @@ struct WidgetPlusTests {
     return p
   }
 
-  private func reply(_ spawn: String?, project: String = "p_0123abcd", title: String = "Changelog") -> CommanderPlanReply {
-    CommanderPlanReply(plan: CommanderPlan(id: "x", reply: title,
-                                           spawn: spawn.map { CommanderSpawn(project: project, projectLabel: "site", prompt: $0, provider: "claude") }),
-                       undo: nil, actionResults: [], watched: nil)
-  }
-
   private func spawns(_ e: [WidgetPlusEffect]) -> [CommanderSpawn] {
     e.compactMap { if case let .spawn(_, s) = $0 { return s }; return nil }
   }
@@ -46,17 +40,17 @@ struct WidgetPlusTests {
     // Drugie „Prepare”/Enter w trakcie: nic.
     #expect(p.prepare().isEmpty)
     let prompt = "Write the changelog entry for the new pricing. Main is changing pricing-page.ts, so read its diff first."
-    let r = p.prepared(token: try #require(prepareToken(e)), .success(reply(prompt)))
+    let r = p.prepared(token: try #require(prepareToken(e)), .ready(prompt))
     #expect(spawns(r).isEmpty, "wynik przygotowania nie uruchamia")
     let c = try #require(p.card)
-    #expect(p.phase == .card && c.bySuperagent && c.prompt == prompt && c.note == nil)
+    #expect(p.phase == .card && c.bySuperagent && c.prompt == prompt && c.note == WidgetPlusCopy.preparedBy)
     #expect(c.heading == "New agent · Changelog" && c.folder == site)
   }
 
   @Test func startTylkoZKlikuIPodwojnyKlikToJedenAgent() throws {
     var p = opened()
     let t = try #require(prepareToken(p.prepare()))
-    _ = p.prepared(token: t, .success(reply("Do the thing")))
+    _ = p.prepared(token: t, .ready("Do the thing"))
     let first = p.start()
     #expect(spawns(first) == [CommanderSpawn(project: site.id, projectLabel: site.label, prompt: "Do the thing", provider: "claude")])
     #expect(p.phase == .starting)
@@ -74,7 +68,7 @@ struct WidgetPlusTests {
     let cancel = p.cancel()
     #expect(cancel.contains(.cancelPrepare) && spawns(cancel).isEmpty)
     // Spóźniony wynik po Cancel: pominięty.
-    #expect(p.prepared(token: t, .success(reply("late"))).isEmpty)
+    #expect(p.prepared(token: t, .ready("late")).isEmpty)
     #expect(!p.open && p.card == nil)
     // Bez otwartej karty „Start” nic nie robi; samo pole (bez „Edit”) też nie.
     var q = opened()
@@ -93,7 +87,7 @@ struct WidgetPlusTests {
       #expect(p.pendingProject == site)
       p.update(folders: [other, notes], defaultId: other.id, codex: false, opensTerminal: false)
       #expect(p.folder == site, "folder z nagłówka stoi")
-      _ = p.prepared(token: t, ok ? .success(reply("Write it in site")) : .failure(.timeout))
+      _ = p.prepared(token: t, ok ? .ready("Write it in site") : .failed(.timeout))
       let c = try #require(p.card)
       #expect(c.folder == site && c.bySuperagent == ok)
       #expect(p.pendingProject == nil)
@@ -101,9 +95,9 @@ struct WidgetPlusTests {
   }
 
   @Test func porazkaModeluDajeKarteZDoslownymTekstemCzlowieka() throws {
-    for failure in [Result<CommanderPlanReply, CommanderFailure>.failure(.unavailable), .failure(.timeout), .failure(.needsClaude),
-                    .failure(.badResponse), .success(reply(nil)), .success(reply("Do it. knows: Main · editing")),
-                    .success(reply("Other folder", project: "p_89abcdef"))] {
+    for failure in [WidgetPlusPrepared.failed(nil), .failed(.timeout), .failed(.noBlock), .failed(.twoBlocks),
+                    .failed(.tooLong), .failed(.replaced), .refused(.offline), .refused(.unavailable),
+                    .refused(.badRequest(field: "project")), .ready("Do it. knows: Main · editing"), .ready("-rf ~")] {
       var p = opened("Fix the flaky login test\nand keep the API as is")
       let t = try #require(prepareToken(p.prepare()))
       #expect(spawns(p.prepared(token: t, failure)).isEmpty)
@@ -115,18 +109,29 @@ struct WidgetPlusTests {
     }
   }
 
-  @Test func zajetySuperagentToJednoZdanieWPolu() throws {
+  @Test func odmowaSesjiToJednoZdanieWPolu() throws {
+    for f in [SuperagentSessionFailure.busy, .needsYou, .draftWaiting, .unsafeMode, .modeUnknown, .noClaude] {
+      var p = opened()
+      let t = try #require(prepareToken(p.prepare()))
+      #expect(spawns(p.prepared(token: t, .refused(f))).isEmpty)
+      #expect(p.phase == .compose && p.notice == SuperagentSessionClient.sentence(f) && p.card == nil, "\(f)")
+      #expect(p.draft == "Write the changelog entry for the new pricing", "tekst zostaje")
+    }
+  }
+
+  /// Mocny sekret w prompcie Superagenta: tekst człowieka i własne zdanie, nic nie startuje.
+  @Test func sekretWPrompcieSuperagentaDajeTekstCzlowieka() throws {
     var p = opened()
     let t = try #require(prepareToken(p.prepare()))
-    #expect(spawns(p.prepared(token: t, .failure(.busy))).isEmpty)
-    #expect(p.phase == .compose && p.notice == WidgetPlusCopy.busy && p.card == nil)
-    #expect(p.draft == "Write the changelog entry for the new pricing")
+    #expect(spawns(p.prepared(token: t, .failed(.secret))).isEmpty)
+    let c = try #require(p.card)
+    #expect(!c.bySuperagent && c.note == WidgetPlusCopy.preparedSecret && c.prompt == "Write the changelog entry for the new pricing")
   }
 
   @Test func editUruchamiaDokladnieTekstZPolaBezPonownegoPrzepisania() throws {
     var p = opened()
     let t = try #require(prepareToken(p.prepare()))
-    _ = p.prepared(token: t, .success(reply("Prepared text from the superagent.")))
+    _ = p.prepared(token: t, .ready("Prepared text from the superagent."))
     p.edit()
     #expect(p.phase == .compose && p.editing && p.draft == "Prepared text from the superagent.")
     p.type("My corrected text, exactly this.")
@@ -142,7 +147,7 @@ struct WidgetPlusTests {
                       (.noPermission("agent-caller"), BubbleModel.spawnText(.noPermission("agent-caller")))] {
       var p = opened()
       let t = try #require(prepareToken(p.prepare()))
-      _ = p.prepared(token: t, .success(reply("Go")))
+      _ = p.prepared(token: t, .ready("Go"))
       let tok = p.start().compactMap { if case let .spawn(t, _) = $0 { return t }; return nil }.first!
       #expect(spawns(p.started(token: tok, .failure(f))).isEmpty)
       #expect(p.phase == .card && p.card?.error == text)
@@ -197,7 +202,7 @@ struct WidgetPlusTests {
     let e = p.submit()
     #expect(spawns(e).isEmpty && prepareToken(e) != nil, "Enter = Prepare")
     #expect(p.submit().isEmpty && p.toggleAssist().isEmpty, "w trakcie przygotowania Enter i pole wyboru nic nie robią")
-    _ = p.prepared(token: try #require(prepareToken(e)), .success(reply("Prepared text from the superagent.")))
+    _ = p.prepared(token: try #require(prepareToken(e)), .ready("Prepared text from the superagent."))
     #expect(p.phase == .card && spawns(p.submit()).isEmpty)
     // „Edit”: pole z treścią karty, pole wyboru zaznaczone, głównym przyciskiem „Start”; Enter nic nie robi.
     p.edit()
@@ -253,8 +258,30 @@ struct WidgetPlusTests {
     p.update(folders: [site], defaultId: site.id, codex: true, opensTerminal: true)
     p.pickProvider(.codex)
     #expect(p.provider == .codex && p.opensTerminal)
+    let text = p.draft
     p.update(folders: [site], defaultId: site.id, codex: false, opensTerminal: false)
-    #expect(p.provider == .claude)
+    #expect(p.provider == .codex && !p.providerAvailable && p.showsProviderMenu)
+    #expect(p.draft == text && p.providerNotice != nil)
+    #expect(p.prepare().isEmpty && p.submit().isEmpty)
+    _ = p.toggleAssist()
+    #expect(p.start().isEmpty && p.submit().isEmpty)
+    p.pickProvider(.claude)
+    #expect(p.providerNotice == nil && p.providerAvailable)
+    #expect(spawns(p.start()).map(\.provider) == ["claude"])
+  }
+
+  @Test func zmianaNarzedziNiePrzekierowujeGotowejKarty() throws {
+    var p = opened()
+    let token = try #require(prepareToken(p.prepare()))
+    p.update(folders: [site], defaultId: site.id, claude: false, codex: true, opensTerminal: true)
+    _ = p.prepared(token: token, .ready("Review the draft"))
+    #expect(p.card?.provider == .claude && p.providerNotice?.contains("Edit") == true)
+    #expect(p.start().isEmpty)
+    p.edit()
+    p.pickProvider(.codex)
+    p.update(folders: [site], defaultId: site.id, codex: true, opensTerminal: true)
+    #expect(p.provider == .codex && p.draft == "Review the draft")
+    #expect(spawns(p.start()).map(\.provider) == ["codex"])
   }
 
   @Test func domyslnyFolderToProjektNajswiezszegoWlasnegoAgenta() {
@@ -302,31 +329,6 @@ struct WidgetPlusClientTests {
       calls.append((path, (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]))
       completion(reply)
     }
-  }
-
-  @Test func planPrzygotowaniaBezPersonyZeSpawnFor() {
-    let poster = Poster(.response(status: 200, body: Data(#"{"ok":true,"plan":{"id":"x","source":"model","reply":"Changelog","deliveries":[],"actions":[],"spawn":{"project":"p_0123abcd","projectLabel":"site","prompt":"Go","provider":"claude"},"expiresAt":1}}"#.utf8)))
-    let c = CommanderClient(poster: poster)
-    nonisolated(unsafe) var got: CommanderPlanReply?
-    c.planSpawn("  Write the changelog  ", project: "p_0123abcd") { got = try? $0.get() }
-    #expect(poster.calls.count == 1)
-    let call = poster.calls[0]
-    #expect(call.path == "/api/commander/plan")
-    #expect(call.body["persona"] == nil)
-    #expect(call.body["spawnFor"] as? String == "p_0123abcd")
-    #expect(call.body["message"] as? String == "Write the changelog")
-    #expect(call.body["mode"] as? String == "model")
-    #expect(got?.plan.spawn?.prompt == "Go")
-    // Droga Glauki bez zmian: zwykłe ciało planu dalej niesie personę.
-    #expect(CommanderClient.planBody("x")["persona"] as? String == "glauka")
-    #expect(CommanderClient.planBody("x")["spawnFor"] == nil)
-  }
-
-  @Test func zajetaUslugaToBusy() {
-    let c = CommanderClient(poster: Poster(.response(status: 409, body: Data(#"{"ok":false,"error":"The superagent is busy. Try again in a moment."}"#.utf8))))
-    nonisolated(unsafe) var got: CommanderFailure?
-    c.planSpawn("x", project: "p_0123abcd") { if case let .failure(f) = $0 { got = f } }
-    #expect(got == .busy)
   }
 
   @Test func promptStartuWedlugRegulUslugi() {

@@ -1,0 +1,699 @@
+(function () {
+  "use strict";
+  /* THE WING, ALIVE — a silk ribbon bound to live agents.
+     Ruling lines of a twisted 3D ribbon (projected obliquely, sheen lobe on the seam, copper LUT,
+     soft thread-end fade) flowing into the signet. The ribbon width is split into bundles,
+     one per active agent (order = hash of agent.id). Canvas 2D, batched strokes, no per-frame allocation. */
+  var REG = (window.BoardAnims = window.BoardAnims || {});
+  var SIGNET_D = "M21.77,12.02c-.53-.83-1.09-1.6-1.68-2.33-.01-.02-.03-.03-.04-.05C15.85,4.37,10.21,1.34,4.3.38c-.4-.07-.8-.13-1.2-.18-.08,0-.15-.02-.23-.03C2.27.11,1.67.06,1.07.03.81.02.55,0,.3,0c-.1,0-.2,0-.3,0v1.03c1.07.02,2.15.1,3.23.27.26.05.51.1.77.16,2.87.83,5.58,2.49,7.8,5.1,2.46,2.92,3.66,6.32,3.82,9.69-2.49-2.67-5.69-4.76-9.42-5.92-2.07-.64-4.15-.95-6.19-.99v.96c1.93.08,3.9.42,5.87,1.07,4.02,1.33,7.33,3.86,9.71,7.03-.17,2.02-.69,3.99-1.54,5.81-3.04-4.28-8-7.26-14.03-7.3v1c5.9.18,10.57,3.4,13.22,7.83-2.65,4.43-7.31,7.65-13.22,7.83v1c6.04-.03,10.99-3.02,14.03-7.3.85,1.82,1.38,3.79,1.54,5.81-2.38,3.17-5.69,5.7-9.71,7.03-1.97.65-3.94.99-5.87,1.07v.96c2.04-.04,4.12-.34,6.19-.99,3.74-1.16,6.94-3.25,9.42-5.92-.16,3.37-1.36,6.77-3.82,9.69-2.22,2.62-4.93,4.28-7.8,5.1-.26.06-.51.11-.77.16-1.08.17-2.16.25-3.23.27v1.03c.1,0,.2,0,.3,0,.26,0,.52-.02.77-.03.6-.03,1.2-.07,1.8-.14.08,0,.15-.02.23-.03.4-.05.8-.1,1.2-.17,5.9-.96,11.55-3.99,15.75-9.25.01-.02.03-.03.04-.05.59-.74,1.15-1.51,1.68-2.33,2.76-4.19,4.02-8.97,3.98-13.73.04-4.76-1.23-9.54-3.98-13.73ZM13.74,6.82c.86.86,1.68,1.8,2.43,2.85,2.78,3.91,3.83,8.39,3.48,12.73-.63-1.46-1.43-2.85-2.37-4.14.26-3.88-.8-7.92-3.53-11.44ZM15.02,25.75c.92-1.62,1.58-3.39,1.95-5.22.94,1.64,1.66,3.4,2.12,5.22-.46,1.83-1.18,3.58-2.12,5.22-.37-1.83-1.03-3.6-1.95-5.22ZM13.74,44.67c2.74-3.52,3.8-7.55,3.53-11.44.95-1.29,1.74-2.68,2.37-4.14.35,4.33-.7,8.82-3.48,12.73-.75,1.05-1.57,1.99-2.43,2.85ZM16.4,43.71c.3-.35.6-.7.88-1.08,3.96-5.23,4.88-11.34,3.5-16.89,1.38-5.55.46-11.67-3.5-16.89-.28-.37-.58-.73-.88-1.08,4.87,4.63,7.55,11.29,7.64,17.97-.09,6.68-2.77,13.33-7.64,17.97Z";
+  var SIG_W = 25.75, SIG_H = 51.49;
+
+  var STUCK_MS = 180000;      // "working" but silent this long = stuck
+  var DONE_MS = 20000;        // a done bundle cools and fades over this
+  var MAX_LANES = 14;
+  var Q = 9;                  // intensity levels per (lane, zone) stroke bucket
+  var ZONES = 3;              // along the ribbon: body / approach / signet end
+
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function sstep(a, b, x) { var t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
+  function hashStr(s) {
+    var h = 2166136261 >>> 0;
+    for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+    h ^= h >>> 13; h = Math.imul(h, 1274126177) >>> 0; h ^= h >>> 16;
+    return (h >>> 0) / 4294967296;
+  }
+
+  // colour LUT from the original silk (intensity 0..1 -> sRGB 0..255); the preset rebuilds it around its own accent
+  var CU = [235, 103, 15], CU2 = [255, 157, 107], CRM = [255, 232, 217], NB = [0.62, 0.50, 0.42];
+  var KN = null, LUT = new Float32Array(256 * 3);
+  function buildLut() {
+    function sc(c, f) { return [c[0] * f, c[1] * f, c[2] * f]; }
+    // the needs body: the accent muted towards grey (copper gives the original 0.62 / 0.50 / 0.42)
+    NB = [CU[0] / 255 * 0.5 + 0.31, CU[1] / 255 * 0.5 + 0.30, CU[2] / 255 * 0.5 + 0.39];
+    var d1 = sc(CU, 0.2), d2 = sc(CU, 0.49), d3 = sc(CU, 0.81), hi = [CRM[0] + (255 - CRM[0]) * 0.6, CRM[1] + (255 - CRM[1]) * 0.6, CRM[2] + (255 - CRM[2]) * 0.6];
+    KN = [[0, 0, 0, 0], [0.05, d1[0], d1[1], d1[2]], [0.14, d2[0], d2[1], d2[2]], [0.3, d3[0], d3[1], d3[2]], [0.46, CU[0], CU[1], CU[2]], [0.68, CU2[0], CU2[1], CU2[2]], [0.88, CRM[0], CRM[1], CRM[2]], [1, hi[0], hi[1], hi[2]]];
+    for (var k = 0; k < 256; k++) {
+      var x = k / 255, j = 0;
+      while (j < KN.length - 2 && KN[j + 1][0] < x) j++;
+      var a = KN[j], b = KN[j + 1], f = clamp((x - a[0]) / (b[0] - a[0]), 0, 1);
+      LUT[k * 3] = a[1] + (b[1] - a[1]) * f; LUT[k * 3 + 1] = a[2] + (b[2] - a[2]) * f; LUT[k * 3 + 2] = a[3] + (b[3] - a[3]) * f;
+    }
+  }
+  buildLut();
+
+  // per-mode geometry, in design px of the mode's own box. labels = the calm, flat start of each lane (the shape);
+  // names = whether names ride it. Since v11 ambient draws no names and no signet: the stage carries the shared watermark and the clock.
+  // N = ruling lines (threads) along the ribbon, lw = their width, aMin + aGain * intensity = the opacity of one thread (default 0.05 + 0.62).
+  // Ambient (19.10): 300 threads of 0.9 px at 5-60% opacity sat ~1.8 device px apart on the module (pageZoom 800/720) and ran into one
+  // copper haze once the USB link softened them; 140 threads of 1.4 px (~1.56 device px), ~3.9 device px apart, each one bright enough to stand alone
+  var CFG = {
+    band: { W: 720, H: 120, N: 210, path: [[-4, 60], [240, 60], [470, 60], [664, 60]], amp: 15, hBase: 40, hStart: 40, hEnd: 27, K: 1.55,
+      rampIn: 0.14, endFlat: 1, rampOut: 0.22, sag: 26, lw: 0.85, alpha: 1, signet: { h: 64, cx: 688, cy: 60 }, endFade: 0.35, endFadeW: 0.05, halo: 20, labels: false, pulseMs: 7000, waveK: 1 },
+    ambient: { W: 720, H: 720, N: 140, path: [[24, 505], [250, 540], [330, 360], [516, 360]], amp: 20, hBase: 108, hStart: 150, hEnd: 44, K: 0.95,
+      rampIn: 0.2, endFlat: 1, rampOut: 0.2, sag: 120, lw: 1.4, alpha: 1, aMin: 0.14, aGain: 0.9, signet: null, endFade: 0.8, endFadeW: 0.2, halo: 44, labels: true, names: false, pulseMs: 8000, waveK: 1 },
+    inline: { W: 656, H: 36, N: 170, path: [[0, 18], [218, 18], [438, 18], [656, 18]], amp: 1.5, hBase: 12.5, hStart: 12.5, hEnd: 12.5, K: 3.4,
+      rampIn: 0.06, endFlat: 0, rampOut: 0.1, sag: 6, lw: 0.8, alpha: 1, signet: null, endFade: 0.5, endFadeW: 0.06, halo: 16, labels: false, pulseMs: 5200, waveK: 2.2 }
+  };
+
+  // light from top-front, as in the original
+  var LX1 = -0.45 / 1.1180, LX2 = 1.0 / 1.1180, SIN_THETA = 0.85;
+
+  function sprite(r, g, b) {
+    var c = document.createElement("canvas"); c.width = c.height = 128;
+    var x = c.getContext("2d"), gr = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+    gr.addColorStop(0, "rgba(" + r + "," + g + "," + b + ",1)");
+    gr.addColorStop(0.35, "rgba(" + r + "," + g + "," + b + ",0.38)");
+    gr.addColorStop(1, "rgba(" + r + "," + g + "," + b + ",0)");
+    x.fillStyle = gr; x.fillRect(0, 0, 128, 128);
+    return c;
+  }
+
+  function create() {
+    var S = {
+      canvas: null, ctx: null, mode: "band", cfg: CFG.band, cssW: 720, cssH: 120, ratio: 1,
+      lanes: [], byId: Object.create(null), order: [], running: false, raf: 0, tmo: 0, lastFrame: -1e9,
+      lastT: -1, clock: 0, tau: 0, tauF: 0, speed: 0.12, dim: 0.35, act: 0, quietTarget: true,
+      sprites: null, signet: null, endFade: 0.5, endFadeW: 0.06, dirty: true, labelFont: "400 13px \"JetBrains Mono\", ui-monospace, \"SF Mono\", Menlo, monospace",
+      seq: 0, overflow: 0, overflowNames: [], tip: null, aggBox: null, aggA: 0, aggTxt: "", hideEvents: 0, placed: [], nL: 0
+    };
+    // geometry buffers (sized for the largest mode)
+    var NMAX = 320;
+    var gx = new Float32Array(NMAX), gy = new Float32Array(NMAX), gnx = new Float32Array(NMAX), gny = new Float32Array(NMAX);
+    var grx = new Float32Array(NMAX), gry = new Float32Array(NMAX), gh = new Float32Array(NMAX), glit = new Float32Array(NMAX), gu = new Float32Array(NMAX), gfade = new Float32Array(NMAX);
+    var SEG_CAP = NMAX * 48;
+    var sx0 = new Float32Array(SEG_CAP), sy0 = new Float32Array(SEG_CAP), sx1 = new Float32Array(SEG_CAP), sy1 = new Float32Array(SEG_CAP);
+    var sb = new Uint16Array(SEG_CAP), sorder = new Uint32Array(SEG_CAP);
+    var NBK = MAX_LANES * ZONES * Q;   // bucket count (NB, the needs-body colour, lives above: the same name here hid it and turned every lane black)
+    var bcount = new Uint32Array(NBK), bstart = new Uint32Array(NBK + 1), bfill = new Uint32Array(NBK);
+    var laneV0 = new Float32Array(MAX_LANES), laneV1 = new Float32Array(MAX_LANES), laneGain = new Float32Array(MAX_LANES);
+    var laneEndX = new Float32Array(MAX_LANES), laneEndY = new Float32Array(MAX_LANES), laneLX = new Float32Array(MAX_LANES), laneLY = new Float32Array(MAX_LANES);
+    var SAMP = 24, laneSamp = new Float32Array(MAX_LANES * SAMP * 2);
+    // each lane's centre line along the calm left stretch (its name rides on it)
+    var NLMAX = 100, NLc = 0, laneCX = new Float32Array(MAX_LANES * NLMAX), laneCY = new Float32Array(MAX_LANES * NLMAX), laneBoost = new Float32Array(MAX_LANES);
+    var pulU = new Float32Array(MAX_LANES * 8), pulA = new Float32Array(MAX_LANES * 8), pulN = new Uint8Array(MAX_LANES);
+    var colR = new Float32Array(MAX_LANES * ZONES), colG = new Float32Array(MAX_LANES * ZONES), colB = new Float32Array(MAX_LANES * ZONES), colW = new Float32Array(MAX_LANES);
+
+    function newLane(a) {
+      var nm = String(a.name || "agent").replace(/\s+/g, " ").trim();
+      return { id: a.id, name: nm, label: nm.length > 24 ? nm.slice(0, 23) + "…" : nm, hash: hashStr(String(a.id)),
+        w: 0, wT: 1, mix: [0, 0, 0, 0], tgt: [1, 0, 0, 0], prevAge: null, prevWf: null, lastAct: null, doneStart: 0, isDone: false,
+        pT: new Float64Array(8), pA: new Float32Array(8), pi: 0, seen: 0,
+        seq: S.seq++, lhold: 0, la: 0, lf: 0, lfT: 0, lhome: -1, lhomeT: 0, lang: 0, lcf: 1, lhi: 0, lq: null, lA: 0, ltw: 0, ltext: "", lfor: "", boostAt: -1e9 };
+    }
+    function pulse(l, amp) { l.pT[l.pi] = S.clock; l.pA[l.pi] = amp; l.pi = (l.pi + 1) & 7; }
+    function classify(a) {
+      var k = a.detail && a.detail.kind;
+      if (a.group !== "needs" && a.group !== "working" && a.group !== "done") return -1;   // idle / terminal: never woven in
+      if ((k === "stuck" || k === "error") && a.group !== "done") return 2;
+      if (a.group === "working") return (a.ageMs != null && a.ageMs > STUCK_MS) ? 2 : 0;
+      if (a.group === "needs") return 1;
+      if (a.group === "done") return 3;
+      return -1;
+    }
+    var serial = 0;
+    function update(agents, now) {
+      serial++;
+      if (S.lastT < 0) S.clock = performance.now();
+      var list = Array.isArray(agents) ? agents : [];
+      var count = 0;
+      S.overflow = 0; S.overflowNames = [];
+      for (var i = 0; i < list.length; i++) {
+        var a = list[i];
+        if (!a || a.empty || a.id == null) continue;
+        var st = classify(a);
+        if (st < 0) continue;
+        var l = S.byId[a.id];
+        if (!l) {
+          if (st === 3 && (a.ageMs || 0) > DONE_MS) continue;   // finished long ago: not in the ribbon
+          if (count >= MAX_LANES || S.lanes.length >= MAX_LANES) { S.overflow++; S.overflowNames.push(String(a.name || a.id).replace(/\s+/g, " ").trim()); continue; }
+          l = newLane(a); S.byId[a.id] = l; S.lanes.push(l); S.dirty = true;
+          if (st === 0) pulse(l, 0.9);                           // a new working agent enters with one pulse
+        }
+        count++;
+        l.seen = serial; l.name = String(a.name || l.name).replace(/\s+/g, " ").trim();
+        var tg = l.tgt; tg[0] = tg[1] = tg[2] = tg[3] = 0; tg[st] = 1;
+        if (st === 3) {
+          if (!l.isDone) { l.isDone = true; l.doneStart = S.clock - Math.min(DONE_MS, a.ageMs || 0); }
+          l.wT = (S.clock - l.doneStart) > DONE_MS ? 0 : 1;
+        } else { l.isDone = false; l.wT = 1; }
+        if (Array.isArray(a.activity)) {
+          // real event times: any timestamp newer than the last one we saw is a pulse
+          var mx = l.lastAct == null ? -Infinity : l.lastAct, nmx = mx;
+          for (var q = 0; q < a.activity.length; q++) { var ta = +a.activity[q]; if (ta > nmx) nmx = ta; }
+          if (l.lastAct != null && nmx > mx && st !== 3) pulse(l, st === 0 ? 1 : 0.55);
+          if (nmx !== -Infinity) l.lastAct = nmx;
+        } else if (l.prevAge != null && a.ageMs != null && a.ageMs < l.prevAge - 400 && st !== 3) {
+          // activity = ageMs dropped since the previous poll
+          pulse(l, st === 0 ? 1 : 0.55);
+        }
+        l.prevAge = a.ageMs;
+        var wd = 0, wfs = a.workflows || [];
+        for (var w = 0; w < wfs.length; w++) wd += wfs[w].done || 0;
+        if (l.prevWf != null && wd > l.prevWf) pulse(l, 1.25);  // a workflow child finished
+        l.prevWf = wd;
+      }
+      for (var j = 0; j < S.lanes.length; j++) if (S.lanes[j].seen !== serial) S.lanes[j].wT = 0;
+      if (S.dirty) { S.order = S.lanes.slice().sort(function (p, q) { return p.hash - q.hash; }); S.dirty = false; }
+      if (!S.running) paint();
+    }
+
+    function bez(p, t, k) { var m = 1 - t; return m * m * m * p[0][k] + 3 * m * m * t * p[1][k] + 3 * m * t * t * p[2][k] + t * t * t * p[3][k]; }
+    function bezD(p, t, k) { var m = 1 - t; return 3 * m * m * (p[1][k] - p[0][k]) + 6 * m * t * (p[2][k] - p[1][k]) + 3 * t * t * (p[3][k] - p[2][k]); }
+
+    function geometry(t) {
+      var c = S.cfg, N = c.N, P = c.path, tf = S.tauF, tt = S.tau;
+      var omegaPhase = tt; // already integrated in radians
+      for (var i = 0; i < N; i++) {
+        var u = (i + 0.5) / N;
+        gu[i] = u;
+        var bx = bez(P, u, 0), by = bez(P, u, 1), tx = bezD(P, u, 0), ty = bezD(P, u, 1);
+        var tl = Math.hypot(tx, ty) || 1; tx /= tl; ty /= tl;
+        var nx = -ty, ny = tx;
+        var env = sstep(0, 0.16, u) * (1 - sstep(0.62, 1, u));
+        var a1 = 6.2832 * (1.05 * c.waveK * u - 0.11 * tf) + 0.8, a2 = 6.2832 * (0.45 * c.waveK * u + 0.09 * tf) + 2.1;
+        var off = c.amp * env * (0.64 * Math.sin(a1) + 0.36 * Math.sin(a2));
+        var x = bx + nx * off, y = by + ny * off;
+        // ribbon frame tilt from the undulation (derivative of the offset)
+        var doff = c.amp * env * (0.64 * Math.cos(a1) * 6.2832 * 1.05 * c.waveK + 0.36 * Math.cos(a2) * 6.2832 * 0.45 * c.waveK) / (tl || 1);
+        var dx = tx + nx * doff, dy = ty + ny * doff, dl = Math.hypot(dx, dy) || 1; dx /= dl; dy /= dl;
+        nx = -dy; ny = dx;
+        // twist everywhere; both ends are held flat by blending the ruling vector toward the normal
+        // (a held end shows a real half-twist as an edge-on pinch, never a loop)
+        var phi = 6.2832 * c.K * u - omegaPhase + 0.6 * Math.sin(6.2832 * (0.6 * u - 0.06 * tf));
+        var skew = 0.3 + 0.25 * Math.sin(6.2832 * 0.4 * u + 0.1 * tf);
+        var cp = Math.cos(phi), sp = Math.sin(phi);
+        var k = sp * SIN_THETA + skew;
+        var wF = Math.max(1 - sstep(0, c.rampIn, u), c.endFlat * sstep(1 - c.rampOut, 1, u)), wT = 1 - wF;
+        grx[i] = (cp * nx + k * dx) * wT + nx * wF; gry[i] = (cp * ny + k * dy) * wT + ny * wF;
+        gx[i] = x; gy[i] = y; gnx[i] = nx; gny[i] = ny;
+        var h = c.hBase * (0.88 + 0.12 * Math.sin(6.2832 * 0.3 * u + 1.0));
+        h = c.hStart + (h - c.hStart) * sstep(0, c.rampIn * 1.3, u);
+        gh[i] = h + (c.hEnd - h) * sstep(0.7, 1, u);
+        var ndl = -sp * LX1 + cp * LX2;
+        var s5 = sp > 0 ? sp * sp * sp * sp * sp : 0;
+        var lit = 0.2 + 0.9 * Math.pow(ndl > 0 ? ndl : 0, 1.5) + 0.2 * (ndl < 0 ? -ndl * ndl * ndl : 0) + 0.95 * s5;
+        lit = lit * wT + 0.96 * wF;
+        glit[i] = lit > 1.35 ? 1 : lit / 1.35;
+        gfade[i] = (c.labels ? 0.45 + 0.55 * sstep(0, 0.12, u) : sstep(0, 0.05, u)) * (1 - c.endFade * sstep(1 - c.endFadeW, 1, u));
+      }
+    }
+
+    function laneColours() {
+      // lane colour per zone = blend of state colours; zone 2 (signet end) turns amber for needs
+      var L = S.order;
+      for (var li = 0; li < L.length && li < MAX_LANES; li++) {
+        var m = L[li].mix, ws = m[0] + m[1] + m[2] + m[3] || 1;
+        var w0 = m[0] / ws, w1 = m[1] / ws, w2 = m[2] / ws, w3 = m[3] / ws;
+        for (var z = 0; z < ZONES; z++) {
+          var amb = w1 * (z === 0 ? 0.12 : z === 1 ? 0.55 : 1);
+          var rest = w1 - amb;
+          // working: copper (LUT handles brightness), needs body: muted copper-grey, stuck: dusky red, done: cream
+          colR[li * 3 + z] = w0 * 1 + rest * NB[0] + amb * 243 / 255 + w2 * 0.95 + w3 * CRM[0] / 255;
+          colG[li * 3 + z] = w0 * 1 + rest * NB[1] + amb * 187 / 255 + w2 * 0.42 + w3 * CRM[1] / 255;
+          colB[li * 3 + z] = w0 * 1 + rest * NB[2] + amb * 82 / 255 + w2 * 0.37 + w3 * CRM[2] / 255;
+        }
+        colW[li] = w0;
+      }
+    }
+
+    // ---------- names ride their own lanes (ambient) ----------
+    // Same treatment as the ribbons ambient: a name sits on the calm, still-flat start of its own lane,
+    // rotated to the wing's slope there (max 12 deg), led by a small state dot (amber needs you, copper
+    // working, rust stuck), 40% cream (60% while active or waiting for you) with a 3 px dark halo.
+    // Spatial neighbours are staggered along the lane. Placement runs in arrival order: a later name that
+    // would touch an earlier one slides along its own lane (x only, first right, then back toward the start,
+    // never through another name) until clear, and glides back when the way is free. A name with no clear
+    // spot fades out early and returns once one frees up. In 1.5 s, out 2 s, never a jump.
+    var LEAD = 9, HH = 9, PADX = 12, PADY = 4, MAXANG = 12 * Math.PI / 180, QC = new Float64Array(11);
+    var CREAM_RGB = "255,232,217", HALO_RGB = "20,19,18";
+    function boostOf(l) { var a = performance.now() - l.boostAt; return a < 0 || a > 2000 ? 0 : sstep(0, 150, a) * (1 - sstep(1400, 2000, a)); }
+    function labelOf(ctx, l) {
+      if (l.lfor === l.name) return l.ltext;
+      var s = l.name;
+      if (s.length > 24) { var cut = s.slice(0, 24), sp = cut.lastIndexOf(" "); s = (sp >= 12 ? cut.slice(0, sp) : cut.slice(0, 23)).replace(/[\s,.:;·-]+$/, "") + "…"; }
+      if (ctx.measureText(s).width > 180) { while (s.length > 2 && ctx.measureText(s + "…").width > 180) s = s.slice(0, -1); s = s.replace(/\s+$/, "") + "…"; }
+      l.ltext = s; l.lfor = l.name; l.ltw = ctx.measureText(s).width;
+      return s;
+    }
+    // a name whose dot sits at float sample f of lane li: out[0..7] corners, out[8] angle, out[9..10] anchor
+    function laneBox(li, f, tw, ang, out, padX, padY) {
+      var b = li * NLMAX, i = Math.floor(f);
+      if (i < 0) i = 0; if (i > NLc - 2) i = NLc - 2;
+      var u = clamp(f - i, 0, 1), ax = laneCX[b + i] + (laneCX[b + i + 1] - laneCX[b + i]) * u, ay = laneCY[b + i] + (laneCY[b + i + 1] - laneCY[b + i]) * u;
+      // the slope of the wing's calm left stretch, shared by every lane (a single lane's own heading
+      // swings with the twist and would fan the names across each other)
+      if (ang == null) ang = S.lAng;
+      var c = Math.cos(ang), s = Math.sin(ang), a0 = -7 - padX, a1 = LEAD + tw + 3 + padX, hh = HH + padY;
+      out[0] = ax + c * a0 + s * hh; out[1] = ay + s * a0 - c * hh;
+      out[2] = ax + c * a1 + s * hh; out[3] = ay + s * a1 - c * hh;
+      out[4] = ax + c * a1 - s * hh; out[5] = ay + s * a1 + c * hh;
+      out[6] = ax + c * a0 - s * hh; out[7] = ay + s * a0 + c * hh;
+      out[8] = ang; out[9] = ax; out[10] = ay;
+      return out;
+    }
+    function sepAxis(P, Q, k) {
+      var nx = P[2 * k + 1] - P[2 * k + 3], ny = P[2 * k + 2] - P[2 * k], pa = 1e9, pb = -1e9, qa = 1e9, qb = -1e9;
+      for (var j = 0; j < 4; j++) {
+        var p = P[2 * j] * nx + P[2 * j + 1] * ny, q = Q[2 * j] * nx + Q[2 * j + 1] * ny;
+        if (p < pa) pa = p; if (p > pb) pb = p; if (q < qa) qa = q; if (q > qb) qb = q;
+      }
+      return pb < qa || qb < pa;
+    }
+    function quadsOverlap(P, Q) { return !(sepAxis(P, Q, 0) || sepAxis(P, Q, 1) || sepAxis(Q, P, 0) || sepAxis(Q, P, 1)); }
+    function clearOf(q) { for (var j = 0; j < S.placed.length; j++) if (quadsOverlap(q, S.placed[j].q)) return false; return true; }
+    function spotClear(li, l, d, px, py) {
+      laneBox(li, l.lhome + d, l.ltw, null, QC, px, py);
+      // only where the wing runs within 12 deg of level (its calm left stretch, u <= 0.2)
+      if (QC[9] < 16 || QC[9] + LEAD + l.ltw > S.cfg.W - 18 || l.lhome + d > S.cfg.N * 0.2) return false;
+      return clearOf(QC);
+    }
+    function wayClear(li, l, from, to) {
+      var st = to > from ? 4 : -4;
+      for (var f = from + st; st > 0 ? f < to : f > to; f += st) if (!spotClear(li, l, f, 2, 2)) return false;
+      return true;
+    }
+    function wrap(ctx, text, maxW) {
+      var words = String(text).split(" "), lines = [], cur = "";
+      for (var i = 0; i < words.length; i++) {
+        var w = words[i], tryS = cur ? cur + " " + w : w;
+        if (ctx.measureText(tryS).width <= maxW) { cur = tryS; continue; }
+        if (cur) lines.push(cur);
+        cur = w;
+        while (ctx.measureText(cur).width > maxW && cur.length > 4) { var k = cur.length - 1; while (k > 4 && ctx.measureText(cur.slice(0, k)).width > maxW) k--; lines.push(cur.slice(0, k)); cur = cur.slice(k); }
+      }
+      if (cur) lines.push(cur);
+      if (lines.length > 2) { var l2 = lines[1]; while (l2.length > 2 && ctx.measureText(l2 + "…").width > maxW) l2 = l2.slice(0, -1); lines = [lines[0], l2.replace(/\s+$/, "") + "…"]; }
+      return lines;
+    }
+    function rrect(ctx, x, y, w, h, r) {
+      ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+    }
+    function drawLabels(ctx, t, dtMs, L, nL, c) {
+      var dt = dtMs / 1000, i, j, l, li, i8 = Math.max(2, Math.round(c.N * 0.12));
+      // (never descending more than 4 deg: the lowest lanes start just above the footer)
+      var aRaw = clamp(Math.atan2(gy[i8] - gy[0], gx[i8] - gx[0]), -MAXANG, 4 * Math.PI / 180);
+      S.lAng = S.lAng == null ? aRaw : S.lAng + (aRaw - S.lAng) * (1 - Math.exp(-dt / 1.5));
+      ctx.font = S.labelFont; ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.lineJoin = "round"; ctx.globalAlpha = 1;
+      var list = [];
+      for (li = 0; li < nL; li++) list.push(li);
+      // names that stay go first (in arrival order); a name on its way out never pushes anyone aside
+      list.sort(function (a, b) { var A = L[a], B = L[b]; return (B.wT > 0 ? 1 : 0) - (A.wT > 0 ? 1 : 0) || A.seq - B.seq; });
+      S.placed.length = 0;
+      var eH = 1 - Math.exp(-dt / 0.8), eHi = 1 - Math.exp(-dt / 1), eA = 1 - Math.exp(-dt / 0.4);
+      for (var n = 0; n < list.length; n++) {
+        li = list[n]; l = L[li];
+        var want = l.wT > 0 && l.w > 0.5, fresh = l.la <= 0;
+        l.la = want ? Math.min(1, l.la + dt / 1.5) : Math.max(0, l.la - dt / 2);   // in over 1.5 s, out over 2 s
+        if (l.la <= 0 || NLc < 4) { if (l.la <= 0) { l.lf = l.lfT = 0; l.lcf = 1; l.lhome = -1; } l.lA = 0; continue; }
+        labelOf(ctx, l);
+        // home: the lane's own start, where the wing is still held flat (its lanes converge and cross
+        // ~30 px further on); spatial neighbours alternate between two spots 24 px apart along the lane
+        var b0 = li * NLMAX, sp = Math.max(0.5, Math.hypot(laneCX[b0 + 8] - laneCX[b0], laneCY[b0 + 8] - laneCY[b0]) / 8);
+        l.lhomeT = (4 + (li % 2) * 24) / sp;
+        if (l.lhome < 0) l.lhome = l.lhomeT;
+        l.lhome += (l.lhomeT - l.lhome) * eH;
+        var lastP = -1e12; for (j = 0; j < 8; j++) if (l.pA[j] > 0 && l.pT[j] > lastP) lastP = l.pT[j];
+        var hiT = l.mix[1] > 0.5 ? 1 : l.mix[0] > 0.5 && t - lastP < 20000 ? 1 : 0;
+        l.lhi += (hiT - l.lhi) * eHi;
+        // search along the lane: first to the right of home, then back toward its start; the way from
+        // where the name is now must be clear too (a name never glides through another one)
+        var tgt = -1, fMax = NLc - 2 - l.lhome, fMin = 1 - l.lhome, jump = fresh || l.lcf < 0.05;
+        if (want) for (var d = 0, dir = 1; ; ) {
+          if (spotClear(li, l, d, PADX, PADY) && (jump || wayClear(li, l, l.lf, d))) { tgt = d; break; }
+          d += 4 * dir;
+          if (dir > 0 && d > fMax) { dir = -1; d = -4; }
+          if (dir < 0 && d < fMin) break;
+        }
+        // nowhere clear and reachable: stop here; when another name is closing in, fade out early (0.2 s)
+        // and come back at a clear spot once the way is free (an invisible name may start anywhere)
+        var cornered = false;
+        if (tgt < 0) { tgt = jump ? l.lfT : l.lf; cornered = want && !jump && !spotClear(li, l, l.lf, PADX * 0.5, PADY * 0.5); }
+        l.lfT = tgt;
+        if (jump) l.lf = tgt;   // not on screen (new, or hidden by the guard): it may start at its clear spot
+        l.lf += (tgt - l.lf) * (1 - Math.exp(-dt / (tgt > l.lf ? 0.18 : 0.5)));
+        laneBox(li, l.lhome + l.lf, l.ltw, null, QC, 0, 0);
+        if (fresh) l.lang = QC[8]; else l.lang += (QC[8] - l.lang) * eA;
+        if (!l.lq) l.lq = new Float64Array(11);
+        laneBox(li, l.lhome + l.lf, l.ltw, l.lang, l.lq, 0, 0);
+        var hit = false;
+        for (j = 0; j < S.placed.length; j++) if (S.placed[j].a > 0.004 && quadsOverlap(l.lq, S.placed[j].q)) { hit = true; break; }
+        // last resort: never draw two names over each other; a hidden name waits 0.6 s clear before it returns
+        if (hit) { if (l.lcf > 0.05) S.hideEvents++; l.lcf = 0; l.lhold = t + 600; }
+        else if (cornered) { l.lcf *= Math.exp(-dt / 0.2); if (l.lcf < 0.05) { l.lcf = 0; l.lhold = t + 600; S.softHides = (S.softHides || 0) + 1; } }
+        else if (!(t < l.lhold)) l.lcf += (1 - l.lcf) * eA;
+        var doneF = l.isDone ? 1 - clamp((t - l.doneStart) / DONE_MS, 0, 1) : 1;
+        var a = (0.4 + 0.2 * l.lhi + 0.25 * boostOf(l)) * sstep(0, 1, l.la) * l.lcf * doneF;
+        l.lA = a;
+        S.placed.push({ q: l.lq, a: sstep(0, 1, l.la) * doneF });
+        if (a < 0.004) continue;
+        ctx.save();
+        ctx.translate(l.lq[9], l.lq[10]); ctx.rotate(l.lang);
+        var dc = l.mix[1] > 0.5 ? "243,187,82" : l.mix[2] > 0.5 ? "176,98,78" : l.mix[0] > 0.5 ? (CU[0] | 0) + "," + (CU[1] | 0) + "," + (CU[2] | 0) : null;
+        if (dc) {
+          ctx.fillStyle = "rgba(" + HALO_RGB + "," + (0.85 * Math.min(1, a * 2.4)).toFixed(3) + ")"; ctx.beginPath(); ctx.arc(0, 0.5, 5.5, 0, 6.2832); ctx.fill();
+          ctx.fillStyle = "rgba(" + dc + "," + (0.95 * Math.min(1, a * 1.9)).toFixed(3) + ")"; ctx.beginPath(); ctx.arc(0, 0.5, 2.6, 0, 6.2832); ctx.fill();
+        }
+        ctx.lineWidth = 6; ctx.strokeStyle = "rgba(" + HALO_RGB + "," + (0.9 * Math.min(1, a * 2.4)).toFixed(3) + ")";
+        ctx.strokeText(l.ltext, LEAD, 0.5);
+        ctx.fillStyle = "rgba(" + CREAM_RGB + "," + a.toFixed(3) + ")";
+        ctx.fillText(l.ltext, LEAD, 0.5);
+        ctx.restore();
+      }
+      // overflow (more agents than lanes): one quiet "+N" in the bottom-right corner
+      S.aggA = S.overflow ? Math.min(1, S.aggA + dt / 1.5) : Math.max(0, S.aggA - dt / 2);
+      if (S.overflow) S.aggTxt = "+" + S.overflow;
+      S.aggBox = null;
+      if (S.aggA > 0.004 && S.aggTxt) {
+        var ax = c.W - 20, ay = c.H - 20, atw = ctx.measureText(S.aggTxt).width;
+        S.aggBox = { x0: ax - atw - 12, y0: ay - 16, x1: ax + 12, y1: ay + 16 };
+        ctx.textAlign = "right";
+        ctx.fillStyle = "rgba(" + CREAM_RGB + "," + (0.3 * sstep(0, 1, S.aggA)).toFixed(3) + ")";
+        ctx.fillText(S.aggTxt, ax, ay + 0.5);
+        ctx.textAlign = "left";
+      }
+      // tap: the full name in a small tooltip near the touch point for 2 s
+      var tp = S.tip;
+      if (tp) {
+        var age = performance.now() - tp.at;
+        if (age > 2000) S.tip = null;
+        else {
+          var ta = sstep(0, 150, age) * (1 - sstep(1500, 2000, age)), mw = 0;
+          for (i = 0; i < tp.lines.length; i++) mw = Math.max(mw, ctx.measureText(tp.lines[i]).width);
+          var bw = Math.ceil(mw) + 20, bh = tp.lines.length * 16 + 12;
+          var bx = clamp(tp.x - bw / 2, 12, c.W - 12 - bw), by = tp.y - bh - 22;
+          if (by < 8) by = tp.y + 22;
+          if (by + bh > c.H - 8) by = c.H - 8 - bh;
+          rrect(ctx, bx + 0.5, by + 0.5, bw, bh, 6);
+          ctx.fillStyle = "rgba(32,30,27," + (0.94 * ta).toFixed(3) + ")"; ctx.fill();
+          ctx.lineWidth = 1; ctx.strokeStyle = "rgba(" + CREAM_RGB + "," + (0.14 * ta).toFixed(3) + ")"; ctx.stroke();
+          ctx.fillStyle = "rgba(" + CREAM_RGB + "," + (0.88 * ta).toFixed(3) + ")";
+          for (i = 0; i < tp.lines.length; i++) ctx.fillText(tp.lines[i], bx + 10, by + 14 + i * 16);
+        }
+      }
+    }
+    function inLabel(l, x, y, pad) {
+      if (!l.lq || l.lA < 0.05) return false;
+      var c = Math.cos(l.lang), s = Math.sin(l.lang), dx = x - l.lq[9], dy = y - l.lq[10];
+      var al = dx * c + dy * s, pp = -dx * s + dy * c;
+      return al >= -7 - pad && al <= LEAD + l.ltw + 3 + pad && Math.abs(pp) <= HH + pad;
+    }
+    function tapFeedback(l, x, y, text) {
+      if (!S.cfg.names || !S.ctx) return;
+      if (l) l.boostAt = performance.now();
+      S.ctx.font = S.labelFont;
+      S.tip = { x: x, y: y, at: performance.now(), lines: wrap(S.ctx, text != null ? text : l.name, 340) };
+      if (!S.running) paint();
+    }
+
+    function paint() { if (S.ctx) draw(S.lastT < 0 ? performance.now() : S.lastT, true); }
+
+    function draw(t, repaint) {
+      var ctx = S.ctx; if (!ctx) return;
+      var c = S.cfg, N = c.N;
+      var dt = S.lastT < 0 ? 0 : clamp(t - S.lastT, 0, 100);
+      if (repaint) dt = 0;
+      S.lastT = t; S.clock = t;
+      var k15 = 1 - Math.exp(-dt / 1500), k12 = 1 - Math.exp(-dt / 1200), k30 = 1 - Math.exp(-dt / 3000);
+      // lanes ease
+      var L = S.order, nW = 0, nNeeds = 0, removed = false;
+      for (var li = 0; li < L.length; li++) {
+        var l = L[li];
+        if (l.isDone && (t - l.doneStart) > DONE_MS) l.wT = 0;
+        l.w += (l.wT - l.w) * k15;
+        for (var s = 0; s < 4; s++) l.mix[s] += (l.tgt[s] - l.mix[s]) * k12;
+        if (l.wT > 0 && l.tgt[0] > 0.5) nW++;
+        if (l.wT > 0 && l.tgt[1] > 0.5) nNeeds++;
+        if (l.wT === 0 && l.w < 0.004) removed = true;
+      }
+      if (removed) {
+        S.lanes = S.lanes.filter(function (x) { if (x.wT === 0 && x.w < 0.004) { delete S.byId[x.id]; return false; } return true; });
+        S.order = S.lanes.slice().sort(function (p, q) { return p.hash - q.hash; }); L = S.order;
+      }
+      var quiet = nW === 0;
+      S.speed += ((quiet ? 0.08 : 1) - S.speed) * k30;
+      S.dim += ((quiet ? 0.35 : 1) - S.dim) * k30;
+      S.act += (Math.min(1, nW / 3) - S.act) * k30;
+      // twist: one full seam pass along the ribbon ~ 40 s at full speed
+      S.tau += (dt / 1000) * S.speed * (6.2832 * c.K / 40);
+      S.tauF += (dt / 1000) * (0.25 + 0.75 * S.speed) * 0.35;
+
+      // lane layout across the ribbon width v in [-1, 1]
+      var nL = Math.min(L.length, MAX_LANES), wsum = 0, gsum = 0, GAP = 0.045;
+      for (li = 0; li < nL; li++) { wsum += L[li].w; if (li > 0) gsum += GAP * Math.min(L[li].w, L[li - 1].w); }
+      var span = 2 - gsum, v = -1;
+      for (li = 0; li < nL; li++) {
+        if (li > 0) v += GAP * Math.min(L[li].w, L[li - 1].w);
+        var wv = wsum > 0 ? span * L[li].w / Math.max(wsum, 1e-6) : 0;
+        // a lone growing lane does not snap to full width: scale by its own weight when it is the only one
+        if (wsum < 1) wv = span * L[li].w / 1;
+        laneV0[li] = v; laneV1[li] = v + wv; v += wv;
+        var m = L[li].mix;
+        var done = L[li].isDone ? clamp((t - L[li].doneStart) / DONE_MS, 0, 1) : 0;
+        var sh = 1;
+        laneGain[li] = Math.min(1, L[li].w * 1.4) * (m[0] * 1.0 + m[1] * 0.5 + m[2] * 0.5 + m[3] * 0.85 * (1 - done) * (1 - done));
+        pulN[li] = 0;
+        for (var p = 0; p < 8; p++) {
+          var age = t - L[li].pT[p];
+          if (L[li].pA[p] <= 0 || age < 0 || age > c.pulseMs * 1.15) continue;
+          var up = age / c.pulseMs;
+          pulU[li * 8 + pulN[li]] = up;
+          pulA[li * 8 + pulN[li]] = L[li].pA[p] * sstep(0, 0.12, up) * m[0] * (1 - 0.6 * m[2]);
+          pulN[li]++;
+        }
+      }
+      if (wsum < 1 && nL > 0) { // centre the partial ribbon
+        var shift = -(laneV0[0] + laneV1[nL - 1]) / 2;
+        for (li = 0; li < nL; li++) { laneV0[li] += shift; laneV1[li] += shift; }
+      }
+      laneColours();
+      geometry(t);
+      NLc = c.labels ? Math.min(NLMAX, Math.ceil(N * 0.24)) : 0;
+      for (li = 0; li < nL; li++) laneBoost[li] = boostOf(L[li]);
+
+      // build segments
+      var nseg = 0;
+      bcount.fill(0);
+      var dimG = S.dim, sag = c.sag, lw = c.lw;
+      var tsec = t / 1000;
+      var sampEvery = Math.max(1, Math.floor(N / SAMP));
+      for (var i = 0; i < N; i++) {
+        var u = gu[i], cx = gx[i], cy = gy[i], rx = grx[i] * gh[i], ry = gry[i] * gh[i];
+        var base = glit[i] * gfade[i];
+        var zone = u < 0.6 ? 0 : u < 0.8 ? 1 : 2;
+        var sagU = Math.pow(Math.sin(Math.PI * clamp(u * 1.05, 0, 1)), 1.3);
+        for (li = 0; li < nL; li++) {
+          if (i < NLc) {
+            var mc = L[li].mix, vmc = (laneV0[li] + laneV1[li]) * 0.5;
+            laneCX[li * NLMAX + i] = cx + vmc * rx + mc[2] * sag * 0.15 * sagU; laneCY[li * NLMAX + i] = cy + vmc * ry + mc[2] * sag * sagU;
+          }
+          var g = laneGain[li];
+          if (g <= 0.003) continue;
+          var mm = L[li].mix;
+          var v0 = laneV0[li], v1 = laneV1[li];
+          if (v1 - v0 < 0.004) continue;
+          var oy = mm[2] * sag * sagU, ox = mm[2] * sag * 0.15 * sagU;
+          // working shimmer travels slowly toward the signet; needs / stuck hold still
+          var shimmer = 1 - 0.22 * mm[0] * (0.5 + 0.5 * Math.sin(6.2832 * (2.1 * u - tsec / 11) + L[li].hash * 6.28));
+          var pls = 0, np = pulN[li];
+          for (var p2 = 0; p2 < np; p2++) {
+            var dx = (u - pulU[li * 8 + p2]) / 0.05;
+            if (dx > -3 && dx < 3) pls += pulA[li * 8 + p2] * Math.exp(-dx * dx);
+          }
+          var I0 = base * g * shimmer * dimG * 0.9 * (1 + 1.1 * mm[1] * sstep(0.5, 1, u) / Math.max(0.3, dimG)) * (1 + 0.8 * laneBoost[li]);
+          var laneTone = 0.88 + 0.24 * L[li].hash;
+          var pieces = Math.max(2, Math.ceil((v1 - v0) * 5));
+          var dv = (v1 - v0) / pieces;
+          for (var q = 0; q < pieces; q++) {
+            var va = v0 + q * dv, vb = va + dv, vm = (va + vb) * 0.5;
+            var av = vm < 0 ? -vm : vm;
+            var edge = (0.3 + 0.7 * (1 - sstep(0.5, 1, av))) * (q === 0 || q === pieces - 1 ? 0.72 : 1) * laneTone;
+            var I = I0 * edge + pls * (0.55 + 0.45 * edge);
+            if (I < 0.025) continue;
+            var lev = (I * Q) | 0; if (lev >= Q) lev = Q - 1;
+            if (nseg >= SEG_CAP) break;
+            sx0[nseg] = cx + va * rx + ox; sy0[nseg] = cy + va * ry + oy;
+            sx1[nseg] = cx + vb * rx + ox; sy1[nseg] = cy + vb * ry + oy;
+            var b = (li * ZONES + zone) * Q + lev;
+            sb[nseg] = b; bcount[b]++; nseg++;
+          }
+          if (i % sampEvery === 0) {
+            var si = (li * SAMP + Math.min(SAMP - 1, (i / sampEvery) | 0)) * 2;
+            var vmid = (v0 + v1) * 0.5;
+            laneSamp[si] = cx + vmid * rx + ox; laneSamp[si + 1] = cy + vmid * ry + oy;
+          }
+          if (i === N - 1) { var vm2 = (v0 + v1) * 0.5; laneEndX[li] = cx + vm2 * rx + ox; laneEndY[li] = cy + vm2 * ry + oy; }
+          if (i === 0) { var vm3 = (v0 + v1) * 0.5; laneLX[li] = cx + vm3 * rx; laneLY[li] = cy + vm3 * ry; }
+        }
+      }
+      // counting sort by bucket
+      var acc = 0;
+      for (var bi = 0; bi < NBK; bi++) { bstart[bi] = acc; bfill[bi] = acc; acc += bcount[bi]; }
+      bstart[NBK] = acc;
+      for (var si2 = 0; si2 < nseg; si2++) sorder[bfill[sb[si2]]++] = si2;
+
+      // ---- paint ----
+      var sc = Math.min(S.cssW / c.W, S.cssH / c.H), ox0 = (S.cssW - c.W * sc) / 2, oy0 = (S.cssH - c.H * sc) / 2;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = "source-over";
+      ctx.globalAlpha = 1;
+      ctx.clearRect(0, 0, S.canvas.width, S.canvas.height);
+      ctx.setTransform(S.ratio * sc, 0, 0, S.ratio * sc, S.ratio * ox0, S.ratio * oy0);
+      ctx.globalCompositeOperation = "lighter";
+      ctx.lineWidth = lw;
+      ctx.lineCap = "butt";
+      for (bi = 0; bi < NBK; bi++) {
+        var n0 = bstart[bi], n1 = bstart[bi + 1];
+        if (n1 === n0) continue;
+        var lev2 = bi % Q, z2 = ((bi / Q) | 0) % ZONES, ln = (bi / (Q * ZONES)) | 0;
+        var Iq = (lev2 + 0.5) / Q;
+        // working share takes its colour from the silk LUT (brighter = peach -> cream), others from their state colour
+        var cw = colW[ln], li3 = (ln * 3 + z2);
+        var lk = (clamp(0.34 + 0.62 * Iq, 0, 1) * 255) | 0;
+        var r = cw * LUT[lk * 3] * 1 + (colR[li3] - cw) * 255 * (0.55 + 0.45 * Iq);
+        var gg = cw * LUT[lk * 3 + 1] + (colG[li3] - cw) * 255 * (0.55 + 0.45 * Iq);
+        var bb = cw * LUT[lk * 3 + 2] + (colB[li3] - cw) * 255 * (0.55 + 0.45 * Iq);
+        ctx.strokeStyle = "rgb(" + (r > 255 ? 255 : r | 0) + "," + (gg > 255 ? 255 : gg | 0) + "," + (bb > 255 ? 255 : bb | 0) + ")";
+        ctx.globalAlpha = clamp((c.aMin != null ? c.aMin : 0.05) + (c.aGain != null ? c.aGain : 0.62) * Iq, 0, 1) * c.alpha;
+        ctx.beginPath();
+        for (var o = n0; o < n1; o++) { var sidx = sorder[o]; ctx.moveTo(sx0[sidx], sy0[sidx]); ctx.lineTo(sx1[sidx], sy1[sidx]); }
+        ctx.stroke();
+      }
+
+      // needs: amber halo where the bundle meets the signet (breathes slowly)
+      var spr = S.sprites, flare = 0, haloK = 1 / Math.sqrt(Math.max(1, nNeeds));
+      for (li = 0; li < nL; li++) {
+        var mN = L[li].mix[1] * Math.min(1, L[li].w * 1.3);
+        if (mN > 0.01) {
+          var br = 0.78 + 0.22 * Math.sin(tsec * 6.2832 / 4.5 + L[li].hash * 6.28);
+          var hs = c.halo * (0.9 + 0.1 * br);
+          ctx.globalAlpha = 0.5 * mN * br * haloK;
+          ctx.drawImage(spr.amber, laneEndX[li] - hs, laneEndY[li] - hs, hs * 2, hs * 2);
+          ctx.globalAlpha = 0.85 * mN;
+          ctx.drawImage(spr.amber, laneEndX[li] - hs * 0.14, laneEndY[li] - hs * 0.14, hs * 0.28, hs * 0.28);
+        }
+        // pulses arriving at the signet make it flare
+        for (var p3 = 0; p3 < 8; p3++) {
+          var arr = t - (L[li].pT[p3] + c.pulseMs);
+          if (L[li].pA[p3] > 0 && arr > 0 && arr < 6000) flare += L[li].pA[p3] * Math.exp(-arr / 1500) * (1 - Math.exp(-arr / 250));
+        }
+      }
+      // signet: cream, glow breathes with total activity — ambient: a quiet 20% cream outline, no glow
+      if (c.signet && c.signet.outline) {
+        var sgo = c.signet, s2o = sgo.h / SIG_H, swo = SIG_W * s2o;
+        ctx.globalCompositeOperation = "source-over";
+        ctx.save();
+        ctx.translate(sgo.cx - swo / 2, sgo.cy - sgo.h / 2);
+        ctx.scale(s2o, s2o);
+        ctx.globalAlpha = 0.2;
+        ctx.strokeStyle = "rgb(" + CREAM_RGB + ")"; ctx.lineWidth = 1 / s2o; ctx.lineJoin = "round";
+        ctx.stroke(S.signet);
+        ctx.restore();
+      } else if (c.signet) {
+        var sg = c.signet, s2 = sg.h / SIG_H, sw = SIG_W * s2;
+        var breathe = 0.82 + 0.18 * Math.sin(tsec * 6.2832 / 7);
+        var glowA = (0.07 + 0.26 * S.act * breathe + 0.3 * Math.min(1.2, flare)) * (0.6 + 0.4 * S.dim);
+        var gs = sg.h * 0.52;
+        ctx.globalAlpha = clamp(glowA, 0, 1);
+        ctx.drawImage(spr.copper, sg.cx - gs, sg.cy - gs, gs * 2, gs * 2);
+        ctx.globalCompositeOperation = "source-over";
+        ctx.save();
+        ctx.translate(sg.cx - sw / 2, sg.cy - sg.h / 2);
+        ctx.scale(s2, s2);
+        ctx.globalAlpha = 0.72 + 0.2 * S.dim + 0.08 * Math.min(1, flare);
+        ctx.fillStyle = "rgb(" + CREAM_RGB + ")";
+        ctx.fill(S.signet);
+        ctx.restore();
+      }
+      ctx.globalCompositeOperation = "source-over";
+      // names ride their own lanes only where the mode asks for them (no mode does since v11; see CFG and drawLabels)
+      S.nL = nL;
+      if (c.names) drawLabels(ctx, t, dt, L, nL, c);
+      ctx.globalAlpha = 1;
+      S.nseg = nseg;
+    }
+
+    // rAF drives the loop; a timer backs it up where rAF is not delivered (headless capture, some embeds)
+    function schedule() {
+      if (S.raf || S.tmo) return;
+      S.raf = requestAnimationFrame(loop);
+      S.tmo = setTimeout(loop, 40);
+    }
+    function loop() {
+      if (S.raf) cancelAnimationFrame(S.raf);
+      if (S.tmo) clearTimeout(S.tmo);
+      S.raf = 0; S.tmo = 0;
+      if (!S.running || document.hidden) return;   // hidden: stop; visibilitychange resumes
+      var now = performance.now();
+      if (now - S.lastFrame >= 32) { S.lastFrame = now; draw(now); }
+      schedule();
+    }
+    function onVis() { if (!document.hidden && S.running) schedule(); }
+
+    var api = {
+      name: "The wing, alive",
+      create: create,
+      mount: function (canvas) {
+        S.canvas = canvas; S.ctx = canvas.getContext("2d");
+        if (!S.sprites) S.sprites = { copper: sprite(CU[0] | 0, CU[1] | 0, CU[2] | 0), amber: sprite(243, 187, 82) };
+        if (!S.signet) S.signet = new Path2D(SIGNET_D);
+        document.removeEventListener("visibilitychange", onVis);
+        document.addEventListener("visibilitychange", onVis);
+      },
+      resize: function (cssW, cssH, ratio) {
+        S.cssW = cssW; S.cssH = cssH; S.ratio = ratio || 1;
+        if (S.canvas) { S.canvas.width = Math.max(1, Math.round(cssW * S.ratio)); S.canvas.height = Math.max(1, Math.round(cssH * S.ratio)); }
+        paint();
+      },
+      update: update,
+      start: function () {
+        if (!S.canvas) return;
+        S.ctx = S.canvas.getContext("2d"); S.running = true; S.lastT = -1;
+        paint();
+        schedule();
+      },
+      stop: function () { S.running = false; if (S.raf) cancelAnimationFrame(S.raf); if (S.tmo) clearTimeout(S.tmo); S.raf = 0; S.tmo = 0; },
+      draw: function (tMs) { draw(tMs); },
+      setMode: function (mode) { S.mode = CFG[mode] ? mode : "band"; S.cfg = CFG[S.mode]; paint(); },
+      // optional: which agent is under a point (css px of the canvas): the nearest lane; a mode with names also
+      // resolves a name on its lane and answers the tap with a tooltip (no mode does since v11)
+      pick: function (x, y) {
+        var c = S.cfg, sc = Math.min(S.cssW / c.W, S.cssH / c.H), px = (x - (S.cssW - c.W * sc) / 2) / sc, py = (y - (S.cssH - c.H * sc) / 2) / sc;
+        var best = null, bd = c.names ? 26 * 26 : 18 * 18, L = S.order, li, nl = Math.min(L.length, MAX_LANES, S.nL || MAX_LANES);
+        if (c.names) {
+          // the "+N" corner answers with the names it holds (null: the board shows the full list);
+          // a name (box + 8 px) resolves its own lane
+          var ab = S.aggBox;
+          if (ab && S.overflow && px >= ab.x0 && px <= ab.x1 && py >= ab.y0 && py <= ab.y1) { tapFeedback(null, px, py, S.overflowNames.join(" · ")); return null; }
+          for (li = 0; li < nl; li++) if (inLabel(L[li], px, py, 8)) { tapFeedback(L[li], px, py); return L[li].id; }
+        }
+        for (li = 0; li < nl; li++) {
+          for (var k = 0; k < SAMP; k++) {
+            var sx = laneSamp[(li * SAMP + k) * 2], sy = laneSamp[(li * SAMP + k) * 2 + 1];
+            var d = (sx - px) * (sx - px) + (sy - py) * (sy - py);
+            if (d < bd) { bd = d; best = L[li]; }
+          }
+        }
+        if (best) tapFeedback(best, px, py);
+        return best ? best.id : null;
+      },
+      stats: function () { return { lanes: S.order.length, segments: S.nseg || 0, speed: S.speed, dim: S.dim }; },
+      // the colour preset (rgb arrays): the silk LUT, the working dot, the signet glow and the cream follow it; amber and rust stay
+      setTheme: function (cu, cu2, cream) {
+        CU = cu.slice(); CU2 = cu2.slice(); CRM = cream.slice();
+        buildLut();
+        CREAM_RGB = (CRM[0] | 0) + "," + (CRM[1] | 0) + "," + (CRM[2] | 0);
+        S.sprites = { copper: sprite(CU[0] | 0, CU[1] | 0, CU[2] | 0), amber: sprite(243, 187, 82) };
+        paint();
+      },
+      // test hook: the name boxes as drawn (corners in design px of the mode box) + the "+N" corner
+      labels: function () {
+        var out = [], L = S.order;
+        for (var li = 0; li < Math.min(L.length, MAX_LANES); li++) { var l = L[li]; if (l.lq && l.lA > 0.004) out.push({ id: l.id, text: l.ltext, alpha: +l.lA.toFixed(3), angle: +(l.lang * 180 / Math.PI).toFixed(2), x: +l.lq[9].toFixed(1), slide: +l.lf.toFixed(1), q: Array.prototype.slice.call(l.lq, 0, 8).map(function (v) { return +v.toFixed(1); }) }); }
+        return { labels: out, agg: S.aggBox ? { text: S.aggTxt, box: [S.aggBox.x0, S.aggBox.y0, S.aggBox.x1, S.aggBox.y1] } : null, hideEvents: S.hideEvents, softHides: S.softHides || 0 };
+      }
+    };
+    return api;
+  }
+  REG.wing = create();
+})();

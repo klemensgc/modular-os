@@ -265,7 +265,9 @@ public struct MultiplayerSetupFlow: Equatable, Sendable {
     switch step {
     case .getTailscale: return Card(title: "Talk to other Macs", text: "Multiplayer works over Tailscale. Get it first.", button: "Get Tailscale")
     case .signIn: return Card(title: "Sign in to Tailscale", text: "Open Tailscale and sign in. Come back here after.", button: "Open Tailscale")
-    case .turnOn: return Card(title: "Turn on Multiplayer", text: "Macs and people you pair with can reach this Mac.", button: "Turn on")
+    case .turnOn: return Card(title: "Turn on Multiplayer",
+                              text: "Macs and people you pair with can reach this Mac. " + AskCommandModel.turnOnLine,
+                              button: "Turn on")
     case .starting: return Card(title: "Starting…", text: "One moment.", button: nil)
     case .invite: return Card(title: "Invite someone", text: "Pick a Mac on your Tailscale network.", button: "Invite")
     case .done: return nil

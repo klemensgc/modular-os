@@ -244,8 +244,8 @@ private func ok(_ o: [String: Any], _ status: Int = 200) -> LocalHTTPResult {
     #expect(k.display == "⌃⌥K" && k.storage == "ctrl+opt+k")
     #expect(GlaukaHotkey.parse("ctrl+opt+k") == k, "skrót z pola przeżywa zapis ustawień")
     #expect(GlaukaHotkey.parse("cmd+z") == nil && GlaukaHotkey.parse("opt+v") == .optionV)
-    let w = WidgetSettings.decode(Data(#"{"lookHotkey":"ctrl+opt+k"}"#.utf8))
-    #expect(w.lookHotkey == k)
+    let w = WidgetSettings.decode(Data(#"{"writeHotkey":"ctrl+opt+k"}"#.utf8))
+    #expect(w.writeHotkey == k)
     #expect(k.takesCharacterSentence(typed: "k") == nil, "⌃ nie wpisuje tekstu")
     #expect(GlaukaHotkey.optionV.takesCharacterSentence(typed: "√") == "⌥V types √ on this keyboard. Glauka takes it now. Change in Settings.")
   }

@@ -244,8 +244,8 @@ extension HubAddFolderTests {
       let notes = r.notes.map { AgentGuideNotes(source: skills + "/modularos-notes", paths: $0, node: nil) }
       let i = try AgentGuideSkill.install(source: skills + "/modularos-guide", folder: folder, notes: notes)
       let has = FileManager.default.fileExists(atPath: folder + "/.claude/skills/\(NotesSkill.name)")
-      let settings = try String(contentsOfFile: folder + "/.claude/settings.json", encoding: .utf8)
-      #expect(settings == AgentGuideSkill.settingsJSON(promptsConsent: r.notes != nil))
+      // WP-SUPERAGENT-CC §2.4: bez pliku reguł w folderze (reguły sesji podaje usługa).
+      #expect(!FileManager.default.fileExists(atPath: folder + "/.claude/settings.json"))
       #expect((i.notesSkillDir != nil) == has)
       return has
     }

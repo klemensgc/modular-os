@@ -45,6 +45,7 @@ const NOTE_MODE = 0o644;
 const DIR_MODE = 0o755;
 
 export interface LinkOptions {
+  codexOnly?: boolean;
   command: LinkCommand;
   dryRun: boolean;
   expect: string | null;
@@ -281,7 +282,7 @@ async function installPlans(opts: LinkOptions, app: string, state: StateEntry[] 
   ];
   for (const [target, bytes, mode, root] of wanted) {
     const path = paths[target];
-    if (target === "note" && !(await isDir(opts.claudeDir))) {
+    if (target === "note" && (opts.codexOnly || !(await isDir(opts.claudeDir)))) {
       out.push({ target, path, mode, before: { kind: "absent", bytes: null, mode: null }, after: null, status: "absent", createDirs: [], removeDirs: [], edited: false });
       continue;
     }
@@ -404,7 +405,7 @@ async function commitInstall(opts: LinkOptions, plans: FilePlan[], deps: LinkDep
   const old = await readState(opts.clientDir);
   const backups: BackupRecord[] = [];
   const counter = { seq: 0 };
-  const entries: StateEntry[] = [];
+  const entries: StateEntry[] = opts.codexOnly ? old?.filter((e) => e.target === "note") ?? [] : [];
   for (const p of plans) {
     if (p.status === "absent") continue;
     if (p.status === "new" || p.status === "change") {
@@ -453,13 +454,13 @@ async function linkStatus(opts: LinkOptions): Promise<LinkReport> {
   for (const target of ["command", "note"] as LinkTarget[]) {
     const path = paths[target];
     const mode = target === "command" ? COMMAND_MODE : NOTE_MODE;
-    const before = await probe(path, target);
+    const before = target === "note" && opts.codexOnly ? { kind: "absent" as const, bytes: null, mode: null } : await probe(path, target);
     let wanted: Buffer | null = null;
     if (target === "note") wanted = Buffer.from(NOTE_TEXT, "utf8");
     else if (opts.app !== null) { try { wanted = Buffer.from(commandText(appCandidate(checkApp(opts.app))), "utf8"); } catch { wanted = null; } }
     const recorded = state?.find((e) => e.path === path)?.sha256 ?? null;
     let st: LinkFileState;
-    if (target === "note" && before.kind === "absent" && !(await isDir(opts.claudeDir))) st = "not-needed";
+    if (target === "note" && before.kind === "absent" && (opts.codexOnly || !(await isDir(opts.claudeDir)))) st = "not-needed";
     else if (before.kind === "absent") st = "missing";
     else if (before.kind !== "ours") st = "foreign";
     else {
@@ -473,7 +474,10 @@ async function linkStatus(opts: LinkOptions): Promise<LinkReport> {
   const result: LinkResult = states.includes("foreign") ? "broken"
     : states.every((s) => s === "installed") ? "ok"
       : states.every((s) => s === "missing") ? "not-installed" : "outdated";
-  const summary = {
+  const summary = opts.codexOnly ? {
+    ok: "The modularos command is installed.", broken: "Another file blocks the modularos command.",
+    "not-installed": "The modularos command is not installed.", outdated: "The modularos command needs an update.",
+  }[result] : {
     ok: "The modularos command and the note are installed.",
     broken: "Another program's file is where modularOS puts its command or note.",
     "not-installed": "The modularos command and the note are not installed.",

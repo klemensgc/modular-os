@@ -576,9 +576,9 @@ public enum MultiplayerPersonPane {
         m.sentenceKeys = m.keys
       } else if p.hits == 0 {
         let word = agent ? MultiplayerPane.fit("send to \(name)’s agent", "send", max: 24) : MultiplayerPane.fit("send to \(name)", "send", max: 20)
-        m.keys = [MPKey(.cmdEnter, "⌘↵", word, .sendQuestion), MPKey(.esc, "esc", "edit", .editQuestion)]
+        m.keys = [MPKey.click(word, .sendQuestion), MPKey(.esc, "esc", "edit", .editQuestion)]
       } else {
-        m.keys = [MPKey(.cmdEnter, "⌘↵", "send as shown", .sendQuestionAsShown), MPKey(.esc, "esc", "edit", .editQuestion)]
+        m.keys = [MPKey.click("send as shown", .sendQuestionAsShown), MPKey(.esc, "esc", "edit", .editQuestion)]
       }
     } else {
       m.keys = agent ? [MPKey(.enter, "↵", "preview", .previewQuestion), MPKey(.tab, "⇥", "answer to", .cycleReturn), back]
@@ -623,7 +623,7 @@ public enum MultiplayerPersonPane {
     let ended = { (word: String) in hour(r.endedAt ?? r.at("Answer")).map { "\(word) \($0)" } }
     let agent = a.kind == .agent
     let cancel = MPKey(.cmdDelete, "⌘⌫", agent ? "cancel request" : "cancel question", .cancelQuestion(r.id), keeps: true)
-    let again = MPKey(.enter, "↵", "ask again", .askAgain(r.id))
+    let again = MPKey.click("ask again", .askAgain(r.id))
     let things = agent ? "requests" : "questions"
     // Wycofanie z kolejki bez zapisu: wiersz w stanie sprzed wycofania.
     let state = r.cancelHeld ? "queued" : r.state
@@ -748,7 +748,7 @@ public enum MultiplayerPersonPane {
     let hours = { (parts: [String?]) in MPLine.text(parts.compactMap { $0 }.joined(separator: " · "), .dim) }
     let cancel = MPKey(.cmdDelete, "⌘⌫", "cancel request", .cancelQuestion(r.id), keeps: true)
     let stop = MPKey(.cmdDelete, "⌘⌫", "stop", .cancelQuestion(r.id), keeps: true)
-    let again = MPKey(.enter, "↵", "ask again", .askAgain(r.id))
+    let again = MPKey.click("ask again", .askAgain(r.id))
     let worked = r.at("Working") != nil || r.state == "working"
     let asking = r.stop == "interrupt-requested" || r.stop == "cancel-requested"
     var sub: [MPLine] = []
@@ -835,8 +835,8 @@ public enum MultiplayerPersonPane {
   /// Klucz naprawy pary pod wierszem pytania (tylko `⌘↵` albo klik); własna aktualizacja nie ma klucza w kolumnie.
   static func fixKey(_ f: MPPairFix, name: String) -> MPKey? {
     switch f {
-    case let .reconnect(id): return MPKey(.cmdEnter, "⌘↵", "reconnect", .reconnect(id))
-    case let .askUpdate(id): return MPKey(.cmdEnter, "⌘↵", "ask to update", .askUpdate(id))
+    case let .reconnect(id): return MPKey.click("reconnect", .reconnect(id))
+    case let .askUpdate(id): return MPKey.click("ask to update", .askUpdate(id))
     case .update: return nil
     }
   }

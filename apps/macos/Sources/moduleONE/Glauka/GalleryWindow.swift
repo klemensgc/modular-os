@@ -1,15 +1,15 @@
 // Okno Agent Gallery w stylu okien klasycznych (jak Ustawienia): standardowy pasek tytułu z czerwonym zamknięciem,
 // 760 × 520 pt, wysokość zmienna, pasek boczny stron (Agents, Work) i strona z tytułem. Zdania pełne, zawijane przez
 // układ; przełączniki (`SettingsSwitchStyle`) i przyciski ze słowami (`moButton`); krój systemowy, maszynowy tylko
-// dla ścieżek. Strona Agents: Glauka (superagent) i doradcy jako wiersze z całą postacią i przełącznikiem „w menu”,
-// karta doradcy (pierwszy prompt, kontekst, ścieżki), karta Glauki z warstwami Rules / Character / Your style, edycja
-// promptu i nowy agent. Strona Work: `GalleryWorkClassicView`.
+// dla ścieżek. Strona Agents: wiersz „Superagent” z „Open” (sesja dnia, `from:"menu"`, WP-SUPERAGENT-CC §16.2) i doradcy
+// jako wiersze z całą postacią i przełącznikiem „w menu”, karta doradcy (pierwszy prompt, kontekst, ścieżki), edycja
+// promptu i nowy agent; bez karty Glauki z warstwami (2.10.2). Strona Work: `GalleryWorkClassicView`.
 // Każda akcja ma widoczny przycisk. Klawisze działają po cichu i idą prosto z okna (`GalleryPanel.sendEvent` /
 // `performKeyEquivalent`) do `GalleryKeys.route` (MOCore); legenda klawiszy tylko przy „Show keyboard hints”.
 // Przyciski zgody („Allow these paths”, „Keep it”, „I read it”) i usuwania nie biorą fokusu klawiatury, a Enter
 // i spacja ich nie uruchamiają; treść, której dotyczy zgoda (każda czekająca ścieżka, cały prompt), stoi nad przyciskiem
-// w całości. Pierwszy klik w nieaktywne okno tylko je aktywuje. Your prompts, Vault, Sent i edycja warstw Glauki
-// otwierają okno warstw (`GlaukaDeskWindow`) na właściwej zakładce. Logika, wiersze i gesty: `MOCore/Glauka/GalleryNav.swift`.
+// w całości. Pierwszy klik w nieaktywne okno tylko je aktywuje. Your prompts, Vault i Sent (ukryte) otwierają okno
+// warstw (`GlaukaDeskWindow`) na właściwej zakładce. Logika, wiersze i gesty: `MOCore/Glauka/GalleryNav.swift`.
 import AppKit
 import Combine
 import MOCore
@@ -24,8 +24,11 @@ final class GalleryHost: ObservableObject {
   var home = NSHomeDirectory()
   /// Zamknięcie okna (ustawia okno).
   var close: () -> Void = {}
-  /// Your prompts, Vault, Sent i warstwy Glauki: okno warstw na zakładce (uprząż podmienia).
+  /// Your prompts, Vault, Sent: okno warstw na zakładce (uprząż podmienia).
   static var openDesk: (GlaukaDeskTab) -> Void = { GlaukaDeskWindow.show(tab: $0) }
+  /// „Open” przy wierszu Superagenta: to samo co „Open Superagent…” w menu paska (folder, `from:"menu"`, brak Claude
+  /// Code = okno z listą). Uprząż i testy podmieniają.
+  static var openSuperagent: () -> Void = { HubController.askClaudeFromMenu() }
   /// Legenda klawiszy („Show keyboard hints” w Settings › General; uprząż podmienia).
   static var keyHints: () -> Bool = { WidgetSettingsStore.app.value.keyHints }
   private var pendingSave = false
@@ -43,8 +46,8 @@ final class GalleryHost: ObservableObject {
     switch nav.screen {
     case .list: return GalleryRows.list(gallery, work: controller.work, workAvailable: controller.workAvailable)
     case let .agent(id):
-      guard let a = gallery.list.advisors.first(where: { $0.id == id }) ?? (id == Advisor.hostId ? Advisor.host : nil) else { return [] }
-      return a.isHost ? GalleryRows.host(controller.model) : GalleryRows.card(a, gallery, home: home)
+      guard let a = gallery.list.advisors.first(where: { $0.id == id }), !a.isHost else { return [] }
+      return GalleryRows.card(a, gallery, home: home)
     case .edit, .newAgent, .work: return []
     }
   }
@@ -154,6 +157,9 @@ final class GalleryHost: ObservableObject {
     let a = controller.galleryActions
     switch fx {
     case .close: close()
+    case .openSuperagent:
+      log("glauka.gallery superagent open")
+      Self.openSuperagent()
     case let .openAgent(id):
       a.select(id)
       nav.open(.agent(id))
@@ -181,8 +187,8 @@ final class GalleryHost: ObservableObject {
     case let .removePath(p): a.removePath(p)
     case .addPath: a.addPath()
     case let .duplicate(id): a.duplicate(id)
+    case let .ask(id): GlaukaPetController.shared.askAdvisor(id: id, source: "gallery")
     case let .copyPath(p): a.copyPath(p)
-    case .editLayer: Self.openDesk(.agents)
     case .save:
       pendingSave = true
       if nav.screen == .newAgent { a.createNew() } else { a.save() }
@@ -537,22 +543,29 @@ struct GalleryWindowView: View {
 
   @ViewBuilder private func list(_ rows: [GalleryRow]) -> some View {
     VStack(alignment: .leading, spacing: 0) {
-      switch gallery.availability {
-      case .unreachable: sentence(GalleryFailure.unreachable.sentence)
-      case .oldService: sentence(GlaukaDeskText.oldService)
-      case .loading: sentence("Asking the background service…")
-      case .ready: sentence(GalleryClassic.inMenuSentence(gallery))
-      }
-      let agents = rows.filter { if case .agent = $0.kind { return true }; return false }
+      // Superagent stoi pierwszy pod własnym nagłówkiem; doradcy (ze zdaniem o stanie listy) pod „Advisors”.
+      let advisorsStart = rows.first { $0.kind != .superagent }?.id
       ForEach(rows) { r in
-        if case .agent = r.kind, r.id == agents.first?.id { groupTitle(GalleryClassic.hostSection) }
-        if agents.count > 1, r.id == agents.dropFirst().first?.id { groupTitle(GalleryClassic.advisorsSection) }
+        if r.kind == .superagent { groupTitle(GalleryClassic.hostSection) }
+        if r.id == advisorsStart {
+          groupTitle(GalleryClassic.advisorsSection)
+          availability
+        }
         rowView(r)
       }
-      if gallery.availability == .ready, gallery.rows.count == 1 {
+      if gallery.availability == .ready, gallery.advisorRows.isEmpty {
         sentence("No advisors yet. An advisor gives you a second opinion; add one with New agent.").padding(.top, 4)
       }
       notice
+    }
+  }
+
+  @ViewBuilder private var availability: some View {
+    switch gallery.availability {
+    case .unreachable: sentence(GalleryFailure.unreachable.sentence)
+    case .oldService: sentence(GlaukaDeskText.oldService)
+    case .loading: sentence("Asking the background service…")
+    case .ready: sentence(GalleryClassic.inMenuSentence(gallery))
     }
   }
 
@@ -583,6 +596,8 @@ struct GalleryWindowView: View {
 
   @ViewBuilder private func rowBody(_ r: GalleryRow) -> some View {
     switch r.kind {
+    case .superagent:
+      ClassicRow(title: "Superagent", lines: [ClassicLine(r.help)]) { button("Open", .secondary) { host.click(.openSuperagent) } }
     case let .agent(id):
       if let a = advisor(id) { agentRow(a) }
     case .newAgent:
@@ -611,7 +626,10 @@ struct GalleryWindowView: View {
       ClassicRow(title: "Duplicate", lines: [ClassicLine(r.help)]) {
         button("Duplicate", .secondary) { if case let .agent(id) = host.nav.screen { host.click(.duplicate(id)) } }
       }
-    case let .layer(id): layerRow(r, id: id)
+    case .ask:
+      ClassicRow(title: "Ask", lines: [ClassicLine(r.help)]) {
+        button("Ask", .primary) { if case let .agent(id) = host.nav.screen { host.click(.ask(id)) } }
+      }
     }
   }
 
@@ -624,7 +642,7 @@ struct GalleryWindowView: View {
       .disabled(disabled)
   }
 
-  /// Glauka i doradcy: cała postać, nazwa, pełne zdania, przełącznik „w menu” (Glauka zawsze włączona), „›” otwiera kartę.
+  /// Doradca: cała postać, nazwa, pełne zdania, przełącznik „w menu”, „›” otwiera kartę.
   private func agentRow(_ a: Advisor) -> some View {
     let block = gallery.toggleBlock(a)
     var lines = [ClassicLine(a.perspective)]
@@ -647,14 +665,10 @@ struct GalleryWindowView: View {
       .buttonStyle(.plain)
       .focusable(false)
       .accessibilityLabel(([a.name] + lines.map(\.text)).joined(separator: ", "))
-      if a.isHost {
-        Text(verbatim: "Always on").font(ClassicUI.help()).foregroundStyle(ClassicUI.muted).fixedSize()
-      } else {
-        Toggle(isOn: Binding(get: { a.enabled }, set: { v in host.click(.toggleMenu(a.id, on: v)) })) { Text(verbatim: a.name) }
-          .toggleStyle(SettingsSwitchStyle())
-          .disabled(!a.enabled && block != nil)
-          .accessibilityLabel("\(a.name) in the menu")
-      }
+      Toggle(isOn: Binding(get: { a.enabled }, set: { v in host.click(.toggleMenu(a.id, on: v)) })) { Text(verbatim: a.name) }
+        .toggleStyle(SettingsSwitchStyle())
+        .disabled(!a.enabled && block != nil)
+        .accessibilityLabel("\(a.name) in the menu")
       Button { host.click(.openAgent(a.id)) } label: {
         Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(ClassicUI.muted)
           .frame(width: 14, height: 28).contentShape(Rectangle())
@@ -677,10 +691,6 @@ struct GalleryWindowView: View {
         VStack(alignment: .leading, spacing: 4) {
           Text(verbatim: a.perspective).font(ClassicUI.body()).foregroundStyle(ClassicUI.text)
             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-          if a.isHost {
-            Text(verbatim: "Writes your prompts. Never sends without you. Its prompt has three parts; open one to read or change it.")
-              .font(ClassicUI.help()).foregroundStyle(ClassicUI.muted).fixedSize(horizontal: false, vertical: true)
-          }
           if !a.unknownFields.isEmpty {
             Text(verbatim: "\(a.unknownFields.count) unknown field\(a.unknownFields.count == 1 ? "" : "s") in persona.md: " + a.unknownFields.joined(separator: ", "))
               .font(ClassicUI.help()).foregroundStyle(ClassicUI.muted).fixedSize(horizontal: false, vertical: true)
@@ -698,7 +708,6 @@ struct GalleryWindowView: View {
         if r.kind == .vault { groupTitle("Context") }
         rowView(r)
       }
-      if let w = gallery.clipWarning(id) { sentence(w, tone: .amber) }
       notice
     }
   }
@@ -795,26 +804,6 @@ struct GalleryWindowView: View {
     }
   }
 
-  /// Warstwa promptu Glauki (Rules, Character, Your style): plik i rozmiar, pierwsze trzy wiersze, „Edit” albo „View”.
-  private func layerRow(_ r: GalleryRow, id: String) -> some View {
-    let l = controller.model.snapshot?.layers.first { $0.id == id }
-    let editable = l?.editable ?? false
-    let note = editable ? (l.map { "\($0.note) · \(GlaukaDeskText.grouped($0.bytes)) of \(GlaukaDeskText.grouped($0.max)) bytes" } ?? r.value)
-      : "Built into modularOS. Read only."
-    return HStack(alignment: .top, spacing: T.rowGap) {
-      VStack(alignment: .leading, spacing: 2) {
-        Text(verbatim: GalleryClassic.title(r)).font(ClassicUI.body(.semibold)).foregroundStyle(ClassicUI.text)
-        Text(verbatim: note).font(ClassicUI.help()).foregroundStyle(ClassicUI.muted)
-        Text(verbatim: r.help).font(ClassicUI.help()).foregroundStyle(ClassicUI.sideText)
-          .lineSpacing(2).lineLimit(GalleryFigure.helpLines).fixedSize(horizontal: false, vertical: true)
-          .padding(.top, 4)
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      button(GalleryClassic.layerButton(editable: editable), .secondary) { host.click(.editLayer(id)) }
-    }
-    .padding(.vertical, T.rowPad)
-  }
-
   @ViewBuilder private var notice: some View {
     if let n = gallery.notice { sentence(n).padding(.top, 8) }
     if let p = gallery.editProblem { sentence(p, tone: .red).padding(.top, 8) }
@@ -846,7 +835,7 @@ struct GalleryWindowView: View {
     if let e = gallery.newAgent {
       let act = controller.galleryActions
       VStack(alignment: .leading, spacing: 14) {
-        sentence("An advisor gives you a second opinion. It never sends anything; Glauka writes and you send.")
+        sentence(GalleryRows.newAgentHelp)
         field("Name", text: e.name, placeholder: "e.g. Skeptic") { v in act.changeNew { $0.name = v } }
         field("Perspective", text: e.perspective, placeholder: "One sentence") { v in act.changeNew { $0.perspective = v } }
         promptEditor("First prompt", e.prompt) { v in act.changeNew { $0.prompt = v } }

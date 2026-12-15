@@ -8,7 +8,7 @@
 //   „Disconnected”; Mute, Reconnect i Remove w wierszu, Remove bez okna potwierdzenia; para z linku, która czeka na
 //   drugą stronę, stoi tam neutralnie; potem mały podpis „Your Macs” i własne Maki, każdy z przełącznikiem „Let this
 //   Mac send prompts here”) → Invite („+ Invite”: Maki tej samej sieci Tailscale bez pary tutaj i jedna linia z linkiem)
-//   → etap 2: „What my agent may read for others” (`agentRead`) → Details (zwinięte: kod tego Maca,
+//   → „Your agent” (`agentRead`, WP-MP6: co wie agent, przegląd odpowiedzi, `/ask`) → Details (zwinięte: kod tego Maca,
 //   parowanie kodem, Mac po adresie, wklejenie linku, klucz). „This week”, wiersze Code/Version/Questions, globalny
 //   wiersz „Prompts from your Macs” i dwustopniowe uzbrajanie zniknęły z drogi głównej. Osobnych przełączników „Let people reach this Mac” i „Questions from people” nie ma
 //   (MULTIPLAYER-OD-NOWA §2.2): zapisane wcześniej `acceptRequests:false` przy włączonym Multiplayerze to jedna cicha
@@ -39,8 +39,8 @@ public enum MPClassicPart: String, Equatable, Sendable, CaseIterable {
   /// Kontakty: Twoje Maki i osoby na jednej liście.
   case connected
   case invite
-  /// Etap 2: „What my agent may read for others” (projekty agenta, „Always allow”, „Hold answers for review”). Stoi
-  /// przy nasłuchu, gdy `MultiplayerSettingsClassic.agentReadShown` jest prawdą (domyślnie tak).
+  /// Etap 2 / WP-MP6: grupa „Your agent” (co wie agent, przegląd odpowiedzi, `/ask`). Stoi przy nasłuchu, gdy
+  /// `MultiplayerSettingsClassic.agentReadShown` jest prawdą (domyślnie tak).
   case agentRead
   /// Details (zwinięte): kod, parowanie kodem, Mac po adresie, wklejenie linku, klucz.
   case connection
@@ -217,7 +217,7 @@ public struct MPClassicPage: Equatable, Sendable {
 
 public enum MultiplayerSettingsClassic {
   public static let backWord = "‹ Multiplayer"
-  /// Część „What my agent may read for others” (`MPClassicPart.agentRead`, etap 2) przy nasłuchu.
+  /// Grupa „Your agent” (`MPClassicPart.agentRead`) przy nasłuchu.
   public static var agentReadShown = true
   /// Flaga `multiplayer.tailscaleIdentity` (ustawia okno przy odczycie): karty nowego klucza i porównania mówią, że
   /// Tailscale sprawdzi konto, zamiast prosić o porównanie kodu na głos (kod zostaje widoczny).
@@ -232,8 +232,8 @@ public enum MultiplayerSettingsClassic {
     public static let yourMacs = "Your Macs"
     public static let people = "People"
     public static let invite = "Invite"
-    /// Etap 2: nagłówek części `agentRead`.
-    public static let agentRead = "What my agent may read for others"
+    /// Etap 2: nagłówek części `agentRead` (WP-MP6: grupa „Your agent”).
+    public static let agentRead = "Your agent"
     public static let connection = "Details"
     public static let inviteButton = "+ Invite"
     /// Lista „+ Invite” pokazuje tylko Maki bez pary tutaj, więc pusta też wtedy, gdy wszyscy już są połączeni.
@@ -952,19 +952,21 @@ public enum MultiplayerSettingsClassic {
   }
 }
 
-/// Etap 3: ustawienia agenta, który odpowiada jednej osobie — w rozwinięciu osoby (Ustawienia) i w menu osoby pod
-/// wcięciem (dawniej lista osób w części „What my agent may read for others”). „Always allow” włącza się tylko na karcie
-/// prośby; tu wyłącznie się je wyłącza (obniżenie zaufania jednym kliknięciem).
+/// Etap 3 / WP-MP6: ustawienia agenta, który odpowiada jednej osobie — w rozwinięciu osoby (Ustawienia) i w menu osoby
+/// pod wcięciem. „Always allow” włącza się tylko na karcie prośby; tu wyłącznie się je wyłącza. Przegląd odpowiedzi jest
+/// domyślny; „Send without review” (`hold == false`) włącza się tylko z aplikacji.
 public struct MPAgentPerson: Equatable, Sendable {
   public var peerId: String
   public var alwaysAllow: Bool
+  /// Odpowiedzi czekają na „Send” (domyślnie; brak pola = przegląd).
   public var hold: Bool
   public var answeredToday: Int
 
   public init(_ p: MultiplayerPeer) {
     peerId = p.peerId
     alwaysAllow = p.alwaysAllow == true
-    hold = p.holdAnswers == true
+    // WP-MP6: brak pola = przegląd (domyślny); tylko jawne `false` to „Send without review”.
+    hold = p.holdAnswers != false
     answeredToday = max(0, p.agentAnswers24h ?? 0)
   }
 
@@ -974,11 +976,78 @@ public struct MPAgentPerson: Equatable, Sendable {
   }
 
   public static let turnOff = "Turn off Always allow"
-  public static let holdLabel = "Hold answers for review"
-  public static let holdHelp = "Your agent’s answers wait until you send them"
-  /// Menu „…” części „What my agent may read for others”.
+  /// Znacznik w menu osoby i przełącznik w rozwinięciu osoby (włączony = odpowiedzi wychodzą bez przeglądu).
+  public static let noReviewLabel = "Send without review"
+  public static func noReviewHelp(_ name: String) -> String {
+    name.isEmpty ? "Answers go out before you read them" : "Answers to \(name) go out before you read them"
+  }
+}
+
+/// WP-MP6 §1 (F): grupa „Your agent” strony Settings › Multiplayer — trzy wiersze: co wie agent (`superagent.md`),
+/// przegląd odpowiedzi i `/ask`. Czysta logika (wartości i przyciski); rysunek: `MultiplayerAgentAnswerSection`.
+public enum MPYourAgent {
+  public static let title = "Your agent"
+  public static let knows = "What your agent knows"
+  public static let review = "Review answers before sending"
+  public static let reviewAll = "Review answers for everyone"
+  public static let ask = "/ask"
+  public static let openGuide = "Open in guide"
+  public static let install = "Install /ask"
+  public static let remove = "Remove /ask"
+  /// Pierwszy prompt przewodnika po „Open in guide” (§3.10).
+  public static let guidePrompt = AgentGuideSkill.superagentPrompt
+
+  /// „Has notes · 3 days ago” / „Has notes · today” / „Empty”; plik pominięty: „Skipped · open in guide”.
+  public static func knowsValue(_ s: SuperagentFile.Status?, now: Date, calendar: Calendar = .current) -> String {
+    // Przed pierwszym odczytem pliku nic (nie „Empty”: plik może mieć notatki).
+    guard let s else { return "" }
+    switch s.state {
+    case .missing, .empty: return "Empty"
+    case .skipped: return "Skipped"
+    case .notes:
+      guard let m = s.modified else { return "Has notes" }
+      let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: m), to: calendar.startOfDay(for: now)).day ?? 0
+      let when = days <= 0 ? "today" : days == 1 ? "yesterday" : "\(days) days ago"
+      return "Has notes · \(when)"
+    }
+  }
+
+  /// Wiersz „Always allow” (tylko gdy ktoś je ma): licznik odpowiedzi z 24 h (`multiplayer.agent-answers.day`) i
+  /// obniżenie dla wszystkich naraz (`multiplayer.always-allow.revoke-all`). Włącza się je tylko na karcie prośby.
+  public static let always = "Always allow"
+  public static let answeredWord = "Answered today"
   public static let allOff = "Turn off Always allow for everyone"
-  public static let allHold = "Hold answers for review for everyone"
-  /// Jedno zdanie części.
-  public static let sectionLine = "Your agent reads only the ticked projects when someone asks it."
+
+  /// „2 people · Answered today 3”; nil = nikt nie ma „Always allow” (wiersza nie ma).
+  public static func alwaysValue(_ people: [MultiplayerPeer]) -> String? {
+    let on = people.filter { $0.role != "own" && $0.state == "active" && $0.alwaysAllow == true }
+    guard !on.isEmpty else { return nil }
+    let answered = people.reduce(0) { $0 + max(0, $1.agentAnswers24h ?? 0) }
+    return "\(on.count) \(on.count == 1 ? "person" : "people") · \(answeredWord) \(answered)"
+  }
+
+  /// Ile aktywnych osób ma „Send without review”.
+  public static func unreviewed(_ people: [MultiplayerPeer]) -> Int {
+    people.filter { $0.role != "own" && $0.state == "active" && $0.holdAnswers == false }.count
+  }
+
+  /// „On” albo „Off for 1 person” / „Off for 3 people”; przycisk „Review answers for everyone” tylko przy N > 0.
+  public static func reviewValue(_ off: Int) -> (value: String, button: String?) {
+    off <= 0 ? ("On", nil) : ("Off for \(off) \(off == 1 ? "person" : "people")", reviewAll)
+  }
+
+  /// Wartość i przycisk wiersza `/ask`; nil = stan nieznany (wiersz nie stoi). `codex` = część Codexa z `ask-link`.
+  public static func askValue(_ p: AskCommandModel.Phase, codex: String?, claude: Bool) -> (value: String, button: String?)? {
+    switch p {
+    case .unknown: return nil
+    case .working: return ("One moment…", nil)
+    case .removing: return (AskCommandModel.removing, nil)
+    case let .removalFailed(line), let .filesOnly(line): return (line, remove)
+    case .done, .installed:
+      if codex == "installed" { return (claude ? "Claude Code · Codex" : "Codex · $ask NAME question", remove) }
+      return (claude ? "Claude Code" : "Installed", remove)
+    case .offer: return (claude ? "Claude Code" : (codex == "installed" ? "Codex" : "Not installed"), install)
+    case let .failed(line): return (line, install)
+    }
+  }
 }

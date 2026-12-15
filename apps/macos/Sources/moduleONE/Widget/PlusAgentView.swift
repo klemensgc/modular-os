@@ -119,7 +119,7 @@ enum PlusAgentLayout {
     if more { h += lineHeight(textSize) + gap / 2 }
     h += gap
     if p.opensTerminal { h += noteHeight(WidgetPlusCopy.terminal, width: w, inset: inset) }
-    h += noteHeight(c.error, width: w, inset: inset)
+    h += noteHeight(p.providerNotice ?? c.error, width: w, inset: inset)
     return h + row + boxPad + bottom
   }
 
@@ -191,11 +191,10 @@ enum PlusAgentLayout {
     return String(s.prefix(head)) + "…" + String(s.suffix(tail))
   }
 
-  /// Miejsce narzędzia w wierszu: przy Codexie najszersza pigułka z obu narzędzi (wybór narzędzia nie przestawia
-  /// układu), bez Codexa napis „Claude Code”.
+  /// Przy wyborze narzędzia rezerwujemy najszerszą pigułkę. Jedyny dostawca to stały napis.
   static func toolWidth(_ p: WidgetPlus) -> CGFloat {
-    p.codexAllowed && p.guide == nil ? WidgetPlusProvider.allCases.map { pillWidth($0.title, mono: false) }.max() ?? 0
-      : textWidth(WidgetPlusProvider.claude.title, size: 13) + slack
+    p.showsProviderMenu ? WidgetPlusProvider.allCases.map { pillWidth($0.title, mono: false) }.max() ?? 0
+      : textWidth(p.provider.title, size: 13) + slack
   }
 
   /// Wszystkie zestawy przycisków, które pole może pokazać: Start, Prepare, pole po „Edit” (Prepare obok Start)
@@ -236,7 +235,7 @@ enum PlusAgentLayout {
     let w = inner(width)
     var h = top + fieldHeight(p, width: width) + (p.guide == nil ? gap + checkRow + gap / 2 : gap) + row
     if composeRow(p, width: width).twoRows { h += WidgetPlusRow.rowGap + row }
-    h += noteHeight(p.notice, width: w, inset: 0)
+    h += noteHeight(p.providerNotice ?? p.notice, width: w, inset: 0)
     if let g = p.guide {
       h += noteHeight(g.note, width: w, inset: 0) + noteHeight(g.warning, width: w, inset: 0)
     } else if terminalInField(p) { h += noteHeight(WidgetPlusCopy.terminal, width: w, inset: 0) }
@@ -311,7 +310,7 @@ struct PlusAgentView: View {
 
   @ViewBuilder private var compose: some View {
     let starting = plus.phase == .starting
-    let empty = plus.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    let empty = !plus.providerAvailable || plus.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     PlusField(text: plus.draft, lines: L.fieldLines(plus, width: width), actions: actions, selectAll: plus.example)
       .frame(height: L.fieldHeight(plus, width: width))
       .disabled(starting)
@@ -347,7 +346,7 @@ struct PlusAgentView: View {
       }
       .frame(height: L.row)
     }
-    if let n = plus.notice { note(n, inset: 0) }
+    if let n = plus.providerNotice ?? plus.notice { note(n, inset: 0) }
     if let g = plus.guide {
       note(g.note, inset: 0)
       if let w = g.warning { note(w, inset: 0) }
@@ -400,13 +399,13 @@ struct PlusAgentView: View {
   }
 
   @ViewBuilder private var providerMenu: some View {
-    if plus.codexAllowed && plus.guide == nil {
+    if plus.showsProviderMenu {
       Button { actions.plusMenu(false) } label: { pill(plus.provider.title, mono: false) }
         .buttonStyle(.plain)
         .fixedSize()
         .accessibilityLabel("Agent: \(plus.provider.title)")
     } else {
-      Text(verbatim: WidgetPlusProvider.claude.title).font(WidgetUI.sans(13)).foregroundStyle(WidgetUI.dim)
+      Text(verbatim: plus.provider.title).font(WidgetUI.sans(13)).foregroundStyle(WidgetUI.dim)
         .lineLimit(1).fixedSize()
     }
   }
@@ -475,11 +474,13 @@ struct PlusAgentView: View {
         }
         Color.clear.frame(height: L.gap)
         if plus.opensTerminal { note(WidgetPlusCopy.terminal, inset: 2 * L.boxPad) }
-        if let e = c.error { note(e, inset: 2 * L.boxPad, tone: WidgetUI.tx) }
+        if let e = plus.providerNotice ?? c.error { note(e, inset: 2 * L.boxPad, tone: WidgetUI.tx) }
         HStack(spacing: 8) {
+          // Tekst Superagenta rusza wyłącznie kliknięciem: przycisk nie bierze fokusu (Enter ani spacja go nie naciśnie).
           Button(starting ? WidgetPlusCopy.starting : "Start") { actions.plusStart() }
             .moButton(.primary, size: .small, arrow: false)
-            .disabled(starting)
+            .focusable(false)
+            .disabled(starting || !plus.providerAvailable)
           Button("Edit") { actions.plusEdit() }.moButton(.secondary, size: .small).disabled(starting)
           Button("Cancel") { actions.plusCancel() }.moButton(.quiet, size: .small).disabled(starting)
           Spacer(minLength: 0)

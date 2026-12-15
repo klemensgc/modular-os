@@ -1,13 +1,13 @@
 // Glauka-pet (R3 W2, G1; kontrakt R3 §11.2): pływająca cała sowa, która SAMA SIĘ CHOWA. Ten plik to jej
 // mózg bez AppKit: (1) lekki, pobłażliwy odczyt surowej migawki `GET /api/agents?monitor=1` (tylko to, czego pet
-// potrzebuje: grupy wierszy, `mine.visible`, `workflowEnds`, `focusMode`, `away`, `settings.glauka`, `superagent`),
+// potrzebuje: grupy wierszy, `mine.visible`, `workflowEnds`, `focusMode`, `away`, `settings.glauka`),
 // niezależny od dekodera W1; (2) nastrój ze stanu pracy (pracują / czeka / koniec / błąd / noc); (3) widoczność.
 // Autopilot etap 1 (projekt §3, pakiet F2-APP): sowa PŁYWA po pulpicie i jest domyślnie widoczna (`out`). Chowa ją
 // wyłącznie właściciel (Hide, upuszczenie na wcięcie, menu) — `userHidden`, przeżywa restart (pamięć
 // `GlaukaFloatMemory`). Samoczynnego chowania po 4 s, wychylania (peek) i reguły „sowa i linie nigdy razem” już nie
 // ma; skupienie i rozwinięta skorupa nie chowają pływającej sowy. Schowana: `pending` = coś na właściciela czeka
 // (bursztynowa kropka przy głowie w pasie); zdanie Glauki przy schowanej nie wysuwa sowy, tylko zapala kropkę.
-// Koniec workflowu i notka superagenta zmieniają tylko nastrój. Pierwsza migawka to punkt odniesienia. Czas w ms.
+// Koniec workflowu zmienia tylko nastrój. Pierwsza migawka to punkt odniesienia. Czas w ms.
 import Foundation
 
 // MARK: - migawka dla peta
@@ -66,10 +66,17 @@ public struct GlaukaPetSnapshot: Equatable, Sendable {
   public var awaySince: Double?
   /// `settings.glauka`: false = Glauka wyłączona w Ustawieniach.
   public var glauka: Bool?
-  public var superagent: SuperagentView?
+  /// Stany prac odpowiadającego nad prośbami osób (`mpRuns[].state`: `queued|working|review|needs-owner`,
+  /// WP-SUPERAGENT-CC §10.4). Tylko stany: imię i krok nie są sowie potrzebne.
+  public var mpRuns: [String] = []
+
+  /// Odpowiadający czyta (prośba osoby w `queued` albo `working`): sowa pracuje (§1.4).
+  public var answering: Bool { mpRuns.contains { $0 == "queued" || $0 == "working" } }
 
   public init(now: Double? = nil, rows: [Row] = [], mineVisible: [String]? = nil, ends: [End] = [], focusTabs: Int = 0,
-              awayState: String? = nil, awaySince: Double? = nil, glauka: Bool? = nil, superagent: SuperagentView? = nil) {
+              awayState: String? = nil, awaySince: Double? = nil, glauka: Bool? = nil,
+              mpRuns: [String] = []) {
+    self.mpRuns = mpRuns
     self.now = now
     self.rows = rows
     self.mineVisible = mineVisible
@@ -78,7 +85,6 @@ public struct GlaukaPetSnapshot: Equatable, Sendable {
     self.awayState = awayState
     self.awaySince = awaySince
     self.glauka = glauka
-    self.superagent = superagent
   }
 
   /// nil = zły korzeń (nie obiekt JSON). Złe wiersze pomijane, reszta zostaje.
@@ -104,7 +110,7 @@ public struct GlaukaPetSnapshot: Equatable, Sendable {
       s.awaySince = jsonDouble(a["since"])
     }
     if let st = o["settings"] as? [String: Any] { s.glauka = jsonBool(st["glauka"]) }
-    s.superagent = SuperagentView.decode(o["superagent"])
+    s.mpRuns = (o["mpRuns"] as? [Any] ?? []).compactMap { ($0 as? [String: Any])?["state"] as? String }
     return s
   }
 
@@ -138,8 +144,6 @@ public enum GlaukaPetTiming {
 /// Zdarzenia dla dziennika klas (bez treści) i dla dymka.
 public enum GlaukaPetEvent: Equatable, Sendable {
   case workflowEnd(failed: Bool)
-  /// `notice` superagenta: rodzaj i gotowe zdanie Glauki.
-  case notice(kind: String, text: String)
   case waiting
   case failure
 }
@@ -168,7 +172,6 @@ public struct GlaukaPetModel: Equatable, Sendable {
   private var focusSnapshot = false
   private var baselined = false
   private var knownEnds = Set<String>()
-  private var knownNotices = Set<String>()
   private var waitingIds = Set<String>()
   private var failingIds = Set<String>()
 
@@ -196,36 +199,29 @@ public struct GlaukaPetModel: Equatable, Sendable {
     focusSnapshot = s.focusTabs > 0
 
     // Bazowy nastrój.
-    let night = (hour >= 23 || hour < 7) && working == 0 && waiting.isEmpty
-    let longAway = s.awayState == "away" && s.awaySince.map { (s.now ?? now) - $0 > GlaukaPetTiming.awaySleepMs } == true
-    baseMood = night || longAway ? .sleeping : !waiting.isEmpty ? .looking : working > 0 ? .working : .calm
+    // Odpowiadający czyta dla osoby (`mpRuns` queued|working): sowa pracuje jak przy agencie w toku, także nocą
+    // i przy nieobecności (pracuje naprawdę, §1.4); przy czekającym agencie pierwszeństwo ma „looking”.
+    let answering = s.answering
+    let night = (hour >= 23 || hour < 7) && working == 0 && waiting.isEmpty && !answering
+    let longAway = s.awayState == "away" && s.awaySince.map { (s.now ?? now) - $0 > GlaukaPetTiming.awaySleepMs } == true && !answering
+    baseMood = night || longAway ? .sleeping : !waiting.isEmpty ? .looking : working > 0 || answering ? .working : .calm
 
     var events: [GlaukaPetEvent] = []
     let unseenEnds = s.ends.filter { $0.seenAt == nil }
     if !baselined {
       baselined = true
       knownEnds = Set(s.ends.map(\.id))
-      if let n = s.superagent?.notice { knownNotices.insert(n.id) }
       waitingIds = waiting
       failingIds = failing
       resolve(now: now)
       return []
     }
-    // Koniec workflowu i notka superagenta: tylko nastrój (widać go, gdy sowa i tak stoi); bez wysunięcia i bez dymka.
+    // Koniec workflowu: tylko nastrój (widać go, gdy sowa i tak stoi); bez wysunięcia i bez dymka.
     for e in unseenEnds where !knownEnds.contains(e.id) {
       events.append(.workflowEnd(failed: e.failed))
       play(e.failed ? .ruffled : .waving, now: now)
     }
     knownEnds.formUnion(s.ends.map(\.id))
-    if let n = s.superagent?.notice, !knownNotices.contains(n.id) {
-      knownNotices.insert(n.id)
-      events.append(.notice(kind: n.kind, text: n.text))
-      switch n.kind {
-      case "goal-met": play(.waving, now: now)
-      case "blocked", "limit": play(.ruffled, now: now)
-      default: break
-      }
-    }
     if !waiting.subtracting(waitingIds).isEmpty { events.append(.waiting) }
     if !failing.subtracting(failingIds).isEmpty {
       events.append(.failure)

@@ -58,6 +58,9 @@ export function taskMeta(t: InboundTask): MpTaskMeta {
       : t.kind === "ask-agent" && t.allowedAt ? (t.executor?.kind ?? (t.agentSid ? "claude-session" : null)) : null,
     ...(t.state === "allowed" && t.execWait ? { wait: t.execWait.reason } : {}),
     ...(t.state === "allowed" && t.executor?.kind === "superagent" && t.agentStage ? { agent: { stage: t.agentStage.stage, since: t.agentStage.since } } : {}),
+    // Etap 6: a draft answer waits for the person here's Send (any executor): the other side reads `needs-person`
+    // while the request reads WORKING (no new value on the wire; an older reader ignores the field there).
+    ...(t.state === "answer-ready" ? { agent: { stage: "needs-person" as const, since: t.updatedAt } } : {}),
   };
 }
 

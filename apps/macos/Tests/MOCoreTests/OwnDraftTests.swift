@@ -138,7 +138,7 @@ private final class Rig {
     let r = Rig()
     r.driver.open(mini)
     #expect(r.draft?.reach == .idle)
-    #expect(r.draft?.keys().text == "↵ run on mini · no one is asked|⇥ Glauka|⌘C copy|esc|⌘D speak")
+    #expect(r.draft?.keys().text == "run on mini · no one is asked|⇥ Glauka|⌘C copy|esc|⌘D speak")
     let before = r.t.calls.count
     r.driver.type("Pull main")
     r.driver.type("Pull main and restart the queue worker.")
@@ -187,7 +187,7 @@ private final class Rig {
     let r = Rig(agents: .refused(status: 502, code: "unreachable"))
     r.driver.open(studio, text: "Render the 60 s cut again at 4K.")
     #expect(r.draft?.reach == .asleep && r.draft?.reach.word == "asleep" && r.draft?.reach.dot == nil)
-    #expect(r.draft?.keys().text == "↵ queue for studio · no one is asked|esc")
+    #expect(r.draft?.keys().text == "queue for studio · no one is asked|esc")
     r.t.replies["POST own/preview"] = [r.t.json(preview(text: "Render the 60 s cut again at 4K."))]
     r.t.replies["POST own/send"] = [r.t.json(task("held"))]
     r.driver.enter(isRepeat: false)
@@ -232,7 +232,7 @@ private final class Rig {
     r.driver.enter(isRepeat: false)
     #expect(r.draft?.phase == .masked && r.sends == 0)
     #expect(r.draft?.leavesLine == "leaves as [redacted:hex]")
-    #expect(r.draft?.keys().text == "⌘↵ send as shown|esc edit")
+    #expect(r.draft?.keys().text == "send as shown|esc edit")
     r.driver.enter(isRepeat: false)
     #expect(r.sends == 0 && r.previews == 1, "sam Enter przy masce nic nie wysyła")
     r.now += 500
@@ -588,7 +588,7 @@ private final class Rig {
     r.driver.enter(isRepeat: false)
     #expect(r.previews == 2 && r.sends == 2)
     #expect(r.draft?.phase == .couldNotSend)
-    #expect(r.draft?.keys().text == "could not send|↵ try again|esc")
+    #expect(r.draft?.keys().text == "could not send|try again|esc")
     r.t.replies["POST own/send"] = [r.t.json(task("working"))]
     r.driver.enter(isRepeat: false)
     #expect(r.previews == 3 && r.draft == nil)
@@ -626,7 +626,7 @@ private final class Rig {
       r.t.replies["POST own/send"] = [refusal, r.t.json(task("working"))]
       r.driver.enter(isRepeat: false)
       #expect(r.draft?.phase == .couldNotSend && r.desk.lines.isEmpty, "\(refusal)")
-      #expect(r.draft?.keys().text == "could not send|↵ try again|esc")
+      #expect(r.draft?.keys().text == "could not send|try again|esc")
       r.driver.enter(isRepeat: false)
       #expect(r.previews == 2 && r.sends == 2 && r.draft == nil)
     }
@@ -969,11 +969,11 @@ private final class Rig {
     #expect(GlaukaReplyRows.keys(state: s, now: 0, list: l, own: o).text == "↵ send|↑↓ 1/2|⇥ Glauka|⌘C copy|esc|⌘D speak")
     l.move(1)
     #expect(GlaukaReplyRows.keys(state: s, now: 0, list: l, own: o).text
-            == "↵ run on mini · no one is asked|↑↓ 2/2|⇥ Glauka|⌘C copy|esc|⌘D speak")
+            == "run on mini · no one is asked|↑↓ 2/2|⇥ Glauka|⌘C copy|esc|⌘D speak")
     #expect(GlaukaReplyRows.keys(state: s, now: 0, list: plain) == GlaukaReplyRows.keys(state: s, now: 0, list: plain, own: nil))
     // Szkic do mini sam, bez planu Glauki.
     #expect(GlaukaReplyRows.keys(state: BubbleState(text: "Done."), now: 0, own: o).text
-            == "↵ run on mini · no one is asked|⇥ Glauka|⌘C copy|esc|⌘D speak")
+            == "run on mini · no one is asked|⇥ Glauka|⌘C copy|esc|⌘D speak")
   }
 
   /// Multiplayer wyłączony: szkic się nie otwiera, nic nie wychodzi, takt nic nie czyta.
@@ -1052,17 +1052,17 @@ private final class Rig {
 
   @Test func keyLineYieldsLikeSpec() {
     let o = OwnDraft(addressee: mini, text: "x", reach: .idle)
-    #expect(SurfaceYield.keyLine(o.keys(), width: 360).text == "↵ run on mini · no one is asked|⇥ Glauka|esc")
-    #expect(SurfaceYield.keyLine(o.keys(), width: 300).text == "↵ run on mini · no one is asked|esc")
+    #expect(SurfaceYield.keyLine(o.keys(), width: 360).text == "run on mini · no one is asked|⇥ Glauka|esc")
+    #expect(SurfaceYield.keyLine(o.keys(), width: 300).text == "run on mini · no one is asked|esc")
     let long = OwnDraft(addressee: OwnAddressee(peerId: peer, mac: "studio-render-farm", sid: sid, agent: "Render"), text: "x", reach: .idle)
-    #expect(SurfaceYield.keyLine(long.keys(), width: 360).left.first?.word == "run on studio-render-fa… · no one is asked")
-    #expect(SurfaceYield.keyLine(long.keys(), width: 300).left.first?.word == "run on studio-… · no one is asked")
+    #expect(SurfaceYield.keyLine(long.keys(), width: 360).left.first?.word == "run on studio-render-farm · no one is asked")
+    #expect(SurfaceYield.keyLine(long.keys(), width: 300).left.first?.word == "run on studio-re… · no one is asked")
     var masked = o
     masked.phase = .masked
-    #expect(SurfaceYield.keyLine(masked.keys(), width: 300).text == "⌘↵ send as shown|esc edit")
+    #expect(SurfaceYield.keyLine(masked.keys(), width: 300).text == "send as shown|esc edit")
     let off = OwnDraft(addressee: mini, text: "x", reach: .ownOff)
     #expect(SurfaceYield.keyLine(off.keys(), width: 300).text == "mini takes no prompts from this Mac|esc")
     let sleep = OwnDraft(addressee: OwnAddressee(peerId: peer, mac: "studio", sid: sid, agent: "Render"), text: "x", reach: .asleep)
-    #expect(SurfaceYield.keyLine(sleep.keys(), width: 360).text == "↵ queue for studio · no one is asked|esc")
+    #expect(SurfaceYield.keyLine(sleep.keys(), width: 360).text == "queue for studio · no one is asked|esc")
   }
 }

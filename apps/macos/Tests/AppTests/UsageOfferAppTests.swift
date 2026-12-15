@@ -314,10 +314,8 @@ private final class Service: DaemonPoster, @unchecked Sendable {
     let b = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
     calls.append((path, b))
     switch path {
-    case "/api/projects/add":
-      completion(.response(status: 200, body: Data("{\"ok\":true,\"project\":{\"id\":\"p_0123abcd\",\"name\":\"modularOS-guide\"}}".utf8)))
-    case "/api/spawn":
-      completion(.response(status: 200, body: Data("{\"ok\":true,\"spawnId\":\"s_1\",\"provider\":\"claude\",\"target\":\"terminal\"}".utf8)))
+    case SuperagentSessionClient.path:
+      completion(.response(status: 200, body: Data("{\"ok\":true,\"result\":\"started\"}".utf8)))
     default:
       completion(.response(status: 404, body: Data()))
     }
@@ -339,7 +337,7 @@ extension HubAddFolderTests {
     d.saveAssist = { _ in }
     d.codexOn = { false }
     d.pickFolder = { _ in Issue.record("systemowy wybór folderu w polu przewodnika") }
-    d.launchGuide = { req, poster, done in GuideLaunch.run(req, poster: poster, done: done) }
+    d.openSuperagent = { req, prompt, poster, done in GuideLaunch.run(req, prompt: prompt, poster: poster, done: done) }
     var s = HubController.Sources()
     s.agentSwitchOn = { true }
     s.claudeInstalled = { true }
@@ -352,10 +350,9 @@ extension HubAddFolderTests {
     defer { HubController.sources = HubController.Sources() }
     let skills = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent().appendingPathComponent("Resources/Skills").path
-    let g = GuideLaunch.skillSource, hp = GuideLaunch.hookPort
+    let g = GuideLaunch.skillSource
     GuideLaunch.skillSource = { skills + "/modularos-guide" }
-    GuideLaunch.hookPort = { _ in nil }
-    defer { GuideLaunch.skillSource = g; GuideLaunch.hookPort = hp }
+    defer { GuideLaunch.skillSource = g }
 
     let r = Rig()
     r.c.usageGuideAvailable = { HubController.guideAvailable() }
@@ -372,8 +369,9 @@ extension HubAddFolderTests {
     try await Task.sleep(nanoseconds: 100_000_000)
     #expect(svc.calls.isEmpty && d.spawnCalls == 0, "agent ruszył później bez „Start”")
     d.start()
-    #expect(svc.calls.map(\.path) == ["/api/projects/add", "/api/spawn"])
-    #expect(svc.calls.last?.body["prompt"] as? String == AgentCopy.usageOfferPrompt && d.spawnCalls == 1)
+    // WP-SUPERAGENT-CC §2.2: temat idzie do sesji dnia Superagenta (stały prompt z zamkniętej listy), bez /api/spawn.
+    #expect(svc.calls.map(\.path) == [SuperagentSessionClient.path])
+    #expect(svc.calls.last?.body["prompt"] as? String == AgentCopy.usageOfferPrompt && d.spawnCalls == 0 && d.guideLaunches == 1)
   }
 
   /// Przełącznik sterowania wyłączony albo brak Claude Code: na karcie z prawdziwego kontrolera nie ma „Set up with

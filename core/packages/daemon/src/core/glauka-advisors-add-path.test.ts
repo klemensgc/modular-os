@@ -20,7 +20,7 @@ async function setup() {
   for (const d of ["A", "B", "C"]) mkdirSync(join(home, d));
   const commander = new Commander({ bin: null, listAgents: () => [], deliver: async () => ({ ok: false, message: "never" }),
     planner: async () => ({ reply: "x", deliveries: [] }), galleryHome: home,
-    glauka: { readDay: async () => ({ entries: [], state: "empty" }), agentLog: async () => [], journalOn: () => true, journalDir: join(root, "journal") } });
+    glauka: { readDay: async () => ({ entries: [], state: "empty" }), journalOn: () => true, journalDir: join(root, "journal") } });
   const hooks: DockServerHooks = { listAgents: () => [], focusAgent: () => "gone", master: () => ({ judge: false, nudges: false }),
     setMaster: async () => ({ judge: false, nudges: false }), nudgeAction: () => false, commander: () => commander };
   const server = await startDockServer(0, hooks, { peerGuard: PeerGuard.fixed("human") });

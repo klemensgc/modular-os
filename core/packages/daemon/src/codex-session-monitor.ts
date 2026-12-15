@@ -1,14 +1,16 @@
-/** Metadane lokalnych, znanych już sesji Codexa. Bez uruchamiania agenta, API i kopiowania treści rozmów.
+/** Metadane lokalnych sesji Codexa. Bez uruchamiania agenta, API i kopiowania treści rozmów.
  *  Czyta indeks nazw, zdarzenia tury oraz cykl życia lokalnych pytań i pobrań.
  *  Odczyt przyrostowy: 2 MiB na plik i 8 MiB na przebieg; nadmiarowa linia jest pomijana.
  *  Brak rozpoznanego zdarzenia nie jest dowodem pracy. Hook nowszy od zdarzenia ma pierwszeństwo. */
-import { constants } from "node:fs";
-import { open, realpath, readdir, stat } from "node:fs/promises";
+import { realpath, readdir, stat } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { CodexActionTracker } from "./codex-action-attention";
+import { codexCreated, codexDays, codexSource, codexTrackingInstalled, discoverCodexThreads, openCodexFile,
+  type CodexProbeCache, type CodexSource, type ObservedThread } from "./codex-session-discovery";
+import { strongSecretKinds } from "./core/journal-mask";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import type { SessionStore } from "./session-store";
-import type { CodexReviewer, SessionRec } from "./state";
+import type { CodexReviewer, PermissionMode, SessionRec } from "./state";
 
 const CHUNK = 64 * 1024;
 const FILE_BUDGET = 2 * 1024 * 1024;
@@ -20,10 +22,13 @@ interface Stream {
   partial: Buffer;
   dropping: boolean;
   actions: CodexActionTracker;
+  started: Set<string>;
   /** Last turn seen in this stream: `task_started` opens it, `task_complete` or `turn_aborted` closes it (file clock, ms). */
-  turn: { open: boolean; startedAt: number; endedAt: number };
+  turn: { open: boolean; startedAt: number; endedAt: number; id?: string; completed?: boolean };
+  metadata: { at: number; model?: string; reviewer?: CodexReviewer | null; permissionMode?: PermissionMode | null };
+  source?: CodexSource;
 }
-interface Cursor { path: string; ino: number; size: number; mtimeMs: number; history: Stream; tail?: Stream; ready: boolean }
+interface Cursor { path: string; ino: number; size: number; mtimeMs: number; history: Stream; tail?: Stream; ready: boolean; observed?: boolean }
 /** Kto rozstrzyga prośby o zgodę (`approvals_reviewer` z `turn_context` albo `thread_settings`): `user` = człowiek,
  *  `auto_review` = automatyczny recenzent Codexa; inna wartość = nieznane (null); brak pola = bez zmiany (undefined). */
 export function codexReviewerOf(settings: unknown): CodexReviewer | null | undefined {
@@ -31,11 +36,27 @@ export function codexReviewerOf(settings: unknown): CodexReviewer | null | undef
   const v = (settings as { approvals_reviewer?: unknown }).approvals_reviewer;
   return v === "user" ? "user" : v === "auto_review" ? "auto" : null;
 }
-const stream = (offset: number): Stream => ({ offset, partial: Buffer.alloc(0), dropping: offset > 0, actions: new CodexActionTracker(),
-  turn: { open: false, startedAt: 0, endedAt: 0 } });
+/** AskForApproval (CLI i Desktop): brak pola w częściowej aktualizacji niczego nie zmienia.
+ *  Trybu granular ani nowego formatu nie da się sprowadzić do jednego ustawienia tablicy. */
+function codexPermissionModeOf(settings: unknown): PermissionMode | null | undefined {
+  if (!settings || typeof settings !== "object" || !("approval_policy" in settings)) return undefined;
+  const v = settings.approval_policy;
+  if (v === "never") return "bypassPermissions";
+  if (v === "on-request" || v === "untrusted") return "default";
+  return null;
+}
+const stream = (offset: number): Stream => ({ offset, partial: Buffer.alloc(0), dropping: offset > 0, actions: new CodexActionTracker(), started: new Set(),
+  turn: { open: false, startedAt: 0, endedAt: 0 }, metadata: { at: 0 } });
 /** Turn state of a session file read to its end: whether a turn is open and when the last one started and ended. */
 export interface CodexTurnState { open: boolean; startedAt: number; endedAt: number; mtimeMs: number }
-export interface CodexMonitorOptions { sessions: SessionStore; codexDir: string; intervalMs?: number }
+export interface CodexMonitorOptions {
+  sessions: SessionStore;
+  codexDir: string;
+  intervalMs?: number;
+  now?: () => number;
+  /** Odkrywanie dodatkowych wątków tylko z kompletem hooków Connect na tym porcie. */
+  discoveryPort?: number;
+}
 
 export class CodexSessionMonitor {
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -43,13 +64,25 @@ export class CodexSessionMonitor {
   private stopped = false;
   private busy = false;
   private cursors = new Map<string, Cursor>();
+  private nextScan = 0;
+  private observed = new Map<string, ObservedThread>();
+  private readonly probes: CodexProbeCache = new Map();
+  private firstUnread: string | null = null;
+  private recent: string[] = [];
+
+  source(sid: string): CodexSource | null {
+    return this.cursors.get(sid)?.history.source ?? this.observed.get(sid)?.source ?? null;
+  }
   // Czas zdarzenia zapisany przez klienta (samo dotknięcie lub skopiowanie pliku nie oznacza pracy).
   private activity = new Map<string, number>();
   lastActivity(sid: string): number { return this.activity.get(sid) ?? 0; }
 
   pendingAction(sid: string, now: number) {
     const c = this.cursors.get(sid);
-    if (c?.ready) return (c.tail ?? c.history).actions.pending(now);
+    if (!c?.ready || this.source(sid) === "subagent") return;
+    const action = (c.tail ?? c.history).actions.pending(now);
+    if (action?.kind === "question" && this.o.sessions.state.sessions[sid]?.codexObserved) return { ...action, text: "answer in Codex" };
+    return action;
   }
 
   /** Plik sesji ostatnio przeczytany do końca: ścieżka po sprawdzeniu (pod `sessions/`, nazwa z identyfikatorem),
@@ -63,7 +96,9 @@ export class CodexSessionMonitor {
    *  is still caught up from its tail, the start of the current turn may lie before the tail: null (not known). */
   turnState(sid: string): CodexTurnState | null {
     const c = this.cursors.get(sid);
-    if (!c?.ready || c.tail) return null;
+    const rec = this.o.sessions.state.sessions[sid];
+    if (!c?.ready || c.tail || c.history.partial.length || c.history.dropping || this.source(sid) === "subagent"
+        || !rec || rec.codexObserved || rec.phase === "ended") return null;
     const t = c.history.turn;
     return { open: t.open, startedAt: t.startedAt, endedAt: t.endedAt, mtimeMs: c.mtimeMs };
   }
@@ -86,6 +121,16 @@ export class CodexSessionMonitor {
     this.generation++;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    this.nextScan = 0;
+    this.cursors.clear();
+    this.probes.clear();
+    this.activity.clear();
+    if (this.observed.size) this.replaceObserved([], (this.o.now ?? Date.now)());
+  }
+
+  private replaceObserved(threads: ObservedThread[], at: number): void {
+    this.observed = new Map(threads.map(t => [t.sid, t]));
+    this.o.sessions.dispatch({ kind: "codex.scan", at, sessions: threads.map(({ sid, startedAt }) => ({ sid, startedAt })) });
   }
 
   async pollOnce(): Promise<void> {
@@ -94,20 +139,41 @@ export class CodexSessionMonitor {
     const generation = this.generation;
     const active = () => !this.stopped && generation === this.generation;
     try {
+      const now = (this.o.now ?? Date.now)();
+      const known = Object.values(this.o.sessions.state.sessions).filter(s => s.agent === "codex" && !s.codexObserved);
+      const scan = this.o.discoveryPort !== undefined && now >= this.nextScan;
+      const discover = scan && await codexTrackingInstalled(this.o.codexDir, this.o.discoveryPort!);
+      if (!active()) return;
+      if (known.length || discover) await this.readTitles();
+      if (!active()) return;
+      if (scan) {
+        this.nextScan = now + 5_000;
+        const found = discover ? await discoverCodexThreads(this.o.codexDir, now,
+          new Set(known.map(s => s.sid)), this.recent, this.probes).catch(() => []) : [];
+        if (!discover || !active()) this.probes.clear();
+        if (!active()) return;
+        this.replaceObserved(found, now);
+      }
       const records = Object.values(this.o.sessions.state.sessions).filter(s => s.agent === "codex")
-        .sort((a, b) => b.lastEventAt - a.lastEventAt).slice(0, 100);
+        .sort((a, b) => Math.max(b.lastEventAt, this.observed.get(b.sid)?.activeAt ?? 0)
+          - Math.max(a.lastEventAt, this.observed.get(a.sid)?.activeAt ?? 0)).slice(0, 100);
 
       const keep = new Set(records.map(s => s.sid));
       for (const sid of this.activity.keys()) if (!keep.has(sid)) this.activity.delete(sid);
       for (const sid of this.cursors.keys()) if (!keep.has(sid)) this.cursors.delete(sid);
       if (!records.length) return;
-      await this.readTitles();
-      if (!active()) return;
+      // Długa historia kilku sesji nie może zużyć budżetu przed każdym odczytem kolejnych.
+      const first = records.findIndex(r => r.sid === this.firstUnread);
+      if (first > 0) records.push(...records.splice(0, first));
+      this.firstUnread = null;
       let budget = TICK_BUDGET;
       for (const record of records) {
-        if (!active() || budget <= 0) break;
+        if (!active()) break;
+        if (budget <= 0) { this.firstUnread = record.sid; break; }
         const title = this.titles.get(record.sid);
-        if (title && title !== record.title) this.o.sessions.dispatch({ kind: "codex.metadata", sid: record.sid, at: record.lastEventAt, title });
+        if (title && title !== record.title) {
+          this.o.sessions.dispatch({ kind: "codex.metadata", sid: record.sid, at: record.lastEventAt, title });
+        }
         if (!active()) break;
         budget -= await this.readSession(record, Math.min(FILE_BUDGET, budget), active);
       }
@@ -121,7 +187,7 @@ export class CodexSessionMonitor {
       const info = await stat(path);
       const stamp = `${info.ino}:${info.size}:${info.mtimeMs}`;
       if (stamp === this.indexStamp) return;
-      const file = await open(path, "r");
+      const file = await openCodexFile(path);
       try {
         const start = Math.max(0, info.size - INDEX_MAX);
         const buffer = Buffer.alloc(Math.min(INDEX_MAX, info.size));
@@ -129,14 +195,23 @@ export class CodexSessionMonitor {
         const lines = buffer.subarray(0, bytesRead).toString("utf8").split("\n");
         if (start > 0) lines.shift();
         const titles = new Map<string, string>();
+        const updated = new Map<string, number>();
         for (const line of lines) {
           if (!line || line.length > 4096) continue;
           try {
             const v = JSON.parse(line);
-            if (typeof v.id === "string" && typeof v.thread_name === "string" && v.thread_name.trim()
-                && !/[\x00-\x1f\x7f]/.test(v.thread_name)) titles.set(v.id, v.thread_name.trim().slice(0, 240));
+            if (typeof v.id !== "string" || typeof v.thread_name !== "string" || !v.thread_name.trim()
+                || /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(v.thread_name)) continue;
+            const at = Date.parse(v.updated_at);
+            if (Number.isFinite(at) && at < (updated.get(v.id) ?? 0)) continue;
+            if (Number.isFinite(at)) updated.set(v.id, at);
+            if (strongSecretKinds(v.thread_name).length) titles.delete(v.id);
+            else titles.set(v.id, v.thread_name.trim().slice(0, 240));
           } catch { /* ucięty lub nieznany wiersz */ }
         }
+        const now = (this.o.now ?? Date.now)();
+        this.recent = [...updated].filter(([, at]) => at >= now - 2 * 3600_000 && at <= now + 60_000)
+          .sort((a, b) => a[1] - b[1]).map(([sid]) => sid);
         this.titles = titles;
         this.indexStamp = stamp;
       } finally { await file.close(); }
@@ -146,18 +221,20 @@ export class CodexSessionMonitor {
   private async sessionPath(rec: SessionRec): Promise<string | null> {
     if (!/^[a-zA-Z0-9_-]{8,128}$/.test(rec.sid)) return null;
     const root = await realpath(join(this.o.codexDir, "sessions"));
-    let path = this.cursors.get(rec.sid)?.path ?? rec.transcriptPath;
+    let path = rec.transcriptPath ?? this.observed.get(rec.sid)?.path ?? this.cursors.get(rec.sid)?.path;
     if (!path) {
-      // Znana sesja sprzed instalacji hooków: tylko jej dzień utworzenia, bez skanowania archiwum.
-      const date = new Date(rec.startedAt);
-      if (!Number.isFinite(date.getTime())) return null;
-      const day = join(root, String(date.getUTCFullYear()), String(date.getUTCMonth() + 1).padStart(2, "0"), String(date.getUTCDate()).padStart(2, "0"));
-      const names = await readdir(day);
-      const name = names.slice(0, 2000).find(n => n.endsWith(`-${rec.sid}.jsonl`));
-      if (!name) return null;
-      path = join(day, name);
+      const created = codexCreated(rec.sid);
+      const days = new Set([...codexDays(root, rec.startedAt), ...(created === null ? [] : codexDays(root, created))]);
+      for (const day of days) {
+        if (await realpath(day).catch(() => null) !== day) continue;
+        const names = await readdir(day);
+        const name = names.slice(0, 2000).find(n => n.endsWith(`-${rec.sid}.jsonl`));
+        if (name) { path = join(day, name); break; }
+      }
+      if (!path) return null;
     }
     const actual = await realpath(resolve(path));
+    if (basename(path) !== basename(actual)) return null;
     const rel = relative(root, actual);
     if (!rel || rel.startsWith("..") || isAbsolute(rel)) return null;
     const name = basename(actual);
@@ -165,18 +242,35 @@ export class CodexSessionMonitor {
     return actual;
   }
 
+  /** Utracony lub zastąpiony plik nie może dalej wyciszać próśb o zgodę na podstawie starego auto_review. */
+  private invalidate(sid: string): void {
+    const old = this.cursors.get(sid);
+    this.cursors.delete(sid);
+    this.activity.delete(sid);
+    const rec = this.o.sessions.state.sessions[sid];
+    if (!old || !rec || rec.codexObserved) return;
+    const mode = (old.tail ?? old.history).metadata.permissionMode;
+    if (rec.codexReviewer || (mode && mode === rec.permissionMode)) this.o.sessions.dispatch({
+      kind: "codex.metadata", sid, at: rec.lastEventAt, reviewer: null,
+      ...(mode && mode === rec.permissionMode ? { permissionMode: null } : {}),
+    });
+  }
+
   private async readSession(rec: SessionRec, budget: number, active: () => boolean): Promise<number> {
     let bytes = 0;
     try {
       const path = await this.sessionPath(rec);
-      if (!path || !active()) return 0;
-      const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+      if (!active()) return 0;
+      if (!path) { this.invalidate(rec.sid); return 0; }
+      const file = await openCodexFile(path);
       try {
         const info = await file.stat();
-        if (!info.isFile()) return 0;
+        if (!active()) return 0;
         let cursor = this.cursors.get(rec.sid);
-        if (!cursor || cursor.path !== path || cursor.ino !== info.ino || cursor.size > info.size) {
-          this.activity.delete(rec.sid);
+        if (!cursor || cursor.path !== path || cursor.ino !== info.ino || cursor.size > info.size
+            || (cursor.size === info.size && cursor.mtimeMs !== info.mtimeMs)) {
+          if (cursor) this.invalidate(rec.sid);
+          if (!active()) return 0;
           cursor = { path, ino: info.ino, size: info.size, mtimeMs: info.mtimeMs, history: stream(0), ready: false };
           // Wielogigabajtowa historia: najpierw bieżący ogon, równolegle nadrabiany pełny zapis.
           if (info.size > FILE_BUDGET) cursor.tail = stream(info.size - LINE_MAX);
@@ -190,9 +284,18 @@ export class CodexSessionMonitor {
         }
         bytes += await this.scan(file, cursor.history, rec.sid, info.size, budget - bytes, active);
         if (cursor.history.offset === info.size) cursor.tail = undefined;
+        const current = this.o.sessions.state.sessions[rec.sid];
+        if (active() && (current?.transcriptPath !== rec.transcriptPath || current?.codexObserved !== rec.codexObserved)) {
+          this.invalidate(rec.sid);
+          return bytes;
+        }
         cursor.ready = active() && (cursor.tail ?? cursor.history).offset === info.size;
+        if (cursor.ready && (bytes || (cursor.observed && !rec.codexObserved)) && this.source(rec.sid) !== "subagent") {
+          this.publish(rec.sid, cursor.tail ?? cursor.history, active);
+          cursor.observed = !!rec.codexObserved;
+        }
       } finally { await file.close(); }
-    } catch { this.cursors.delete(rec.sid); /* Nie pokazuj starego pytania po utracie źródła. */ }
+    } catch { if (active()) this.invalidate(rec.sid); }
     return bytes;
   }
 
@@ -231,41 +334,59 @@ export class CodexSessionMonitor {
     return bytes;
   }
 
+  /** Podczas nadrabiania historii nie publikujemy po drodze starych tur ani ustawień.
+   *  O stanie na końcu pliku mówi ogon, a potem pełny strumień. */
+  private publish(sid: string, c: Stream, active: () => boolean): void {
+    const { turn, metadata } = c;
+    if (metadata.at && active()) this.o.sessions.dispatch({ kind: "codex.metadata", sid, ...metadata });
+    const at = turn.open ? turn.startedAt : turn.endedAt;
+    if (at && active()) this.o.sessions.dispatch({ kind: "codex.rollout", sid, at,
+      phase: turn.open ? "working" : "idle", completed: !!turn.completed, startedAt: turn.startedAt || undefined });
+  }
+
   private consume(line: string, sid: string, c: Stream, active: () => boolean): void {
-    const actions = c.actions;
-    if (!line || !active()) return;
-    if (!/"type"\s*:\s*"(?:event_msg|turn_context|response_item)"/.test(line.slice(0, 180))) return;
+    if (!line || !active() || !/"type"\s*:\s*"(?:session_meta|event_msg|turn_context|response_item)"/.test(line.slice(0, 180))) return;
     try {
       const v = JSON.parse(line);
       const at = Date.parse(v.timestamp);
-      if (!Number.isFinite(at) || !v.payload || typeof v.payload !== "object") return;
-      actions.read(v.type, v.payload, at);
-      if (v.type === "turn_context") {
-        const model = v.payload.model;
-        // WP-GLAUKA-ROZMOWA §5.7: Codex bez pytań o zgodę (approval_policy "never", np. --yolo) = tryb bypass.
-        const policy = v.payload.approval_policy;
-        const permissionMode = policy === "never" ? "bypassPermissions" as const : typeof policy === "string" ? "default" as const : undefined;
-        const okModel = typeof model === "string" && /^[\w.:-]{1,100}$/.test(model);
-        const reviewer = codexReviewerOf(v.payload);
-        if (okModel || permissionMode || reviewer !== undefined) this.o.sessions.dispatch({ kind: "codex.metadata", sid, at,
-          ...(okModel ? { model } : {}), ...(permissionMode ? { permissionMode } : {}), ...(reviewer !== undefined ? { reviewer } : {}) });
+      const p = v.payload;
+      if (!Number.isFinite(at) || !p || typeof p !== "object") return;
+      if (v.type === "session_meta") {
+        c.source = codexSource(p) ?? undefined;
         return;
       }
-      if (v.type !== "event_msg") return;
-      const event = v.payload.type;
-      if (event === "thread_settings_applied") {
-        const reviewer = codexReviewerOf(v.payload.thread_settings);
-        if (reviewer !== undefined) this.o.sessions.dispatch({ kind: "codex.metadata", sid, at, reviewer });
+      if (this.source(sid) === "subagent") return;
+      const event = v.type === "event_msg" ? p.type : null;
+      const turn = c.turn;
+      const id = typeof p.turn_id === "string" && p.turn_id.length <= 128 ? p.turn_id : undefined;
+      // Opóźniony koniec A (nawet z nowszą datą zapisu) nie zamyka B ani jej pytania.
+      if (at < Math.max(turn.startedAt, turn.endedAt) || (event !== "task_started" && id && turn.id && id !== turn.id)) return;
+      if (event === "task_started" && id) {
+        // Po zamknięciu tury nowszy start jest dowodem pracy także u klienta powtarzającego ID.
+        if (turn.open && c.started.has(id)) return;
+        c.started.add(id);
+        if (c.started.size > 64) c.started.delete(c.started.values().next().value!);
+      }
+      const settings = v.type === "turn_context" ? p : event === "thread_settings_applied" ? p.thread_settings : null;
+      if (settings && at >= c.metadata.at) {
+        const { model } = settings;
+        if (typeof model === "string" && /^[\w.:-]{1,100}$/.test(model)) c.metadata.model = model;
+        const mode = codexPermissionModeOf(settings);
+        if (mode !== undefined) c.metadata.permissionMode = mode;
+        const reviewer = codexReviewerOf(settings);
+        if (reviewer !== undefined) c.metadata.reviewer = reviewer;
+        c.metadata.at = at;
         return;
       }
-      if (event === "item_completed" || event === "token_count" || event === "task_started") {
+      if (event === "task_started") c.turn = { open: true, id, startedAt: at, endedAt: turn.endedAt };
+      else if (event === "task_complete" || event === "turn_aborted") {
+        c.turn = { open: false, id, startedAt: turn.startedAt, endedAt: at, completed: event === "task_complete" };
+      }
+      if (!c.turn.open && c.turn.endedAt && v.type === "response_item") return;
+      c.actions.read(v.type, p, at, !!this.o.sessions.state.sessions[sid]?.codexObserved);
+      if (event === "task_started" || ((c.turn.open || !c.turn.endedAt) && (event === "item_completed" || event === "token_count"
+          || (v.type === "response_item" && (p.role === "assistant" || p.type === "function_call" || p.type === "custom_tool_call"))))) {
         this.activity.set(sid, Math.max(this.lastActivity(sid), at));
-      }
-      if (event === "task_started") c.turn = { open: true, startedAt: at, endedAt: c.turn.endedAt };
-      else if (event === "task_complete" || event === "turn_aborted") c.turn = { open: false, startedAt: c.turn.startedAt, endedAt: at };
-      if (event === "task_started" || event === "task_complete" || event === "turn_aborted") {
-        this.o.sessions.dispatch({ kind: "codex.rollout", sid, at,
-          phase: event === "task_started" ? "working" : "idle", completed: event === "task_complete" });
       }
     } catch { /* Nieznany format nie jest dowodem aktywności. */ }
   }

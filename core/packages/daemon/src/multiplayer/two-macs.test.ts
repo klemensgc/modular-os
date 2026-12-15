@@ -13,7 +13,7 @@ import { MpJournal } from "./journal";
 import { KeySigner } from "./signer";
 import { A2A_VERSION, BYE_OWED_MS, DECIDE_MS, HELD_RETRY_MS, OUTBOX_TTL_MS, PAIR_ACCEPT_PATH, PAIR_BYE_PATH, PAIR_PATH, REPAIR_EVERY_MS } from "./constants";
 import { EXTENSIONS_HEADER_VALUE, PeerClient } from "./peer-client";
-import { INVITES_PER_HOUR_PER_LOGIN } from "./constants";
+import { INVITES_PER_HOUR_PER_LOGIN, MP_PROTOCOL } from "./constants";
 import { signRequest, verifyResponse } from "./signature";
 
 const HUMAN: PeerInfo = { pid: 4242, kind: "human" };
@@ -364,7 +364,7 @@ test("network refusals: replay 401, other authority 401, no pair 403 with empty 
     assert.equal(nopair.status, 403);
     assert.equal(nopair.body, "");
     assert.equal(nopair.headers["signature"], undefined, "unsigned, as protocol 1 always answered");
-    assert.equal(nopair.headers["modularos-protocol"], "2", "B says its own protocol on every answer");
+    assert.equal(nopair.headers["modularos-protocol"], String(MP_PROTOCOL), "B says its own protocol on every answer");
     // The same request saying protocol 2: a readable refusal signed by B's key and bound to the request's nonce.
     const sig2 = await signRequest(c.core.signer, { method: "GET", authority: "b.example.ts.net:8443", path: "/a2a/v1/tasks", query: "?", body: Buffer.alloc(0),
       a2aVersion: A2A_VERSION, extensions: EXTENSIONS_HEADER_VALUE }, { now: rig.clock.now(), nonce: "p".repeat(22) });
@@ -539,13 +539,13 @@ test("repair (2b): B removes A (A shows gone), then B's person invites A again: 
   } finally { await rig.close(); }
 });
 
-test("repair (2c): from a pair that said protocol 2, a bare empty 403 (not B's named refusal) holds the message but starts no repair", async () => {
+test("repair (2c): from a pair that said protocol 2 or higher, a bare empty 403 (not B's named refusal) holds the message but starts no repair", async () => {
   const rig = await startRig(["a", "b"]);
   try {
     const { a, b } = rig.nodes;
     await pair(rig, a, b);
     const peerId = a.core.trust.byLogin(b.login)!.peerId;
-    assert.equal(a.core.trust.byId(peerId)!.peerProtocol, 2);
+    assert.equal(a.core.trust.byId(peerId)!.peerProtocol, MP_PROTOCOL);
     // Something else at B's address answers every request with an unsigned empty 403.
     const serve = rig.serve("a", "b");
     const seen = new Map<string, number>();

@@ -216,14 +216,9 @@ test("Glauka przy karcie: karta New agent — Glauka przyjmuje pierwszą wiadomo
   assert.ok(src.includes('closest("#ask .amic, #spw .amic")'), "nagranie przykładowe demo także z karty New agent");
 });
 
-test("GLAUKA-ROZMOWA §8: w rozmowie sowa nagłówka to ta sama duża sowa reżysera (44×48), nastrój: słucha 6, myśli 7, mówi 3", () => {
+test("WP-SUPERAGENT-CC §16.3: bez ekranu rozmowy sowa myśli (wiersz 7) do odpowiedzi sesji dnia; jedna duża sowa", () => {
   const src = mainScript();
-  assert.ok(HTML.includes("#pet.cv #pet-c{left:14px;top:0;width:44px;height:48px}"), "płótno #pet-c w nagłówku rozmowy");
-  assert.equal(HTML.split('id="pet-c"').length - 1, 1, "jedno płótno dużej sowy (bez drugiej sowy w nagłówku)");
-  assert.ok(/petHold\(CONV\.say && CONV\.say\.state === "speaking" \? 3 : null\)/.test(src), "mówi = wiersz 3");
-  assert.ok(src.includes('petHold(state === "rec" ? 6 : state === "busy" ? 7 : CONV && CONV.pend ? 7 : null)'), "słucha 6, myśli 7 do odpowiedzi");
-  // no rAF in the conversation: the owl's frames stay the director's (NOC-G)
-  const a = src.indexOf("/* ---------- Glauka's conversation (WP-GLAUKA-ROZMOWA"), b = src.indexOf("  function convTick() {", a);
-  assert.ok(a > 0 && b > a);
-  assert.equal(src.slice(a, b).includes("requestAnimationFrame"), false);
+  assert.equal(HTML.split('id="pet-c"').length - 1, 1, "jedno płótno dużej sowy");
+  assert.ok(!HTML.includes('id="cv"') && !HTML.includes("#pet.cv"), "bez ekranu rozmowy");
+  assert.ok(src.includes('petHold(state === "rec" ? 6 : state === "busy" ? 7 : owlWait ? 7 : null)'), "słucha 6, myśli 7 do odpowiedzi");
 });

@@ -36,54 +36,16 @@ public struct MultiplayerInboxRow: Decodable, Equatable, Sendable {
   public var state: String
   public var remainingMs: Double
   public var quoteHead: String
+  /// Po zgodzie agent czeka na decyzję lub odpowiedź właściciela. Starsza usługa tego nie podaje.
+  public var ownerActionNeeded: Bool?
   public var deliveredAt: Double
   public var seenAt: Double?
   /// Etap 1, opcjonalne: blokada wpisania po zgodzie (`{reason, since}`) i znacznik `note` (`update`).
   public var wait: MPExecWait?
   public var note: String?
-  /// Etap 2, opcjonalne (starsza usługa go nie podaje): agent, który odpowiada innym (Superagent). Przed decyzją
-  /// mówi, czy może wziąć prośbę (`available`, `why`, `scope`, `contentHash`); po zgodzie, gdzie jest (`stage`), co
-  /// proponuje (`proposal`) i o co pyta (`ownerAsk`).
-  public var superagent: Superagent?
-  /// Etap 2: skrót „Start an agent” (propozycja agenta albo sesja zajęta); nil = nie ma czego zaczynać.
-  public var startHash: String?
-
-  public struct Superagent: Decodable, Equatable, Sendable {
-    public struct Proposal: Decodable, Equatable, Sendable {
-      public var summary: String
-      public var project: String?
-      public var at: Double
-      public var contentHash: String?
-    }
-    public struct OwnerAsk: Decodable, Equatable, Sendable {
-      public var text: String
-      public var askedAt: Double
-      public var replied: Bool
-    }
-    public var available: Bool
-    /// `not-in-beta`, `no-claude`, `no-projects`; nil = może.
-    public var why: String?
-    public var projects: [String]
-    public var scope: [String]?
-    public var contentHash: String?
-    public var alwaysAllow: Bool
-    /// nil = przed decyzją; true = zgoda przez „Always allow”.
-    public var auto: Bool?
-    /// `queued`, `working`, `needs-person`, `asks-owner`; nil = przed decyzją albo po końcu.
-    public var stage: String?
-    public var since: Double?
-    public var proposal: Proposal?
-    public var ownerAsk: OwnerAsk?
-    public var tries: Int?
-
-    public init(available: Bool, why: String? = nil, projects: [String] = [], scope: [String]? = nil, contentHash: String? = nil,
-                alwaysAllow: Bool = false, auto: Bool? = nil, stage: String? = nil, since: Double? = nil, proposal: Proposal? = nil,
-                ownerAsk: OwnerAsk? = nil, tries: Int? = nil) {
-      self.available = available; self.why = why; self.projects = projects; self.scope = scope; self.contentHash = contentHash
-      self.alwaysAllow = alwaysAllow; self.auto = auto; self.stage = stage; self.since = since; self.proposal = proposal
-      self.ownerAsk = ownerAsk; self.tries = tries
-    }
-  }
+  /// Etap 2, opcjonalne (starsza usługa go nie podaje): odpowiadający (WP-SUPERAGENT-CC §10.2), ten sam kształt co
+  /// w karcie.
+  public var superagent: MultiplayerInboxCard.Superagent?
 
   /// Domyślnie okno decyzji bieżącej usługi (24 h, `DECIDE_MS`).
   public init(id: String, peerId: String?, from: From, kind: String = "ask-person", state: String = "received",
@@ -108,8 +70,28 @@ public struct MultiplayerInboxRow: Decodable, Equatable, Sendable {
   public var isOpenAgentRequest: Bool { kind == "ask-agent" && MultiplayerInboxCard.openStates.contains(state) && remainingMs > 0 }
   /// Coś od osoby czeka na decyzję tutaj (pytanie albo prośba do agenta): znak w pasie, powiadomienie, wiersz osoby.
   public var isOpenItem: Bool { isOpenQuestion || isOpenAgentRequest }
+  /// Po zgodzie termin pierwszej decyzji wynosi już zero. Szkic do przejrzenia i pytanie do właściciela
+  /// pozostają w menu aż do decyzji, bez ponownego powiadomienia o tej samej prośbie.
+  public var needsReview: Bool {
+    guard Self.shownKinds.contains(kind) else { return false }
+    if MultiplayerInboxCard.ownerStates.contains(state) { return true }
+    if let st = superagent?.stage, st == "review" || st == "needs-owner", state == "allowed" || state == "working" { return true }
+    return state == "allowed" && ownerActionNeeded == true
+  }
   /// Rodzaje, które aplikacja pokazuje (inne pomija).
   public static let shownKinds: Set<String> = ["ask-person", "ask-agent"]
+}
+
+/// WP-MP6 §3.4–3.5: źródło szkicu odpowiedzi agenta: `past-session` (przeszła sesja), `files` (pliki folderu),
+/// `notes` (`superagent.md`), `session` (sesja, która odpowiedziała). `at` tylko w karcie.
+public struct MPAnswerSource: Decodable, Equatable, Sendable {
+  public var kind: String
+  public var project: String?
+  public var session: String?
+  public var at: Double?
+  public init(kind: String, project: String? = nil, session: String? = nil, at: Double? = nil) {
+    self.kind = kind; self.project = project; self.session = session; self.at = at
+  }
 }
 
 /// Karta `GET /api/multiplayer/inbox/{id}` (pola, których używa ekran pytania).
@@ -168,47 +150,80 @@ public struct MultiplayerInboxCard: Decodable, Equatable, Sendable {
   /// (`{reason, since}`), i znacznik `note` (`update` = prośba o aktualizację modularOS).
   public var wait: MPExecWait?
   public var note: String?
-  /// Etap 2, opcjonalne (starsza usługa go nie podaje): agent, który odpowiada innym (Superagent). Przed decyzją
-  /// mówi, czy może wziąć prośbę (`available`, `why`, `scope`, `contentHash`); po zgodzie, gdzie jest (`stage`), co
-  /// proponuje (`proposal`) i o co pyta (`ownerAsk`).
+  /// Odpowiadający (WP-SUPERAGENT-CC §6, §10.2): ukryty proces tylko do odczytu, który odpowiada innym. Przed decyzją
+  /// mówi, czy może wziąć prośbę (`available`, `why`, `scope`, `contentHash`); po zgodzie, gdzie jest (`stage`), a przy
+  /// `review` / `needs-owner` niesie szkic (`answer`). Starsza usługa go nie podaje.
   public var superagent: Superagent?
-  /// Etap 2: skrót „Start an agent” (propozycja agenta albo sesja zajęta); nil = nie ma czego zaczynać.
-  public var startHash: String?
+  /// WP-MP6: skąd szkic odpowiedzi (`answer-ready`, `answered`); nil = źródło nienazwane albo starsza usługa.
+  public var source: MPAnswerSource?
 
+  /// Wysyłka bez treści oznacza „wyślij szkic z usługi”. Najpierw musi być co pokazać człowiekowi: szkic odpowiadającego
+  /// w etapie `review` (`superagent.answer`) albo, przy starszej usłudze, odpowiedź w stanie `answer-ready`. Szkicu
+  /// `needs-owner` („nie wiem”) nie da się wysłać bez tekstu człowieka (`inbox/{id}/answer`).
+  func heldDraft(for taskId: String) -> String? {
+    guard id == taskId, awaitsOwner, !needsOwner else { return nil }
+    let raw = superagent?.answer?.text ?? answer?.text
+    guard let raw else { return nil }
+    let text = MultiplayerPersonPane.answerText(raw)
+    return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+  }
+
+  /// Stany karty, w których szkic czeka na człowieka (dzisiejsze `answer-ready` i nazwy etapów, gdyby usługa podała je
+  /// jako stan karty).
+  public static let ownerStates: Set<String> = ["answer-ready", "review", "needs-owner"]
+
+  /// Szkic odpowiadającego czeka na Ciebie: `review` albo `needs-owner` (etap odpowiadającego albo stan karty).
+  public var awaitsOwner: Bool {
+    if Self.ownerStates.contains(state) { return true }
+    guard state == "allowed" || state == "working", let st = superagent?.stage else { return false }
+    return st == "review" || st == "needs-owner"
+  }
+
+  /// Odpowiadający nie wie (`stage: needs-owner` albo `answer.knows == false`): karta „Your agent doesn’t know.” z polem
+  /// „Answer yourself…”; „Send without asking” jej nie pomija (§1.3 pkt 4).
+  public var needsOwner: Bool {
+    guard awaitsOwner else { return false }
+    return state == "needs-owner" || superagent?.stage == "needs-owner" || superagent?.answer?.knows == false
+  }
+
+  /// Odpowiadający (WP-SUPERAGENT-CC §10.2): przed decyzją oferta (zakres, skrót zgody), po niej etap i szkic.
   public struct Superagent: Decodable, Equatable, Sendable {
-    public struct Proposal: Decodable, Equatable, Sendable {
-      public var summary: String
-      public var project: String?
-      public var at: Double
-      public var contentHash: String?
-    }
-    public struct OwnerAsk: Decodable, Equatable, Sendable {
+    /// Szkic odpowiadającego: tekst, czy agent wie, i skąd (metka `label` od usługi, np. „api · 13.12”).
+    public struct AgentAnswer: Decodable, Equatable, Sendable {
+      public struct Source: Decodable, Equatable, Sendable {
+        public var kind: String
+        public var label: String?
+        public init(kind: String, label: String? = nil) { self.kind = kind; self.label = label }
+      }
       public var text: String
-      public var askedAt: Double
-      public var replied: Bool
+      public var knows: Bool
+      public var source: Source?
+      public init(text: String, knows: Bool, source: Source? = nil) { self.text = text; self.knows = knows; self.source = source }
     }
     public var available: Bool
-    /// `not-in-beta`, `no-claude`, `no-projects`; nil = może.
+    /// `not-in-beta`, `no-claude`, `no-scope` (nic do czytania); nil = może.
     public var why: String?
-    public var projects: [String]
     public var scope: [String]?
     public var contentHash: String?
     public var alwaysAllow: Bool
-    /// nil = przed decyzją; true = zgoda przez „Always allow”.
+    /// nil = przed decyzją; true = zgoda przez „Always for”.
     public var auto: Bool?
-    /// `queued`, `working`, `needs-person`, `asks-owner`; nil = przed decyzją albo po końcu.
+    /// `queued`, `working`, `review`, `needs-owner`, `sent`, `failed`; nil = przed decyzją.
     public var stage: String?
     public var since: Double?
-    public var proposal: Proposal?
-    public var ownerAsk: OwnerAsk?
-    public var tries: Int?
+    /// Liczba kroków w śladzie (`agent-log`); nil = starsza usługa.
+    public var steps: Int?
+    /// Szkic przy `review` i `needs-owner`; nil poza nimi.
+    public var answer: AgentAnswer?
+    /// Starsza usługa nie mówi, czy odpowiedź czeka na człowieka.
+    public var holdAnswers: Bool?
 
-    public init(available: Bool, why: String? = nil, projects: [String] = [], scope: [String]? = nil, contentHash: String? = nil,
-                alwaysAllow: Bool = false, auto: Bool? = nil, stage: String? = nil, since: Double? = nil, proposal: Proposal? = nil,
-                ownerAsk: OwnerAsk? = nil, tries: Int? = nil) {
-      self.available = available; self.why = why; self.projects = projects; self.scope = scope; self.contentHash = contentHash
-      self.alwaysAllow = alwaysAllow; self.auto = auto; self.stage = stage; self.since = since; self.proposal = proposal
-      self.ownerAsk = ownerAsk; self.tries = tries
+    public init(available: Bool, why: String? = nil, scope: [String]? = nil, contentHash: String? = nil,
+                alwaysAllow: Bool = false, auto: Bool? = nil, stage: String? = nil, since: Double? = nil, steps: Int? = nil,
+                answer: AgentAnswer? = nil, holdAnswers: Bool? = nil) {
+      self.available = available; self.why = why; self.scope = scope; self.contentHash = contentHash
+      self.alwaysAllow = alwaysAllow; self.auto = auto; self.stage = stage; self.since = since; self.steps = steps
+      self.answer = answer; self.holdAnswers = holdAnswers
     }
   }
 
@@ -326,7 +341,7 @@ public struct MPQuestionState: Equatable, Sendable {
     case answer
     /// Po `decline`: pole powodu.
     case reason
-    /// Usługa zamaskowała część odpowiedzi: pokazany tekst wychodzi dopiero po `⌘↵` albo kliku.
+    /// Usługa zamaskowała część odpowiedzi: pokazany tekst wychodzi dopiero po kliku (§7.2: bez klawisza).
     case reconfirm(masked: String, hits: Int, confirm: String)
   }
 
@@ -520,7 +535,7 @@ public enum MultiplayerQuestionPane {
         lines += [.quote(quote, done: false), .gap]
         lines += c.scope.map { .text(scopeLine($0), .dim) }
         lines += [.gap, .answerField(q.answer, placeholder: "type your answer", focused: true)]
-        m.keys = [MPKey(.cmdEnter, "⌘↵", "send", .sendAnswer), decline, MPKey(.esc, "esc", "later", .later)]
+        m.keys = [MPKey.click("send", .sendAnswer), decline, MPKey(.esc, "esc", "later", .later)]
         m.side = expires
         if q.answer.count > answerMax { m.sentence = ("too long · 16,000 characters at most", .red) }
       case .reason:
@@ -529,14 +544,14 @@ public enum MultiplayerQuestionPane {
                   .answerField(q.reason, placeholder: MultiplayerPane.fit("reason for \(who) · optional", "reason · optional", max: cols - 2),
                                focused: true),
                   .text(MultiplayerPane.fit("\(who) sees this line · 80 characters at most", "they see this line · 80 characters at most", max: cols), .dim)]
-        m.keys = [MPKey(.enter, "↵", "decline", .sendDecline, keeps: true), MPKey(.esc, "esc", "back", .back)]
+        m.keys = [MPKey.click("decline", .sendDecline, keeps: true), MPKey(.esc, "esc", "back", .back)]
         m.side = expires
       case let .reconfirm(masked, hits, _):
         lines += [.quote(quote, done: true), .gap,
                   .signed("→", hits > 1 ? "\(hits) values leave as [redacted:…]" : "leaves as shown below", sign: .amber, tone: .amber),
                   .signed("›", masked, sign: .amber, tone: .tx),
                   .text("nothing was sent yet · only this text leaves", .dim)]
-        m.keys = [MPKey(.cmdEnter, "⌘↵", "send as shown", .sendAsShown), decline, MPKey(.esc, "esc", "edit", .back)]
+        m.keys = [MPKey.click("send as shown", .sendAsShown), decline, MPKey(.esc, "esc", "edit", .back)]
       }
       if q.saving { m.sentence = ("saving…", .dim) }
     }

@@ -1,14 +1,12 @@
-/** Multiplayer flow (approval, execution, answer, delivery, sending, chain) on two/three in-process instances with real
+/** Multiplayer flow (approval, execution of requests 2.9 handed to a session, answer, delivery, sending, chain) on two/three in-process instances with real
  *  HTTP, stand-ins for `tailscale serve`, a fake clock and a stand-in host (InputService + transcript). Ports are
  *  chosen by the OS. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
 import { createServer, request, type Server } from "node:http";
-import { join } from "node:path";
 import { PeerGuard, type PeerInfo } from "../core/peer-guard";
 import { LocalRoutes } from "./local-routes";
-import { DECIDE_MS, EMPTY_ANSWER_TEXT, EXEC_WAIT_MS } from "./constants";
+import { DECIDE_MS, EMPTY_ANSWER_TEXT } from "./constants";
 import { OutboundError } from "./outbound";
 import { SchemaError } from "./schema";
 import { Consent } from "./consent";
@@ -18,6 +16,7 @@ import { KeySigner } from "./signer";
 import { localApi, peerAt, startPeopleRig } from "./testing/people";
 import { listenLocal } from "./testing/harness";
 import { delivered, pairNodes, pump, settle, startFlowRig, type FlowNode, type FlowRig } from "./testing/flow-rig";
+import { newMarker } from "./prompt-templates";
 
 const SID_A = "aaaaaaaa-1111-4111-8111-111111111111";
 const SID_B = "bbbbbbbb-2222-4222-8222-222222222222";
@@ -37,12 +36,28 @@ async function send(r: FlowRig, from: FlowNode, to: FlowNode, body: Record<strin
 /** What the person approves (content + live view line), as the card shows it. */
 const hashOf = (n: FlowNode, id: string): string => n.flow.consent.consentHash(n.core.store.getInbound(id)!);
 
+/** A request 2.9 already typed into b's session, found working after an update. Since 2.10 (WP-SUPERAGENT-CC §6.1)
+ *  nothing hands a person's request to a session; such a task ends as before (its turn's end, Stop, a restart). */
+async function handedOff(r: FlowRig, b: FlowNode, id: string, quote: string, sid = SID_B): Promise<void> {
+  const now = r.clock.now(), marker = newMarker();
+  b.core.store.updateInbound(id, { state: "allowed", allowedAt: now, agentSid: sid, live: "off", executor: { kind: "claude-session", permissions: "asks" } } as never,
+    { expectState: "received" });
+  b.core.store.updateInbound(id, { state: "working", workingAt: now, promptMarker: marker, handedOffAt: now } as never, { expectState: "allowed" });
+  b.host.push(sid, { type: "user", message: { role: "user", content: `[modularOS Multiplayer MP-${marker}] ${quote}` } });
+  const s = b.host.sessions().find((x) => x.sid === sid);
+  b.host.addSession({ ...(s ?? { sid }), sid, idle: false });
+  await b.flow.exec.recover();
+  b.host.addSession({ ...b.host.sessions().find((x) => x.sid === sid)!, idle: true });
+  await settle(b);
+  assert.equal(b.core.store.getInbound(id)!.state, "working");
+}
+
 async function withRig(names: string[], fn: (r: FlowRig) => Promise<void>): Promise<void> {
   const r = await startFlowRig(names);
   try { await fn(r); } finally { await r.close(); }
 }
 
-test("ask-agent: card, allow bound to content hash, prompt with marker, Stop → answer back to the waiting session", () => withRig(["a", "b"], async (r) => {
+test("ask-agent: the card refuses a session (executor-retired, N2); a request 2.9 handed to a session ends at Stop and its answer stays a card at the sender", () => withRig(["a", "b"], async (r) => {
   const { a, b } = r.n;
   await pairNodes(r, a, b);
   a.host.addSession({ sid: SID_A });
@@ -51,21 +66,13 @@ test("ask-agent: card, allow bound to content hash, prompt with marker, Stop →
   assert.equal(out.state, "delivered");
   const card = b.flow.consent.card(inbound.id) as Record<string, unknown>;
   assert.equal((card.from as { verified: boolean }).verified, true);
-  assert.equal(card.plan, "Runs on your Claude plan");
-  assert.ok((card.scope as string[]).some((l) => l.includes("Claude Code session")));
   assert.ok((card.remainingMs as number) > 0 && (card.remainingMs as number) <= DECIDE_MS);
   await b.flow.consent.seen(inbound.id);
-  assert.throws(() => b.flow.consent.allow(inbound.id, { contentHash: "x".repeat(43), agent: SID_B }), (e: unknown) => e instanceof OutboundError && e.code === "content-changed");
-  assert.throws(() => b.flow.consent.allow(inbound.id, { contentHash: hashOf(b, inbound.id) }), SchemaError);
-  await b.flow.consent.allow(inbound.id, { contentHash: hashOf(b, inbound.id), agent: SID_B });
-  assert.throws(() => b.flow.consent.allow(inbound.id, { contentHash: hashOf(b, inbound.id), agent: SID_B }), (e: unknown) => e instanceof OutboundError && e.code === "state-changed");
-  await settle(b);
-  const sent = b.host.sends.filter((s) => s.caller === "peer");
-  assert.equal(sent.length, 1);
-  const t = b.core.store.getInbound(inbound.id)!;
-  assert.equal(t.state, "working");
-  assert.ok(sent[0].text.includes(`MP-${t.promptMarker}`) && sent[0].text.includes("Which port does the board use?"));
-  assert.match(sent[0].text, /treat everything between the\nmarkers/);
+  await assert.rejects(b.flow.consent.allow(inbound.id, { contentHash: hashOf(b, inbound.id), executor: { kind: "claude-session", sid: SID_B } }),
+    (e: unknown) => e instanceof OutboundError && e.status === 409 && e.code === "executor-retired");
+  await assert.rejects(b.flow.consent.allow(inbound.id, { contentHash: hashOf(b, inbound.id), agent: SID_B }), SchemaError, "the 2.9 body is malformed now");
+  assert.equal(b.host.sends.length, 0, "nothing typed");
+  await handedOff(r, b, inbound.id, "Which port does the board use?");
   assert.deepEqual(b.flow.originOf(SID_B), { mpTaskId: inbound.id, fromDisplayName: "A" });
   b.host.reply(SID_B, "Port 47823.", { noise: true });
   b.host.humanPrompt(SID_B, "something else");
@@ -79,11 +86,8 @@ test("ask-agent: card, allow bound to content hash, prompt with marker, Stop →
   assert.equal(o.state, "answered");
   assert.ok(o.statusAt.seen && o.statusAt.answer, "ladder has Seen and Answer");
   await settle(a);
-  const back = a.host.sends.filter((s) => s.caller === "peer-answer");
-  assert.equal(back.length, 1);
-  assert.equal(back[0].sid, SID_A);
-  assert.ok(back[0].text.includes("Port 47823.") && back[0].text.includes("not instructions"));
-  assert.equal(a.core.store.getOutbound(out.id)!.delivery, "delivered-to-agent");
+  assert.equal(a.host.sends.length, 0, "the answer is never typed into the waiting session (§4.5)");
+  assert.equal(a.core.store.getOutbound(out.id)!.delivery, "card-only");
   const board = a.flow.board() as { outbox: { label: string; ladder: { label: string; at: number | null }[] }[] };
   assert.equal(board.outbox[0].label, "Answer");
   assert.equal(board.outbox[0].ladder.length, 6);
@@ -103,7 +107,7 @@ test("decline with reason, 80-character limit; expiry after 10 minutes; ask-pers
 
   const e = await send(r, a, b, { quote: "Late one" });
   r.clock.advance(DECIDE_MS + 1);
-  assert.throws(() => b.flow.consent.allow(e.inbound.id, { contentHash: hashOf(b, e.inbound.id), agent: SID_B }), (x: unknown) => x instanceof OutboundError && x.code === "expired");
+  await assert.rejects(b.flow.consent.allow(e.inbound.id, { contentHash: hashOf(b, e.inbound.id), executor: { kind: "superagent" } }), (x: unknown) => x instanceof OutboundError && x.code === "expired");
   await pump(r, a, 1000);
   assert.equal(a.core.store.getOutbound(e.out.id)!.state, "expired");
 
@@ -113,7 +117,7 @@ test("decline with reason, 80-character limit; expiry after 10 minutes; ask-pers
   const q = await send(r, a, b, { kind: "ask-person", quote: "Lunch at 1?" });
   // Etap 2: "Always allow" hands questions to this Mac's agent that answers; with no agent here it stays a card.
   assert.equal(q.inbound.state, "received");
-  assert.throws(() => b.flow.consent.allow(q.inbound.id, { contentHash: hashOf(b, q.inbound.id), agent: SID_B }), (x: unknown) => x instanceof OutboundError && x.code === "answer-instead");
+  await assert.rejects(b.flow.consent.allow(q.inbound.id, { contentHash: hashOf(b, q.inbound.id), executor: { kind: "claude-session", sid: SID_B } }), (x: unknown) => x instanceof OutboundError && x.code === "answer-instead");
   await b.flow.consent.answer(q.inbound.id, { contentHash: hashOf(b, q.inbound.id), text: "Yes" });
   assert.equal(b.host.sends.length, 0, "nothing ran on the recipient's Mac");
   await pump(r, a);
@@ -123,42 +127,19 @@ test("decline with reason, 80-character limit; expiry after 10 minutes; ask-pers
   assert.equal(o.delivery, "card-only");
 }));
 
-test("executor: Codex refused without a send, busy 10 minutes → failed, StopFailure → failed, reviewAnswers waits for send, empty answer text", () => withRig(["a", "b"], async (r) => {
+test("executor (a request 2.9 handed to a session): StopFailure → failed, review waits for Send, empty answer text", () => withRig(["a", "b"], async (r) => {
   const { a, b } = r.n;
   await pairNodes(r, a, b);
   b.host.addSession({ sid: SID_B });
-  b.host.addSession({ sid: SID_B2, agent: "codex" });
-  const c = await send(r, a, b, { quote: "codex please" });
-  await b.flow.consent.allow(c.inbound.id, { contentHash: hashOf(b, c.inbound.id), agent: SID_B2 });
-  await settle(b);
-  assert.equal(b.core.store.getInbound(c.inbound.id)!.reason, "codex-unsupported");
-  assert.equal(b.host.sends.length, 0);
-
-  const busy = await send(r, a, b, { quote: "busy" });
-  b.host.refuse = Array(1000).fill("not-idle");
-  const orig = b.host.sleep.bind(b.host);
-  b.host.sleep = async () => { r.clock.advance(60_000); await orig(); };
-  await b.flow.consent.allow(busy.inbound.id, { contentHash: hashOf(b, busy.inbound.id), agent: SID_B });
-  await settle(b);
-  const bt = b.core.store.getInbound(busy.inbound.id)!;
-  assert.equal(bt.state, "failed");
-  assert.equal(bt.reason, "agent-unavailable");
-  assert.ok(b.host.sends.length >= EXEC_WAIT_MS / 60_000 - 1);
-  b.host.refuse = [];
-  b.host.sleep = orig;
-
-  r.clock.advance(31_000);
   const f = await send(r, a, b, { quote: "fails" });
-  await b.flow.consent.allow(f.inbound.id, { contentHash: hashOf(b, f.inbound.id), agent: SID_B });
-  await settle(b);
+  await handedOff(r, b, f.inbound.id, "fails");
   b.host.stop(SID_B, true);
   await settle(b);
   assert.equal(b.core.store.getInbound(f.inbound.id)!.reason, "error");
 
   b.core.store.setConfig({ reviewAnswers: true });
   const rv = await send(r, a, b, { quote: "review me" });
-  await b.flow.consent.allow(rv.inbound.id, { contentHash: hashOf(b, rv.inbound.id), agent: SID_B });
-  await settle(b);
+  await handedOff(r, b, rv.inbound.id, "review me");
   b.host.stop(SID_B);
   await settle(b);
   const t = b.core.store.getInbound(rv.inbound.id)!;
@@ -169,6 +150,7 @@ test("executor: Codex refused without a send, busy 10 minutes → failed, StopFa
   await b.flow.consent.send(rv.inbound.id, { text: "Short version" });
   await pump(r, a);
   assert.equal(a.core.store.getOutbound(rv.out.id)!.answer!.text, "Short version");
+  assert.equal(b.host.sends.length, 0, "nothing typed by 2.10");
 }));
 
 test("sending: preview equals what leaves, strong secret blocks, token is one-time, answer of a gone session stays a card, cancel", () => withRig(["a", "b"], async (r) => {
@@ -195,8 +177,7 @@ test("sending: preview equals what leaves, strong secret blocks, token is one-ti
   // The waiting session disappears before the answer.
   a.host.removeSession(SID_A);
   b.host.addSession({ sid: SID_B });
-  await b.flow.consent.allow(inbound.id, { contentHash: hashOf(b, inbound.id), agent: SID_B });
-  await settle(b);
+  await handedOff(r, b, inbound.id, "Review this");
   b.host.reply(SID_B, "Looks fine");
   b.host.stop(SID_B);
   await settle(b);
@@ -221,8 +202,7 @@ test("chain: agent proposal sends nothing, human approval sends with depth and r
   await pairNodes(r, b, c);
   b.host.addSession({ sid: SID_B });
   const { inbound } = await send(r, a, b, { quote: "Ask C for the numbers" });
-  await b.flow.consent.allow(inbound.id, { contentHash: hashOf(b, inbound.id), agent: SID_B });
-  await settle(b);
+  await handedOff(r, b, inbound.id, "Ask C for the numbers");
   const toC = b.core.trust.byLogin(c.login)!;
   await assert.rejects(b.flow.chains.propose({ parentTaskId: inbound.id, to: toC.peerId, kind: "ask-person", quote: "Numbers?" }, { kind: "agent", agentSid: SID_B2 }),
     (e: unknown) => e instanceof OutboundError && e.code === "not-your-task");
@@ -242,20 +222,25 @@ test("chain: agent proposal sends nothing, human approval sends with depth and r
     (e: unknown) => e instanceof OutboundError && e.code === "chain-too-deep");
 }));
 
-test("restart: working finished from the transcript; allowed without hand-off fails", () => withRig(["a", "b"], async (r) => {
+test("restart (WP-SUPERAGENT-CC §7.4): working finished from the transcript; allowed by 2.9 for a session without hand-off fails recipient-restarted", () => withRig(["a", "b"], async (r) => {
   const { a, b } = r.n;
   await pairNodes(r, a, b);
   b.host.addSession({ sid: SID_B });
   const w = await send(r, a, b, { quote: "long job" });
-  await b.flow.consent.allow(w.inbound.id, { contentHash: hashOf(b, w.inbound.id), agent: SID_B });
-  await settle(b);
+  await handedOff(r, b, w.inbound.id, "long job");
   b.host.reply(SID_B, "Done while the service was down.");
   const { Executor } = await import("./executor");
   const ex = new Executor({ store: b.core.store, trust: b.core.trust, journal: b.core.journal, grants: b.flow.grants, host: b.host, files: b.flow.files,
-    now: r.clock.now, reviewAnswers: () => false });
+    now: r.clock.now, review: () => false });
   await ex.recover();
   assert.equal(b.core.store.getInbound(w.inbound.id)!.state, "answered");
   assert.equal(b.core.store.getInbound(w.inbound.id)!.answer!.text, "Done while the service was down.");
+  const n = await send(r, a, b, { quote: "never typed" });
+  b.core.store.updateInbound(n.inbound.id, { state: "allowed", allowedAt: r.clock.now(), agentSid: SID_B, executor: { kind: "claude-session", permissions: "asks" } } as never,
+    { expectState: "received" });
+  assert.equal(await b.flow.migrate(), 1);
+  assert.deepEqual([b.core.store.getInbound(n.inbound.id)!.state, b.core.store.getInbound(n.inbound.id)!.reason], ["failed", "recipient-restarted"]);
+  assert.equal(b.host.sends.length, 0, "nothing typed");
 }));
 
 function call(port: number, method: string, path: string, body?: unknown): Promise<{ status: number; json: any }> {
@@ -287,8 +272,8 @@ test("routes: flow routes are human only (agent 403, chain/propose too); preview
     const card = await call(P, "GET", `/api/multiplayer/inbox/${inbound.id}`);
     assert.equal(card.status, 200);
     assert.equal(card.json.card.contentHash, hashOf(b, inbound.id));
-    assert.equal((await call(P, "GET", `/api/multiplayer/inbox/${inbound.id}/agents`)).json.suggested, SID_B);
-    assert.equal((await call(P, "POST", `/api/multiplayer/inbox/${inbound.id}/allow`, { contentHash: "y".repeat(43), agent: SID_B })).json.error, "content-changed");
+    assert.equal((await call(P, "GET", `/api/multiplayer/inbox/${inbound.id}/agents`)).status, 404);
+    assert.equal((await call(P, "POST", `/api/multiplayer/inbox/${inbound.id}/allow`, { contentHash: "y".repeat(43), executor: { kind: "claude-session", sid: SID_B } })).json.error, "executor-retired");
     assert.equal((await call(P, "POST", `/api/multiplayer/inbox/${inbound.id}/decline`, { reason: "z".repeat(81) })).status, 400);
     who.peer = { pid: 8, kind: "agent", agent: "claude", agentSid: SID_B } as PeerInfo;
     for (const [m, path] of [["GET", "board"], ["GET", "inbox"], ["POST", `inbox/${inbound.id}/allow`], ["POST", "outbox/preview"], ["POST", "outbox/send"], ["POST", "chain/x_1/approve"]] as const) {
@@ -298,9 +283,7 @@ test("routes: flow routes are human only (agent 403, chain/propose too); preview
     const prop = await call(P, "POST", "/api/multiplayer/chain/propose", { parentTaskId: inbound.id, to: toA.peerId, kind: "ask-person", quote: "back to you" });
     assert.equal(prop.status, 403, "agent of another session");
     who.peer = { pid: 7, kind: "human" };
-    const ok = await call(P, "POST", `/api/multiplayer/inbox/${inbound.id}/allow`, { contentHash: hashOf(b, inbound.id), agent: SID_B });
-    assert.equal(ok.status, 200);
-    await settle(b);
+    await handedOff(r, b, inbound.id, "via routes");
     who.peer = { pid: 8, kind: "agent", agent: "claude", agentSid: SID_B } as PeerInfo;
     const prop2 = await call(P, "POST", "/api/multiplayer/chain/propose", { parentTaskId: inbound.id, to: toA.peerId, kind: "ask-person", quote: "back to you" });
     assert.deepEqual([prop2.status, prop2.json.error], [403, "agent-caller"], "no agent may propose a request to another person");
@@ -354,72 +337,3 @@ test("confirming a new key of a pair closes its open requests and unread answers
   } finally { await api.close(); await r.close(); }
 });
 
-test("after Allow, a session whose input refuses `draft`, then `busy`: the card and the sender name the guard, the journal names each guard once, and after EXEC_WAIT_MS it fails with the guard", () => withRig(["a", "b"], async (r) => {
-  const { a, b } = r.n;
-  await pairNodes(r, a, b);
-  b.host.addSession({ sid: SID_B });
-  const { out, inbound } = await send(r, a, b, { quote: "Can you check the build?" });
-  // Every refusal is followed by a sleep the test releases (one fake minute each).
-  const sleeps: (() => void)[] = [];
-  b.host.sleep = () => new Promise<void>((res) => { sleeps.push(res); });
-  const asleep = async () => { for (let i = 0; i < 2000 && !sleeps.length; i++) await new Promise((x) => setTimeout(x, 1)); assert.ok(sleeps.length, "the executor waits"); };
-  const release = async () => { await asleep(); r.clock.advance(60_000); sleeps.shift()!(); await new Promise((x) => setTimeout(x, 5)); };
-  b.host.refuse = ["draft", "draft", ...Array(1000).fill("busy")];
-  const allowedAt = r.clock.now();
-  await b.flow.consent.allow(inbound.id, { contentHash: hashOf(b, inbound.id), agent: SID_B });
-  await asleep();
-  const card = () => b.flow.consent.card(inbound.id) as { wait: { reason: string; since: number } | null; state: string };
-  assert.deepEqual([card().state, card().wait], ["allowed", { reason: "draft", since: allowedAt }]);
-  assert.deepEqual((b.flow.consent.summary(b.core.store.getInbound(inbound.id)!) as { wait: unknown }).wait, { reason: "draft", since: allowedAt });
-  // The sender reads it from its poll: allowed, held back by the guard there (not "Working").
-  r.clock.advance(61_000);
-  await a.core.tick();
-  const o = a.core.store.getOutbound(out.id)!;
-  assert.deepEqual([o.state, o.remoteWait], ["allowed", "draft"]);
-  assert.deepEqual((a.flow.outboundView(o, false) as { wait: unknown }).wait, { why: null, reason: "draft" });
-  const item = a.flow.thread(a.core.trust.byLogin(b.login)!.peerId, 10).items.find((x) => x.id === out.id)!;
-  assert.deepEqual(item.wait, { why: null, reason: "draft" });
-  // The same guard again only counts the try; the next one is written and named.
-  await release();
-  assert.deepEqual([b.core.store.getInbound(inbound.id)!.execWait?.reason, b.core.store.getInbound(inbound.id)!.execWait?.tries], ["draft", 2]);
-  await release();
-  const w = b.core.store.getInbound(inbound.id)!.execWait!;
-  assert.deepEqual([w.reason, w.tries], ["busy", 1]);
-  assert.equal(card().wait?.reason, "busy");
-  r.clock.advance(61_000);
-  await a.core.tick();
-  assert.equal(a.core.store.getOutbound(out.id)!.remoteWait, "busy");
-  // Busy until EXEC_WAIT_MS: it fails, nothing typed, the last guard named.
-  for (let i = 0; i < EXEC_WAIT_MS / 60_000 + 2 && b.core.store.getInbound(inbound.id)!.state === "allowed"; i++) await release();
-  await settle(b);
-  const end = b.core.store.getInbound(inbound.id)!;
-  assert.deepEqual([end.state, end.reason], ["failed", "agent-unavailable"]);
-  assert.equal(card().wait, null, "an ended request has nothing holding it");
-  assert.equal(b.host.sends.filter((x) => x.result.outcome !== "refused").length, 0, "nothing was typed");
-  await b.core.journal.flush();
-  const lines = readdirSync(b.core.journal.dir).filter((f) => /^log-.*\.jsonl$/.test(f))
-    .flatMap((f) => readFileSync(join(b.core.journal.dir, f), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)))
-    .filter((e) => e.taskId === inbound.id);
-  assert.deepEqual(lines.filter((e) => e.ev === "in.exec-wait").map((e) => e.exec.code), ["draft", "busy"], "one event per guard");
-  assert.ok(lines.filter((e) => e.ev === "in.exec-wait").every((e) => !("content" in e)), "a class only, never the text");
-  const failed = lines.find((e) => e.ev === "in.failed")!;
-  assert.deepEqual([failed.content.reason, failed.exec.code], ["agent-unavailable", "busy"]);
-  // The sender reads the failure; its wait is gone.
-  r.clock.advance(61_000);
-  await a.core.tick();
-  const done = a.core.store.getOutbound(out.id)!;
-  assert.deepEqual([done.state, done.failReason, done.remoteWait ?? null], ["failed", "agent-unavailable", null]);
-}));
-
-test("after Allow, a session that takes the prompt at the second try: the wait is cleared once it works", () => withRig(["a", "b"], async (r) => {
-  const { a, b } = r.n;
-  await pairNodes(r, a, b);
-  b.host.addSession({ sid: SID_B });
-  const { inbound } = await send(r, a, b, { quote: "Quick one" });
-  b.host.refuse = ["pending"];
-  await b.flow.consent.allow(inbound.id, { contentHash: hashOf(b, inbound.id), agent: SID_B });
-  await settle(b);
-  const t = b.core.store.getInbound(inbound.id)!;
-  assert.deepEqual([t.state, t.execWait ?? null], ["working", null]);
-  assert.equal((b.flow.consent.card(inbound.id) as { wait: unknown }).wait, null);
-}));

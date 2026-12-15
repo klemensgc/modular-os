@@ -312,9 +312,11 @@ private func actions(_ l: FirstLaunchList) -> [(String, FirstLaunchAction)] {
     _ = g.handle(.claude(.found(version: "2.1.330", minOk: true)))
     _ = g.handle(.previewOutput(.success(HooksDocument(command: .install, dryRun: true, result: .preview, exitCode: 0,
                                                        expect: String(repeating: "a", count: 64), files: [], summary: ""))))
+    g.confirmLinkPreviewForTests()
     _ = g.handle(.connect)
     _ = g.handle(.installOutput(.success(HooksDocument(command: .install, dryRun: false, result: .installed, exitCode: 0,
                                                        expect: nil, files: [], summary: ""))))
+    g.finishLinkForTests()
     _ = g.handle(.terminal(opened: false, line: FirstSession.sessionLine))
     let s = ConnectScreen.make(g)
     #expect(s.command == FirstSession.sessionLine && !s.commandHidden)

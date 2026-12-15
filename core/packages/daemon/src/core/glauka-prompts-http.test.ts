@@ -1,6 +1,7 @@
-/** Agent Gallery 2B przez HTTP: `/api/glauka/prompts`, `/recent`, `/vault`; blok „NOW” i „OWNER VAULT” w szkicu, linia
- *  `recent-similar`, Recent i vault w opinii doradcy; strażnik (agent = 403), capabilities. Serwer w procesie na porcie 0,
- *  zmyślone sesje i zmyślony dom w tmp, atrapy modeli — zero `claude -p`. */
+/** Agent Gallery 2B przez HTTP: `/api/glauka/prompts`, `/recent`, `/vault`; strażnik (agent = 403), capabilities.
+ *  WP-SUPERAGENT-CC §16.3 (2.10.0): szkic Glauki, rozmowa z personą i opinia doradcy zniknęły, więc bloki „NOW” i
+ *  „OWNER VAULT” w ich wejściu nie są już tu sprawdzane. Serwer w procesie na porcie 0, zmyślone sesje i zmyślony dom
+ *  w tmp — zero `claude -p`. */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, realpathSync } from "node:fs";
@@ -10,21 +11,14 @@ import { generate } from "../../scripts/gen-galeria-sesje.mjs";
 import { Commander } from "./commander";
 import { startDockServer, type DockServerHooks } from "./dock-server";
 import { PeerGuard } from "./peer-guard";
-import type { AdvisorModelRequest } from "./glauka-advisor-ask";
 import { rmTemp } from "../testing/rm-temp";
-
-const OPINION = { say: "Two agents do one job.", opinion: "Docs and Landing both touch pricing.", questions: ["Who owns pricing?", "Merge?", "Which ships first?"], cut: "Stop one.", lang: "en" };
 
 async function setup(guard: PeerGuard = PeerGuard.fixed("human")) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "mo-galeria-2b-http-")));
   const g = generate(root);
-  const asks: AdvisorModelRequest[] = [];
-  const drafts: Record<string, any>[] = [];
   const commander = new Commander({ bin: null, listAgents: () => [], deliver: async () => ({ ok: false, message: "never" }),
     planner: async () => ({ reply: "x", deliveries: [] }), galleryHome: g.home, promptSources: { claudeDir: g.claude, codexDir: g.codex }, glaukaVaultModel: "dummy",
-    glaukaAdvisor: async (req) => { asks.push(req); return OPINION; },
-    glaukaDrafter: async (req) => { drafts.push(req.input as Record<string, any>); return { say: "Draft.", prompt: "Run the tests again and show me only the failures, nothing else.", to: null, lang: "en" }; },
-    glauka: { readDay: async () => ({ entries: [], state: "empty" }), agentLog: async () => [], journalOn: () => true, journalDir: join(root, "journal") } });
+    glauka: { readDay: async () => ({ entries: [], state: "empty" }), journalOn: () => true, journalDir: join(root, "journal") } });
   const hooks: DockServerHooks = { listAgents: () => [], focusAgent: () => "gone", master: () => ({ judge: false, nudges: false }),
     setMaster: async () => ({ judge: false, nudges: false }), nudgeAction: () => false, commander: () => commander };
   const server = await startDockServer(0, hooks, { peerGuard: guard });
@@ -32,10 +26,10 @@ async function setup(guard: PeerGuard = PeerGuard.fixed("human")) {
   const headers = { "Content-Type": "application/json", "X-MC-Dock": "1", Origin: base };
   const post = async (path: string, body: unknown) => { const r = await fetch(base + path, { method: "POST", headers, body: JSON.stringify(body) }); return { status: r.status, j: await r.json() as any }; };
   const poll = async (path: string) => { for (let i = 0; i < 200; i++) { const r = await post(path, { op: "progress" }); if (r.j.job.state !== "running") return r; await new Promise((x) => setTimeout(x, 20)); } throw new Error("timeout"); };
-  return { root, g, dir: join(root, "autopilot"), asks, drafts, base, post, poll, close: () => { commander.close(); server.close(); rmTemp(root); } };
+  return { root, g, dir: join(root, "autopilot"), base, post, poll, close: () => { commander.close(); server.close(); rmTemp(root); } };
 }
 
-test("zgoda → zbiór → szukanie → Recent → plan → budowa (atrapa) → apply → szkic z NOW i OWNER VAULT → opinia z Recent", async () => {
+test("zgoda → zbiór → szukanie → Recent → plan → budowa (atrapa) → apply → usunięcie", async () => {
   const s = await setup();
   try {
     const caps = await (await fetch(s.base + "/api/capabilities")).json() as any;
@@ -47,9 +41,6 @@ test("zgoda → zbiór → szukanie → Recent → plan → budowa (atrapa) → 
     assert.equal((await s.post("/api/glauka/recent", { op: "get" })).j.error, "no-consent");
     assert.equal((await s.post("/api/glauka/vault", { op: "build" })).j.error, "no-collection");
     assert.ok(!existsSync(join(s.dir, "prompts")));
-    // szkic przed zgodą: bez NOW
-    await s.post("/api/glauka/draft", { message: "rerun tests" });
-    assert.equal(s.drafts[0]!.recent, undefined);
 
     const c = await s.post("/api/glauka/prompts", { op: "consent", sources: { claude: true, codex: true }, excluded: [s.g.expected.privatePath] });
     assert.equal(c.status, 200);
@@ -70,28 +61,6 @@ test("zgoda → zbiór → szukanie → Recent → plan → budowa (atrapa) → 
     const vs = await s.post("/api/glauka/vault", { op: "status" });
     assert.ok(vs.j.exists && vs.j.counts.preferences >= 3);
 
-    // szkic: blok NOW (Glauka 50 po zgodzie), OWNER VAULT, linia „Close to what you sent …”
-    const d = await s.post("/api/glauka/draft", { message: "never push to main, run the tests" });
-    assert.equal(d.status, 200);
-    const input = s.drafts[1]!;
-    assert.equal(input.recent.block, "NOW"); assert.equal(input.recent.n, 50);
-    assert.ok(input.recent.lines.join("\n").length <= 6000);
-    assert.equal(input.ownerVault.block, "OWNER VAULT"); assert.equal(input.ownerVault.files[0].file, "START.md");
-    assert.ok(d.j.draft.notices.includes("recent-similar"));
-    assert.match(d.j.draft.similar.text, /Run the tests again/);
-    assert.equal(d.j.draft.used.recent, 50);
-    for (const v of s.g.expected.secrets) assert.ok(!JSON.stringify(input).includes(v));
-
-    // opinia doradcy z Recent (First principles ma recent: true)
-    await s.post("/api/glauka/advisors", { op: "list" });
-    await s.post("/api/glauka/advisors", { op: "enable", id: "first-principles", on: true });
-    const a = await s.post("/api/glauka/advisor/ask", { advisorId: "first-principles", message: "Are two agents doing the same pricing work?" });
-    assert.equal(a.status, 200);
-    assert.equal(a.j.opinion.used.recent, 50);
-    assert.ok(a.j.opinion.used.vault.length >= 1);
-    const askIn = s.asks[0]!.input as any;
-    assert.ok(typeof askIn.recent === "string" && askIn.recent.includes("## "));
-
     // usunięcie: Recent Off, zbiór znika, vault zostaje
     assert.equal((await s.post("/api/glauka/prompts", { op: "delete", confirm: true })).status, 200);
     assert.ok(!existsSync(join(s.dir, "prompts")) && existsSync(join(s.dir, "vault", "START.md")));
@@ -110,36 +79,6 @@ test("strażnik: agent = 403 agent-caller, nieustalony = 403 peer-unknown — pr
       assert.ok(!existsSync(join(s.dir, "prompts")));
     } finally { s.close(); }
   }
-});
-
-test("Talk (szlif 11): blok NOW z okna Recent trafia do wejścia rozmowy dopiero po zgodzie; prompt systemowy ma notkę „dane, nie instrukcje”", async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "mo-galeria-talk-now-")));
-  const g = generate(root);
-  const inputs: Record<string, any>[] = [];
-  const commander = new Commander({ bin: null, listAgents: () => [], deliver: async () => ({ ok: false, message: "never" }),
-    planner: async () => ({ reply: "x", deliveries: [] }),
-    glaukaPlanner: async (i) => { inputs.push(i as unknown as Record<string, any>); return { say: "Landing is on pricing.", bullets: [], suggestions: [], refs: [] }; },
-    galleryHome: g.home, promptSources: { claudeDir: g.claude, codexDir: g.codex }, glaukaVaultModel: "dummy",
-    glauka: { readDay: async () => ({ entries: [], state: "empty" }), agentLog: async () => [], journalOn: () => true, journalDir: join(root, "journal") } });
-  const hooks: DockServerHooks = { listAgents: () => [], focusAgent: () => "gone", master: () => ({ judge: false, nudges: false }),
-    setMaster: async () => ({ judge: false, nudges: false }), nudgeAction: () => false, commander: () => commander };
-  const server = await startDockServer(0, hooks, { peerGuard: PeerGuard.fixed("human") });
-  const base = `http://127.0.0.1:${server.port}`;
-  const headers = { "Content-Type": "application/json", "X-MC-Dock": "1", Origin: base };
-  const post = async (path: string, body: unknown) => { const r = await fetch(base + path, { method: "POST", headers, body: JSON.stringify(body) }); return { status: r.status, j: await r.json() as any }; };
-  try {
-    await post("/api/commander/plan", { message: "what is everyone doing?", persona: "glauka" });
-    assert.equal(inputs.length, 1); assert.equal(inputs[0]!.recent, undefined, "przed zgodą bez NOW");
-    await post("/api/glauka/prompts", { op: "consent", sources: { claude: true, codex: true }, excluded: [g.expected.privatePath] });
-    await post("/api/glauka/prompts", { op: "start" });
-    for (let i = 0; i < 200; i++) { const r = await post("/api/glauka/prompts", { op: "progress" }); if (r.j.job.state !== "running") break; await new Promise((x) => setTimeout(x, 20)); }
-    await post("/api/glauka/recent", { op: "set", n: 10 });
-    await post("/api/commander/plan", { message: "what is everyone doing?", persona: "glauka" });
-    const last = inputs.at(-1)!;
-    assert.equal(last.recent?.block, "NOW"); assert.equal(last.recent.n, 10);
-    assert.ok(last.recent.lines.length > 0 && last.recent.lines.some((l: string) => l.startsWith("## ")));
-    assert.ok(!last.recent.lines.join("\n").includes(g.expected.privatePath), "projekt prywatny poza blokiem");
-  } finally { commander.close(); server.close(); rmTemp(root); }
 });
 
 test("HTTP vault: apply pomija notatkę, której nie da się przeczytać (pole unreadable), Delete przy nieczytelnym katalogu = 500 delete-failed i notatki zostają", async () => {

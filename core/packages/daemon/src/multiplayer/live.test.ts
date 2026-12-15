@@ -108,9 +108,9 @@ test("live window: from the marked prompt to the next prompt; no results, thinki
   assert.ok(evs[2].text.startsWith("$ curl"));
   assert.equal(evs[5].text.length, LIVE_SAY_MAX);
   assert.equal(evs[5].cut, true);
-  // Review answers: no agent text at all.
+  // Review answers (etap 6): no agent text and no step labels (a label names a file), so nothing at all.
   const r = new LiveWindow(marker, { say: false }).feed([prompt, say("draft answer"), toolUse("toolu_3", "Grep", { pattern: "port" })]);
-  assert.deepEqual(r.map((e) => e.kind), ["tool"]);
+  assert.deepEqual(r.map((e) => e.kind), []);
   // Without the marker nothing is shown.
   assert.deepEqual(new LiveWindow(marker, { say: true }).feed([say("hello"), toolUse("toolu_4", "Read", { file_path: "a" })]), []);
 });

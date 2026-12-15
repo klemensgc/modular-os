@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { AnswerDelivery } from "./answer-delivery";
 import { boardFlowHost } from "./board-host";
 import { CodexRunner } from "./codex-exec";
-import { ANSWER_DELIVERY_WAIT_MS, BOARD_GRACE_MS, EXEC_WAIT_MS, OUTBOX_TTL_MS } from "./constants";
+import { BOARD_GRACE_MS, EXEC_WAIT_MS, OUTBOX_TTL_MS } from "./constants";
 import { MultiplayerCore } from "./core";
 import { Executor } from "./executor";
 import { MultiplayerFlow } from "./flow";
@@ -38,15 +38,19 @@ async function send(r: FlowRig, from: FlowNode, to: FlowNode, quote: string): Pr
   return to.core.store.listInbound().find((x) => x.senderTaskId === t.id)!;
 }
 
-/** A working request on b whose session answered while the service was down; b's flow is stopped. */
+/** A working request on b whose session answered while the service was down; b's flow is stopped. Since 2.10
+ *  (WP-SUPERAGENT-CC) nothing hands a person's request to a session any more: the request is one an older build
+ *  already typed into the session (`working`, marked prompt in its transcript), the state an update finds. */
 async function workingThenDown(r: FlowRig): Promise<string> {
   const { a, b } = r.n;
   await pairNodes(r, a, b);
   b.host.addSession({ sid: SID });
   const inb = await send(r, a, b, "long job");
-  const t = b.core.store.getInbound(inb.id)!;
-  await b.flow.consent.allow(inb.id, { contentHash: b.flow.consent.consentHash(t), agent: SID });
-  await settle(b);
+  const marker = "abcdefghijkl";
+  const now = r.clock.now();
+  b.core.store.updateInbound(inb.id, { state: "allowed", allowedAt: now, agentSid: SID, executor: { kind: "claude-session", sid: SID } } as never, { expectState: "received" });
+  b.core.store.updateInbound(inb.id, { state: "working", workingAt: now, promptMarker: marker, handedOffAt: now } as never, { expectState: "allowed" });
+  b.host.push(SID, { type: "user", message: { role: "user", content: `[modularOS Multiplayer MP-${marker}] long job` } });
   assert.equal(b.core.store.getInbound(inb.id)!.state, "working");
   b.host.reply(SID, "Done while the service was down.");
   b.flow.stop();
@@ -61,7 +65,7 @@ async function restartedWorking(r: FlowRig, readySince: () => number | null): Pr
   host.transcripts = b.host.transcripts;
   host.readySince = readySince;
   const ex = new Executor({ store: b.core.store, trust: b.core.trust, journal: b.core.journal, grants: b.flow.grants, host,
-    files: b.flow.files, now: r.clock.now, reviewAnswers: () => false, settled: boardSettled(host, r.clock.now, BOARD_GRACE_MS) });
+    files: b.flow.files, now: r.clock.now, review: () => false, settled: boardSettled(host, r.clock.now, BOARD_GRACE_MS) });
   ex.attach();
   return { ex, host, id };
 }
@@ -196,71 +200,31 @@ function memStore<I extends { id: string; state: string }>(list: I[]) {
 
 const BOOT = 1_000_000;
 
-function deliveryRig(readySince: (() => number | null) | undefined) {
-  let now = BOOT;
-  const clock = () => now;
-  const session = { sid: SID, name: "s", cwd: "/x", agent: "claude", idle: true, terminalApp: false, permissionMode: "default" };
-  let listed = false;
-  const sends: string[] = [];
-  const host = { sessions: () => (listed ? [session] : []), send: async (x: { sid: string }) => { sends.push(x.sid); return { outcome: "typed-not-submitted", requestId: "r" }; },
-    confirmed: async () => true, readTurn: async () => ({ found: false, text: "" }), onTurnEnd: () => () => undefined,
-    sleep: async () => { await turn(); }, ...(readySince ? { readySince } : {}) } as unknown as FlowHost;
+function deliveryRig(deliveryTryAt: number | null = null) {
   const outbox = [{ id: "mpo_0123456789abcdef01234567", peerId: "p1", kind: "ask-agent", state: "answered", delivery: "pending",
-    returnTo: SID, answer: { text: "odp", truncated: false, masked: 0 } } as unknown as OutboundTask];
+    returnTo: "aaaaaaaa-1111-4111-8111-111111111111", answer: { text: "odp", truncated: false, masked: 0 }, deliveryTryAt } as unknown as OutboundTask];
   const upd = memStore(outbox);
   const store = {
     getOutbound: (id: string) => { const t = outbox.find((x) => x.id === id); return t ? { ...t } : null; },
     listOutbound: () => outbox.map((t) => ({ ...t })), updateOutbound: upd,
-    commitOutbound: async (id: string, p: Partial<OutboundTask>) => upd(id, p),
   };
-  const del = new AnswerDelivery({ store: store as never, trust: { byId: () => ({ peerId: "p1", state: "active", displayName: "Nora", untrusted: false }) } as never,
-    journal: { append: async () => undefined } as never, grants: new GrantBook(), host, files: { write: async () => "/tmp/x" } as never, now: clock,
-    beta: () => true, config: () => ({ acceptRequests: true }) as never, settled: boardSettled(host, clock, BOARD_GRACE_MS) });
-  return { del, store, sends, show: () => { listed = true; }, advance: (ms: number) => { now += ms; }, id: outbox[0].id };
+  const del = new AnswerDelivery({ store: store as never, journal: { append: async () => undefined } as never, now: () => BOOT });
+  return { del, store, id: outbox[0].id };
 }
 
-test("restart, sender side: an answer for a session the board has not read yet waits and is pasted once it shows", async () => {
-  let since: number | null = null;
-  const d = deliveryRig(() => since);
+test("sender side (WP-SUPERAGENT-CC §4.5): an answer is never pasted into a session; it becomes a card at once, also with the session waiting", () => {
+  const d = deliveryRig();
   d.del.consider(d.store.listOutbound()[0]);
-  for (let i = 0; i < 20; i++) await turn();
-  assert.equal(d.store.getOutbound(d.id)!.delivery, "pending", "not a card for good while the board is not up");
-  since = BOOT;
-  d.show();
-  await until(() => !d.del.busy);
+  assert.equal(d.del.busy, false);
   const o = d.store.getOutbound(d.id)! as OutboundTask & { deliveryNote?: string };
-  assert.deepEqual([o.delivery, o.deliveryNote], ["delivered-to-agent", "pasted"]);
-  assert.deepEqual(d.sends, [SID]);
+  assert.deepEqual([o.delivery, o.deliveryNote], ["card-only", "refused"]);
 });
 
-test("sender side: with the board up and the grace over, a session that is gone leaves the answer a card at once", async () => {
-  const d = deliveryRig(() => BOOT);
-  // The grace runs from the board's start; past it the missing session is gone.
+test("sender side: an attempt an older build left without its outcome stays a card that says it may also be in that session", () => {
+  const d = deliveryRig(BOOT - 1);
   d.del.consider(d.store.listOutbound()[0]);
-  for (let i = 0; i < 5; i++) await turn();
-  d.advance(BOARD_GRACE_MS);
-  await until(() => !d.del.busy);
-  const o = d.store.getOutbound(d.id)! as OutboundTask & { deliveryNote?: string };
-  assert.deepEqual([o.delivery, o.deliveryNote], ["card-only", "gone"]);
-  assert.deepEqual(d.sends, []);
-});
-
-test("sender side: a board that served long before decides at once (the grace runs from its start)", async () => {
-  const d = deliveryRig(() => BOOT - BOARD_GRACE_MS);
-  d.del.consider(d.store.listOutbound()[0]);
-  await until(() => !d.del.busy);
-  const o = d.store.getOutbound(d.id)! as OutboundTask & { deliveryNote?: string };
-  // A wait that would still run ends here (its deadline passes), so a failure does not hold the run.
-  if (d.del.busy) { d.advance(ANSWER_DELIVERY_WAIT_MS); await until(() => !d.del.busy); }
-  assert.deepEqual([o.delivery, o.deliveryNote], ["card-only", "gone"]);
-});
-
-test("sender side: a host without a board signal keeps the old rule (a missing session is gone at once)", async () => {
-  const d = deliveryRig(undefined);
-  d.del.consider(d.store.listOutbound()[0]);
-  await until(() => !d.del.busy);
-  const o = d.store.getOutbound(d.id)! as OutboundTask & { deliveryNote?: string };
-  assert.deepEqual([o.delivery, o.deliveryNote], ["card-only", "gone"]);
+  const o = d.store.getOutbound(d.id)! as OutboundTask & { deliveryNote?: string; deliveryTryAt?: number | null };
+  assert.deepEqual([o.delivery, o.deliveryNote, o.deliveryTryAt], ["card-only", "unsure", null]);
 });
 
 function failingStore(tasks: InboundTask[], commits: { n: number }) {
@@ -297,7 +261,7 @@ test("session: an answer that cannot be written after every try ends the task fa
   // Each pause between tries takes its time on this clock, as it does in the service.
   let clock = 1_000_000;
   const ex = new Executor({ store: store as never, trust: { byId: () => null } as never, journal: { append: async () => undefined } as never,
-    grants: new GrantBook(), now: () => clock, reviewAnswers: () => false, files: {} as never,
+    grants: new GrantBook(), now: () => clock, review: () => false, files: {} as never,
     host: { sessions: () => [], send: async () => ({ outcome: "sent", requestId: "" }), confirmed: async () => true,
       readTurn: async () => ({ found: true, text: "odpowiedź" }), onTurnEnd: () => () => undefined,
       sleep: async (ms: number) => { clock += ms; } } as never });
@@ -376,4 +340,19 @@ test("owed pairing messages: a debt that expires keeps no pause behind", async (
     assert.equal(peerAt(n, s).owedInviteUntil ?? null, null);
     assert.equal(owedPauses(n.core), 0);
   } finally { await apiN.close(); await r.close(); }
+});
+
+test("the service follows the board for caller identity and spawnable projects, including after a restart", () => {
+  let board: FlowHost | null = null;
+  const host = boardFlowHost({ host: () => board, servingSince: () => 1, codexBin: async () => null });
+  assert.equal(host.sessionOfChain!([77]), null);
+  const projects = [{ cwd: "/tmp/one", name: "One" }];
+  board = Object.assign(new FakeFlowHost(), {
+    sessionOfChain: (chain: number[]) => chain.includes(77) ? SID : null, spawnable: () => projects,
+  });
+  assert.equal(host.sessionOfChain!([20, 77]), SID);
+  assert.deepEqual(host.spawnable!(), projects);
+  board = null;
+  assert.equal(host.sessionOfChain!([20, 77]), null);
+  assert.deepEqual(host.spawnable!(), []);
 });

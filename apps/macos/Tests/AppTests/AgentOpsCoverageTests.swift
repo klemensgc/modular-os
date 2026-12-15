@@ -1,6 +1,7 @@
 // Pokrycie listy operacji polecenia `modularos` (core/packages/shared/agent/operations.json) na kodzie Ustawień:
 //   · każdy wiersz `SettingsRows.swift` i każda akcja ośmiu osobnych widoków (About, automatyczna zgoda na odczyty,
-//     Customize, Models, Multiplayer w obu wyglądach, Notifications, Superagent, klucz głosu), a także wiersze
+//     Customize, Models, Multiplayer w obu wyglądach, Notifications, klucz głosu; strona Superagent usunięta w 2.10.0
+//     razem z kluczami, WP-SUPERAGENT-CC §16.4), a także wiersze
 //     z modeli MOCore, które te widoki rysują (`AboutRow`, `AboutAction`, `MPAction`, wiersze `SettingsPanes`
 //     i `RemotePane`, zgody `SetupConsentID`), ma klucz (`rows` operacji) albo wpis w `notOperations` z powodem;
 //   · wiersz, który kod oznacza podniesieniem zaufania (`trust`, `needsTrust`, `offByTrust`, `trustWords`) albo
@@ -19,10 +20,10 @@ import Testing
     .deletingLastPathComponent()
   static let repo = macos.deletingLastPathComponent().deletingLastPathComponent()
   static let settingsDir = macos.appendingPathComponent("Sources/moduleONE/Settings")
-  /// Także część agenta strony Multiplayer (`MultiplayerAgentAnswerView`: projekty, osoby i wiersz „/ask in Claude”).
+  /// Także grupa „Your agent” strony Multiplayer (`MultiplayerAgentAnswerView`: co wie agent, przegląd, wiersz „/ask”).
   static let views = ["AboutSettingsView", "AutoApproveReadsRow", "CustomizeSettingsView", "ModelsSettingsView",
                       "MultiplayerAgentAnswerView", "MultiplayerClassicView", "MultiplayerSettingsView",
-                      "NotificationsSettingsView", "SuperagentSettingsView", "VoiceKeyViews"]
+                      "NotificationsSettingsView", "VoiceKeyViews"]
 
   struct Op { var key: String; var cls: String; var rows: [String] }
 
@@ -153,8 +154,7 @@ import Testing
       #expect(rows[r] != nil, "\(r) nie znaleziony w źródłach")
     }
     for r in ["SettingsRows.remote/remote", "SettingsRows.remote/tailnet", "SettingsRows.remote/lock",
-              "SettingsRows.remote/pending:*", "SettingsRows.remote/password", "SettingsRows.remote/reset",
-              "SettingsRows.superagent/mode"] {
+              "SettingsRows.remote/pending:*", "SettingsRows.remote/password", "SettingsRows.remote/reset"] {
       #expect(trust.contains(r), "\(r) nie oznaczony zaufaniem")
     }
   }

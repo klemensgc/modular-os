@@ -50,23 +50,12 @@ import Testing
     }
   }
 
-  /// Narożniki przycinane do monitora, na którym leży okno (nie do ekranu głównego).
-  @Test func cornersStayOnTheWindowsScreen() {
-    let left = CGRect(x: -1920, y: -180, width: 1920, height: 1080)
-    let r = GlaukaLookFront.screenRect(cgBounds: CGRect(x: -1920, y: 0, width: 800, height: 600), primaryHeight: Self.primaryH)
-    let f = GlaukaCorners.frame(shotRect: r, screen: left)
-    #expect(f == CGRect(x: -1920, y: 294, width: 806, height: 606), "przycięte do lewej i górnej krawędzi lewego monitora")
-    #expect(left.contains(f))
-  }
-
-  /// Look liczy ramkę od ekranu głównego, a panel narożników wybiera ekran, który przecina ramka.
-  @Test func lookUsesPrimaryHeightAndCornersPickIntersectingScreen() throws {
+  /// Look liczy ramkę od ekranu głównego (panel narożników usunięty w 2.10.0 razem z kartą pod wcięciem).
+  @Test func lookUsesPrimaryHeight() throws {
     let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent().appendingPathComponent("Sources/moduleONE")
     let look = try String(contentsOf: sources.appendingPathComponent("Capture/GlaukaLook.swift"), encoding: .utf8)
     #expect(look.contains("let screenH = NSScreen.screens.first?.frame.height ?? 0"))
     #expect(look.contains("rect = GlaukaLookFront.screenRect(cgBounds: f.bounds, primaryHeight: screenH)"))
-    let corners = try String(contentsOf: sources.appendingPathComponent("Widget/GlaukaCornersPanel.swift"), encoding: .utf8)
-    #expect(corners.contains("NSScreen.screens.first { $0.frame.intersects(rect) }?.frame"))
   }
 }

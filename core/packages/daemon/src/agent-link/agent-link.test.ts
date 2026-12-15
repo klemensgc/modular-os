@@ -817,3 +817,17 @@ test("nieudane odinstalowanie (katalog tylko do odczytu): błąd, pliki zostają
   await chmod(bin, 0o755);
   assert.equal((await uninstall(b)).json.result, "uninstalled");
 });
+
+test("Codex-only installs the CLI without consulting the Claude note, even in a mixed setup", async (t) => {
+  const b = await box(t);
+  const status = () => link(b, ["status", "--json", "--app", b.app, "--codex-only"]);
+  assert.equal((await status()).json.result, "not-installed");
+  assert.equal((await install(b, ["--codex-only"])).code, 0);
+  assert.equal(existsSync(notePath(b)), false);
+  assert.equal((await status()).json.result, "ok");
+  await install(b);
+  assert.equal(readFileSync(notePath(b), "utf8"), NOTE_TEXT);
+  assert.equal((await install(b, ["--codex-only"])).code, 0);
+  await uninstall(b);
+  assert.equal(existsSync(notePath(b)), false, "still remembers previously managed notes");
+});

@@ -30,8 +30,6 @@ public enum WidgetLineTiming {
 
 /// Rodzaj linii samoczynnej (§3.4).
 public enum WidgetAutoKind: Equatable, Sendable {
-  /// Odliczanie superagenta: linia do `fireAt` (termin w zegarze wołającego).
-  case countdown(decisionId: String, untilMs: Int)
   /// Alarm „czeka”, „błąd” albo „skończył”: zwykła linia agenta.
   case alarm(agentId: String)
   /// Koniec ważnego workflowu.
@@ -40,25 +38,19 @@ public enum WidgetAutoKind: Equatable, Sendable {
   case back(awayId: String)
   /// Notka po kliknięciu („Answer sent”, odmowa); `agentId` nil = szara linia bez nazwy.
   case note(text: String, agentId: String?)
-  /// Notka superagenta („Auto · Deck reached its goal: …”).
-  case superNote(text: String)
 
   /// Priorytet (mniej = ważniejszy).
   public var priority: Int {
     switch self {
-    case .countdown: return 1
     case .alarm: return 2
     case .end: return 3
     case .back: return 4
-    case .note, .superNote: return 5
+    case .note: return 5
     }
   }
 
   /// Termin linii pokazanej w chwili `now`.
-  public func deadline(shownAt now: Int) -> Int {
-    if case let .countdown(_, until) = self { return max(now, until) }
-    return now + WidgetLineTiming.autoMs
-  }
+  public func deadline(shownAt now: Int) -> Int { now + WidgetLineTiming.autoMs }
 
   public var awayId: String? { if case let .back(id) = self { return id }; return nil }
 }
@@ -187,8 +179,6 @@ public struct WidgetAutoLines: Equatable, Sendable {
   }
 
   private mutating func popNext(now: Int) -> WidgetAutoKind? {
-    // Odliczanie, którego termin minął w kolejce, już nie ma czego pokazać.
-    pending.removeAll { if case let .countdown(_, until) = $0 { return until <= now }; return false }
     guard !pending.isEmpty else { return nil }
     let best = pending.map(\.priority).min() ?? 5
     let i = pending.firstIndex { $0.priority == best }!

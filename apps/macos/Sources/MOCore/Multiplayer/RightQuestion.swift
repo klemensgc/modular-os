@@ -16,13 +16,13 @@
 //     w Ustawieniach, ale wyłącznie przy stojącym pytaniu: bez niego (pytanie czeka na status) żaden klawisz nie
 //     dociera do sekcji Multiplayera, `esc` zamyka kartę; sam Enter, spacja i powtórzenie klawisza nic nie wysyłają;
 //   · pole pytania do osoby (`.draft`) ma rozkład pola odpowiedzi, wysłane pytania (`.asked`) to wiersze ze znakiem `→`;
-//   · prośba do Twojego agenta (`ask-agent`) ma własną kartę (`RightRequest`): propozycja to sesja pod fokusem ekranu
-//     zgody, „Allow” działa tylko wtedy, gdy ten ekran ma `allow` w linii klawiszy i minęła przerwa od pokazania wyboru,
-//     a o sesji karta mówi najwyżej to, co wcięcie pokazuje w wierszu tego agenta.
+//   · prośba do Twojego agenta (`ask-agent`) ma własną kartę (`RightRequest`): „Let my agent answer” i „Always for
+//     <imię>” działają tylko wtedy, gdy ekran zgody ma je w linii i minęła przerwa od pokazania karty; szkic
+//     odpowiadającego to Send · Edit · Don’t send, „nie wiem” to Answer yourself · Don’t send (WP-SUPERAGENT-CC §1.3).
 //   · pod wcięciem pytanie od osoby rysuje karta wiadomości (`RightMessage`): nagłówek z imieniem, tarczą i czasem,
-//     wiadomość jako dymek, pole odpowiedzi i trzy przyciski; tożsamość i zakres z usługi tylko pod rozwiniętą tarczą.
-//     Szkic agenta (`MultiplayerAnswerDraftModel`) startuje wyłącznie z kliknięcia „Draft with agent”; jego kroki,
-//     wysyłka i odmowa to przyciski bez fokusu klawiatury (`takesKeyboardFocus(message:)`). Wysokość
+//     wiadomość jako dymek, pole odpowiedzi i dwa przyciski (Decline · Later); tożsamość i zakres z usługi tylko pod
+//     rozwiniętą tarczą. Bez szkicu agenta (WP-SUPERAGENT-CC §16: „Draft with agent” i `draft.ts` usunięte; odpowiada
+//     człowiek). Wysyłka i odmowa to przyciski bez fokusu klawiatury (`takesKeyboardFocus(message:)`). Wysokość
 //     liczy się z tokenów i pomiaru tekstu; ponad `SurfaceTokens.maxHeight` dymki i pole przewijają się w środku.
 //     `RightQuestion.screen` (dawny rozkład wierszami) zostaje dla testów i ekranu w Ustawieniach.
 import CoreGraphics
@@ -68,7 +68,7 @@ public struct RightQuestionKeys: Equatable, Sendable {
 
   /// Tekst linii do testów: pozycje i zdanie rozdzielone `|`.
   public var text: String {
-    ((sentence.map { [$0] } ?? []) + keys.map { $0.word.isEmpty ? $0.label : "\($0.label) \($0.word)" }
+    ((sentence.map { [$0] } ?? []) + keys.map { [$0.label, $0.word].filter { !$0.isEmpty }.joined(separator: " ") }
       + (side.map { [$0.text] } ?? [])).joined(separator: "|")
   }
 }
@@ -217,10 +217,11 @@ public enum RightQuestion {
   public static func isConsent(_ a: MPAction) -> Bool {
     switch a {
     case .sendAnswer, .sendAsShown, .armDecline, .sendDecline, .retry, .allowAgent, .allowChanges,
-         .sendQuestion, .sendQuestionAsShown, .previewQuestion:
+         .sendQuestion, .sendQuestionAsShown, .previewQuestion, .allowSuperagent, .alwaysAllowSuperagent, .sendHeldAnswer,
+         .sendSelfAnswer, .dontSend:
       return true
     default:
-      return false
+      return a.consents
     }
   }
 
@@ -353,30 +354,16 @@ public enum RightQuestion {
 // MARK: - karta wiadomości od osoby pod wcięciem (rozmowa ze szkicem agenta)
 
 /// Przycisk albo klikalny element karty wiadomości. Każdy idzie do `MultiplayerPanel.messageRun`, który woła te same
-/// trasy co ekran pytania w Ustawieniach (odpowiedź, odmowa, druga zgoda) albo trasy szkicu (`inbox/{id}/draft*`).
+/// trasy co ekran pytania w Ustawieniach (odpowiedź, odmowa, druga zgoda).
 public enum RightMessageAction: Equatable, Sendable {
   /// Tarcza przy imieniu: rozwija i zwija tożsamość nadawcy i zakres na karcie.
   case shield
   /// Strzałka w polu odpowiedzi: wysyła wpisany tekst (ta sama trasa co „Send answer”).
   case sendReply
-  /// „Draft with agent”: agent tego Maca pisze szkic odpowiedzi; nic nie wychodzi.
-  case draft
   /// „Decline”: krok odmowy z opcjonalnym powodem.
   case decline
   /// „Later”: karta się zamyka, wiadomość czeka.
   case later
-  /// „Stop”: agent przestaje pisać szkic.
-  case stop
-  /// „Send”: wysyła tekst szkicu (po poprawkach) trasą odpowiedzi.
-  case send
-  /// „Draft again”: nowy szkic.
-  case draftAgain
-  /// „Discard”: szkic znika, karta wraca do wiadomości.
-  case discard
-  /// Klik w tekst szkicu: od tej chwili pisanie poprawia szkic.
-  case editDraft
-  /// „Try again” po nieudanym szkicu.
-  case tryAgain
   /// „Send as shown” po maskowaniu.
   case sendAsShown
   /// „Edit” po maskowaniu: z powrotem do tekstu.
@@ -566,26 +553,6 @@ public enum RightMessage {
     return CGFloat(max(1, RightQuestion.wrap(t, cols: cols).count)) * lineHeight(size)
   }
 
-  /// Zdanie nieudanego szkicu według klasy błędu (nil = bez „Try again”: na tym Macu nie ma agentów).
-  public static func failure(_ f: MPAnswerDraft.Failure) -> String {
-    switch f {
-    case .noAgents: return "No agents are running on this Mac. Write the reply yourself."
-    case .runnerMissing: return "modularOS can’t find Claude Code to write a draft."
-    case .timeout: return "The draft took too long."
-    case .tooLong: return "The draft came out too long."
-    case .other: return "The draft didn’t work."
-    }
-  }
-
-  /// „Reading 6 agents…”, dopóki liczba nieznana „Reading your agents…”.
-  public static func reading(_ n: Int) -> String {
-    n <= 0 ? "Reading your agents…" : (n == 1 ? "Reading 1 agent…" : "Reading \(n) agents…")
-  }
-
-  public static let nothingSent = "Nothing is sent yet."
-  public static let draftCaption = "Draft · not sent · click the text to edit"
-  public static let editingCaption = "Draft · not sent · type to change it"
-  public static let limitedNote = "Written without your past prompts."
   public static let shortenedNote = "The service shortened this answer."
   public static let replyPlaceholder = "Write a reply…"
 
@@ -600,8 +567,7 @@ public enum RightMessage {
 
   /// Karta z ekranu pytania (`MPQuestionState`) i szkicu tej wiadomości. Rozkład i wysokość liczy się tu; rysunek
   /// stawia każdą część na wysokości z modelu, więc wyrysowana karta ma dokładnie `height`.
-  public static func screen(_ q: MPQuestionState, draft d: MultiplayerAnswerDraftModel?, editing: Bool, shieldOpen: Bool,
-                            now: Double, zone: TimeZone = .current, width: CGFloat,
+  public static func screen(_ q: MPQuestionState, shieldOpen: Bool, now: Double, zone: TimeZone = .current, width: CGFloat,
                             measure: RightMessageMeasure = estimate) -> RightMessageScreen {
     let T = RightMessageTokens.self
     let room = width - 2 * T.padSide
@@ -706,36 +672,9 @@ public enum RightMessage {
         parts.append(note("Nothing was sent yet. Only this text leaves.", .dim))
         parts.append(buttons([RightMessageButton("Send as shown", .sendAsShown, .primary), RightMessageButton("Edit", .edit, .secondary)]))
       case .answer:
-        let phase = d?.taskId == q.id ? d?.phase ?? .none : .none
-        switch phase {
-        case .starting, .drafting:
-          parts.append(bubble(.reading, reading(d?.draft?.agentsRead ?? 0)))
-          parts.append(buttons([RightMessageButton("Stop", .stop, .secondary)], note: nothingSent))
-        case .ready:
-          let text = d?.text ?? ""
-          parts.append(bubble(.draft, text, editing: editing, editable: true))
-          parts.append(caption(editing ? editingCaption : draftCaption, .dim))
-          if d?.limited == true { parts.append(note(limitedNote, .dim)) }
-          if d?.draft?.truncated == true { parts.append(note(shortenedNote, .dim)) }
-          if text.count > MultiplayerQuestionPane.answerMax { parts.append(note("Too long · 16,000 characters at most", .red)) }
-          parts.append(buttons([RightMessageButton("Send", .send, .primary), RightMessageButton("Draft again", .draftAgain, .quiet),
-                                RightMessageButton("Discard", .discard, .quiet)]))
-        default:
-          parts.append(field(q.answer, replyPlaceholder, arrow: true))
-          var bs: [RightMessageButton] = []
-          switch phase {
-          case let .failed(f):
-            parts.append(note(failure(f), .amber))
-            if f != .noAgents { bs.append(RightMessageButton("Try again", .tryAgain, .secondary)) }
-          case .refused, .unreachable:
-            parts.append(note(failure(.other), .amber))
-            bs.append(RightMessageButton("Try again", .tryAgain, .secondary))
-          default:
-            bs.append(RightMessageButton("Draft with agent", .draft, .primary))
-          }
-          if q.answer.count > MultiplayerQuestionPane.answerMax { parts.append(note("Too long · 16,000 characters at most", .red)) }
-          parts.append(buttons(bs + [RightMessageButton("Decline", .decline, .secondary), RightMessageButton("Later", .later, .quiet)]))
-        }
+        parts.append(field(q.answer, replyPlaceholder, arrow: true))
+        if q.answer.count > MultiplayerQuestionPane.answerMax { parts.append(note("Too long · 16,000 characters at most", .red)) }
+        parts.append(buttons([RightMessageButton("Decline", .decline, .secondary), RightMessageButton("Later", .later, .quiet)]))
       }
     }
     // Zdanie zapisu (wysyłka w drodze, odmowa usługi) i ponowienie po nieudanym zapisie.
@@ -811,12 +750,11 @@ public enum RightMessage {
 }
 
 extension RightQuestion {
-  /// Przyciski karty wiadomości, które nie biorą fokusu klawiatury: wysyłka, odmowa, druga zgoda, ponowienie i każdy
-  /// krok szkicu agenta (start, stop, nowy, odrzucenie). Ani Enter, ani spacja ich nie naciśnie.
+  /// Przyciski karty wiadomości, które nie biorą fokusu klawiatury: wysyłka, odmowa, druga zgoda na tekst po maskowaniu
+  /// i ponowienie. Ani Enter, ani spacja ich nie naciśnie.
   public static func isConsent(message a: RightMessageAction) -> Bool {
     switch a {
-    case .sendReply, .draft, .decline, .stop, .send, .draftAgain, .discard, .editDraft, .tryAgain, .sendAsShown,
-         .sendDecline, .retry:
+    case .sendReply, .decline, .sendAsShown, .sendDecline, .retry:
       return true
     case .shield, .later, .edit, .back, .copy, .done:
       return false
@@ -851,42 +789,30 @@ extension RightQuestion {
 
 // MARK: - prośba do Twojego agenta pod wcięciem
 
-/// Sesja na liście „Choose another” karty prośby.
-public struct RightRequestChoice: Equatable, Sendable {
-  public var sid: String
-  public var name: String
-  /// Projekt sesji z listy usługi (nazwa folderu), może być pusty.
-  public var project: String
-  /// `idle`, `working` albo `unknown` (usługa nie podała stanu).
-  public var state: String
-  /// Ta sesja jest teraz propozycją karty.
-  public var selected: Bool
-}
-
-/// Karta prośby osoby do Twojego agenta (`ask-agent`) po prawej pod wcięciem: kto prosi i kiedy, treść, propozycja
-/// sesji z jednym zdaniem o tym, czym się zajmuje, zakres zgody tej propozycji (linie usługi, te same co w Ustawieniach)
-/// i stan po decyzji. Czyste dane z `MPAgentRequestState` i modelu ekranu w Ustawieniach (`MultiplayerAgentRequestPane`):
-/// które przyciski działają, rozstrzyga linia klawiszy tamtego ekranu, więc karta nie ma własnej drogi zgody.
+/// Karta prośby osoby do Twojego agenta (`ask-agent`) po prawej pod wcięciem: kto prosi i kiedy, treść, odpowiadający
+/// z zakresem zgody (linie usługi, te same co w Ustawieniach), szkic do przejrzenia albo „nie wiem” i stan po decyzji.
+/// Czyste dane z `MPAgentRequestState` i modelu ekranu w Ustawieniach (`MultiplayerAgentRequestPane`): które przyciski
+/// działają, rozstrzyga linia tamtego ekranu, więc karta nie ma własnej drogi zgody.
 public struct RightRequestCard: Equatable, Sendable {
   public enum Phase: Equatable, Sendable {
     /// Karta usługi jeszcze nie przyszła.
     case loading
-    /// Czeka na decyzję (Allow, Choose another, Decline).
+    /// Czeka na decyzję (Let my agent answer, Always for, Decline).
     case pending
     /// Krok odmowy: opcjonalny powód i „Decline”.
     case reason
-    /// Zgoda zapisana: sesja odpowiada albo czeka, aż będzie wolna.
+    /// Zgoda zapisana: odpowiadający czyta (albo stare zadanie sprzed 2.10 pracuje).
     case answering
     /// Odpowiedź gotowa albo odebrana.
     case answered
     /// Skończone bez odpowiedzi (odmowa, wygaśnięcie, wycofanie, błąd, zatrzymanie).
     case ended
-    /// Etap 2: agent, który odpowiada, mówi, że to praca do zrobienia („Start an agent”).
-    case proposal
-    /// Etap 2: agent pyta Ciebie („Reply”) i pole odpowiedzi.
-    case ownerAsk, ownerReply
-    /// Etap 2: odpowiedź agenta czeka na Twoje „Send” („Hold answers for review”).
+    /// Szkic odpowiadającego czeka na Twoje „Send” (`review`).
     case held
+    /// Odpowiadający nie wie (`needs-owner`): „Answer yourself” i „Don’t send”.
+    case unknown
+    /// Pole „Answer yourself…” otwarte.
+    case answerSelf
   }
 
   public var id: String
@@ -895,22 +821,11 @@ public struct RightRequestCard: Equatable, Sendable {
   public var time: String
   public var question: String
   public var phase: Phase
-  /// Propozycja: sesja pod fokusem ekranu zgody (nil = żadna sesja nie jest wybrana).
-  public var answerFrom: String?
-  /// Jedno zdanie o propozycji: to, co wcięcie pokazuje w wierszu tego agenta, albo stan i projekt z listy usługi.
-  public var doing: String?
-  /// Zakres zgody dla propozycji (linie usługi; skrót zgody obejmuje dokładnie tę treść).
+  /// Zakres zgody (linie usługi; skrót zgody obejmuje dokładnie tę treść).
   public var scope: [String]
-  /// Sesje Claude Code dopuszczone przez usługę (kolejność usługi).
-  public var choices: [RightRequestChoice]
-  /// „Allow” zatwierdzi teraz propozycję (stoi w linii klawiszy ekranu zgody i minęła przerwa od pokazania wyboru).
-  public var canAllow: Bool
-  /// „Allow” stoi, ale wybór dopiero co się zmienił (przycisk ożywa po przerwie).
-  public var allowSoon: Bool
+  public var holdAnswers: Bool?
   public var canDecline: Bool
-  /// Ani jedna sesja Claude Code tu nie odpowie (zostaje zadanie Codexa w Ustawieniach albo odmowa).
-  public var noSession: Bool
-  /// Zdanie stanu po decyzji (`Main is answering`, `Answer sent`, `Declined`) i jego barwa.
+  /// Zdanie stanu po decyzji (`Your agent is looking`, `Answer sent`, `Declined`) i jego barwa.
   public var status: String?
   public var statusTone: MPTone
   /// Jedna linia błędu albo zapisu (`saving…`) i czy „Try again” ją powtarza.
@@ -924,32 +839,38 @@ public struct RightRequestCard: Equatable, Sendable {
   /// Odliczanie do wygaśnięcia (`expires 9:58`) przed decyzją.
   public var expires: String?
   public var expiresTone: MPTone
-  /// Druga linia pod zdaniem stanu (po zgodzie, gdy sesja jeszcze nie bierze promptu: `It tries for 10 min.`).
+  /// Druga linia pod zdaniem stanu (szkic, zdanie „nie wiem”, stare zadanie czekające na sesję).
   public var statusNote: String?
-  /// Etap 2: „Allow” = Twój agent odpowiada (`canAllowAgent`); nil `agentLine` = może, inaczej zdanie, czemu nie.
+  /// „Let my agent answer” stoi (`canAllowAgent`); nil `agentLine` = agent może, inaczej zdanie, czemu nie.
   public var canAllowAgent: Bool = false
-  /// Zgoda dla agenta uzbrojona (sekunda po pokazaniu propozycji).
+  /// Zgoda uzbrojona (sekunda po pokazaniu karty).
   public var agentReady: Bool = false
   public var agentLine: String?
-  /// Projekty, które agent przeczyta (nazwy folderów).
-  public var agentProjects: [String] = []
-  /// „Start an agent” (propozycja agenta) albo „Start a new agent instead” (zajęta sesja).
-  public var canStart: Bool = false
-  public var startTitle: String = "Start an agent"
-  /// Odpowiedź osoby tutaj na pytanie agenta (krok `ownerReply`).
+  /// Zgoda na tę osobę już włączona: „Always for <imię>” nie stoi.
+  public var alwaysOn: Bool = false
+  /// Tekst pola w krokach `editHeld` i `answerSelf`.
   public var reply: String = ""
+  /// Szkic w edycji (`Edit`); „Send” wysyła tę wersję.
+  public var editing: Bool = false
+  /// Metka źródła szkicu i jej barwa (bursztyn, gdy źródło nienazwane).
+  public var source: String?
+  public var sourceTone: MPTone = .dim
+  /// WP-SUPERAGENT-CC §16.2 (A-N4): pole „Answer yourself…” otwarte z karty przed zgodą (bez odpowiadającego);
+  /// wtedy bez „Don’t send” (karta wraca przez Back, odmowa to Decline).
+  public var selfAnswerOpen: Bool = false
+  /// „Answer yourself” stoi na karcie przed zgodą (linia klawiszy ekranu zgody ma tę akcję).
+  public var canAnswerSelf: Bool = false
 }
 
 public enum RightRequest {
-  /// Karta z ekranu zgody. `doing(name)` = zdanie wiersza agenta o tej nazwie we wcięciu (nil = nie wiadomo albo nazwa
-  /// nie jest jednoznaczna); karta nie czyta niczego więcej o sesji.
+  /// Karta z ekranu zgody. `doing` zostaje w podpisie dla zgodności wołających; karta nie czyta już stanu sesji
+  /// (wykonawcą prośby osoby jest wyłącznie odpowiadający, §7.1).
   public static func make(_ r: MPAgentRequestState, model m: MultiplayerPaneModel, now: Double,
                           doing: (String) -> String? = { _ in nil }) -> RightRequestCard {
     let has = { (a: MPAction) in m.keys.contains { $0.action == a } }
-    var out = RightRequestCard(id: r.id, name: "…", time: "", question: "", phase: .loading, answerFrom: nil, doing: nil, scope: [],
-                               choices: [], canAllow: false, allowSoon: false, canDecline: false, noSession: false, status: nil,
-                               statusTone: .tx2, sentence: r.sentence, sentenceTone: r.sentenceTone, canRetry: r.retry && has(.retry),
-                               reason: r.reason, canStop: false, expires: nil, expiresTone: .dim)
+    var out = RightRequestCard(id: r.id, name: "…", time: "", question: "", phase: .loading, scope: [], canDecline: false,
+                               status: nil, statusTone: .tx2, sentence: r.sentence, sentenceTone: r.sentenceTone,
+                               canRetry: r.retry && has(.retry), reason: r.reason, canStop: false, expires: nil, expiresTone: .dim)
     if r.saving { out.sentence = "Saving…"; out.sentenceTone = .dim }
     guard let c = r.card else { return out }
     let who = RightPeople.name(c.from.displayName)
@@ -957,65 +878,64 @@ public enum RightRequest {
     out.name = who.isEmpty ? MultiplayerPane.clean(c.from.login) : who
     out.time = RightPeople.ago(c.deliveredAt, now: now)
     out.question = MultiplayerQuestionPane.cleanMultiline(c.quote)
-    let sessions = r.answerers?.sessions ?? []
-    let focused: String? = { if case let .session(s)? = r.focus { return s } else { return nil } }()
-    out.choices = sessions.map { s in
-      RightRequestChoice(sid: s.sid, name: MultiplayerPane.clean(s.name), project: MultiplayerPane.clean(s.project ?? ""),
-                         state: s.idle == true ? "idle" : (s.idle == false ? "working" : "unknown"), selected: s.sid == focused)
+    if c.awaitsOwner, !r.stopping {
+      if c.needsOwner {
+        out.phase = r.step == .answerSelf ? .answerSelf : .unknown
+        out.status = RightThread.doesntKnow; out.statusTone = .amber
+        out.statusNote = (c.superagent?.answer?.text).map { MultiplayerQuestionPane.cleanMultiline($0) }.flatMap {
+          $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
+        }
+        if r.step == .answerSelf { out.reply = r.reason }
+        return out
+      }
+      guard let draft = c.heldDraft(for: r.id) else {
+        out.sentence = MultiplayerAgentRequestPane.draftUnavailable
+        out.sentenceTone = .amber
+        out.canRetry = !r.saving && has(.retry)
+        return out
+      }
+      out.phase = .held
+      out.status = RightThread.answerFor(who, label: c.superagent?.answer?.source?.label); out.statusTone = .tx2
+      out.statusNote = draft
+      out.editing = r.step == .editHeld
+      if out.editing { out.reply = r.reason; out.statusNote = nil }
+      if c.superagent?.answer?.source?.label == nil {
+        let src = RightThread.sourceLine(c.source, now: now)
+        out.source = src.text; out.sourceTone = src.tone
+      }
+      return out
     }
     switch MultiplayerAgentRequestPane.outcome(r, now: now) {
+    case nil where r.step == .answerSelf:
+      // §16.2 (A-N4): „Answer yourself” przed zgodą — wychodzi tylko tekst człowieka (`inbox/{id}/answer`).
+      out.phase = .answerSelf
+      out.selfAnswerOpen = true
+      out.reply = r.reason
     case nil:
       out.phase = r.step == .reason ? .reason : .pending
       out.canDecline = has(.armDecline) || has(.sendDecline)
+      out.canAnswerSelf = r.step == .card && has(.armSelfAnswer) && !r.saving
       let left = MultiplayerAgentRequestPane.remaining(r, now: now)
       out.expires = "expires \(MultiplayerPersonPane.left(left))"
       out.expiresTone = (left / 1000).rounded(.up) < 120 ? .amber : .dim
-      if let a = r.answerers {
-        out.noSession = a.sessions.isEmpty
-        if let sid = focused, let s = a.sessions.first(where: { $0.sid == sid }) {
-          out.answerFrom = MultiplayerPane.clean(s.name)
-          out.doing = sentence(s, widget: doing(s.name))
-          out.scope = (MultiplayerAgentRequestPane.pick(r)?.scope ?? []).map { MultiplayerPane.clean($0) }
-        }
-      }
-      // Zgoda tylko wtedy, gdy ekran zgody ma ją w linii klawiszy dla wiersza sesji (nigdy Codex z karty).
-      let allowStands = r.step == .card && focused != nil && has(.allowAgent)
-      out.canAllow = allowStands && MultiplayerAgentRequestPane.armed(r, now: now) && !r.saving
-      out.allowSoon = allowStands && !out.canAllow && !r.saving
-      // Etap 2: agent, który odpowiada innym — „Allow” bez wyboru sesji; sesje zostają pod „More”.
       if let sa = c.superagent {
-        out.agentProjects = sa.projects.map { MultiplayerPane.clean($0) }
         out.canAllowAgent = r.step == .card && has(.allowSuperagent) && !r.saving && sa.available
         out.agentReady = out.canAllowAgent && MultiplayerAgentRequestPane.agentArmed(r, now: now)
         out.agentLine = sa.available ? nil : MPSuperagentText.unavailable(sa.why)
-        if sa.available { out.scope = (sa.scope ?? []).map { MultiplayerPane.clean($0) } }
+        out.holdAnswers = sa.holdAnswers
+        out.alwaysOn = sa.alwaysAllow
+        if out.canAllowAgent { out.scope = (sa.scope ?? []).map { MultiplayerPane.clean($0) } }
+      } else {
+        out.agentLine = "Your agent can’t answer this here."
       }
-    case "answer-ready"?:
-      out.phase = .held
-      out.status = "Your agent’s answer · \(who) gets it when you send it"; out.statusTone = .tx2
-      out.statusNote = c.answer.map { MultiplayerQuestionPane.cleanMultiline($0.text) }
-      out.canStart = false
-    case "allowed"? where c.executor?.kind == "superagent" && !r.stopping:
-      let sa = c.superagent
-      out.status = MPSuperagentText.stage(sa); out.statusTone = .tx2
+    case "allowed"? where c.executor?.kind == "superagent" && !r.stopping,
+         "working"? where c.executor?.kind == "superagent" && !r.stopping:
+      out.phase = .answering
+      out.status = MPSuperagentText.stage(c.superagent); out.statusTone = .tx2
+      out.statusNote = "Only reads"
       out.canStop = true
-      switch sa?.stage {
-      case "needs-person"?:
-        out.phase = .proposal
-        out.statusNote = sa?.proposal.map { MultiplayerPane.clean($0.summary) }
-        out.canStart = c.startHash != nil && has(.startAgent) && !r.saving
-      case "asks-owner"?:
-        out.phase = r.step == .ownerReply ? .ownerReply : .ownerAsk
-        out.statusNote = sa?.ownerAsk.map { MultiplayerPane.clean($0.text) }
-        out.reply = r.reason
-      default:
-        out.phase = .answering
-        if let p = sa?.projects, !p.isEmpty { out.statusNote = "Only reads · \(p.map { MultiplayerPane.clean($0) }.joined(separator: ", "))" }
-      }
     case "allowed"?, "working"?:
       out.phase = .answering
-      out.canStart = c.state == "allowed" && c.wait != nil && c.startHash != nil && has(.startAgent) && !r.saving
-      out.startTitle = "Start a new agent instead"
       out.status = answering(c, stopping: r.stopping)
       out.statusTone = r.stopping ? .amber : .tx2
       out.canStop = !r.stopping
@@ -1049,7 +969,7 @@ public enum RightRequest {
   /// Zdanie, które wcięcie rysuje w wierszu agenta o tej nazwie: te same gałęzie co linia wcięcia (`WidgetLines`) na
   /// tym samym wierszu listy, czyli zgoda słowami, pracujący z postępem zadań albo workflowu jako tekst („2 of 4
   /// tasks”), a poza tym `lineSentence` (skończony, czekający z pytaniem, pracujący). Nazwa, która stoi przy więcej niż
-  /// jednym otwartym agencie, nie daje zdania; karta bierze wtedy stan i projekt z listy usługi.
+  /// jednym otwartym agencie, nie daje zdania.
   public static func doing(_ name: String, agents: [WidgetAgent], now: Double? = nil) -> String? {
     let hits = agents.filter { !$0.closed && $0.name == name }
     guard hits.count == 1, let a = hits.first else { return nil }
@@ -1069,20 +989,11 @@ public enum RightRequest {
     return t.isEmpty ? nil : t
   }
 
-  /// Zdanie o sesji: wiersz agenta we wcięciu, a bez niego stan i projekt z listy usługi.
-  static func sentence(_ s: MultiplayerAnswerers.Session, widget: String?) -> String {
-    if let w = widget.map({ MultiplayerPane.clean($0).trimmingCharacters(in: .whitespaces) }), !w.isEmpty { return w }
-    let state = s.idle == true ? "Idle" : (s.idle == false ? "Working" : "State not known")
-    let p = MultiplayerPane.clean(s.project ?? "")
-    return p.isEmpty ? state : "\(state) · in \(p)"
-  }
-
-  /// Zdanie po zgodzie: kto odpowiada (sesja albo zadanie Codexa) i czy już pracuje.
+  /// Zdanie po zgodzie dla starego zadania (sesja albo zadanie Codexa sprzed 2.10): kto odpowiada i czy już pracuje.
   static func answering(_ c: MultiplayerInboxCard, stopping: Bool) -> String {
     let codex = c.executor?.kind == "codex-task"
     let who = codex ? "A Codex task" : (c.executor?.session.map { MultiplayerPane.clean($0) } ?? "Your session")
     if stopping { return "Stopping \(codex ? "the Codex task" : who)…" }
-    // Po zgodzie usługa podaje blokadę sesji, która trzyma prompt (`wait.reason`): zdanie mówi, co ją trzyma.
     if c.state == "allowed", !codex, let w = c.wait {
       return MPExecWait.line(session: c.executor?.session.map { MultiplayerPane.clean($0) } ?? "your session", reason: w.reason)
     }

@@ -286,6 +286,18 @@ export class OutboxRunner {
     return { upd, probe: null };
   }
 
+  /** WP-SUPERAGENT-CC §5.2: a Mac whose protocol was never said is asked for it once, with the same read without
+   *  content (`GET tasks`, a short limit), before a question of an agent of this Mac picks its frame. No answer =
+   *  nothing learned (the caller treats it as protocol 2). Never more than once per HELD_RETRY_MS per pair. */
+  async probeProtocol(peerId: string): Promise<void> {
+    const peer = this.d.trust.byId(peerId);
+    if (!peer || peer.peerProtocol !== undefined || !peer.address || !peer.key) return;
+    if ((this.lastAsk.get(peerId) ?? -Infinity) > this.d.now() - HELD_RETRY_MS) return;
+    this.lastAsk.set(peerId, this.d.now());
+    const r = await this.d.client.list(peer.address, peer.key, "pageSize=1", { timeoutMs: OWN_PEER_TIMEOUT_MS }).catch(() => null);
+    if (r) this.heard(peer, r);
+  }
+
   /** A verified answer (ok, or a signed error) tells what protocol the pair speaks (unsigned header; a hint only). */
   private heard(peer: PeerRecord, r: PeerResult): void {
     if ((r.kind === "ok" || r.kind === "error") && typeof r.protocol === "number") {
@@ -470,8 +482,9 @@ export class OutboxRunner {
     if (m.workingAt) s.working ??= at;
     // The kind of executor the recipient chose (a kind, never a name); kept once known.
     if (m.executor && (t.kind === "ask-agent" || m.executor === "superagent") && t.executorKind !== m.executor) patch.executorKind = m.executor;
-    // Etap 2: where the other Mac's agent that answers is with the request (only while it is approved there).
-    const agent = v.state === "SUBMITTED" && m.agent ? m.agent : null;
+    // Etap 2: where the other Mac's agent that answers is with the request (while it is approved there; etap 6: also
+    // while it works, where `needs-person` = the other person reviews the draft answer).
+    const agent = (v.state === "SUBMITTED" || v.state === "WORKING") && m.agent ? m.agent : null;
     if (JSON.stringify(t.remoteAgent ?? null) !== JSON.stringify(agent)) patch.remoteAgent = agent;
     // What holds an approved request back there (its session's input guard), and its person's deadline as that Mac
     // counts it (an older Mac: 10 minutes). Both only from the other side's own answer; absent = null.

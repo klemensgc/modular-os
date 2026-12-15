@@ -188,10 +188,10 @@ struct R3SkupienieTests {
   @Test func linieTabow() {
     var f = focusState(["t1", "t2"], workflow: true)
     f.tabs[1].state = .needs
-    let l = WidgetFocusLines.make(f, autoRings: ["t2"])
+    let l = WidgetFocusLines.make(f)
     #expect(l[0].label == "2/4" && l[0].fraction == 0.4 && l[0].hasLine)
     // Bez workflowu: SAMA kropka w kolorze stanu (bez linii, bez liczby).
-    #expect(l[1].label == nil && !l[1].hasLine && l[1].hue == .amber && l[1].breathes && l[1].autoRing)
+    #expect(l[1].label == nil && !l[1].hasLine && l[1].hue == .amber && l[1].breathes)
     #expect(WidgetFocusLayout.width([l[1]]) == WidgetFocusLayout.dot)
     #expect(WidgetFocusLines.menuTitle(tabId: "t1", focus: f) == "Unpin")
     #expect(WidgetFocusLines.menuTitle(tabId: "t3", focus: f) == "Pin")

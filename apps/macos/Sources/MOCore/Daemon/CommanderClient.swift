@@ -1,5 +1,5 @@
-// Klient komendanta (Glauki) w aplikacji (WP-DESKTOP DT-9; K0-58, K0-62, K0-84): te same trasy demona co strona
-// tablicy, wołane natywnie z procesu aplikacji — `POST /api/commander/plan`, `/api/commander/send`, `/api/close`,
+// Klient komendanta w aplikacji (WP-DESKTOP DT-9; K0-58, K0-62, K0-84): te same trasy demona co strona
+// tablicy, wołane natywnie z procesu aplikacji — `/api/commander/send`, `/api/close`,
 // `/api/close/undo`, `/api/spawn` (zawsze `confirm:true`, wołane dopiero po kliknięciu „Start”), `/api/alarm/ack`,
 // `/api/watch`. Nagłówki jak `VoiceBridge`/`DyktowanieLogika`: `X-MC-Dock: 1` + `Content-Type: application/json`,
 // bez `Origin` (peer guard demona rozpoznaje proces aplikacji jako człowieka; agent-caller = 403, bez ponawiania).
@@ -8,6 +8,7 @@
 // i krótki kod `error` na `CommanderFailure`, a teksty (EN) daje `BubbleModel`. Dekodery na `JSONFields` (konwencja
 // MOCore), nieznane pola pomijane. Limit wiadomości z `/api/capabilities` → `commander.maxMessageChars` (domyślnie 4000).
 // Klient nigdy nie ponawia żądań sam. Bez AppKit; transport wstrzykiwany (atrapa w testach).
+// WP-SUPERAGENT-CC §16.3: aplikacja nie woła już planu z personą Glauki (usługa odpowiada 410); sowa, mikrofon widżetu, Look, doradcy i „Prepare” piszą do sesji dnia (`SuperagentSessionClient`).
 import Foundation
 
 // MARK: - modele
@@ -23,12 +24,6 @@ public struct CommanderDelivery: Equatable, Sendable {
     self.agentName = agentName
     self.prompt = prompt
   }
-}
-
-/// Akcja wykonana przez demon od razu po planie (K0-58): zamknięcie (z „Undo”) albo obserwacja.
-public enum CommanderAction: Equatable, Sendable {
-  case close(ids: [String])
-  case watch(id: String, on: Bool)
 }
 
 /// Propozycja nowego agenta (K0-62): tylko karta „Start”, nigdy tryb auto.
@@ -50,32 +45,6 @@ public struct CommanderSpawn: Equatable, Sendable {
   }
 }
 
-/// `plan` z `POST /api/commander/plan`.
-public struct CommanderPlan: Equatable, Sendable {
-  public let id: String
-  /// `model` | `direct`.
-  public let source: String
-  /// Odpowiedź Glauki (≤ 2000 znaków, w języku profilu).
-  public let reply: String
-  public let deliveries: [CommanderDelivery]
-  public let actions: [CommanderAction]
-  /// Nigdy razem z `deliveries` ani `actions` (demon to wymusza; klient też: `spawn` przy nich = pominięty).
-  public let spawn: CommanderSpawn?
-  /// ms epoch zegara demona.
-  public let expiresAt: Double
-
-  public init(id: String, source: String = "model", reply: String, deliveries: [CommanderDelivery] = [],
-              actions: [CommanderAction] = [], spawn: CommanderSpawn? = nil, expiresAt: Double = 0) {
-    self.id = id
-    self.source = source
-    self.reply = reply
-    self.deliveries = deliveries
-    self.actions = actions
-    self.spawn = deliveries.isEmpty && actions.isEmpty ? spawn : nil
-    self.expiresAt = expiresAt
-  }
-}
-
 /// Uchwyt cofnięcia zamknięcia (`FocusClosing`): `at` = chwila SIGTERM w zegarze demona.
 public struct CloseHandle: Equatable, Sendable {
   public let closeId: String
@@ -86,38 +55,6 @@ public struct CloseHandle: Equatable, Sendable {
     self.closeId = closeId
     self.ids = ids
     self.at = at
-  }
-}
-
-/// Wynik jednej akcji planu (`actionResults[]`). Demon bez rundy focus łączy id zamknięć przecinkiem — tu lista.
-public struct CommanderActionResult: Equatable, Sendable {
-  /// `close` | `watch`.
-  public let kind: String
-  public let ids: [String]
-  public let ok: Bool
-  /// `needs-confirm` (pracujący agent) | `no-process` | `limit` | `unknown` | `unavailable` | …
-  public let error: String?
-
-  public init(kind: String, ids: [String], ok: Bool, error: String? = nil) {
-    self.kind = kind
-    self.ids = ids
-    self.ok = ok
-    self.error = error
-  }
-}
-
-/// Odpowiedź `POST /api/commander/plan`.
-public struct CommanderPlanReply: Equatable, Sendable {
-  public let plan: CommanderPlan
-  public let undo: CloseHandle?
-  public let actionResults: [CommanderActionResult]
-  public let watched: [String]?
-
-  public init(plan: CommanderPlan, undo: CloseHandle? = nil, actionResults: [CommanderActionResult] = [], watched: [String]? = nil) {
-    self.plan = plan
-    self.undo = undo
-    self.actionResults = actionResults
-    self.watched = watched
   }
 }
 
@@ -208,7 +145,6 @@ public enum CommanderFailure: Error, Equatable, Sendable {
 
 /// Trasa (do klasyfikacji 409 i limitu czasu).
 public enum CommanderRoute: String, Sendable, CaseIterable {
-  case plan = "/api/commander/plan"
   case send = "/api/commander/send"
   case close = "/api/close"
   case undo = "/api/close/undo"
@@ -216,10 +152,8 @@ public enum CommanderRoute: String, Sendable, CaseIterable {
   case ack = "/api/alarm/ack"
   case watch = "/api/watch"
 
-  /// Plan Glauki w usłudze kończy się przed 60 s (peer guard, kontekst, okno Recent 8 s, model 45 s; planer 60 s);
-  /// aplikacja czeka 70 s, żeby zawsze dostać odpowiedź usługi, także `model-timeout`. Reszta: krótkie operacje demona.
-  /// Plan czeka dłużej niż najdłuższa droga usługi przy wysiłku high (model 90 s + kontekst).
-  public var timeoutMs: Int { self == .plan ? 110_000 : 10_000 }
+  /// Krótkie operacje demona (plan Glauki — `/api/commander/plan` — aplikacja już nie woła, WP-SUPERAGENT-CC §16.3).
+  public var timeoutMs: Int { 10_000 }
 }
 
 // MARK: - transport
@@ -278,7 +212,7 @@ public final class CommanderClient: @unchecked Sendable {
   /// `COMMANDER_MAX_MESSAGE` z `@mc/shared` (demon starszy niż pole `maxMessageChars`).
   public static let defaultMaxMessageChars = 4000
 
-  let poster: DaemonPoster
+  public let poster: DaemonPoster
   private let lock = NSLock()
   private var _maxMessageChars = CommanderClient.defaultMaxMessageChars
 
@@ -317,57 +251,6 @@ public final class CommanderClient: @unchecked Sendable {
   }
 
   // MARK: trasy
-
-  /// Plan Glauki (tryb modelu). Akcje `close`/`watch` demon wykonuje od razu; `deliveries` i `spawn` czekają na klik.
-  /// Autopilot etap 1 (projekt §4 w. 8): każde ciało planu z aplikacji niesie `persona:"glauka"` — bez niej usługa
-  /// odpowiada promptem planera. Stara usługa nieznane pola pomija.
-  public func plan(_ message: String, conversationId: String? = nil, surface: String? = "widget",
-                   completion: @escaping @Sendable (Result<CommanderPlanReply, CommanderFailure>) -> Void) {
-    switch normalize(message) {
-    case let .failure(f): completion(.failure(f))
-    case let .success(text):
-      call(.plan, CommanderClient.planBody(text, conversationId: conversationId, surface: surface),
-           decode: CommanderClient.decodePlanReply, completion: completion)
-    }
-  }
-
-  /// Ciało `POST /api/commander/plan` z aplikacji: zawsze `persona:"glauka"`; `conversationId` (`c_` + 12 hex)
-  /// i `surface` (`widget` | `module`) tylko w poprawnym kształcie (zły kształt usługa odrzuca 400).
-  public static func planBody(_ text: String, conversationId: String? = nil, surface: String? = nil) -> [String: Any] {
-    var o: [String: Any] = ["message": text, "mode": "model", "persona": CommanderClient.glaukaPersona]
-    if let c = conversationId, GlaukaThread.isConversationId(c) { o["conversationId"] = c }
-    if let s = surface, s == "widget" || s == "module" { o["surface"] = s }
-    return o
-  }
-
-  public static let glaukaPersona = "glauka"
-
-  /// „+” we wcięciu: prośba do superagenta o prompt nowego agenta w projekcie `project` (pole `spawnFor`, BEZ persony
-  /// Glauki). Usługa zawęża projekty do tego jednego i zwraca plan bez `deliveries` i `actions`; `spawn` to tylko
-  /// propozycja do karty. Nic się tu nie uruchamia: start woła `spawn(_:)` po kliknięciu „Start”. Uchwyt przerywa
-  /// żądanie (Cancel przy „Preparing…”), usługa przerywa wtedy wywołanie modelu.
-  @discardableResult
-  public func planSpawn(_ message: String, project: String,
-                        completion: @escaping @Sendable (Result<CommanderPlanReply, CommanderFailure>) -> Void) -> DaemonRequestCancel {
-    let text: String
-    switch normalize(message) {
-    case let .failure(f): completion(.failure(f)); return .none
-    case let .success(t): text = t
-    }
-    guard let data = try? JSONSerialization.data(withJSONObject: CommanderClient.planSpawnBody(text, project: project),
-                                                 options: [.sortedKeys]) else {
-      completion(.failure(.badRequest(nil)))
-      return .none
-    }
-    return poster.postJSONCancellable(path: CommanderRoute.plan.rawValue, body: data, timeoutMs: CommanderRoute.plan.timeoutMs) { r in
-      completion(CommanderClient.interpret(r, route: .plan, decode: CommanderClient.decodePlanReply))
-    }
-  }
-
-  /// Ciało planu przygotowania nowego agenta: `message`, `mode:"model"`, `spawnFor`; nigdy `persona`.
-  public static func planSpawnBody(_ text: String, project: String) -> [String: Any] {
-    ["message": text, "mode": "model", "spawnFor": project]
-  }
 
   /// Pierwszy prompt nowego agenta po regułach usługi (`normalizeSpawnPrompt`): nowe linie → spacja, przycięty,
   /// niepusty, ≤ 2000 punktów kodowych, bez znaków sterujących i znaków kierunku, nie od „-”. nil = usługa by go odrzuciła.
@@ -500,7 +383,6 @@ public final class CommanderClient: @unchecked Sendable {
       return .notFound(code)
     case 409:
       switch route {
-      case .plan: return .busy
       case .send: return .expired
       default: return .conflict(code)
       }
@@ -520,37 +402,6 @@ public final class CommanderClient: @unchecked Sendable {
   }
 
   // MARK: dekodery
-
-  static func decodePlanReply(_ o: [String: Any]) throws -> CommanderPlanReply {
-    let r = JSONFields(o, path: "")
-    let p = try r.object("plan")
-    let deliveries = try (p.optObjects("deliveries") ?? []).map {
-      CommanderDelivery(agentId: try $0.string("agentId"), agentName: try $0.optString("agentName") ?? "",
-                        prompt: try $0.string("prompt"))
-    }
-    var actions: [CommanderAction] = []
-    for a in try p.optObjects("actions") ?? [] {
-      switch try a.optString("kind") {
-      case "close"?: actions.append(.close(ids: try a.strings("ids")))
-      case "watch"?: actions.append(.watch(id: try a.string("id"), on: try a.optBool("on") ?? true))
-      default: continue                                    // nowy rodzaj akcji: pominięty, plan zostaje
-      }
-    }
-    let spawn = try p.optObject("spawn").map {
-      CommanderSpawn(project: try $0.string("project"), projectLabel: try $0.optString("projectLabel") ?? "",
-                     prompt: try $0.optString("prompt") ?? "", provider: try $0.optString("provider") ?? "claude")
-    }
-    let plan = CommanderPlan(id: try p.string("id"), source: try p.optString("source") ?? "model", reply: try p.string("reply"),
-                             deliveries: deliveries, actions: actions, spawn: spawn,
-                             expiresAt: try p.optDouble("expiresAt") ?? 0)
-    let undo = try r.optObject("undo").map(decodeClose)
-    let results = try (r.optObjects("actionResults") ?? []).map { a -> CommanderActionResult in
-      let id = try a.optString("id") ?? ""
-      return CommanderActionResult(kind: try a.optString("kind") ?? "", ids: id.split(separator: ",").map(String.init),
-                                   ok: try a.optBool("ok") ?? false, error: try a.optString("error"))
-    }
-    return CommanderPlanReply(plan: plan, undo: undo, actionResults: results, watched: try r.optStrings("watched"))
-  }
 
   static func decodeClose(_ c: JSONFields) throws -> CloseHandle {
     CloseHandle(closeId: try c.string("closeId"), ids: try c.optStrings("ids") ?? [], at: try c.optDouble("at") ?? 0)

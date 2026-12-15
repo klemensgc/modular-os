@@ -2,9 +2,9 @@
  *  transcript per session (records in Claude Code's JSONL shape). Never touches a terminal or a real transcript. */
 import type { PeerGrantVerifier } from "../../input-service";
 import { turnAfterMarker } from "../answer-reader";
-import type { DraftSource, FlowHost, FlowProject, FlowSendResult, FlowSession, TurnRead } from "../host";
+import type { AnswererSource, FlowHost, FlowProject, FlowSendResult, FlowSession, TurnRead } from "../host";
 
-export interface FakeSend { sid: string; text: string; caller: "peer" | "peer-answer" | "own"; result: FlowSendResult }
+export interface FakeSend { sid: string; text: string; caller: "own"; result: FlowSendResult }
 
 export class FakeFlowHost implements FlowHost {
   sessionList: FlowSession[] = [];
@@ -26,7 +26,7 @@ export class FakeFlowHost implements FlowHost {
   codexPath: string | null = null;
   projectList: FlowProject[] = [];
   /** Etap 2: Claude Code for the agent that answers (a stand-in written by the test); unset = none on this host. */
-  draft?: () => DraftSource | null;
+  answerer?: () => AnswererSource | null;
   /** Etap 2 ("Start an agent"): what a new session start gives (a test sets it; unset = the host cannot start one). */
   spawn?: (cwd: string) => Promise<string | null>;
   private listeners = new Set<(sid: string, failed: boolean) => void>();
@@ -47,14 +47,15 @@ export class FakeFlowHost implements FlowHost {
   codexCalls = 0;
   async codexBin(): Promise<string | null> { await this.onCodexBin?.(++this.codexCalls); return this.codexPath; }
   projects(): FlowProject[] { return this.projectList.map((p) => ({ ...p })); }
+  /** Etap 6: the board's projects a new session can start in (all of `projectList`, unless a test narrows it). */
+  spawnableList: FlowProject[] | null = null;
+  spawnable(): FlowProject[] { return (this.spawnableList ?? this.projectList).map((p) => ({ ...p })); }
 
-  async send(r: { sid: string; text: string; caller: "peer" | "peer-answer" | "own"; grant: string }): Promise<FlowSendResult> {
+  async send(r: { sid: string; text: string; caller: "own"; grant: string }): Promise<FlowSendResult> {
     const requestId = `rq-${++this.seq}`;
     let result: FlowSendResult;
     if (!this.grants || !this.grants.consume(r.grant, r.caller, r.sid, r.text)) result = { outcome: "refused", reason: "disabled", requestId };
     else if (this.refuse.length) result = { outcome: "refused", reason: this.refuse.shift()!, requestId };
-    // Like InputService: another person's answer is pasted and never submitted.
-    else if (r.caller === "peer-answer") result = { outcome: "typed-not-submitted", reason: "paste-only", requestId };
     else {
       result = { outcome: "sent", requestId };
       const land = () => {

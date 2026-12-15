@@ -9,7 +9,7 @@
 // sekcja w tej samej kolumnie, jedna linia klawiszy na dole. Wysokość z treści, najwyżej `WindowTokens.maxHeight`;
 // dłuższa treść przewija się w kolumnie między nagłówkiem a linią klawiszy. Sekcje: general, Glauka (postać, skróty,
 // obrazy, nasłuch, komentarze, głos), models (`ModelsSettingsView`), customize, notifications, voice (klucz ElevenLabs
-// w pęku kluczy: pole hasłowe, potem tylko maska), superagent (gdy usługa ma trasę), Claude Code (hooki), remote access
+// w pęku kluczy: pole hasłowe, potem tylko maska), Claude Code (hooki), remote access
 // i Multiplayer (przy flagach), mode & device, about (`AboutSettingsView`). Stan z `SettingsState`, akcje do
 // `SettingsActions`; widok niczego nie zapisuje sam. Klawiatura: `SettingsKeys` (okno), wiersze: `SettingsRows`.
 import AppKit
@@ -38,8 +38,6 @@ struct SettingsState: Equatable {
   var glauka: Bool?
   /// Brak Claude Code: na górze panelu Glauki jedno zdanie, że ustawienia zadziałają po instalacji.
   var glaukaNeedsClaude = false
-  /// Znak, który wybrany skrót „Look” wpisuje na bieżącym układzie (autopilot etap 1); nil = żaden albo nieznany.
-  var lookHotkeyTypes: String?
   /// Galeria 1A: znak, który wpisuje skrót pokaż/schowaj (⌥G → © na Polski Pro / U.S.).
   var toggleHotkeyTypes: String?
   /// F4-APP: „Never send images” (`GlaukaDeskPrefs`): Look wysyła sam tekst odczytany na tym Macu.
@@ -69,8 +67,6 @@ struct SettingsState: Equatable {
   var restartNeeded = false
   /// Aplikacja wystartowała w trybie urządzenia (wiersze sterownika i dotyku mają sens).
   var deviceRunning = false
-  /// R3 W2: tryb auto i kronika (`/api/superagent/settings`).
-  var superagent = SuperagentSettingsPane()
   /// WP-ONBOARDING2 §4.2: reguły powiadomień z demona, dzwonki i skupienie z menu paska.
   var notifications = NotificationsPaneState()
   /// Przewodnik jest w tej kopii (`GuideBridge.showGuide`); inaczej „Show guide” wygaszone jak w menu.
@@ -107,14 +103,12 @@ struct SettingsState: Equatable {
   /// Okno otwarte na prośbę wołającego (`modularos show`): zdanie o nim pod tytułem strony; nil = otwarte przez człowieka.
   var agentShown: String?
 
-  /// D12: „Superagent” na liście tylko, gdy demon potwierdził trasę (odczytane ustawienia).
   var sections: [SettingsSection] {
-    SettingsSection.visible(superagent: superagent.available && superagent.settings != nil, remote: remoteFlag,
-                            multiplayer: multiplayerFlag, plugins: classic ? plugins : nil)
+    SettingsSection.visible(remote: remoteFlag, multiplayer: multiplayerFlag, plugins: classic ? plugins : nil)
   }
 
-  /// Sekcje, które strona okna klasycznego pokazuje teraz. Superagent stoi na swojej stronie zawsze (bez trasy usługi
-  /// mówi to jednym wierszem), Plugins pokazuje listę dodatków albo sekcje otwartego dodatku.
+  /// Sekcje, które strona okna klasycznego pokazuje teraz. Plugins pokazuje listę dodatków albo sekcje otwartego
+  /// dodatku.
   var shown: [SettingsSection] {
     guard classic else { return screen == .section ? [section] : [] }
     if page == .plugins {
@@ -122,7 +116,7 @@ struct SettingsState: Equatable {
       return SettingsState.detailSections(p).filter { sections.contains($0) }
     }
     // „Mode & device” tylko wtedy, gdy aplikacja działa w trybie urządzenia.
-    return page.sections.filter { ($0 == .superagent || sections.contains($0)) && ($0 != .module || deviceRunning) }
+    return page.sections.filter { sections.contains($0) && ($0 != .module || deviceRunning) }
   }
 
   /// Ten sam stan z inną sekcją (wiersze sekcji strony, która nie ma fokusu).
@@ -176,11 +170,9 @@ struct SettingsActions {
   var nav: (SettingsNav) -> Void = { _ in }
   var setWidget: (Bool) -> Void = { _ in }
   var setGlauka: (Bool) -> Void = { _ in }
-  /// Autopilot etap 1: cała postać (lokalnie), klik słucha od razu, skrót „Look”.
+  /// Autopilot etap 1: cała postać (lokalnie).
   var setGlaukaCharacter: (Bool) -> Void = { _ in }
-  var setDrumTab: (Bool) -> Void = { _ in }
   var setHideFromCapture: (Bool) -> Void = { _ in }
-  var setLookHotkey: (GlaukaHotkey?) -> Void = { _ in }
   var setToggleHotkey: (GlaukaHotkey?) -> Void = { _ in }
   var setWriteHotkey: (GlaukaHotkey?) -> Void = { _ in }
   var setNeverSendImages: (Bool) -> Void = { _ in }
@@ -196,7 +188,6 @@ struct SettingsActions {
   var setJournal: (Bool) -> Void = { _ in }
   var setMode: (AppMode) -> Void = { _ in }
   var setSounds: (Bool) -> Void = { _ in }
-  var superagent = SuperagentSettingsActions()
   var notifications = NotificationsActions()
   var customize = CustomizeActions()
   var voiceKey = VoiceKeyActions()
@@ -372,7 +363,6 @@ struct SettingsView: View {
   // MARK: teksty wierszy skrótów
 
   /// Nazwy wierszy skrótów Glauki (w kolumnie małą literą).
-  static let lookShortcutTitle = "Look shortcut"
   static let toggleShortcutTitle = "Show and hide shortcut"
   static let writeShortcutTitle = "Write shortcut"
 
@@ -380,20 +370,11 @@ struct SettingsView: View {
   /// ustawi wywołujący, albo nic.
   static var signet: NSImage? = Bundle.main.url(forResource: "StatusIcon", withExtension: "pdf").flatMap { NSImage(contentsOf: $0) }
 
-  static let lookHotkeyOptions: [(String, String)] =
-    GlaukaHotkey.choices.map { ($0.storage, $0.display) } + [("off", "Off")]
-
   /// Galeria 1A: podpis wiersza skrótu pokaż/schowaj; przy zabieranym znaku zdanie z projektu §3.
   static func toggleHotkeySub(_ hk: GlaukaHotkey?, types: String?) -> String {
     GlaukaHotkey.toggleSub(hk, typed: types)
   }
 
-  /// Podpis wiersza skrótu: co robi, a gdy kombinacja wpisuje znak na tym układzie — że Glauka go zabiera.
-  static func lookHotkeySub(_ hk: GlaukaHotkey?, types: String?) -> String {
-    guard let hk else { return "No shortcut. Glauka looks only when you ask her." }
-    if let s = hk.settingsSentence(typed: types) { return s }
-    return "\(hk.display) shows Glauka the window in front."
-  }
 }
 
 /// Wiersz 22 pt: nazwa 28 pt od krawędzi czerni (kolumna znaku), jedna wartość po prawej; z fokusem jedyne wypełnienie.

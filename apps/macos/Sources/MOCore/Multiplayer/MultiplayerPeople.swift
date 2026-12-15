@@ -223,15 +223,15 @@ extension MultiplayerPane {
     case .peopleSwitch:
       // Wyłączenie (obniżenie) spacją od razu; włączenie przyjmowania podnosi zaufanie, więc tylko `⌘↵` albo klik.
       let toggle = st.acceptRequests ? MPKey(.space, "space", "turn off", .acceptRequests(false))
-                                     : MPKey(.cmdEnter, "⌘↵", "turn on", .acceptRequests(true))
+                                     : MPKey.click("turn on", .acceptRequests(true))
       return [toggle, MPKey(.down, "↑↓", "person", .move(1))]
     case .personField:
       if normalizeAddress(i.personField) != nil {
-        return [MPKey(.enter, "↵", "invite", .invitePerson), MPKey(.tab, "⇥", "name", .editName)]
+        return [MPKey.click("invite", .invitePerson), MPKey(.tab, "⇥", "name", .editName)]
       }
-      return [MPKey(.enter, "↵", "invite", .invitePerson), MPKey(.up, "↑↓", people.isEmpty ? "row" : "person", .move(-1))]
+      return [MPKey.click("invite", .invitePerson), MPKey(.up, "↑↓", people.isEmpty ? "row" : "person", .move(-1))]
     case .personName:
-      return [MPKey(.enter, "↵", "invite", .invitePerson), MPKey(.tab, "⇥", "address", .editAddress)]
+      return [MPKey.click("invite", .invitePerson), MPKey(.tab, "⇥", "address", .editAddress)]
     default:
       return []
     }
@@ -304,7 +304,7 @@ extension MultiplayerPane {
       row.detail = host
       row.head.outline = true
       row.state = "opened your invite"; row.tone = .amber
-      keys = [MPKey(.cmdEnter, "⌘↵", "connect", .accept(p.peerId)),
+      keys = [MPKey.click("connect", .accept(p.peerId)),
               MPKey(.cmdDelete, "⌘⌫", "decline", .decline(p.peerId), keeps: true)]
       let mac = host.isEmpty || host == "—" ? n : host
       row.invite = MPLinkCard(title: "\(n) opened your invite",
@@ -323,7 +323,7 @@ extension MultiplayerPane {
               .sub("if any part differs, decline", right: nil, tone: .tx2, strong: false),
               .sub("paired, they can ask you at once", right: nil, tone: .dim, strong: false),
               .sub("nothing runs here · you type each answer", right: nil, tone: .dim, strong: false)]
-      keys = [MPKey(.cmdEnter, "⌘↵", "codes match · pair", .accept(p.peerId)),
+      keys = [MPKey.click("codes match · pair", .accept(p.peerId)),
               MPKey(.cmdDelete, "⌘⌫", "decline", .decline(p.peerId), keeps: true)]
     case "unconfirmed":
       // Tamta osoba przyjęła zaproszenie: nic nie wychodzi ani nie wchodzi, dopóki człowiek tu nie porówna jej kodu.
@@ -344,7 +344,7 @@ extension MultiplayerPane {
                    tone: .tx2, strong: false),
               .sub(fit("if any part differs, remove \(n)", "if any part differs, remove them"), right: nil, tone: .tx2, strong: false),
               .sub(fit("paired, \(n) can ask you at once", "paired, they can ask you at once"), right: nil, tone: .dim, strong: false)]
-      keys = [MPKey(.cmdEnter, "⌘↵", "codes match · pair", .confirmPair(p.peerId)), remove]
+      keys = [MPKey.click("codes match · pair", .confirmPair(p.peerId)), remove]
     case "key-changed":
       row.state = "key changed"; row.tone = .amber
       sub += [.labeled("old", words, right: "don’t compare", tone: .dim, strong: false, struck: true),
@@ -352,14 +352,14 @@ extension MultiplayerPane {
               .sub(fit("call \(n) · compare the whole new code", "call them · compare the whole new code"), right: nil,
                    tone: .tx2, strong: false),
               .sub("questions both ways wait until then", right: nil, tone: .tx2, strong: false)]
-      keys = [MPKey(.cmdEnter, "⌘↵", "confirm new key", .confirmKey(p.peerId)), remove]
+      keys = [MPKey.click("confirm new key", .confirmKey(p.peerId)), remove]
     case "paused":
       row.state = "paused"; row.tone = .dim; row.dimmed = true
       if let note = p.pauseNote { sub.append(.sub(note, right: nil, tone: .tx, strong: false)) }
       sub += [.sub(fit("questions from \(n)", "questions from them", max: 32), right: "paused", tone: .tx2, strong: false),
               .sub("refused until you resume · pair is kept", right: nil, tone: .tx2, strong: false),
               .sub("answers you wait for still come back", right: nil, tone: .dim, strong: false)]
-      keys = [MPKey(.cmdEnter, "⌘↵", "resume", .resume(p.peerId)), remove, move]
+      keys = [MPKey.click("resume", .resume(p.peerId)), remove, move]
     default:
       if hint != nil {
         row.state = "paired · not told yet"; row.tone = .tx2

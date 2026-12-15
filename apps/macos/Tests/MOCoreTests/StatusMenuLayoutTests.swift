@@ -183,30 +183,30 @@ private let czeka = MenuWaitingAgent(id: "a2", name: "Landing copy", ask: .quest
         switch e {
         case .header, .hint, .restartService, .hooks, .installUpdate, .waiting, .moreWaiting, .module, .separator, .sounds,
              .focus, .following, .restartForMode, .showGuide, .setupMac, .healthCheck, .settings, .checkUpdates, .quit,
-             .updateApp, .pendingRequests, .restartToUpdate, .preparingUpdate, .prepareFailed, .glauka, .glaukaDesk, .help, .perspective, .secrets, .setUp, .learning, .notesReady, .askClaude, .notch, .peopleWaiting: return true
+             .updateApp, .pendingRequests, .restartToUpdate, .preparingUpdate, .prepareFailed, .glauka, .glaukaDesk, .help, .secrets, .setUp, .learning, .notesReady, .askClaude, .notch, .peopleWaiting, .openPeople, .sessions: return true
         }
       })
     }
   }
 
-  /// „Talk to the modularOS guide…”: tylko przy włączonym przełączniku sterowania i obecnym Claude Code, zaraz po
-  /// „Settings…”. Pozycja jest akcją (otwiera pole przewodnika), nie ma kropki „czeka na ciebie”.
-  @Test func askClaudeTylkoZPrzelacznikiemIClaudeCode() throws {
+  /// „Open Superagent…” (WP-SUPERAGENT-CC §2.2): przy obecnym Claude Code, niezależnie od przełącznika sterowania, zaraz
+  /// po „Settings…”. Pozycja jest akcją (otwiera sesję dnia), nie ma kropki „czeka na ciebie”.
+  @Test func askClaudeTylkoZClaudeCode() throws {
     func entries(_ sw: Bool, _ claude: Bool) -> [StatusMenuEntry] {
       var i = StatusMenuInput()
       i.agentSwitch = sw
       i.claudeCode = claude
       return StatusMenuLayout.entries(i)
     }
-    for (sw, claude) in [(false, false), (false, true), (true, false)] {
-      #expect(!entries(sw, claude).contains(.askClaude), "przełącznik \(sw), Claude Code \(claude)")
+    for sw in [false, true] {
+      #expect(!entries(sw, false).contains(.askClaude), "przełącznik \(sw), bez Claude Code")
+      let on = entries(sw, true)
+      let i = try #require(on.firstIndex(of: .settings))
+      #expect(on[i + 1] == .askClaude, "\(on)")
+      #expect(on.filter { $0 == .askClaude }.count == 1)
     }
-    let on = entries(true, true)
-    let i = try #require(on.firstIndex(of: .settings))
-    #expect(on[i + 1] == .askClaude, "\(on)")
     #expect(StatusMenuEntry.askClaude.isAction && !StatusMenuEntry.askClaude.dot)
-    #expect(StatusMenuLayout.askClaude == "Talk to the modularOS guide…")
-    #expect(on.filter { $0 == .askClaude }.count == 1)
+    #expect(StatusMenuLayout.askClaude == "Open Superagent…")
   }
 
   @Test func separatoryNigdyNaBrzeguAniPodwojne() {
@@ -321,32 +321,25 @@ private let czeka = MenuWaitingAgent(id: "a2", name: "Landing copy", ask: .quest
     #expect(e.filter { $0 != .separator }.count <= 9)
   }
 
-  @Test func galeriaPerspectiveTylkoZDoradcami() {
+  /// 2.10.0 (WP-SUPERAGENT-CC §16.2): bez „Perspective ▸” — doradcę pyta się z menu sowy i z galerii.
+  @Test func galeriaBezPerspektyw() {
     var i = StatusMenuInput(agents: agenci(tabs: taby))
     i.glauka = true
     i.gallery = true
-    #expect(!StatusMenuLayout.entries(i).contains { if case .perspective = $0 { true } else { false } })
-    i.advisors = ["First principles", "Leverage"]
-    let e = StatusMenuLayout.entries(i)
-    #expect(e.contains(.perspective(active: "Glauka", names: ["Glauka", "First principles", "Leverage"])))
-    let g = e.split(separator: .separator).map(Array.init)
-    #expect(g[1] == [.glauka, .perspective(active: "Glauka", names: ["Glauka", "First principles", "Leverage"]), .glaukaDesk])
-    #expect(StatusMenuLayout.perspectiveTitle("Leverage") == "Perspective: Leverage")
-    #expect(StatusMenuEntry.perspective(active: "", names: []).symbol == "person.2")
+    let g = StatusMenuLayout.entries(i).split(separator: .separator).map(Array.init)
+    #expect(g[1] == [.glauka, .glaukaDesk])
   }
 
-  /// Wartości domyślne (dodatki wyłączone): bez pozycji Glauki, perspektyw, biurka i Secrets, także gdy ich dane są.
+  /// Wartości domyślne (dodatki wyłączone): bez pozycji Glauki, biurka i Secrets.
   @Test func wylaczoneDodatkiBezPozycjiWMenu() {
     var i = StatusMenuInput(agents: agenci(tabs: taby))
-    i.advisors = ["First principles"]
     let e = StatusMenuLayout.flat(StatusMenuLayout.entries(i))
     #expect(!e.contains(.glauka) && !e.contains(.glaukaDesk))
-    #expect(!e.contains { if case .perspective = $0 { true } else if case .secrets = $0 { true } else { false } })
+    #expect(!e.contains { if case .secrets = $0 { true } else { false } })
     // każdy dodatek odsłania tylko swoje pozycje
     i.glauka = true
     var f = StatusMenuLayout.entries(i)
     #expect(f.contains(.glauka) && !f.contains(.glaukaDesk))
-    #expect(f.contains { if case .perspective = $0 { true } else { false } })
     i.glauka = false
     i.gallery = true
     i.secretsActive = 0

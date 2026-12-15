@@ -1,7 +1,7 @@
-/** Strażnik folderu przewodnika na PreToolUse (guide-bash-guard.ts, HookIntake.decide) przez prawdziwą trasę
- *  POST /hook/decide: Bash inny niż proste `modularos` w sesji z katalogiem w folderze przewodnika dostaje odmowę
- *  Claude Code w każdym trybie uprawnień (`permission_mode` z payloadu nic nie zmienia), a proste `modularos` dostaje
- *  `{}`. Sesje poza folderem i inne narzędzia: `{}` od razu, bez odmowy i bez czekania. Dom tylko w katalogu
+/** Strażnik folderu Superagenta na PreToolUse (guide-bash-guard.ts, HookIntake.decide) przez prawdziwą trasę
+ *  POST /hook/decide (WP-SUPERAGENT-CC §2.4): `modularos` w kształcie innym niż prosty dostaje odmowę Claude Code w
+ *  każdym trybie uprawnień (`permission_mode` z payloadu nic nie zmienia), a zwykłe polecenia i proste `modularos`
+ *  dostają `{}`. Sesje poza folderem i inne narzędzia: `{}` od razu, bez odmowy i bez czekania. Dom tylko w katalogu
  *  tymczasowym (HOME tego procesu testów). */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -49,33 +49,42 @@ const pre = (cwd: string, command: string, mode = "auto", tool = "Bash") => ({
   tool_use_id: `toolu_${Math.random().toString(16).slice(2)}`, transcript_path: "/t.jsonl",
 });
 
-test("PreToolUse w folderze przewodnika: polecenie inne niż proste modularos = odmowa w każdym trybie; modularos = {}", async (t) => {
+test("PreToolUse w folderze Superagenta: modularos w kształcie innym niż prosty = odmowa w każdym trybie; reszta = {}", async (t) => {
   const decide = await server(t);
   for (const mode of ["auto", "default", "acceptEdits", "bypassPermissions", "dontAsk", "plan"]) {
-    for (const command of ["date +%Y", "echo hi > note.txt && cat note.txt", "modularos get notch.sound && modularos set notch.sound=off",
-      "python3 -c 'print(1)'", "curl -s https://example.com", "modularos status; ls", "FOO=1 modularos status",
+    for (const command of ["modularos get notch.sound && modularos set notch.sound=off", "modularos status; ls", "FOO=1 modularos status",
       "modularos get =(date)", "modularos get *(e:'date':)", "modularos get **/*(e:'touch pwn':)", "modularos get $[1+1]",
       "modularos get ~[x]", "modularos get =date", "modularos report --kind problem \"a $HOME\"", "modularos report --kind problem *",
-      "modularos report --kind problem ~/.ssh/id_rsa", "modularos report --kind problem \"a\"$HOME", "modularos mark $HOME"]) {
+      "modularos report --kind problem ~/.ssh/id_rsa", "modularos report --kind problem \"a\"$HOME", "modularos mark $HOME",
+      "modularos get x $(cat ~/.ssh/id_rsa)", "bash -c 'modularos status'"]) {
       const r = await decide(pre(GUIDE, command, mode));
       assert.equal(r.status, 200);
       assert.deepEqual(r.output, DENY, `${mode}: ${command}`);
     }
+    // Superagent pracuje jak zwykła sesja: zwykłe polecenia i proste modularos bez odmowy (okno, jeśli trzeba, daje Claude Code).
     for (const command of ["modularos status", "modularos set notch.sound=off", `${HOME}/.local/bin/modularos guide`,
-      "modularos report --kind problem \"The sound did not turn off.\"", "modularos mark report-sent"]) {
+      "modularos report --kind problem \"The sound did not turn off.\"", "modularos mark report-sent", "date +%Y", "git status",
+      "echo hi > note.txt && cat note.txt", "python3 -c 'print(1)'", "curl -s https://example.com", "modularos ask --wait"]) {
       assert.deepEqual((await decide(pre(GUIDE, command, mode))).output, {}, `${mode}: ${command}`);
     }
+    // Pytanie do innej osoby: nigdy odmowa ani zatwierdzenie; okno Claude Code (`ask`) dokłada odpowiedź hooka z P1.
+    const ask = (await decide(pre(GUIDE, "modularos ask Sam <<'Q'\nWhat changed?\nQ", mode))).output as Record<string, unknown>;
+    const out = ask.hookSpecificOutput as Record<string, unknown> | undefined;
+    assert.ok(out === undefined || out.permissionDecision === "ask", `${mode}: ask ${JSON.stringify(ask)}`);
   }
-  assert.deepEqual((await decide(pre(join(GUIDE, "sub"), "ls"))).output, DENY, "podkatalog folderu przewodnika");
+  assert.deepEqual((await decide(pre(join(GUIDE, "sub"), "modularos status; ls"))).output, DENY, "podkatalog folderu przewodnika");
 });
 
-test("PreToolUse Monitor w folderze przewodnika: odmowa w każdym trybie, także dla modularos i WebSocket; poza folderem {}", async (t) => {
+test("PreToolUse Monitor w folderze Superagenta: odmowa dla modularos i adresu usługi w każdym trybie; inne i poza folderem {}", async (t) => {
   const decide = await server(t);
   for (const mode of ["auto", "default", "bypassPermissions"]) {
-    for (const command of ["modularos status", "date", "tail -f /tmp/x"]) {
+    for (const command of ["modularos status", "curl -s http://127.0.0.1:47823/api/agents"]) {
       assert.deepEqual((await decide(pre(GUIDE, command, mode, "Monitor"))).output, DENY, `${mode}: Monitor ${command}`);
     }
-    assert.deepEqual((await decide({ ...pre(GUIDE, "", mode, "Monitor"), tool_input: { ws: "wss://example.com/x" } })).output, DENY, `${mode}: ws`);
+    assert.deepEqual((await decide({ ...pre(GUIDE, "", mode, "Monitor"), tool_input: { ws: "ws://localhost:47823/x" } })).output, DENY, `${mode}: ws`);
+    for (const command of ["date", "tail -f /tmp/x"]) {
+      assert.deepEqual((await decide(pre(GUIDE, command, mode, "Monitor"))).output, {}, `${mode}: Monitor ${command}`);
+    }
     const r = await decide(pre(join(HOME, "work"), "date", mode, "Monitor"));
     assert.deepEqual([r.status, r.output], [200, {}], `${mode}: Monitor poza folderem`);
     assert.ok(r.ms < REPLY_MAX_MS);
@@ -87,7 +96,10 @@ test("PreToolUse poza folderem przewodnika i inne narzędzia: {} od razu, bez od
   for (const [cwd, command, tool] of [[join(HOME, "work"), "date", "Bash"], [join(HOME, "work"), "curl -s https://example.com", "Bash"],
     [join(HOME, "modularOS-guide-old"), "ls", "Bash"], ["/tmp", "rm -rf x", "Bash"], [GUIDE, "", "Read"], [GUIDE, "", "AskUserQuestion"],
     [join(HOME, "proj", "modularOS-guide"), "date", "Bash"], [join(HOME, "proj", "modularOS-guide"), "ls", "Monitor"],
-    [join(HOME, "gone", "modularOS-guide"), "date", "Bash"]] as const) {
+    [join(HOME, "gone", "modularOS-guide"), "date", "Bash"],
+    // Kształt, który w folderze Superagenta dostaje odmowę: poza nim strażnik nie ma zdania.
+    [join(HOME, "work"), "modularos status && date", "Bash"], [join(HOME, "proj", "modularOS-guide"), "modularos status && date", "Bash"],
+    [join(HOME, "proj", "modularOS-guide"), "modularos status", "Monitor"]] as const) {
     for (const mode of ["auto", "default", "bypassPermissions"]) {
       const r = await decide(pre(cwd, command, mode, tool));
       assert.deepEqual([r.status, r.output], [200, {}], `${mode}: ${tool} ${cwd} ${command}`);

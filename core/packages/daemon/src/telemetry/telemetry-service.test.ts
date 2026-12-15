@@ -182,7 +182,8 @@ test("podsłuch zasila liczniki dziennego zdarzenia; błędy połykane liczą si
   const r = await rig(t);
   r.svc.tap("spawn.start", { provider: "claude" });
   r.svc.tap("spawn.start", { provider: "claude" });
-  r.svc.tap("glauka.send", { outcome: "sent" });
+  r.svc.tap("superagent.session.post", { from: "owl", result: "sent" });
+  r.svc.tap("superagent.session.post", { from: "people", result: "sent" });   // People się nie liczy (§16.3)
   noteSwallowed("judge.save");
   noteCount("judge_runs");
   assert.equal(peekCounters().usage.sessions_claude, 2);

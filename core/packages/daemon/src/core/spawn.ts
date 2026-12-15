@@ -1,29 +1,16 @@
 /** Uruchamianie interaktywnych agentów z tablicy (WP-NOC K.5, K0-62): walidacja wejścia `POST /api/spawn`
  *  i limit przesuwny 3/min, 20/h. Samo uruchomienie (host z caps `spawn` albo Terminal.app) robi DockCore.
- *  Czyste funkcje i klasa bez I/O, poza `guideSpawnMode` (odczyt dysku przez wstrzykiwane funkcje).
+ *  Czyste funkcje i klasa bez I/O.
  *
- *  Tryb uprawnień startu (`guideSpawnMode`): sesja Claude Code w folderze przewodnika (`<dom>/modularOS-guide`, po
- *  rozwinięciu dowiązań dokładnie ten folder) startuje z `--permission-mode auto`, gdy wersja Claude Code znana usłudze
- *  ma ten tryb (`GUIDE_AUTO_MIN_CLAUDE`) i reguły folderu mają hook PreToolUse strażnika na port tej usługi (bez niego
- *  polecenia zatwierdzone przez klasyfikator ominęłyby strażnika). Każdy inny przypadek: tryb zwykły, bez flagi.
- *  Pole `permissionMode` w żądaniu przyjmuje wyłącznie `auto` (zamknięta lista `SPAWN_PERMISSION_MODES`) i wyłącznie
- *  dla claude w folderze przewodnika; każda inna wartość albo inny folder = 400 `bad-request` z `field`. Trybów, które
+ *  Tryb uprawnień startu: od 2.10.0 (WP-SUPERAGENT-CC §2.4, §7.3, B3) żadna sesja startowana przez `POST /api/spawn`
+ *  nie dostaje flagi trybu, także w folderze przewodnika: sesję Superagenta w tym folderze otwiera wyłącznie trasa
+ *  `POST /api/superagent/session` (`superagent-session.ts`), zawsze z `--permission-mode manual`. Pole `permissionMode`
+ *  w żądaniu nie ma żadnej dozwolonej wartości: każda wartość poza null = 400 `bad-request` z `field`. Trybów, które
  *  pomijają uprawnienia, nie ma na żadnej drodze. */
-import { join, sep } from "node:path";
 import {
   ANY_PROJECT_ID_RE, SPAWN_RATE, normalizeProjectName, normalizeSpawnPrompt,
   type SpawnRequest,
 } from "@mc/shared";
-import { claudeVersionAtLeast } from "./claude-cli";
-import { GUIDE_FOLDER } from "./guide-bash-guard";
-
-/** Jedyne tryby uprawnień, które usługa przyjmuje przy starcie. */
-export const SPAWN_PERMISSION_MODES: readonly string[] = Object.freeze(["auto"]);
-export type SpawnPermissionMode = "auto";
-/** Najstarsza wersja Claude Code z trybem auto; ta sama co `AgentGuideSkill.autoModeMinClaude` w aplikacji. */
-export const GUIDE_AUTO_MIN_CLAUDE = "2.1.329";
-/** Żądanie po walidacji z trybem uprawnień, gdy go podano (klucz tylko przy `auto`). */
-export type SpawnRequestMode = SpawnRequest & { permissionMode?: SpawnPermissionMode };
 
 /** hostId jak w host-socket.ts (HOST_ID_RE). */
 const HOST_ID_RE = /^[\w:.-]{1,128}$/;
@@ -46,55 +33,17 @@ export function parseSpawnRequest(o: Record<string, unknown>): SpawnParse {
   const target = o.target === undefined ? "auto" : o.target;
   if (target !== "auto" && target !== "obsidian" && target !== "terminal") return bad("target");
   if (o.hostId !== undefined && o.hostId !== null && (typeof o.hostId !== "string" || !HOST_ID_RE.test(o.hostId))) return bad("hostId");
-  const mode = o.permissionMode === undefined || o.permissionMode === null ? null : o.permissionMode;
-  if (mode !== null && (typeof mode !== "string" || !SPAWN_PERMISSION_MODES.includes(mode))) return bad("permissionMode");
-  if (mode !== null && provider !== "claude") return bad("permissionMode");
+  // Żaden tryb uprawnień z żądania (2.10.0, §7.3): klucz tylko pusty albo null.
+  if (o.permissionMode !== undefined && o.permissionMode !== null) return bad("permissionMode");
   if (o.confirm !== true) return { ok: false, status: 400, body: { error: "needs-confirm" } };
-  return { ok: true, req: { project: o.project, prompt: prompt.value, provider, name: name.value, target, hostId: typeof o.hostId === "string" ? o.hostId : null,
-    ...(mode === "auto" ? { permissionMode: "auto" as const } : {}) } };
+  return { ok: true, req: { project: o.project, prompt: prompt.value, provider, name: name.value, target, hostId: typeof o.hostId === "string" ? o.hostId : null } };
 }
 
-/** Dysk i stan usługi dla `guideSpawnMode` (testy podają własne). */
-export interface GuideSpawnEnv {
-  home: string;
-  /** Port tej usługi (adres hooka strażnika w regułach folderu); null = nieznany (tryb zwykły). */
-  port: number | null;
-  /** Wersja Claude Code znana usłudze (`/api/health` → `claude.version`); null = nieznana (tryb zwykły). */
-  claudeVersion: string | null;
-  realpath: (p: string) => Promise<string>;
-  readFile: (p: string) => Promise<string>;
-}
-
-/** Adres hooka strażnika w regułach folderu przewodnika. */
+/** Adres hooka strażnika (profil sesji Superagenta, `superagent-session.ts`). */
 export const guideHookUrl = (port: number): string => `http://127.0.0.1:${port}/hook/decide`;
 
-/** Matcher hooka strażnika w regułach folderu przewodnika: oba narzędzia uruchamiające powłokę. */
+/** Matcher hooka strażnika w profilu sesji Superagenta: oba narzędzia uruchamiające powłokę. */
 export const GUIDE_HOOK_MATCHER = "Bash|Monitor";
-
-/** Reguły folderu (`.claude/settings.json`) mają hook PreToolUse dla Bash i Monitor na trasę decyzji tej usługi. */
-export function guideHookInstalled(settings: unknown, port: number): boolean {
-  const o = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
-  if (!o(settings) || !o(settings.hooks) || !Array.isArray(settings.hooks.PreToolUse)) return false;
-  return settings.hooks.PreToolUse.some((g: unknown) => o(g) && g.matcher === GUIDE_HOOK_MATCHER && Array.isArray(g.hooks)
-    && g.hooks.some((h: unknown) => o(h) && h.type === "http" && h.url === guideHookUrl(port)));
-}
-
-/** Tryb uprawnień startu sesji (zasady w nagłówku). `{ok:false}` = żądany tryb poza folderem przewodnika albo nie dla
- *  claude (odmowa); `mode: null` = start bez flagi. Nie rzuca. */
-export async function guideSpawnMode(cwd: string, provider: "claude" | "codex", requested: SpawnPermissionMode | undefined,
-  env: GuideSpawnEnv): Promise<{ ok: true; mode: SpawnPermissionMode | null } | { ok: false }> {
-  const real = async (p: string) => { try { return await env.realpath(p); } catch { return null; } };
-  const strip = (p: string) => (p.length > 1 && p.endsWith(sep) ? p.slice(0, -1) : p);
-  const guide = await real(join(env.home, GUIDE_FOLDER));
-  const here = await real(cwd);
-  const inGuide = guide !== null && here !== null && strip(guide) === strip(here);
-  if (requested !== undefined && (!inGuide || provider !== "claude")) return { ok: false };
-  if (!inGuide || provider !== "claude" || env.port === null) return { ok: true, mode: null };
-  if (claudeVersionAtLeast(env.claudeVersion, GUIDE_AUTO_MIN_CLAUDE) !== true) return { ok: true, mode: null };
-  let settings: unknown = null;
-  try { settings = JSON.parse(await env.readFile(join(guide, ".claude", "settings.json"))); } catch { return { ok: true, mode: null }; }
-  return { ok: true, mode: guideHookInstalled(settings, env.port) ? "auto" : null };
-}
 
 /** Limit przesuwny w pamięci (K.5 pkt 2): `perMinute` w 60 s i `perHour` w 3600 s. */
 export class SpawnRateLimiter {

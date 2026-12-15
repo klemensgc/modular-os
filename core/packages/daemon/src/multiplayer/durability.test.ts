@@ -3,7 +3,7 @@
  *  decision window expires and never runs later. In-process instances with real HTTP, a fake clock and a stand-in host. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,13 +16,34 @@ import { MultiplayerStore } from "./store";
 import { FileTrustStore, mintHumanApproval } from "./trust-store";
 import { KeySigner } from "./signer";
 import { PeerClient } from "./peer-client";
-import { FakeClock, listenLocal } from "./testing/harness";
+import { barrier, FakeClock, listenLocal } from "./testing/harness";
 import { delivered, HUMAN, pairNodes, pump, settle, startFlowRig, type FlowNode, type FlowRig } from "./testing/flow-rig";
 import { appJwk, blockFile, localApi, restartCore, startPeopleRig, type Api as PeopleApi, type PeopleRig } from "./testing/people";
 import { rmTemp } from "../testing/rm-temp";
+import { gone } from "./testing/fake-codex";
+import { writeFakeClaude, type FakeClaude } from "./testing/fake-claude";
 
 const LOGINS = { d: "a@example.test" };
 const SID_D = "dddddddd-4444-4444-8444-444444444444";
+
+/** WP-SUPERAGENT-CC §6: the agent that answers on `node`, Claude Code being the stand-in (never a real `claude`). */
+async function agentOn(node: FlowNode): Promise<{ fake: FakeClaude; hash(id: string): string; done(): void }> {
+  const tmp = mkdtempSync(join(tmpdir(), "mp-dur-sa-"));
+  const proj = join(tmp, "work");
+  mkdirSync(proj);
+  const fake = writeFakeClaude(join(tmp, "bin"));
+  node.host.answerer = () => ({ claudeBin: () => fake.bin, model: () => ({}) });
+  node.host.projectList = [{ cwd: proj, name: "work" }];
+  node.flow.superagent.limits.sweepMs = 0;
+  await node.flow.superagent.available();
+  const pick = (node.flow.consent as unknown as { superagentPick(t: unknown): { contentHash: string } });
+  return { fake, hash: (id) => pick.superagentPick(node.core.store.getInbound(id)!).contentHash,
+    done: () => {
+      for (const x of fake.runs()) if (!gone(x.pid)) { try { process.kill(x.pid, "SIGKILL"); } catch { /* gone */ } }
+      rmSync(tmp, { recursive: true, force: true });
+    } };
+}
+const SUPERAGENT = { kind: "superagent" } as const;
 const peerAt = (on: FlowNode, of: FlowNode) => on.core.trust.list().find((p) => p.address === of.address)!;
 
 interface Api { call(method: string, path: string, body?: unknown): Promise<{ status: number; json: any }>; close(): Promise<void> }
@@ -208,7 +229,7 @@ test("expiry on a fake clock: a request created and not taken for 10 minutes exp
     await pump(r, a, 61_000);
     assert.equal(a.core.store.getOutbound(t.id)!.state, "expired");
     // A late approval is refused and nothing reaches the agent, however long the nodes keep running.
-    assert.throws(() => b.flow.consent.allow(inbound.id, { contentHash: b.flow.consent.consentHash(b.core.store.getInbound(inbound.id)!), agent: SID_D }));
+    await assert.rejects(b.flow.consent.allow(inbound.id, { contentHash: b.flow.consent.consentHash(b.core.store.getInbound(inbound.id)!), executor: SUPERAGENT }));
     for (let i = 0; i < 3; i++) { await pump(r, a, 61_000); await b.core.tick(); }
     assert.equal(b.host.sends.length, 0, "never executed");
     assert.equal(b.core.store.getInbound(inbound.id)!.state, "expired");
@@ -219,6 +240,7 @@ test("expiry on a fake clock: a request created and not taken for 10 minutes exp
 // approved chain count only once on disk.
 test("after the beta: allowing an agent request, opening questions without a card and approving a chain count only once on disk", async () => {
   const r = await startFlowRig(["a", "b", "c"]);
+  const cleanups: (() => void)[] = [];
   try {
     const { a, b, c } = r.n;
     await pairNodes(r, a, b);
@@ -232,17 +254,18 @@ test("after the beta: allowing an agent request, opening questions without a car
       return b.core.store.listInbound().find((x) => x.senderTaskId === t.id)!;
     };
     // Allow: the agent gets nothing while inbox.json cannot be written.
+    const agent = await agentOn(b);
+    agent.fake.mode("sleep");
     const inbound = await ask("ask-agent", "Run the migration");
-    const hash = b.flow.consent.consentHash(b.core.store.getInbound(inbound.id)!);
+    const hash = agent.hash(inbound.id);
     const held = blockFile(b, "inbox.json");
-    await assert.rejects(b.flow.consent.allow(inbound.id, { contentHash: hash, agent: SID_D }), (e: unknown) => e instanceof PersistError);
+    await assert.rejects(b.flow.consent.allow(inbound.id, { contentHash: hash, executor: SUPERAGENT }), (e: unknown) => e instanceof PersistError);
     await settle(b);
     assert.equal(b.core.store.getInbound(inbound.id)!.state, "received", "not allowed in the process");
-    assert.equal(b.host.sends.length, 0, "the agent got nothing");
+    assert.equal(agent.fake.runs().length, 0, "the agent got nothing");
     held.unblock();
-    assert.equal((await b.flow.consent.allow(inbound.id, { contentHash: hash, agent: SID_D }) as { state: string }).state, "allowed");
-    await settle(b);
-    assert.equal(b.host.sends.length, 1, "a retry hands it over");
+    assert.equal((await b.flow.consent.allow(inbound.id, { contentHash: hash, executor: SUPERAGENT }) as { state: string }).state, "allowed");
+    cleanups.push(agent.done);
 
     // Questions without a card: on counts only once peers.json holds it.
     const api = await routesOf(r, b);
@@ -272,7 +295,7 @@ test("after the beta: allowing an agent request, opening questions without a car
     const out = await b.flow.chains.approve(p.id);
     await delivered(b, out.id);
     assert.equal(c.core.store.listInbound().filter((x) => x.senderTaskId === out.id).length, 1);
-  } finally { await r.close(); }
+  } finally { await r.close(); for (const f of cleanups) f(); }
 });
 
 // ── two people: nothing is shown or confirmed as saved before it is on disk ──
@@ -1017,7 +1040,7 @@ test("a pinned key that proves alive restores the pair only once on disk: with p
   } finally { await x.done(); }
 });
 
-test("own Macs: the agent's answer reaches the other Mac only once on disk; stop and stop-sharing answer 200 only once on disk", async () => {
+test("own Macs: the agent's answer reaches the other Mac only once on disk; stop and stop-sharing answer 200 only once on disk", { timeout: 30_000 }, async () => {
   const r = await ownRig();
   const { a, d } = r.n;
   const api = await routesOf(r, d);
@@ -1033,16 +1056,31 @@ test("own Macs: the agent's answer reaches the other Mac only once on disk; stop
     // 1. The answer: the turn ends while inbox.json cannot be written.
     const t1 = await sendOwn("run the tests");
     assert.equal(t1.inbound.state, "working");
-    const held = blockFile(d, "inbox.json");
-    d.host.reply(SID_D, "All green.");
-    d.host.stop(SID_D);
-    await settle(a, d);
-    await new Promise((res) => setTimeout(res, 30));
-    assert.equal(d.core.store.getInbound(t1.inbound.id)!.state, "working", "not answered in the process");
-    await pump(r, a, 15_000);
-    assert.notEqual(a.core.store.getOutbound(t1.out)!.state, "answered", "the other Mac does not read the answer");
-    held.unblock();
-    await d.flow.exec.onTurnEnd(SID_D, false);
+    // Let the real retry finish the turn. A second synthetic Stop could race the first write.
+    const retry = barrier(), resume = barrier(), saved = barrier();
+    const sleep = d.host.sleep, changed = d.core.store.onInboundChange;
+    d.host.sleep = () => { retry.release(); return resume.wait; };
+    d.core.store.onInboundChange = (t) => {
+      if (t.id === t1.inbound.id && t.state === "answered") saved.release();
+      changed?.(t);
+    };
+    try {
+      const held = blockFile(d, "inbox.json");
+      try {
+        d.host.reply(SID_D, "All green.");
+        d.host.stop(SID_D);
+        await retry.wait;
+        assert.equal(d.core.store.getInbound(t1.inbound.id)!.state, "working", "not answered in the process");
+        await pump(r, a, 15_000);
+        assert.notEqual(a.core.store.getOutbound(t1.out)!.state, "answered", "the other Mac does not read the answer");
+      } finally { held.unblock(); }
+      resume.release();
+      await saved.wait;
+    } finally {
+      d.host.sleep = sleep;
+      d.core.store.onInboundChange = changed;
+      resume.release();
+    }
     assert.equal(d.core.store.getInbound(t1.inbound.id)!.state, "answered");
     const disk = new MultiplayerStore(d.dir);
     await disk.load();
@@ -1500,20 +1538,20 @@ test("after the beta, with the key from the app: an agent's answer shortened in 
   const r = await startFlowRig(["a", "b"], undefined, { appKeys: { b: key } });
   const { a, b } = r.n;
   let b2: MultiplayerCore | null = null;
+  const cleanups: (() => void)[] = [];
   try {
     await pairNodes(r, a, b);
     await b.core.setConfig({ reviewAnswers: true });
-    b.host.addSession({ sid: SID_D });
+    const agent = await agentOn(b);
+    cleanups.push(agent.done);
+    agent.fake.answer({ text: "Migration done.", knows: true, source: null });
     const pv = await a.flow.outbound.preview({ to: peerAt(a, b).peerId, kind: "ask-agent", quote: "Run the migration", attachment: null, returnTo: null } as never);
     const t = a.flow.outbound.send(pv.previewToken!);
     await delivered(a, t.id);
     await settle(a, b);
     const inbound = b.core.store.listInbound().find((x) => x.senderTaskId === t.id)!;
-    const hash = b.flow.consent.consentHash(b.core.store.getInbound(inbound.id)!);
-    await b.flow.consent.allow(inbound.id, { contentHash: hash, agent: SID_D });
-    await settle(b);
-    b.host.reply(SID_D, "Migration done.");
-    b.host.stop(SID_D);
+    await b.flow.consent.allow(inbound.id, { contentHash: agent.hash(inbound.id), executor: SUPERAGENT });
+    for (let i = 0; i < 500 && b.core.store.getInbound(inbound.id)!.state === "allowed"; i++) await new Promise((x) => setTimeout(x, 20));
     await settle(a, b);
     assert.equal(b.core.store.getInbound(inbound.id)!.state, "answer-ready", "the person reviews it first");
     assert.equal((await b.flow.consent.send(inbound.id, { text: "Done." }) as { state: string }).state, "answered");
@@ -1527,7 +1565,7 @@ test("after the beta, with the key from the app: an agent's answer shortened in 
     await pump(r, a);
     const o = a.core.store.getOutbound(t.id)!;
     assert.deepEqual([o.state, o.answer?.text ?? null], ["answered", "Done."], "the reviewed answer survives a restart of the recipient");
-  } finally { await r.close(); }
+  } finally { await r.close(); for (const f of cleanups) f(); }
 });
 
 test("own Macs: a stop that failed to save and then reached the disk with a later write is read as saved: the other Mac reads the stop, the card drops declineSaved", async () => {

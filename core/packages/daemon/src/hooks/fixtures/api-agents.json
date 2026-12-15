@@ -68,12 +68,6 @@
     "glauka": {
       "v": 1,
       "journal": "on",
-      "thread": true,
-      "suggestions": true,
-      "did": true,
-      "prompt": 1,
-      "draft": 1,
-      "look": "image",
       "gallery": 1,
       "advisors": 1,
       "prompts": 1,
@@ -164,7 +158,7 @@
     "max": 6,
     "items": []
   },
-  "glaukaDraft": null,
+  "superagentSession": null,
   "monitorOnly": true,
   "serverInstanceId": "<serverInstanceId>"
 }

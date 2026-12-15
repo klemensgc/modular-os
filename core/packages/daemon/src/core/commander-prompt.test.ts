@@ -8,7 +8,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { commanderLanguage, commanderOwnerData, commanderSystemPrompt } from "./commander-prompt";
 import { Commander, CommanderError, commanderArgs } from "./commander";
-import { glaukaSystemPrompt } from "./glauka-prompt";
 import { buildDaemonCoreDeps } from "../daemon";
 import { HostRegistry } from "../hosts";
 import { resolveDockPaths } from "../paths";
@@ -192,12 +191,9 @@ test("demon: commanderFactory z buildDaemonCoreDeps przekazuje deps.profile() �
   ]);
 });
 
-// ── GLAUKA-AUTOPILOT §4 w. 8: persona Glauka nigdy nie odpowiada promptem planera ─────────────────────────────────
+// ── WP-SUPERAGENT-CC §16.3: rozmowa z personą przeszła do sesji dnia; planer zostaje ─────────────────────────────────
 
-/** Zdanie wstępu promptu planera (PL i EN); persona Glauka go nie ma. */
-const PLANNER_INTRO = /koordynatorka jego agentów|coordinator of their agents/;
-
-/** Atrapa jak `fakeClaude`, ale odpowiedź pasuje do obu schematów (reply dla planera, say… dla persony Glauka). */
+/** Atrapa jak `fakeClaude` (odpowiedź planera; pola dawnej persony są ignorowane). */
 function fakeClaudeBoth(dir: string): string {
   const js = join(dir, "fake-claude-both.js");
   writeFileSync(js, [
@@ -212,132 +208,59 @@ function fakeClaudeBoth(dir: string): string {
   return bin;
 }
 
-test("persona glauka nigdy nie dostaje commanderSystemPrompt; planer bajt w bajt; warstwy z plików; licznik w runClaudeJson", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "mo-glauka-nieplaner-"));
+test("§16.3: plan z personą albo spawnFor = 410 retired bez wywołania modelu; planer bez persony bajt w bajt i licznik wywołań", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "mo-commander-retired-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const journalDir = join(dir, "journal");
-  const glauka = { readDay: async () => ({ entries: [], state: "empty" as const }), agentLog: async () => [], journalOn: () => true, journalDir };
+  const glauka = { readDay: async () => ({ entries: [], state: "empty" as const }), journalOn: () => true, journalDir };
   const commander = new Commander({ bin: fakeClaudeBoth(dir), listAgents: () => [], deliver: async () => ({ ok: false, message: "never" }), glauka });
   t.after(() => commander.close());
-  const plannerVariants = (["pl", "en"] as const).flatMap((language) => [false, true].map((mine) => commanderSystemPrompt({ language, ...(mine ? { mine: true } : {}) })));
-  const g1 = await commander.plan({ message: "What is new?", persona: "glauka", mode: "model" });
-  assert.equal(g1.glauka?.say, "Demo answer.");
-  await commander.plan({ message: "Co słychać?" });
-  await commander.plan({ message: "Co słychać u agentów?", persona: "glauka" });
-  const prompts = systemPrompts(commander.cwd!);
-  assert.equal(prompts.length, 3);
-  for (const i of [0, 2]) {
-    assert.ok(!plannerVariants.includes(prompts[i]!), `wywołanie ${i}: nie prompt planera`);
-    assert.doesNotMatch(prompts[i]!, PLANNER_INTRO);
+  for (const [raw, field] of [[{ message: "What is new?", persona: "glauka", mode: "model" }, "persona"],
+    [{ message: "Write the changelog", mode: "model", spawnFor: "p_0123abcd" }, "spawnFor"],
+    [{ message: "x", persona: "glauka", spawnFor: "p_0123abcd" }, "persona"]] as const) {
+    let err: unknown = null;
+    try { await commander.plan(raw); } catch (e) { err = e; }
+    assert.ok(err instanceof CommanderError, String(err));
+    assert.deepEqual([(err as CommanderError).status, (err as CommanderError).message, (err as CommanderError).reason], [410, "retired", field]);
   }
-  // Startery z samymi komentarzami = puste warstwy = prompt bajt w bajt jak przed etapem 1.
-  assert.equal(prompts[0], glaukaSystemPrompt("en"));
-  assert.equal(prompts[2], glaukaSystemPrompt("pl"));
-  assert.equal(prompts[1], commanderSystemPrompt({ language: "en" }), "planer bez zmian (bez profilu domyślny język en)");
-  // Licznik: trzy wywołania modelu (planer i persona Glauka) w jednym kubełku.
-  assert.equal((await commander.glaukaFiles()!.calls()).hour, 3);
-  assert.equal(commander.capabilities().glauka?.prompt, 1);
-  // Warstwa z pliku wchodzi jako dana (JSON) pod regułami.
-  await commander.glaukaFiles()!.save("character", "Short, dry, a little owlish.");
-  await commander.plan({ message: "What did the agents finish?", persona: "glauka" });
-  const p = systemPrompts(commander.cwd!)[3]!;
-  assert.ok(p.startsWith(glaukaSystemPrompt("en") + "\nCHARACTER — "), p.slice(0, 120));
-  assert.ok(p.endsWith(JSON.stringify("Short, dry, a little owlish.")));
-  assert.doesNotMatch(p, PLANNER_INTRO);
+  assert.ok(!commander.cwd, "claude nie wystartował");
+  await commander.plan({ message: "Co słychać?" });
+  const prompts = systemPrompts(commander.cwd!);
+  assert.deepEqual(prompts, [commanderSystemPrompt({ language: "en" })], "planer bez zmian (bez profilu domyślny język en)");
+  assert.equal((await commander.glaukaFiles()!.calls()).hour, 1, "licznik wywołań liczy planer");
+  const caps = commander.capabilities().glauka as Record<string, unknown>;
+  for (const k of ["thread", "suggestions", "did", "prompt", "draft", "look"]) assert.equal(k in caps, false, k);
+  assert.deepEqual([caps.gallery, caps.advisors, caps.prompts], [1, 1, 1]);
 });
 
-test("komunikaty ścieżki Glauki po angielsku, w ASCII", async () => {
+test("komunikaty planera po angielsku, w ASCII; wyłączony = „The assistant is off.”", async () => {
   const none = new Commander({ bin: null, listAgents: () => [], deliver: async () => ({ ok: false, message: "never" }),
-    glauka: { readDay: async () => ({ entries: [], state: "empty" as const }), agentLog: async () => [], journalOn: () => true } });
+    glauka: { readDay: async () => ({ entries: [], state: "empty" as const }), journalOn: () => true } });
   const errorOf = async (c: Commander, raw: unknown) => { try { await c.plan(raw); return ""; } catch (e) { return (e as Error).message; } };
-  const unavailable = await errorOf(none, { message: "hello", persona: "glauka" });
-  assert.match(unavailable, /^Glauka/);
-  assert.match(unavailable, /^[\x20-\x7e]+$/);
-  assert.match(await errorOf(none, { message: "/bad", persona: "glauka" }), /^A message can have/);
   assert.equal(await errorOf(none, { message: "Co?" }), "Glauka needs Claude Code or Codex. Nothing was sent.");
-  // Przyczyna dla aplikacji: `reason: "no-claude"` (stan „Needs Claude” zamiast błędu), zdanie bez „right now”.
   const reasonOf = async (raw: unknown) => { try { await none.plan(raw); return ""; } catch (e) { return (e as { reason?: string }).reason ?? ""; } };
-  assert.equal(await reasonOf({ message: "hello", persona: "glauka" }), "no-claude");
   assert.equal(await reasonOf({ message: "Co?" }), "no-claude");
-  assert.equal(unavailable, "Glauka needs Claude Code or Codex. Nothing was sent.");
   none.close();
-  const off = await errorOf(none, { message: "hello", persona: "glauka" });
-  assert.equal(off, "Glauka is turned off.");
   assert.equal(await errorOf(none, { message: "Co?" }), "The assistant is off.");
   assert.equal(none.glaukaFiles(), null, "bez journalDir: bez plików");
-  assert.equal(none.capabilities().glauka?.prompt, undefined, "stary kształt capabilities");
 });
 
-test("Z6: limit wywołań — plan Glauki 429 ze zdaniem, szkic 429 calls-limit z text; proces claude nie startuje", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "mo-glauka-limit-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const journalDir = join(dir, "journal");
-  const now = Date.UTC(2030, 0, 15, 11, 30);
-  const glauka = { readDay: async () => ({ entries: [], state: "empty" as const }), agentLog: async () => [], journalOn: () => true, journalDir };
-  const commander = new Commander({ bin: fakeClaudeBoth(dir), listAgents: () => [], deliver: async () => ({ ok: false, message: "never" }), glauka, now: () => now });
-  t.after(() => commander.close());
-  const files = commander.glaukaFiles()!;
-  await files.promptLayers();
-  const hk = Math.floor(now / 3_600_000) * 3_600_000;
-  writeFileSync(join(files.dir, "calls.json"), JSON.stringify({ v: 1, hours: { [hk]: 60 } }));
-  let err: unknown = null;
-  try { await commander.plan({ message: "What is new?", persona: "glauka", mode: "model" }); } catch (e) { err = e; }
-  assert.ok(err instanceof CommanderError);
-  assert.equal((err as CommanderError).status, 429);
-  assert.match((err as Error).message, /^Glauka reached her limit of 60 model calls this hour\. Try again after \d\d:\d\d\.$/);
-  const r = await commander.glaukaRoute("/api/glauka/draft", { message: "Tell Docs to run the tests" });
-  assert.equal(r.status, 429);
-  assert.equal(r.body.error, "calls-limit");
-  assert.equal(r.body.ok, false);
-  assert.match(String(r.body.text), /^Glauka reached her limit of 60 model calls this hour\./);
-  assert.ok(!commander.cwd, "katalog roboczy nie powstał: claude nie wystartował");
-  const c = await files.calls();
-  assert.equal(c.hour, 60); assert.equal(c.limit, 60); assert.equal(c.dayLimit, 800);
-  assert.equal(c.categories.talk, 60, "plik v1 = kategoria talk");
-});
-
-test("przegląd #6: bez plików Glauki (brak katalogu dziennika) plan Glauki = 503 i claude nie startuje", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "mo-glauka-nofiles-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const glauka = { readDay: async () => ({ entries: [], state: "empty" as const }), agentLog: async () => [], journalOn: () => true };
-  const commander = new Commander({ bin: fakeClaudeBoth(dir), listAgents: () => [], deliver: async () => ({ ok: false, message: "never" }), glauka } as never);
-  t.after(() => commander.close());
-  assert.equal(commander.glaukaFiles(), null);
-  let err: unknown = null;
-  try { await commander.plan({ message: "What is new?", persona: "glauka", mode: "model" }); } catch (e) { err = e; }
-  assert.ok(err instanceof CommanderError, String(err));
-  assert.equal((err as CommanderError).status, 503);
-  assert.ok(!commander.cwd, "claude nie wystartował");
-});
-
-test("„+” bez persony Glauki: limit wywołań i nieczytelna odpowiedź modelu mówią po angielsku; nic nie startuje", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "mo-plus-limit-"));
+test("Z6: limit wywołań planera = 429 ze zdaniem po angielsku; proces claude nie startuje", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "mo-planner-limit-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const now = Date.UTC(2030, 0, 15, 11, 30);
-  const glauka = { readDay: async () => ({ entries: [], state: "empty" as const }), agentLog: async () => [], journalOn: () => true, journalDir: join(dir, "journal") };
-  const projects = () => [{ id: "p_0123abcd", label: "repo", state: "working" as const, open: 1, canSpawn: true }];
-  const errorOf = async (c: Commander) => {
-    try { await c.plan({ message: "Write the changelog entry", mode: "model", spawnFor: "p_0123abcd" }); return null; } catch (e) { return e as CommanderError; }
-  };
-  // Limit wywołań: claude nie startuje.
-  const limited = new Commander({ bin: fakeClaudeBoth(dir), listAgents: () => [], listProjects: projects, deliver: async () => ({ ok: false, message: "never" }), glauka, now: () => now });
+  const glauka = { readDay: async () => ({ entries: [], state: "empty" as const }), journalOn: () => true, journalDir: join(dir, "journal") };
+  const limited = new Commander({ bin: fakeClaudeBoth(dir), listAgents: () => [], deliver: async () => ({ ok: false, message: "never" }), glauka, now: () => now });
   t.after(() => limited.close());
   const files = limited.glaukaFiles()!;
   await files.promptLayers();
   writeFileSync(join(files.dir, "calls.json"), JSON.stringify({ v: 1, hours: { [Math.floor(now / 3_600_000) * 3_600_000]: 60 } }));
-  const e1 = await errorOf(limited);
-  assert.equal(e1?.status, 429);
-  assert.equal(e1?.message, "The model call limit was reached. Try again later.");
+  let err: unknown = null;
+  try { await limited.plan({ message: "Co słychać?" }); } catch (e) { err = e; }
+  assert.ok(err instanceof CommanderError);
+  assert.equal((err as CommanderError).status, 429);
+  assert.equal((err as Error).message, "The model call limit was reached. Try again later.");
   assert.ok(!limited.cwd, "claude nie wystartował");
-  // Odpowiedź bez structured_output.
-  const js = join(dir, "fake-claude-empty.js");
-  writeFileSync(js, 'process.stdout.write(JSON.stringify({ result: "no schema" }));');
-  const bin = join(dir, "claude-empty");
-  writeFileSync(bin, `#!/bin/sh\nexec '${process.execPath}' '${js}' "$@"\n`);
-  chmodSync(bin, 0o755);
-  const empty = new Commander({ bin, listAgents: () => [], listProjects: projects, deliver: async () => ({ ok: false, message: "never" }), now: () => now });
-  t.after(() => empty.close());
-  const e2 = await errorOf(empty);
-  assert.equal(e2?.message, "The model's answer could not be read. Nothing was sent.");
-  for (const m of [e1?.message, e2?.message]) assert.match(m ?? "", /^[\x20-\x7e]+$/, "ASCII, bez polskich znaków");
+  const c = await files.calls();
+  assert.equal(c.hour, 60); assert.equal(c.limit, 60); assert.equal(c.dayLimit, 800);
 });

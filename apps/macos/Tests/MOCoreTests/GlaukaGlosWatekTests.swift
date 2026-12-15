@@ -47,7 +47,8 @@ private struct Kapsula {
         capsuleTarget = false
         capsuleRid = nil
         run(mic.gone())
-      case let .plan(m, _):
+      case let .superagent(m, _):
+        // Od 2.10.0 wypowiedź idzie do sesji dnia Superagenta (`.superagent`); wątek kapsuły jak dotąd.
         plans.append((c.conversationId, m))
       default:
         break
@@ -127,19 +128,9 @@ private struct Kapsula {
     #expect(k.plans.map(\.conversationId) == [b])
   }
 
-  /// Cel dla agenta w trakcie rozpoznawania anuluje nagranie; zamknięta rozmowa tekstu nie przyjmuje, a ponowne
-  /// otwarcie i klik, zanim silnik skończy, niczego nie zaczyna ani nie wysyła.
-  @Test func celIZamkniecieWTrakcieRozpoznawania() {
-    var g = Kapsula()
-    g.perform(g.c.tapOwl(now: 0, listen: true))
-    let ridG = g.silnik.started.last ?? ""
-    g.deliver(AtrapaSilnika.rec(ridG))
-    g.perform(g.c.wave())
-    g.perform(g.c.askGoal(GlaukaGoalTarget(id: "p:0:1", name: "Docs")))
-    #expect(g.silnik.cancelled == [ridG])
-    g.deliver(AtrapaSilnika.text(ridG, "Delete the old branch"))
-    #expect(g.plans.isEmpty)
-
+  /// Zamknięta rozmowa tekstu nie przyjmuje, a ponowne otwarcie i klik, zanim silnik skończy, niczego nie zaczyna ani
+  /// nie wysyła. (Cel dla agenta — tryb celu — usunięty w 2.10.0, WP-SUPERAGENT-CC §16.3.)
+  @Test func zamkniecieWTrakcieRozpoznawania() {
     var k = Kapsula()
     k.perform(k.c.tapOwl(now: 0, listen: true))
     let rid = k.silnik.started.last ?? ""
@@ -195,38 +186,5 @@ private struct Kapsula {
     #expect(same)
     let again = t.accept(rid: "r1", conversationId: "c_000000000001")
     #expect(!again, "jeden tekst na nagranie")
-  }
-
-  // MARK: opinia doradcy
-
-  @Test func zamknietaKartaOpiniiNieWracaPoSpoznionymWyniku() {
-    var a = GlaukaAdvice()
-    let asked = a.ask(advisorId: "leverage", name: "The Strategist", now: 0)
-    #expect(asked)
-    let q = a.question
-    a.dismiss()
-    let late = a.answered(AdvisorOpinion(id: "o_1", advisorId: "leverage", name: "The Strategist", opinion: "Late."), question: q)
-    #expect(!late, "spóźniona opinia nie jest przyjęta (bez mowy)")
-    #expect(a.phase == .idle)
-    a.answered(AdvisorOpinion(id: "o_1", advisorId: "leverage", name: "The Strategist", opinion: "Late."))
-    #expect(a.phase == .idle, "zamknięta karta nie wraca także bez numeru pytania")
-  }
-
-  @Test func wynikPytaniaANieTrafiaNaKarteB() {
-    var a = GlaukaAdvice()
-    _ = a.ask(advisorId: "leverage", name: "The Strategist", now: 0)
-    let qA = a.question
-    a.dismiss()
-    let askedB = a.ask(advisorId: "offer", name: "The Closer", now: 1)
-    #expect(askedB)
-    let qB = a.question
-    a.failed(.modelFailed, question: qA)
-    #expect(a.isThinking, "błąd A nie zmienia karty B")
-    let fromA = a.answered(AdvisorOpinion(id: "o_a", advisorId: "leverage", name: "The Strategist", opinion: "A."), question: qA)
-    #expect(!fromA)
-    #expect(a.isThinking)
-    let fromB = a.answered(AdvisorOpinion(id: "o_b", advisorId: "offer", name: "The Closer", opinion: "B."), question: qB)
-    #expect(fromB)
-    #expect(a.opinion?.id == "o_b")
   }
 }

@@ -6,7 +6,7 @@
 // People (najpierw osoby, potem mały podpis „Your Macs” i własne Maki, każdy z przełącznikiem „Let this Mac send prompts
 // here”; klik w wiersz rozwija przyciski, Remove bez okna potwierdzenia), Invite („+ Invite”: Maki tej samej sieci
 // Tailscale z `tailscale status` bez pary tutaj, sprawdzone przez usługę, i jedna linia „Copy invite link”), miejsce na
-// etap 2 (`agentRead`: projekty agenta, „Always allow”, „Hold answers for review”), Details (zwinięte: kod tego Maca, parowanie kodem, Mac po adresie, wklejenie linku). Strona
+// „Your agent” (`agentRead`, WP-MP6: co wie agent, przegląd odpowiedzi, `/ask`), Details (zwinięte: kod tego Maca, parowanie kodem, Mac po adresie, wklejenie linku). Strona
 // jest tylko ciemna jak całe okno ustawień (`SettingsPanelWindow` stawia `darkAqua`, paleta `WindowTokens.Classic`). Ekrany pod stroną (osoba, pytanie od osoby, prośba do agenta) w tym samym stylu:
 // pełne zdania, stan słowami, każda pozycja modelu jako przycisk-kapsułka. Czcionka systemowa; krój maszynowy tylko dla kodu, adresu, linku i polecenia.
 // Bez słów o klawiszach; klawiatura działa dalej po cichu (okno przekazuje klawisze panelowi). Żaden przycisk zgody
@@ -102,8 +102,9 @@ final class MultiplayerNearbyBox: ObservableObject {
 /// okna ustawień i przy zejściu ze strony (`forget`). W przebiegu testów nic nie idzie na port usługi i nic nie
 /// uruchamia Tailscale (atrapy).
 final class MultiplayerInviteBox: ObservableObject {
-  /// Jedno na proces; uprząż kadrów podstawia pudełko z atrapami.
+  /// Ustawienia i People mają osobne karty. Zamknięcie Ustawień nie może zapomnieć linku w People.
   static var shared = MultiplayerInviteBox()
+  static let people = MultiplayerInviteBox(forSettings: false)
 
   @Published private(set) var rev = 0
   let invite: MultiplayerInviteModel
@@ -114,10 +115,11 @@ final class MultiplayerInviteBox: ObservableObject {
   private var closing: NSObjectProtocol?
 
   init(invite: MultiplayerInviteModel = MultiplayerInviteBox.liveInvite(),
-       entrance: MultiplayerServeGuard = MultiplayerInviteBox.liveEntrance()) {
+       entrance: MultiplayerServeGuard = MultiplayerInviteBox.liveEntrance(), forSettings: Bool = true) {
     self.invite = invite
     self.entrance = entrance
     invite.onChange = { [weak self] in self?.rev += 1 }
+    guard forSettings else { return }
     entrance.onChange = { [weak self] in self?.rev += 1 }
     closing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) {
       [weak self] n in
@@ -382,7 +384,7 @@ struct MultiplayerClassicView: View {
         heading(g.title, first: first)
         invitePart(g, p)
       case .agentRead:
-        // Etap 2: „What my agent may read for others” (lista projektów agenta, „Always allow”, „Hold answers for review”).
+        // WP-MP6: grupa „Your agent” (co wie agent, przegląd odpowiedzi, `/ask`).
         heading(g.title, first: first)
         MultiplayerAgentAnswerSection()
       case .connection: connectionPart(g, p)
@@ -447,9 +449,12 @@ struct MultiplayerClassicView: View {
     if p.switchOn == true { healthLine }
     if Self.showsPaused(p, box) { pausedLine }
     if p.lists == nil, Self.offersLink(model.state) || invite.pending {
-      // Bez nasłuchu: zapraszający tworzy link; link otwarty z `modularos://` stoi jako karta „Connect with”.
+      // Przed nasłuchem nie ma jeszcze Details. Zaproszony może wkleić link także tutaj.
       heading(MultiplayerSettingsClassic.Copy.invite, first: false)
-      linkMaker
+      if invite.card == nil {
+        linkMaker
+        pasteField.padding(.top, 14)
+      }
       linkCard.padding(.top, 10)
     }
   }
@@ -944,7 +949,7 @@ struct MultiplayerClassicView: View {
     }
   }
 
-  /// Zaproszony, droga zapasowa (Details): pole i „Paste”. Link otwarty z `modularos://` od razu staje się kartą.
+  /// Zaproszony: pole i „Paste” przed włączeniem albo w Details. Link z `modularos://` od razu staje się kartą.
   @ViewBuilder private var pasteField: some View {
     let _ = box.rev
     VStack(alignment: .leading, spacing: 0) {
@@ -1417,12 +1422,14 @@ final class MPMoreMenu: NSObject {
   }
 
   /// Menu z liniami informacyjnymi (pozycja bez akcji = nieklikalna, np. „Always allow · answered 3 times today”).
-  static func show(lines items: [(String, (() -> Void)?)]) {
+  static func show(lines items: [(String, (() -> Void)?)], checked: Set<String> = [], help: [String: String] = [:]) {
     let target = MPMoreMenu()
     let menu = NSMenu()
     menu.autoenablesItems = false
     for (title, run) in items {
       let item = NSMenuItem(title: title, action: run == nil ? nil : #selector(pick(_:)), keyEquivalent: "")
+      if checked.contains(title) { item.state = .on }
+      item.toolTip = help[title]
       if let run {
         item.target = target
         item.tag = target.runs.count
@@ -1440,18 +1447,13 @@ final class MPMoreMenu: NSObject {
   @objc private func pick(_ sender: NSMenuItem) { if runs.indices.contains(sender.tag) { runs[sender.tag]() } }
 }
 
-/// Etap 5: link z `modularos://` na stronie Multiplayera (karta „Connect with”). Testy podmieniają `open`.
+/// Link z `modularos://`: jedna karta w People albo w Ustawieniach. Samo otwarcie niczego nie wysyła.
 enum MultiplayerURLOpening {
-  /// Etap 3: karta „Connect with” pod wcięciem (People), gdy prawa powierzchnia może stać; inaczej strona Ustawień.
-  static var open: () -> Void = {
-    if RightSurfaceController.shared.showConnect() { return }
-    _ = SettingsWindow.show(section: .multiplayer)
-  }
-
-  /// Karta linku na stronie i strona na wierzchu. Jak „Paste”: link idzie do pola modelu, `peers/join` dopiero po
-  /// kliknięciu „Connect”.
-  static func show(_ link: String, box: MultiplayerInviteBox = .shared) {
-    box.invite.paste { link }
-    open()
+  static func show(_ link: String, box: MultiplayerInviteBox = .shared,
+                   people: (String) -> Bool = { RightSurfaceController.shared.showConnect($0) },
+                   settings: () -> Void = { _ = SettingsWindow.show(section: .multiplayer) }) {
+    if people(link) { return }
+    box.invite.setField(link)
+    settings()
   }
 }

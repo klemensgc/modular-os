@@ -342,7 +342,7 @@ function refreshStart(vault) {
 // ── "What your superagent knows" ──
 export const LEARNED_START = "<!-- modularos:learned:start -->";
 export const LEARNED_END = "<!-- modularos:learned:end -->";
-export const TEMPLATE_INSTRUCTION = "Write here what your superagent should know about you and your work. The superagent in + sends this file to the model only when you tick “Add context from my other agents” and click Prepare; your guide in Claude Code reads it only when you ask it to open or edit the file. Never put passwords or keys here.";
+export const TEMPLATE_INSTRUCTION = "Your Superagent reads this file every day. Write here what it should know about you and your work. Never put passwords or keys here.";
 /** The same template modularOS writes into the guide folder (AgentGuideSkill.swift); a test keeps them equal. */
 export const SUPERAGENT_TEMPLATE = ["# What your superagent knows", "", TEMPLATE_INSTRUCTION, "", "## About me", "", "## How I work", "",
   "## My projects", "", "## Rules for prompts", "", "## Learned from your notes", "",

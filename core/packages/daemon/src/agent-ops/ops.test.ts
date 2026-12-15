@@ -157,7 +157,7 @@ test("klasy z kontraktu: wyjątki exposes, person-only i secret", () => {
   assert.equal(findOp("multiplayer.invite")!.class, "exposes");
   assert.equal(findOp("remote.unlock")!.class, "exposes");
   for (const k of ["agents.past-prompts", "multiplayer.confirm", "remote.approve-device", "remote.password",
-    "remote.address", "superagent.mode", "superagent.chronicle-folder", "agents.hooks", "device.input-monitoring", "device.driver",
+    "remote.address", "agents.hooks", "device.input-monitoring", "device.driver",
     "sources.files"]) {
     assert.equal(findOp(k)!.class, "person-only", k);
   }
@@ -224,10 +224,19 @@ test("shownWhen, noRow i opens: zamknięte warunki, prawdziwa droga, strona spoz
   assert.ok(has(listProblems(mutate("voice.journal", (o) => { o.shownWhen = ["device", "device"]; })), "shownWhen must be a list"));
   assert.ok(has(listProblems(mutate("notch.layout", (o) => { o.noRow = " "; })), "noRow must say the real way"));
   assert.ok(has(listProblems(mutate("notch.layout", (o) => { o.shownWhen = ["device"]; })), "noRow and shownWhen exclude"));
-  const pageWith = (f: (p: AgentOpsList["pages"][number]) => void) => { const l = raw(); f(l.pages.find((p) => p.id === "superagent")!); return l; };
+  // Od 2.10.0 lista nie ma strony spoza paska z `opens` (strona Superagenta zniknęła, WP-SUPERAGENT-CC §16.4), więc
+  // test dokłada własną, poprawną stronę i psuje ją po jednym polu.
+  const pageWith = (f: (p: AgentOpsList["pages"][number]) => void) => {
+    const l = raw();
+    const page = { id: "lab", path: ["Lab"], opens: "about" } as AgentOpsList["pages"][number];
+    l.pages.push(page);
+    f(page);
+    return l;
+  };
+  assert.ok(!listProblems(pageWith(() => {})).some((x) => x.includes("page lab")), "the lab page itself is valid");
   assert.ok(has(listProblems(pageWith((p) => { p.opens = "nowhere"; })), "opens needs a known screen"));
-  assert.ok(has(listProblems(pageWith((p) => { p.path = ["Settings…", "Superagent"]; })), "a page outside the sidebar has no Settings… path"));
-  assert.ok(has(listProblems(pageWith((p) => { p.shownWhen = ["x" as never]; })), "page superagent: unknown shownWhen x"));
+  assert.ok(has(listProblems(pageWith((p) => { p.path = ["Settings…", "Lab"]; })), "a page outside the sidebar has no Settings… path"));
+  assert.ok(has(listProblems(pageWith((p) => { p.shownWhen = ["x" as never]; })), "page lab: unknown shownWhen x"));
   // Każda operacja bez wiersza w oknie mówi to w wydruku `guide`; każdy warunek ma zdanie.
   for (const c of Object.keys(SHOWN_WHEN)) assert.ok(shownWhenText([c]).startsWith("shown when "), c);
   const guide = renderGuide(OPS, "");

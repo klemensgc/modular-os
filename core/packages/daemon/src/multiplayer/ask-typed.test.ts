@@ -18,7 +18,10 @@ test("the skill's command and the command the hook vouches for are the same byte
   assert.equal(TYPED_COMMAND, ASK_TYPED_COMMAND);
   assert.ok(SKILL_TEXT.includes(`!\`${ASK_TYPED_COMMAND}\``));
   assert.ok(SKILL_TEXT.includes(`Bash(${ASK_TYPED_COMMAND})`));
-  assert.ok(SKILL_TEXT.includes("disable-model-invocation: true"));
+  // WP-SUPERAGENT-CC §4.1: the model may start the skill; its own question is never on allowed-tools (the window shows).
+  assert.equal(SKILL_TEXT.includes("disable-model-invocation"), false);
+  assert.equal(/Bash\([^)]*ask NAME/.test(SKILL_TEXT), false, "`ask NAME` is never pre-allowed");
+  assert.ok(SKILL_TEXT.includes("Bash(~/.local/bin/modularos ask --wait --long)"));
   assert.equal(SKILL_TEXT.includes("$ARGUMENTS"), false, "the person's text never goes into a shell command");
 });
 

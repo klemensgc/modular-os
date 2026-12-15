@@ -603,7 +603,7 @@ final class StatusModel {
         detail = String(format: L10n.t("status.claude.available", "board tasks work · Claude Code %@"), t.claudeVersion ?? "?")
       } else {
         switch t.reason {
-        case "no-claude"?: level = .info; detail = L10n.t("status.claude.noClaude", "Not on this Mac. Glauka and advisors can use Codex instead.")
+        case "no-claude"?: level = .info; detail = L10n.t("status.claude.noClaude", "Not on this Mac. Your Superagent, the owl and the advisors need it; agent cards can use Codex.")
         case "not-logged-in"?: level = .warn; detail = L10n.t("status.claude.notLoggedIn", "Claude Code isn't signed in — run claude in Terminal and sign in")
         case "cli-protocol"?: level = .warn; detail = L10n.t("status.claude.protocol", "this Claude Code version isn't supported yet")
         default: level = .info; detail = String(format: L10n.t("status.claude.unavailable", "tasks unavailable (%@)"), t.reason ?? "?")

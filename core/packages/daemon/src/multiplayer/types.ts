@@ -36,8 +36,10 @@ export interface PeerRecord {
    *  once. Before etap 2 it opened a question straight for the person's answer; a build of etap 2 lowers every flag set
    *  before it once (`MpConfig.agentV`), so the old meaning never turns into the new one by itself. */
   alwaysOpenQuestions: boolean;
-  /** Etap 2: answers of this Mac's agent to this person wait for the person here ("Hold answers for review") instead of
-   *  leaving at once. Turning it on is a lowering (any human, at once); off is the app's. Not sealed: a convenience. */
+  /** Etap 6: answers to this person (of the agent that answers, a Claude Code session, a Codex task) wait for the
+   *  person here's "Send" unless this is an explicit `false` ("Send without review"). Absent = review (every pair of an
+   *  older build reads so). Turning review on is a lowering (any human, at once); off is the app's and counts once on
+   *  disk, sealed with the pair (`noReview` in `mp.pair.v2`): a `false` without that seal is read as review. */
   holdAnswers?: boolean;
   /** Random id binding an invite to its acceptance (sent in `pair`, echoed in `pair/accept`). */
   inviteId: string | null;
@@ -112,11 +114,6 @@ export type PauseReason = "update" | "check";
 export interface MpConfig { v: 1; acceptRequests: boolean; reviewAnswers: boolean; ownControl: boolean;
   /** Seal of `ownControl:true` made by the installation key (only the state "on" is sealed; see `own-seal.ts`). */
   ownControlSeal?: OwnControlSeal | null;
-  /** Etap 2: projects this Mac's agent may read for other people ("What my agent may read for others"), as real paths.
-   *  A new project is never on it until a person ticks it. With seals the list counts only with `agentProjectsSeal`
-   *  over exactly this list (sorted); anything else reads as an empty list. */
-  agentProjects?: string[];
-  agentProjectsSeal?: OwnControlSeal | null;
   /** Etap 2: the one-time lowering of `alwaysOpenQuestions` from before etap 2 happened (see `PeerRecord`). */
   agentV?: 1 }
 export const DEFAULT_CONFIG: MpConfig = Object.freeze({ v: 1, acceptRequests: true, reviewAnswers: false, ownControl: false }) as MpConfig;
@@ -135,7 +132,7 @@ export type InboundReason = "declined" | "expired" | "key-changed" | "recipient-
   | "not-confirmed"
   /** Etap 2: the answer of this Mac's agent looked like it held a key or a token: nothing left. */
   | "secret-blocked"
-  /** Etap 2: no Claude Code on this Mac for the agent that answers, or no project ticked for it. */
+  /** Etap 2: no Claude Code on this Mac for the agent that answers (etap 6: or no folder it may read). */
   | "no-agent";
 
 /** What a Claude Code session does about permission questions, as the card says it: it asks, or its mode is not known
@@ -150,14 +147,32 @@ export const CODEX_MODES: readonly CodexMode[] = Object.freeze(["read-only", "wo
  *  `agentSid`; a new Codex task records the real path of the project, the name the card showed for it (`projectName`:
  *  its folder name, or the end of its shown path when two projects share that name) and the sandbox. */
 export type ExecutorRecord = { kind: "claude-session"; permissions?: SessionPermissions } | { kind: "codex-task"; project: string; projectName: string; mode: CodexMode }
-  /** Etap 2: a fresh read-only agent of this Mac (Superagent) over the projects ticked when it was approved (real
-   *  paths); `auto` = approved by "Always allow", without a card. */
-  | { kind: "superagent"; auto: boolean; projects: string[] };
+  /** Etap 2: a fresh read-only agent of this Mac (Superagent); `auto` = approved by "Always allow", without a card.
+   *  Etap 6: it reads the scope of `read-scope.ts` computed right before each run (no list is kept with the request). */
+  | { kind: "superagent"; auto: boolean; provider?: "auto" | "codex" | "claude" };
 
-/** Etap 2: where the agent that answers is with a request (the request stays `allowed` meanwhile): waiting for a free
- *  slot, reading, proposing work that needs a person here, or asking its own person first. */
+/** Etap 6: where a draft answer came from, as the card names it (`past-session`: a numbered past session; `files`:
+ *  files of one folder; `notes`: superagent.md; `session`: the board's session that answered). Labels only. */
+export interface AnswerSource { kind: "past-session" | "files" | "notes" | "session"; project: string | null; session: string | null; at: number | null }
+export const SOURCE_KINDS: readonly AnswerSource["kind"][] = Object.freeze(["past-session", "files", "notes", "session"]);
+
+/** Legacy (an older build's proposal, read and ignored; `store.ts` still parses it, nothing writes it since 2.10). */
+export interface AgentProposal { summary: string; project: string | null; at: number; kind?: "ask-session" | "new-session"; sid?: string | null;
+  session?: string | null; cwd?: string | null }
+
+/** Legacy (an older build's routing line, read and ignored since 2.10). */
+export interface RouteHint { topic: string; label: string; via: "past sessions" | "files" | "your notes" | "ask a session" | "new session" }
+
+/** Where the agent that answers is with a request, as it travels on the wire (`agent: {stage, since}`) and as an older
+ *  build kept it: waiting for a free slot, reading, a draft that waits for the person there (`needs-person`), or an
+ *  older build's question to its own person (`asks-owner`). WP-SUPERAGENT-CC (2.10): the answerer itself only queues
+ *  and reads (`RUN_STAGES`); `needs-person` stays on the wire for a draft waiting for Send, `asks-owner` is only read
+ *  (from an older Mac, or from a task an older build left; such a task fails `recipient-restarted` at start). */
 export type AgentStage = "queued" | "working" | "needs-person" | "asks-owner";
 export const AGENT_STAGES: readonly AgentStage[] = Object.freeze(["queued", "working", "needs-person", "asks-owner"]);
+/** WP-SUPERAGENT-CC: the stages of a run of the answerer on this Mac (the request stays `allowed` meanwhile). */
+export type RunStage = "queued" | "working";
+export const RUN_STAGES: readonly RunStage[] = Object.freeze(["queued", "working"]);
 
 /** The process of a Codex task, written before the task counts as working (a restart ends it only when `ps` still
  *  shows the same process: same id, same start time, same command). `ended` = this service saw it exit. */
@@ -201,7 +216,8 @@ export interface InboundTask {
   updatedAt: number;
   agentSid: string | null;
   promptMarker: string | null;
-  /** `viaAgent`: the person sent it while a ready draft by the agent of this Mac existed (`draft.ts`); absent = no. */
+  /** `viaAgent`: written by the agent that answers people and sent from review (2.10.0; in 2.9 also: sent while a
+   *  ready draft of `draft.ts` existed); absent = no. */
   answer: { text: string; truncated: boolean; masked: number; viaAgent?: boolean } | null;
   /** Set once the hand-off to the agent was attempted with an executed outcome (never sent twice). */
   handedOffAt?: number | null;
@@ -233,10 +249,19 @@ export interface InboundTask {
   /** Etap 2: the agent's process of the current run (written before it counts as working; a restart ends only that
    *  process) and how many runs started for this request. */
   agent?: { pid: number; started: string; bin: string; ended?: boolean; tries: number } | null;
-  /** Etap 2: the agent found that the question needs changes, not an answer: one line about the work and the project
-   *  (a folder name of the approved list). The person here starts an agent for it with one click. */
-  proposal?: { summary: string; project: string | null; at: number } | null;
-  /** Etap 2: the agent asked its own person before answering (once per request), and the person's reply. */
+  /** Etap 6: where the draft answer came from (set with `answer-ready` / `answered`); null = not named. */
+  source?: AnswerSource | null;
+  /** WP-SUPERAGENT-CC: the answerer said it does not know (`knows: false`): the draft is its sentence for the person
+   *  here, never sent as it is (stage `needs-owner`: only "Answer yourself"). Absent = it knew (or an older task).
+   *  The fields of the retired mechanism below are read from an older build's file and ignored (never written). */
+  knows?: boolean;
+  /** Legacy, read and ignored. */
+  proposal?: AgentProposal | null;
+  /** Legacy, read and ignored. */
+  route?: RouteHint | null;
+  /** Legacy, read and ignored. */
+  learned?: string | null;
+  /** Legacy, read and ignored. */
   ownerAsk?: { text: string; askedAt: number; reply?: string; repliedAt?: number } | null;
 }
 
@@ -260,7 +285,8 @@ export const INBOUND_TRANSITIONS: Readonly<Record<InboundState, readonly Inbound
   // answer held for the person here).
   allowed: ["working", "failed", "canceled", "declined", "answered", "answer-ready"],
   working: ["answer-ready", "answered", "declined", "failed", "canceled"],
-  "answer-ready": ["answered", "declined", "canceled", "failed"],
+  // Etap 6: a draft nobody sent within DECIDE_MS of being ready expires (the asker sees the usual expiry).
+  "answer-ready": ["answered", "declined", "canceled", "failed", "expired"],
   answered: [], declined: [], expired: [], failed: [], canceled: [],
 });
 

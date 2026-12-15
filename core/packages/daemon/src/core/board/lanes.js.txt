@@ -1,0 +1,522 @@
+/* lanes — one silk lane per agent, in list order. Beads = real activity (ageMs dropped).
+   The band and the overview get the board's time-window set (laneAgents: working or waiting always, the rest only with a sign of
+   life in the last 3 h or today), so both draw every agent they get as its own lane; ambient folds idle + terminals into one count.
+   The axis spans 30 minutes, the window hours: a lane with no bead on the axis (done, idle, a waiting agent already seen) draws no
+   silk in the band and the overview, only its name, state and dot.
+   Overview (a tap on the band): every agent as its own lane in state groups, 22 px names with a 15 px state suffix,
+   36-64 px pitch (64 px tap rows while they fit, denser only with many agents), touch scroll with soft fades when the list is taller than the stage; the band grows into it
+   over 320 ms (ease-out) and folds back the same way. */
+(function () {
+  "use strict";
+  var cv = null, ctx = null, W = 720, H = 120, R = 1, mode = "band", running = false, raf = 0;
+  var lastT = 0, lastDraw = 0, nowBase = 0, nowPerf = 0;
+  // the axis spans 30 minutes; the demo narrows it to 2 (setSpan), so its beads visibly travel (about 6 px/s instead of 0.4)
+  var SPAN = 30 * 60000, BAND_H = 120, TAB_H = 88, light = false;
+  // the demo's large overview (setBig): three agents in 112 px rows, 32 px names and marks, the state word on a second line
+  var BIG = false;
+  var lanes = {}, order = [], prevAge = {}, idle = { n: 0, y: 0, yT: 0, a: 0, aT: 0 }, focusId = null, flashId = null, flashAt = 0;
+  var layoutGeom = { x0: 16, x1: 704, top: 12, bottom: 108, gap: 10, names: false, caps: [] }, GE = layoutGeom;
+  // overview geometry (design px): header at y 20 (the clock's row), groups from OVW.top, lanes right of the name column, axis above the tab bar.
+  // On the home screen a lane is a tap target (the list at its row, or its closed decision card), so the pitch is 64 px while the agents fit
+  // (about seven); with more it tightens down to 36 px so the whole fleet stays in view, and the overview scrolls past that
+  // x0 416 (was 404, 14.11): the state word and age went from 13 to 15 px mono, the lanes start 12 px later so the names keep their room
+  var OVW = { top: 58, capH: 30, pitchMin: 36, pitchMax: 64, x0: 416, nameX: 28, dur: 320 };
+  var sy = 0, syMax = 0, lblA = 0, tr = null;
+  var MONO = '"JetBrains Mono",ui-monospace,Menlo,monospace', SANS = '"Inter Tight","Inter",system-ui,-apple-system,sans-serif';
+  var CAP = { needs: "NEEDS YOU", working: "WORKING", done: "COMPLETED", idle: "IDLE", terminal: "TERMINALS" };
+  var CAPC = { needs: "201,155,72", working: "196,122,76", done: "106,164,117", idle: "124,118,111", terminal: "124,118,111" };
+  var TC = { cream: "255,232,217" };
+  var LT = { nm: "#b9b1a8", wk: "#ffd9bd", id: "#7c766f", fa: "70,66,61", hd: "#b9b1a8", tint: "185,177,168", ne: "#f3bb52", er: "#f26b5e", fb: "#46423d", hn: "243,187,82", he: "242,107,94", mid: "124,118,111" };
+  var COL = {
+    needs: { line: "255,232,217", bead: "255,232,217", mark: "243,187,82", la: .34 },
+    working: { line: "255,157,107", bead: "255,157,107", mark: "235,103,15", la: .5 },
+    done: { line: "255,232,217", bead: "255,232,217", mark: "120,201,133", la: .2 },
+    error: { line: "255,232,217", bead: "255,232,217", mark: "242,107,94", la: .34 },
+    idle: { line: "139,133,126", bead: "139,133,126", mark: "139,133,126", la: .12 }
+  };
+  var sprites = {};
+  function sprite(rgb) {
+    if (sprites[rgb]) return sprites[rgb];
+    var c = document.createElement("canvas"), s = 32;
+    c.width = s; c.height = s;
+    var g = c.getContext("2d"), gr = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+    gr.addColorStop(0, "rgba(" + rgb + ",1)");
+    gr.addColorStop(.18, "rgba(" + rgb + ",.9)");
+    gr.addColorStop(.45, "rgba(" + rgb + ",.22)");
+    gr.addColorStop(1, "rgba(" + rgb + ",0)");
+    g.fillStyle = gr; g.fillRect(0, 0, s, s);
+    sprites[rgb] = c;
+    return c;
+  }
+  function hash(str, salt) {
+    var h = 2166136261 ^ (salt | 0);
+    for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+    h ^= h >>> 15; h = Math.imul(h, 2246822519); h ^= h >>> 13;
+    return (h >>> 0) / 4294967296;
+  }
+  function tone(a) {
+    if (a.detail && (a.detail.kind === "error" || a.detail.kind === "stuck")) return "error";
+    return a.group === "needs" || a.group === "working" || a.group === "done" ? a.group : "idle";
+  }
+  function clock() { return nowBase + (performance.now() - nowPerf); }
+  function fmtAge(ms) {
+    if (ms == null || ms < 0) return "";
+    var s = Math.floor(ms / 1000);
+    if (s < 60) return "now";
+    var m = Math.floor(s / 60);
+    if (m < 60) return m + " m";
+    var h = Math.floor(m / 60);
+    return h < 48 ? h + " h" : Math.floor(h / 24) + " d";
+  }
+  function lane(a, now) {
+    var l = lanes[a.id];
+    if (!l) {
+      l = lanes[a.id] = { id: a.id, name: a.name || a.id, tone: tone(a), group: a.group || "idle", stale: false, y: 0, yT: 0, y0: null, a: 0, aT: 1, seed: hash(a.id, 1), seed2: hash(a.id, 2), beads: [], gone: false, ageMs: a.ageMs, elapsedMs: null, fresh: false, placed: false, lastAct: null, lbl: null, lblFor: "" };
+      if (!Array.isArray(a.activity) && a.ageMs != null && a.ageMs < SPAN) l.beads.push({ t: now - a.ageMs, k: tone(a) });
+    }
+    l.name = String(a.name || a.id).replace(/\s+/g, " ").trim();
+    // the tool's mark before the name (only when the agent's data names the tool) and the demo's own lane colour ("r,g,b", a.tint)
+    l.tool = window.BoardBrands ? window.BoardBrands.of(a) : "";
+    l.tint = typeof a.tint === "string" && /^\d{1,3},\d{1,3},\d{1,3}$/.test(a.tint) ? a.tint : null;
+    l.tone = tone(a);
+    l.group = a.group || "idle";
+    l.gone = false; l.aT = 1;
+    l.ageMs = a.ageMs;
+    l.elapsedMs = a.group === "working" && a.elapsedMs != null ? a.elapsedMs : null;
+    // the board decides staleness (owner presence); fall back to age alone when it did not
+    l.stale = a._stale != null ? !!a._stale : (a.group === "needs" && !a.pendingCodexAction && a.ageMs != null && a.ageMs > SPAN);
+    if (Array.isArray(a.activity)) {
+      // real event times (epoch ms, newest last): every timestamp newer than what we have is a bead
+      var mx = l.lastAct == null ? -Infinity : l.lastAct, nmx = mx, j, ta;
+      for (j = 0; j < a.activity.length; j++) {
+        ta = +a.activity[j];
+        if (!(ta > mx)) continue;
+        if (now - ta < SPAN) l.beads.push({ t: ta, k: tone(a), s: l.lastAct != null ? now : 0 });   // s = when it arrived (not on the first read)
+        if (ta > nmx) nmx = ta;
+      }
+      if (l.lastAct != null && nmx > l.lastAct) l.fresh = true;
+      if (nmx > mx) { l.lastAct = nmx; l.beads.sort(function (p1, p2) { return p1.t - p2.t; }); }
+    } else {
+      var p = prevAge[a.id];
+      if (p != null && a.ageMs != null && a.ageMs < p - 250) { l.beads.push({ t: now - a.ageMs, k: tone(a), s: now }); l.fresh = true; }
+    }
+    prevAge[a.id] = a.ageMs;
+    while (l.beads.length && now - l.beads[0].t > SPAN + 60000) l.beads.shift();
+    if (l.beads.length > 400) l.beads.splice(0, l.beads.length - 400);
+    return l;
+  }
+  function relayout() {
+    var ovw = mode === "overview", amb = mode === "ambient", inl = mode === "inline";
+    var vis = [], i, l;
+    for (i = 0; i < order.length; i++) if (!lanes[order[i]].gone) vis.push(lanes[order[i]]);
+    if (inl) {
+      layoutGeom = { x0: 4, x1: W - 6, top: H / 2, bottom: H / 2, gap: 0, names: false, caps: [] };
+      for (i = 0; i < vis.length; i++) { vis[i].yT = H / 2; if (!vis[i].placed) { vis[i].y = H / 2; vis[i].placed = true; } }
+      return;
+    }
+    if (ovw) {
+      // a grouped list: a caption row before the first lane of each state group, then one lane per agent
+      // the axis labels (bottom + 24) stay clear of the medallion's ridge, which rises to y 588 in the middle of the bar
+      var top = OVW.top, bottom = H - TAB_H - 80, cnt = {}, groups = 0, g0 = null, n = vis.length;
+      for (i = 0; i < n; i++) { l = vis[i]; cnt[l.group] = (cnt[l.group] || 0) + 1; if (l.group !== g0) { groups++; g0 = l.group; } }
+      var avail = bottom - top;
+      var pitch = n ? Math.max(OVW.pitchMin, Math.min(BIG ? 112 : OVW.pitchMax, Math.floor((avail - groups * OVW.capH) / n))) : OVW.pitchMin;
+      syMax = Math.max(0, n * pitch + groups * OVW.capH - avail);
+      if (sy > syMax) sy = syMax;
+      var y = top, caps = []; g0 = null;
+      for (i = 0; i < n; i++) {
+        l = vis[i];
+        if (l.group !== g0) { g0 = l.group; caps.push({ g: g0, n: cnt[g0], y: y + OVW.capH * .5 + 4 }); y += OVW.capH; }
+        l.yT = y + pitch / 2; y += pitch;
+        if (!l.placed) { l.y = l.yT; l.a = 0; l.placed = true; }
+      }
+      layoutGeom = { x0: OVW.x0, x1: W - 16, top: top, bottom: bottom, gap: pitch, names: false, caps: caps };
+      idle.aT = 0;
+      return;
+    }
+    // the band is always 120 px tall even while its canvas is still full-stage (folding back from the overview)
+    var HB = amb ? H : BAND_H, n2 = vis.length + (idle.n > 0 ? 1 : 0);
+    var top2 = amb ? 110 : 14, bottom2 = amb ? HB - 100 : HB - 14, x0 = amb ? 196 : 16, x1 = amb ? W - 28 : W - 16;
+    var maxGap = amb ? 30 : 13, gap = n2 > 1 ? Math.min(maxGap, (bottom2 - top2) / (n2 - 1)) : 0;
+    var start = top2 + ((bottom2 - top2) - gap * Math.max(0, n2 - 1)) / 2;
+    layoutGeom = { x0: x0, x1: x1, top: top2, bottom: bottom2, gap: gap, names: amb, caps: [] };
+    syMax = 0; sy = 0;
+    for (i = 0; i < vis.length; i++) {
+      l = vis[i];
+      l.yT = start + gap * i;
+      if (!l.placed) { l.y = l.yT; l.a = 0; l.placed = true; }
+    }
+    if (idle.n > 0) { idle.yT = start + gap * (n2 - 1); idle.aT = 1; if (!idle.placed) { idle.y = idle.yT; idle.placed = true; } }
+    else idle.aT = 0;
+  }
+  function update(agents, now) {
+    nowBase = now; nowPerf = performance.now();
+    var i, a;
+    if (mode === "inline") {
+      a = agents && agents[0];
+      if (!a) return;
+      focusId = a.id;
+      lane(a, now);
+      if (order.indexOf(a.id) < 0) order.push(a.id);
+      relayout();
+      return;
+    }
+    var seen = {}, next = [], idleN = 0;
+    for (i = 0; i < agents.length; i++) {
+      a = agents[i];
+      if (!a || a.empty) continue;
+      seen[a.id] = 1;
+      // the band and the overview show every agent they get as its own lane (the board already dropped the ones outside the time
+      // window, so the quiet ones left did something lately); ambient (the full live set) folds idle + terminals into one count
+      if ((a.group === "idle" || a.group === "terminal") && mode === "ambient") { idleN++; prevAge[a.id] = a.ageMs; seen[a.id] = 2; continue; }
+      lane(a, now);
+      next.push(a.id);
+    }
+    for (var k in lanes) if (!seen[k] || seen[k] === 2) { lanes[k].gone = true; lanes[k].aT = 0; }
+    for (k in prevAge) if (!seen[k]) delete prevAge[k];
+    // keep fading lanes in their old slot until they vanish
+    var merged = next.slice();
+    for (i = 0; i < order.length; i++) if (lanes[order[i]] && lanes[order[i]].gone && merged.indexOf(order[i]) < 0) merged.splice(Math.min(i, merged.length), 0, order[i]);
+    order = merged;
+    idle.n = idleN;
+    if (idleN > 0) idle.txt = idleN + " idle";   // the fading count keeps its last number instead of "0 idle"
+    relayout();
+  }
+  function x(t, now) { return GE.x1 - (now - t) / SPAN * (GE.x1 - GE.x0); }
+  function spanLbl() { return Math.round(SPAN / 60000) + " MIN"; }
+  function strand(l, y, amp, motion, k) {
+    var g = GE, step = mode === "inline" ? 8 : 12, ph = l.seed * 6.283 + k * 2.1, f = .018 + .006 * l.seed2, off = (k - 1) * (mode === "ambient" ? 1.6 : 1.1);
+    ctx.beginPath();
+    for (var px = g.x0; px <= g.x1 + step; px += step) {
+      var xx = Math.min(px, g.x1), yy = y + off + amp * Math.sin(xx * f + ph + motion) * (k === 1 ? .6 : 1);
+      if (px === g.x0) ctx.moveTo(xx, yy); else ctx.lineTo(xx, yy);
+    }
+    ctx.stroke();
+  }
+  function stateWord(l) {
+    if (l.tone === "error") return "stuck";
+    if (l.tone === "needs") return "needs";
+    if (l.tone === "working") return "working";
+    if (l.tone === "done") return "done";
+    return l.group === "terminal" ? "terminal" : "idle";
+  }
+  // overview label: the name in 22 px Inter Tight, state-tinted; the state word and age in 15 px mono (mono 15 or more), right-aligned at the lane column
+  function drawOvwLabel(l, y, a) {
+    var xr = OVW.x0 - 16, sfx = stateWord(l) + " · " + fmtAge(l.ageMs);
+    var hot = l.tone === "needs" && !l.stale ? LT.hn : l.tone === "error" ? LT.he : null;
+    // large (the demo): the name 12 px above the row's middle, the state word under it, left-aligned with the name
+    var ny = BIG ? y - 12 : y, fs = BIG ? 32 : 22, ms = BIG ? 32 : 22, bx = l.tool ? (BIG ? 44 : 30) : 0;
+    ctx.textBaseline = "middle"; ctx.textAlign = BIG ? "left" : "right";
+    ctx.font = "500 " + (BIG ? 16 : 15) + "px " + MONO;
+    var sw = BIG ? 0 : ctx.measureText(sfx).width;
+    ctx.fillStyle = "rgba(" + (hot || LT.mid) + "," + (a * (hot ? .8 : 1)).toFixed(3) + ")";
+    ctx.fillText(sfx, BIG ? OVW.nameX + bx : xr, BIG ? y + 22 : y + .5);
+    ctx.textAlign = "left";
+    var dim = l.tone === "idle", weight = dim ? "500" : "600";
+    ctx.font = weight + " " + fs + "px " + SANS;
+    try { ctx.letterSpacing = BIG ? "-0.4px" : "-0.26px"; } catch (err) {}
+    // the tool's mark (22 px, 32 large) in the name column, the name 30 px (44) further right
+    var maxW = xr - (BIG ? 0 : sw + 14) - OVW.nameX - bx, key = l.name + "|" + Math.round(maxW) + "|" + fs;
+    if (l.lblFor !== key) {
+      var name = l.name;
+      if (ctx.measureText(name).width > maxW) { while (name.length > 1 && ctx.measureText(name + "…").width > maxW) name = name.slice(0, -1); name = name.replace(/\s+$/, "") + "…"; }
+      l.lbl = name; l.lblFor = key;
+    }
+    var tint = hot || (l.tone === "working" ? TC.cream : LT.tint), ta = hot ? 1 : l.tone === "working" ? 1 : l.tone === "done" ? .9 : l.stale ? .8 : .6;
+    ctx.fillStyle = "rgba(" + tint + "," + (a * ta).toFixed(3) + ")";
+    ctx.fillText(l.lbl, OVW.nameX + bx, ny + 1);
+    try { ctx.letterSpacing = "0px"; } catch (err) {}
+    if (bx) {
+      var ga = ctx.globalAlpha;
+      ctx.globalAlpha = a * (dim ? .6 : l.tone === "done" ? .85 : 1);
+      window.BoardBrands.draw(ctx, l.tool, OVW.nameX, ny - ms / 2 + 1, ms, light);
+      ctx.globalAlpha = ga;
+    }
+  }
+  function hasRecentBead(l, now) { for (var i = 0; i < l.beads.length; i++) if (now - l.beads[i].t <= SPAN) return true; return false; }
+  function drawLane(l, t, now, dt) {
+    var g = GE, c = COL[l.tone] || COL.idle, ovw = mode === "overview", amb = mode === "ambient" || ovw, inl = mode === "inline";
+    // a lane with its own colour (the demo's sessions, as on the product page): the silk, the beads and the sheen in it; the marker at
+    // "now" keeps the state's colour (amber waiting, green done), except for work, which breathes in the lane's colour too
+    if (l.tint && l.tone !== "idle") c = { line: l.tint, bead: l.tint, mark: l.tone === "working" ? l.tint : c.mark, la: c.la * (l.tone === "working" ? 1.25 : 1.4) };
+    if (tr && l.y0 != null) l.y = l.y0 + (l.yT - l.y0) * tr.e;
+    else l.y += (l.yT - l.y) * (1 - Math.exp(-dt / 260));
+    l.a += (l.aT - l.a) * (1 - Math.exp(-dt / 420));
+    if (l.a < .01) return;
+    var y = l.y - (ovw ? sy : 0);
+    var amp = inl ? 2.2 : amb ? 2.6 : 1.3;
+    var work = l.tone === "working";
+    var motion = work ? t * .00055 + l.seed * 3 : 0;
+    var la = c.la * (l.stale ? .5 : 1);
+    if (l.tone === "done" && l.ageMs != null) la *= Math.max(.3, 1 - l.ageMs / (2 * SPAN));
+    var fl = flashId === l.id ? Math.max(0, 1 - (t - flashAt) / 1400) : 0;
+    ctx.globalAlpha = l.a * (la + fl * .5);
+    ctx.strokeStyle = "rgb(" + c.line + ")";
+    ctx.lineWidth = inl || amb ? .8 : .7;
+    // the band and the home screen: a lane with nothing on the 30-min axis (done, idle, or a waiting agent already seen and left,
+    // l.stale) draws no silk, only its name, state and dot — the time window keeps it listed, the axis has nothing to show
+    // (no flat inactive lines). Working, stuck and fresh waiting lanes always draw
+    var quiet = (mode === "band" || ovw) && !work && l.tone !== "error" && (l.tone !== "needs" || l.stale) && !hasRecentBead(l, now);
+    if (!quiet) { strand(l, y, amp, motion, 0); strand(l, y, amp, motion, 1); strand(l, y, amp, motion, 2); }
+    // working: the current turn as a slightly brighter segment from its start to now
+    if (work && l.elapsedMs != null) {
+      var xs = Math.max(g.x0, x(now - l.elapsedMs, now));
+      ctx.globalAlpha = l.a * .22;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.moveTo(xs, y); ctx.lineTo(g.x1, y); ctx.stroke();
+    }
+    // beads: real activity, drifting left, fading with age
+    var r = inl ? 7 : amb ? 7 : 5, i;
+    for (i = 0; i < l.beads.length; i++) {
+      var b = l.beads[i], age = now - b.t;
+      if (age < 0 || age > SPAN) continue;
+      var f = 1 - age / SPAN, ba = (.18 + .82 * f * f) * (age < 90000 ? 1 : .75);
+      var bc = l.tint ? c : COL[b.k] || c;
+      var bx = x(b.t, now), rr = r;
+      // a bead that just arrived lands with a short swell (0.7 s) — new activity reads as it happens
+      var sa = b.s ? now - b.s : 1e9;
+      if (sa >= 0 && sa < 700) { var sw = 1 - sa / 700; rr = r * (1 + .8 * sw * sw); ba = Math.min(1, ba + .35 * sw); }
+      ctx.globalAlpha = l.a * ba;
+      ctx.drawImage(sprite(bc.bead), bx - rr, y - rr, 2 * rr, 2 * rr);
+    }
+    // marker at "now": amber only where he is needed, copper breathing for work, green pin for done
+    var mr = inl ? 9 : amb ? 9 : 6, ma = 0;
+    if (l.tone === "needs" || l.tone === "error") ma = l.stale ? .35 : .95;
+    else if (work) ma = .6 + .3 * Math.sin(t * .0012 + l.seed * 6);
+    else if (l.tone === "done") ma = .5;
+    if (ma > 0) {
+      ctx.globalAlpha = l.a * ma;
+      ctx.drawImage(sprite(c.mark), g.x1 - mr, y - mr, 2 * mr, 2 * mr);
+    }
+    // sheen: a slow travelling highlight, only on lanes that really work
+    if (work) {
+      var sx = g.x1 - 30 - 90 * (.5 + .5 * Math.sin(t * .00042 + l.seed * 9));
+      ctx.globalAlpha = l.a * .35;
+      ctx.drawImage(sprite(c.line), sx - 16, y - 5, 32, 10);
+    }
+    if (lblA > .01 && (ovw || tr)) { ctx.globalAlpha = 1; drawOvwLabel(l, y, lblA * l.a); }
+    else if (g.names) {
+      ctx.globalAlpha = l.a * (l.tone === "needs" ? .95 : l.tone === "working" ? .8 : .45);
+      ctx.fillStyle = l.tone === "needs" && !l.stale ? LT.ne : l.tone === "error" ? LT.er : l.tone === "working" ? LT.wk : LT.nm;
+      ctx.font = "500 15px " + MONO;
+      ctx.textBaseline = "middle";
+      var name = l.name, maxW = g.x0 - 44;
+      if (ctx.measureText(name).width > maxW) { while (name.length > 1 && ctx.measureText(name + "…").width > maxW) name = name.slice(0, -1); name = name.replace(/\s+$/, "") + "…"; }
+      ctx.fillText(name, 28, y + .5);
+    }
+  }
+  function drawCaps(caps, a) {
+    if (!caps || !caps.length || a < .01) return;
+    ctx.textBaseline = "middle"; ctx.textAlign = "left";
+    ctx.font = "600 15px " + MONO;
+    try { ctx.letterSpacing = "1.8px"; } catch (err) {}
+    for (var i = 0; i < caps.length; i++) {
+      var cp = caps[i], y = cp.y - (mode === "overview" ? sy : 0), txt = CAP[cp.g] || String(cp.g).toUpperCase();
+      ctx.fillStyle = "rgba(" + (CAPC[cp.g] || CAPC.idle) + "," + a.toFixed(3) + ")";
+      ctx.fillText(txt, OVW.nameX, y);
+      ctx.fillStyle = "rgba(" + LT.fa + "," + a.toFixed(3) + ")";
+      ctx.fillText(String(cp.n), OVW.nameX + ctx.measureText(txt).width + 10, y);
+    }
+    try { ctx.letterSpacing = "0px"; } catch (err) {}
+  }
+  function fadeEdge(y0, y1, downward) {
+    var gr = ctx.createLinearGradient(0, y0, 0, y1);
+    gr.addColorStop(0, downward ? "rgba(0,0,0,0)" : "rgba(0,0,0,1)");
+    gr.addColorStop(1, downward ? "rgba(0,0,0,1)" : "rgba(0,0,0,0)");
+    ctx.globalCompositeOperation = "destination-out";
+    ctx.globalAlpha = 1; ctx.fillStyle = gr; ctx.fillRect(0, y0, W, y1 - y0);
+    ctx.globalCompositeOperation = "source-over";
+  }
+  function draw(t) {
+    if (!ctx) return;
+    var dt = lastT ? Math.min(120, t - lastT) : 16;
+    lastT = t;
+    var now = clock(), i, ovw = mode === "overview";
+    // the band -> overview growth (and the fold back): one ease-out over 320 ms drives lane y, the lane span and the labels
+    if (tr) {
+      var p = Math.min(1, (t - tr.t0) / tr.dur), e = 1 - Math.pow(1 - p, 3);
+      tr.e = e;
+      lblA = tr.open ? tr.la0 + (1 - tr.la0) * e : tr.la0 * (1 - Math.min(1, p * 1.6));
+      GE = { x0: tr.x0 + (layoutGeom.x0 - tr.x0) * e, x1: tr.x1 + (layoutGeom.x1 - tr.x1) * e, top: layoutGeom.top, bottom: layoutGeom.bottom, gap: layoutGeom.gap, names: layoutGeom.names, caps: layoutGeom.caps };
+      if (p >= 1) { tr = null; GE = layoutGeom; for (var k in lanes) lanes[k].y0 = null; }
+    } else { GE = layoutGeom; lblA = ovw ? 1 : 0; }
+    var g = GE;
+    ctx.setTransform(R, 0, 0, R, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+    if (mode === "inline") {
+      var fl = focusId && lanes[focusId];
+      if (fl) drawLane(fl, t, now, dt);
+      ctx.globalAlpha = 1;
+      return;
+    }
+    var clip = ovw && !tr;
+    if (clip) { ctx.save(); ctx.beginPath(); ctx.rect(0, layoutGeom.top - 2, W, layoutGeom.bottom - layoutGeom.top + 4); ctx.clip(); }
+    drawCaps(ovw ? layoutGeom.caps : (tr && tr.caps0), lblA);
+    for (i = 0; i < order.length; i++) {
+      var l = lanes[order[i]];
+      if (!l) continue;
+      drawLane(l, t, now, dt);
+      if (l.gone && l.a < .01) { delete lanes[l.id]; order.splice(i, 1); i--; relayout(); }
+    }
+    if (clip) {
+      ctx.restore();
+      if (syMax > 0 && sy < syMax - .5) fadeEdge(layoutGeom.bottom - 48, layoutGeom.bottom, true);
+      if (sy > .5) fadeEdge(layoutGeom.top - 2, layoutGeom.top + 30, false);
+    }
+    // idle + terminals: one faint collapsed lane with a count
+    var kk = 1 - Math.exp(-dt / 420);
+    idle.y += (idle.yT - idle.y) * (1 - Math.exp(-dt / 260)); idle.a += (idle.aT - idle.a) * kk;
+    if (idle.a > .01) {
+      ctx.globalAlpha = idle.a * .14;
+      ctx.strokeStyle = "rgb(139,133,126)"; ctx.lineWidth = .7;
+      ctx.beginPath(); ctx.moveTo(g.x0, idle.y); ctx.lineTo(g.x1 - 52, idle.y); ctx.stroke();
+      ctx.globalAlpha = idle.a * .6;
+      ctx.fillStyle = LT.id;
+      ctx.font = "500 15px " + MONO;
+      ctx.textBaseline = "middle"; ctx.textAlign = "right";
+      ctx.fillText(idle.txt || (idle.n + " idle"), g.x1, idle.y + .5);
+      ctx.textAlign = "left";
+    }
+    if (lblA > .01 && (ovw || tr)) {
+      var nv = 0;
+      for (i = 0; i < order.length; i++) if (lanes[order[i]] && !lanes[order[i]].gone && lanes[order[i]].aT > 0) nv++;
+      ctx.globalAlpha = .75 * lblA; ctx.fillStyle = LT.hd;
+      ctx.font = "600 15px " + MONO;
+      ctx.textBaseline = "middle"; ctx.textAlign = "left";
+      // the header sits in the clock's row (y 20), clear of the LIST chip and the clock in the top-right corner; it names the time window
+      var bh = window.BoardHome || {}, today = bh.win === "today";
+      // a narrowed axis (the demo's 2 min) names its own span, so the header never contradicts the axis below it
+      var win = SPAN !== 30 * 60000 ? "LAST " + Math.round(SPAN / 60000) + " MIN" : today ? "TODAY" : "LAST 3 H";
+      // TEMPO: the corner chip of a green end sits on this row — the header steps aside while it is up
+      if (!bh.endMark) ctx.fillText("AGENTS · " + win + (nv ? " · " + nv : ""), OVW.nameX, 20);
+      if (nv) {
+        ctx.globalAlpha = .55 * lblA; ctx.fillStyle = LT.fb;
+        ctx.font = "500 15px " + MONO;
+        ctx.fillText(spanLbl(), layoutGeom.x0, layoutGeom.bottom + 24);
+        ctx.textAlign = "right"; ctx.fillText("NOW", layoutGeom.x1, layoutGeom.bottom + 24); ctx.textAlign = "left";
+      } else if (ovw && !tr) {
+        // the home screen with nobody inside the time window: a calm line centred where the lanes would be; when the list still holds
+        // sessions (the board sets window.BoardHome.total), the line points there instead of "no agents"
+        var cy = (layoutGeom.top + layoutGeom.bottom) / 2, hc = bh.total > 0 ? bh.total : 0;
+        ctx.textAlign = "center";
+        ctx.globalAlpha = lblA; ctx.fillStyle = LT.hd; ctx.font = "600 22px " + SANS;
+        ctx.fillText(hc ? (today ? "Nothing today" : "Nothing in the last 3 h") : "No agents yet", W / 2, cy - 16);
+        ctx.globalAlpha = .9 * lblA; ctx.fillStyle = LT.id; ctx.font = "500 17px " + MONO;
+        ctx.fillText(hc ? "LIST › shows all " + hc + (hc === 1 ? " session" : " sessions") : "start Claude in Obsidian or with claude --bg", W / 2, cy + 16);
+        ctx.textAlign = "left";
+      }
+    } else if (mode === "band" && !tr && !order.some(function (id) { var lb = lanes[id]; return lb && !lb.gone && lb.aT > 0; })) {
+      // the band with nobody inside the time window: one quiet line instead of an empty strip
+      var bb = window.BoardHome || {}, bbT = bb.win === "today";
+      ctx.globalAlpha = .7; ctx.fillStyle = LT.id; ctx.font = "500 15px " + MONO; ctx.textBaseline = "middle"; ctx.textAlign = "center";
+      ctx.fillText(bb.total > 0 ? (bbT ? "Nothing today" : "Nothing in the last 3 h") : "No agents yet", W / 2, BAND_H / 2);
+      ctx.textAlign = "left";
+    } else if (mode === "ambient") {
+      ctx.globalAlpha = .55; ctx.fillStyle = LT.fb;
+      ctx.font = "500 15px " + MONO;
+      ctx.textBaseline = "middle";
+      ctx.fillText(spanLbl(), g.x0, g.bottom + 24);
+      ctx.textAlign = "right"; ctx.fillText("NOW", g.x1, g.bottom + 24); ctx.textAlign = "left";
+    }
+    ctx.globalAlpha = 1;
+  }
+  function loop(t) {
+    if (!running) return;
+    raf = requestAnimationFrame(loop);
+    if (document.hidden) { lastT = 0; return; }
+    var busy = !!tr;
+    for (var i = 0; i < order.length && !busy; i++) { var l = lanes[order[i]]; if (l && (l.tone === "working" || Math.abs(l.y - l.yT) > .3 || Math.abs(l.a - l.aT) > .02)) busy = true; }
+    if (flashId && t - flashAt < 1500) busy = true;
+    // a narrowed axis (the demo) moves every bead a few px per second: keep the smooth frame rate
+    if (SPAN < 10 * 60000) busy = true;
+    if (t - lastDraw < (busy ? 33 : 100)) return;
+    lastDraw = t;
+    draw(t);
+  }
+  (window.BoardAnims = window.BoardAnims || {}).lanes = {
+    name: "Lanes",
+    mount: function (canvas) { cv = canvas; ctx = cv.getContext("2d"); },
+    resize: function (cssW, cssH, ratio) {
+      W = cssW; H = cssH; R = ratio;
+      cv.width = Math.round(cssW * ratio); cv.height = Math.round(cssH * ratio);
+      ctx = cv.getContext("2d");
+      relayout();
+      // a resize snaps lanes to their slots; a running growth keeps its own course
+      if (!tr) { for (var k in lanes) if (lanes[k].placed) lanes[k].y = lanes[k].yT; if (idle.placed) idle.y = idle.yT; }
+      lastT = 0;
+      draw(performance.now());
+    },
+    update: update,
+    setMode: function (m) {
+      var nm = m === "ambient" || m === "inline" || m === "overview" ? m : "band";
+      var morph = (nm === "overview" && mode === "band") || (nm === "band" && mode === "overview");
+      if (morph) {
+        // every lane starts from where it is on screen now; the span and the labels follow the same curve
+        for (var k in lanes) { var l = lanes[k]; l.y0 = l.placed ? l.y - (mode === "overview" ? sy : 0) : null; }
+        tr = { t0: performance.now(), dur: OVW.dur, e: 0, open: nm === "overview", x0: GE.x0, x1: GE.x1, la0: lblA, caps0: (layoutGeom.caps || []).map(function (c) { return { g: c.g, n: c.n, y: c.y - sy }; }) };
+      } else { tr = null; for (var k2 in lanes) { lanes[k2].placed = false; lanes[k2].y0 = null; } idle.placed = false; }
+      mode = nm;
+      if (mode !== "inline") focusId = null;
+      if (mode === "overview") { idle.aT = 0; sy = 0; }
+      relayout();
+      lastDraw = 0;
+    },
+    start: function () {
+      if (!cv) return;
+      ctx = cv.getContext("2d");
+      running = true; lastT = 0; lastDraw = 0;
+      cancelAnimationFrame(raf);
+      draw(performance.now());
+      raf = requestAnimationFrame(loop);
+    },
+    stop: function () { running = false; cancelAnimationFrame(raf); },
+    draw: draw,
+    /* board extensions (optional): which agent sits at (x, y) in canvas css px; flash one lane */
+    hit: function (px, py) {
+      if (mode === "inline") return null;
+      var ovw = mode === "overview", off = ovw ? sy : 0;
+      if (ovw && (py < layoutGeom.top || py > layoutGeom.bottom)) return null;
+      var best = null, bd = Math.max(5, layoutGeom.gap * .5 + 1);
+      for (var i = 0; i < order.length; i++) {
+        var l = lanes[order[i]];
+        if (!l || l.gone) continue;
+        var d = Math.abs(py + off - l.y);
+        if (d < bd) { bd = d; best = l.id; }
+      }
+      return best;
+    },
+    highlight: function (id) { flashId = id; flashAt = performance.now(); },
+    // overview: touch scroll in canvas css px (positive = content moves up); answers whether anything moved
+    scroll: function (dy) {
+      if (mode !== "overview") return false;
+      var p = sy;
+      sy = Math.max(0, Math.min(syMax, sy + dy));
+      lastDraw = 0;
+      return Math.abs(sy - p) > .01;
+    },
+    /* board extension: the colour preset recolours the lanes (rgb arrays) */
+    setTheme: function (cu, cu2, cream, lt) {
+      var cr = cream.join(","), c2 = cu2.join(",");
+      light = !!lt;   // the closure flag: BoardBrands.draw reads it for the Codex ink
+      if (light) LT = { nm: "#4a4538", wk: "rgb(" + c2 + ")", id: "#6f6854", fa: "111,104,84", hd: "#4a4538", tint: "58,54,42", ne: "#a8700f", er: "#c8372b", fb: "#8b8472", hn: "158,104,10", he: "190,50,38", mid: "100,94,76" };
+      else LT = { nm: "#b9b1a8", wk: "#ffd9bd", id: "#7c766f", fa: "70,66,61", hd: "#b9b1a8", tint: "185,177,168", ne: "#f3bb52", er: "#f26b5e", fb: "#46423d", hn: "243,187,82", he: "242,107,94", mid: "124,118,111" };
+      COL.needs.line = cr; COL.needs.bead = cr; COL.done.line = cr; COL.done.bead = cr; COL.error.line = cr; COL.error.bead = cr;
+      COL.working.line = c2; COL.working.bead = c2; COL.working.mark = cu.join(",");
+      TC.cream = cr;
+      CAPC.needs = light ? "168,112,15" : "201,155,72"; CAPC.done = light ? "47,125,67" : "106,164,117"; CAPC.idle = CAPC.terminal = light ? "111,104,84" : "124,118,111";
+      CAPC.working = [cu[0] + (cu2[0] - cu[0]) * .3, cu[1] + (cu2[1] - cu[1]) * .3, cu[2] + (cu2[2] - cu[2]) * .3].map(function (v) { return Math.round(v * .86); }).join(",");
+      lastDraw = 0;
+    },
+    /* board extension: the axis span in ms (null = the 30 minutes); the demo narrows it to 2 min and gives it back when it ends */
+    setSpan: function (ms) { var v = ms > 0 ? +ms : 30 * 60000; if (v === SPAN) return; SPAN = v; lastDraw = 0; },
+    setBig: function (on) { on = !!on; if (on === BIG) return; BIG = on; for (var k in lanes) lanes[k].lblFor = ""; relayout(); lastDraw = 0; },
+    stats: function () { var b = 0, per = {}; for (var i = 0; i < order.length; i++) { var l = lanes[order[i]]; if (l) { b += l.beads.length; per[l.id] = l.beads.length; } } return { lanes: order.length, beads: b, per: per }; },
+    // test hook: the overview as laid out (design px): pitch, captions, scroll, one entry per visible lane
+    overview: function () {
+      var out = [], i, l;
+      for (i = 0; i < order.length; i++) { l = lanes[order[i]]; if (l && !l.gone) out.push({ id: l.id, group: l.group, tool: l.tool || "", text: l.lbl || l.name, suffix: stateWord(l) + " · " + fmtAge(l.ageMs), y: +(l.y - sy).toFixed(1), yT: l.yT, a: +l.a.toFixed(2) }); }
+      return { mode: mode, span: SPAN, pitch: layoutGeom.gap, top: layoutGeom.top, bottom: layoutGeom.bottom, x0: layoutGeom.x0, nameFont: "600 22px " + SANS, suffixFont: "500 15px " + MONO, captions: (layoutGeom.caps || []).map(function (c) { return { g: c.g, n: c.n, y: +(c.y - sy).toFixed(1) }; }), scroll: +sy.toFixed(1), scrollMax: +syMax.toFixed(1), transition: !!tr, labelAlpha: +lblA.toFixed(2), lanes: out };
+    }
+  };
+})();

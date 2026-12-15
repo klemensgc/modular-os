@@ -47,6 +47,8 @@ final class ConnectController: ObservableObject {
   @Published private(set) var screen: ConnectScreen
   private(set) var flow: ConnectFlow
   var closeWindow: (() -> Void)?
+  /// Lista „Get started” uwzględnia wynik sprawdzenia PATH od razu, także bez katalogu ~/.codex.
+  var codexPresenceChanged: (() -> Void)?
   /// „Continue” po podłączeniu — okno Set Up przechodzi do następnego kroku.
   var goNext: (() -> Void)?
   /// „Next: set up with Claude” — krok 3 okna „Get started” (jedyna droga startu pierwszego agenta z onboardingu).
@@ -57,6 +59,8 @@ final class ConnectController: ObservableObject {
   private let storage: FlagStorage
   private var timer: Timer?
   private var started = false
+  /// Wyniki obu poleceń dotyczą jednej wersji wyboru narzędzi. Stare odczyty nie mogą wypełnić nowego podglądu.
+  private var previewGeneration = 0
 
   /// Źródła spoza okna. Domyślnie te same wywołania co w aplikacji.
   struct Sources {
@@ -123,9 +127,11 @@ final class ConnectController: ObservableObject {
   func copy(_ text: String) { Self.sources.copy(text) }
 
   private func send(_ e: ConnectEvent) {
+    let hadCodex = flow.codexFound
     let fx = flow.handle(e)
     let s = ConnectScreen.make(flow)
     if s != screen { screen = s }
+    if hadCodex != flow.codexFound { codexPresenceChanged?() }
     run(fx)
   }
 
@@ -173,9 +179,13 @@ final class ConnectController: ObservableObject {
     for f in fx {
       switch f {
       case let .preview(codex):
-        hooks(.install(dryRun: true, expect: nil, codex: codex)) { .previewOutput($0) }
-        link(.install(dryRun: true, expect: nil)) { .previewOutput($0) }
-      case .linkPreview: link(.install(dryRun: true, expect: nil)) { .previewOutput($0) }
+        previewGeneration += 1
+        let generation = previewGeneration
+        hooks(.install(dryRun: true, expect: nil, codex: codex), generation: generation) { .previewOutput($0) }
+        link(.install(dryRun: true, expect: nil), generation: generation) { .previewOutput($0) }
+      case .linkPreview:
+        previewGeneration += 1
+        link(.install(dryRun: true, expect: nil), generation: previewGeneration) { .previewOutput($0) }
       case let .linkInstall(expect): link(.install(dryRun: false, expect: expect)) { .installOutput($0) }
       case .linkUninstallPreview: link(.uninstall(dryRun: true, expect: nil)) { .undoPreviewOutput($0) }
       case let .linkUninstall(expect): link(.uninstall(dryRun: false, expect: expect)) { .undoOutput($0) }
@@ -206,7 +216,8 @@ final class ConnectController: ObservableObject {
     }
   }
 
-  private func hooks(_ call: HooksCall, _ wrap: @escaping (Result<HooksDocument, DaemonCLIFailure>) -> ConnectEvent) {
+  private func hooks(_ call: HooksCall, generation: Int? = nil,
+                     _ wrap: @escaping (Result<HooksDocument, DaemonCLIFailure>) -> ConnectEvent) {
     log("connect.hooks \(OnboardingController.callClass(call))")
     guard let cli = Self.sources.cli() else {
       send(wrap(.failure(.launchFailed("no-supervisor"))))
@@ -219,13 +230,15 @@ final class ConnectController: ObservableObject {
       DispatchQueue.main.async {
         guard let self else { return }
         if case let .success(d) = r { log("connect.hooks result=\(d.result.rawValue)") }
+        if let generation, generation != self.previewGeneration { return }
         self.send(wrap(r))
         if OnboardingController.writes(call) { Self.sources.recheck() }
       }
     }
   }
 
-  private func link(_ call: AgentLinkCall, _ wrap: @escaping (Result<HooksDocument, DaemonCLIFailure>) -> AgentLinkEvent) {
+  private func link(_ call: AgentLinkCall, generation: Int? = nil,
+                    _ wrap: @escaping (Result<HooksDocument, DaemonCLIFailure>) -> AgentLinkEvent) {
     log("connect.\(call.logClass)")
     guard let cli = Self.sources.linkCli() else {
       sendLink(wrap(.failure(.launchFailed("no-supervisor"))))
@@ -237,6 +250,7 @@ final class ConnectController: ObservableObject {
       DispatchQueue.main.async {
         if case let .success(d) = r { log("connect.\(call.logClass) result=\(d.result.rawValue)") }
         guard let self else { Self.finishOrphanedLink(call, r, storage: storage); return }
+        if let generation, generation != self.previewGeneration { return }
         self.sendLink(wrap(r))
       }
     }

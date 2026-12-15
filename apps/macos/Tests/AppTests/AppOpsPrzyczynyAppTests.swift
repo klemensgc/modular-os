@@ -208,7 +208,6 @@ private let notCovered: [AgentOpKey: String] = [
   .generalOpenAtLogin: "registers a real login item",
   .generalLanguage: "config route; read and write use DaemonConfigView",
   .ownerName: "config route; read and write use DaemonConfigView",
-  .superagentChronicle: "superagent route",
   .updateBackground: "app-wide updater",
   .reports: "report switch lives in the keychain",
   .sourcesGmail: "setup engine process",

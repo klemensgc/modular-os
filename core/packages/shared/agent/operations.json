@@ -94,13 +94,6 @@
       ]
     },
     {
-      "id": "superagent",
-      "path": [
-        "Superagent"
-      ],
-      "opens": "superagent"
-    },
-    {
       "id": "about",
       "path": [
         "Settings…",
@@ -149,7 +142,7 @@
     },
     {
       "id": "superagent",
-      "what": "Opens the superagent settings: chronicle and its folder. They are not in the Settings sidebar."
+      "what": "Opens Settings… > Agents, where the file What your superagent knows is. The superagent has no settings page of its own."
     },
     {
       "id": "about",
@@ -528,7 +521,7 @@
       ],
       "page": "agents",
       "label": "What your superagent knows",
-      "what": "The file of notes about the person that the superagent sends to the model with the prompt it prepares (only with Add context from my other agents ticked). Only its state: missing, empty (the template), has notes, or skipped (a link, too large or not plain text). Never its text. The person opens the file from its row on the Agents page; in the guide's folder, read superagent.md directly.",
+      "what": "The file of notes about the person that the superagent sends to the model with the prompt it prepares (only with Add context from my other agents ticked), and that the agent answering people in Multiplayer reads; after each answer the person sends, the service adds one line about where such questions go. Only its state: missing, empty (the template), has notes, or skipped (a link, too large or not plain text). Never its text. The person opens the file from its row on the Agents page; in the guide's folder, read superagent.md directly.",
       "class": "person-only",
       "show": "agents",
       "value": "plain",
@@ -612,7 +605,7 @@
       ],
       "page": "agents",
       "label": "conversation model",
-      "what": "The Claude model Glauka uses for conversation. All three run on your Claude account, so nothing goes to anyone new.",
+      "what": "The Claude model of the agent that answers other people's questions in Multiplayer. All three run on your Claude account, so nothing goes to anyone new.",
       "shownWhen": [
         "plugin:glauka"
       ],
@@ -634,7 +627,7 @@
       ],
       "page": "agents",
       "label": "conversation effort",
-      "what": "How hard the conversation model thinks.",
+      "what": "How hard the agent that answers other people thinks.",
       "shownWhen": [
         "plugin:glauka"
       ],
@@ -1143,34 +1136,17 @@
       ],
       "page": "plugins",
       "label": "Glauka",
-      "what": "An owl that speaks for the superagent. Once past prompts are allowed, she sends the last 50 to her model.",
+      "what": "An owl that speaks for the superagent. What you write to her goes to your Superagent session of the day, on your Claude account.",
       "class": "exposes",
       "exposesWhen": [
         "on"
       ],
-      "card": "Glauka turns on. Once you allow past prompts, she sends your last 50 prompts to her Claude model.",
+      "card": "Glauka turns on. What you write to her, and Look after your click, go to your Superagent session of the day in Terminal, on your Claude account.",
       "button": "Turn on",
       "value": "plain",
       "rows": [
         "SettingsRows.plugins/plugin:*",
         "SettingsRows.glauka/glauka"
-      ]
-    },
-    {
-      "key": "glauka.look-shortcut",
-      "kind": "set",
-      "type": "enum",
-      "values": [
-        "default",
-        "off"
-      ],
-      "page": "glauka",
-      "label": "Look shortcut",
-      "what": "The look shortcut: the default keys or off.",
-      "class": "local",
-      "value": "plain",
-      "rows": [
-        "SettingsRows.glauka/look"
       ]
     },
     {
@@ -1217,34 +1193,16 @@
       ],
       "page": "glauka",
       "label": "never send images",
-      "what": "Look sends only the text read on this Mac. Off sends a picture of the screen to the model.",
+      "what": "Look gives your Superagent session only the text read on this Mac. Off also gives it a picture of the screen.",
       "class": "exposes",
       "exposesWhen": [
         "off"
       ],
-      "card": "Look will send pictures of your screen to Glauka's model.",
+      "card": "Look will give your Superagent session pictures of your screen: a copy in its folder, deleted after an hour.",
       "button": "Send pictures",
       "value": "plain",
       "rows": [
         "SettingsRows.glauka/images"
-      ]
-    },
-    {
-      "key": "glauka.drum",
-      "kind": "set",
-      "type": "enum",
-      "values": [
-        "on",
-        "off"
-      ],
-      "page": "glauka",
-      "label": "turn the drum with Tab",
-      "what": "In Glauka's field, Tab picks the next advisor.",
-      "noRow": "Tab turns the drum without a setting; only an agent changes it, with modularos set glauka.drum.",
-      "class": "local",
-      "value": "plain",
-      "rows": [
-        "SettingsRows.glauka/drum"
       ]
     },
     {
@@ -1925,28 +1883,13 @@
       "rows": []
     },
     {
-      "key": "multiplayer.agent-projects",
-      "kind": "status",
-      "type": "int",
-      "min": 0,
-      "page": "multiplayer",
-      "label": "What my agent may read for others",
-      "what": "How many projects the agent that answers people may read on this Mac (it also reads what the person wrote to agents there). Only a number. Only the person ticks projects: modularos show multiplayer.",
-      "class": "person-only",
-      "show": "multiplayer",
-      "value": "plain",
-      "rows": [
-        "MultiplayerAgentAnswerActions.tickProject"
-      ]
-    },
-    {
       "key": "multiplayer.people.always-allow",
       "kind": "status",
       "type": "int",
       "min": 0,
       "page": "multiplayer",
       "label": "Always allow",
-      "what": "How many people have Always allow: their questions go to the agent that answers here, and its answers leave without a click. Only a number: never names. Only the person turns it on, on a request card.",
+      "what": "How many people have Always allow: their questions go to the agent that answers here without an Allow click. Its answers wait for Send here, unless the person turned on Send without asking for that person. Only a number: never names. Only the person turns it on, on a request card.",
       "class": "local",
       "value": "plain",
       "rows": []
@@ -1958,7 +1901,7 @@
       "min": 0,
       "page": "multiplayer",
       "label": "Answered today",
-      "what": "How many answers the agent that answers people sent without a click (Always allow) in the last 24 hours. Only a number.",
+      "what": "How many answers the agent that answers people sent in the last 24 hours to people with Always allow. Answers wait for Send here, unless the person turned on Send without asking for that person. Only a number.",
       "class": "local",
       "value": "plain",
       "rows": []
@@ -1971,19 +1914,20 @@
       "what": "Turns off Always allow for every person: their next questions wait on a card again, and the agent's answers to them that are still running stop.",
       "class": "local",
       "value": "plain",
-      "noRow": "Turn off Always allow for everyone in the … menu of What my agent may read for others in Settings… > Plugins > Multiplayer (one person: Turn off Always allow in their ⋯ menu under the notch), or modularos do multiplayer.always-allow.revoke-all.",
+      "noRow": "Turn off Always allow in each person's ⋯ menu under the notch, or modularos do multiplayer.always-allow.revoke-all.",
       "rows": []
     },
     {
       "key": "multiplayer.hold-answers.all-on",
       "kind": "do",
       "page": "multiplayer",
-      "label": "Hold answers for review for everyone",
-      "what": "The agent's answers to every person wait for the person here to send them. Only the person turns it off, per person in Settings… > Plugins > Multiplayer.",
+      "label": "Review answers for everyone",
+      "what": "The agent's answers to every person wait for the person here to click Send again: Send without asking goes off for everyone. Only the person turns review off, for one person at a time: Send without asking in their ⋯ menu under the notch, only in the app.",
       "class": "local",
       "value": "plain",
-      "noRow": "Hold answers for review for everyone in the … menu of What my agent may read for others in Settings… > Plugins > Multiplayer (one person: Hold answers for review in their ⋯ menu under the notch), or modularos do multiplayer.hold-answers.all-on.",
-      "rows": []
+      "rows": [
+        "MultiplayerAgentAnswerActions.reviewAll"
+      ]
     },
     {
       "key": "multiplayer.join",
@@ -2149,9 +2093,9 @@
       "kind": "do",
       "page": "multiplayer",
       "label": "Install /ask",
-      "what": "Installs /ask for Claude Code on this Mac (a skill, plus a hook where Claude Code supports it) and turns on questions from agents here. A question the person types with /ask goes out without a click; one an agent starts itself waits for Send in modularOS. Undo: modularos do ask.uninstall.",
+      "what": "Installs /ask for the agents set up on this Mac and turns on questions from agents. In Codex, use $ask NAME question and click Send in People. A verified question typed with /ask in Claude Code, or one the person allowed in Claude Code's own window, can go out without a click. Undo with modularos do ask.uninstall.",
       "class": "exposes",
-      "card": "Install /ask? Claude can then ask people you paired with. A question you type with /ask goes out without a click; one Claude starts itself waits for Send.",
+      "card": "Install /ask? Claude Code and Codex can then ask people you paired with. A question you type with /ask in Claude Code goes out without a click; any other waits for Send.",
       "button": "Install /ask",
       "value": "plain",
       "rows": [
@@ -2163,7 +2107,7 @@
       "kind": "do",
       "page": "multiplayer",
       "label": "Remove /ask",
-      "what": "Removes the /ask skill and hook from Claude Code on this Mac and turns off questions from agents here. Claude Code's settings file goes back to how it was, unless something else changed it since.",
+      "what": "Removes /ask from Claude Code and Codex on this Mac (both skills and the hook) and turns off questions from agents here. Claude Code's settings file goes back to how it was, unless something else changed it since.",
       "class": "local",
       "value": "plain",
       "rows": [
@@ -2180,8 +2124,8 @@
         "not installed"
       ],
       "page": "multiplayer",
-      "label": "/ask in Claude",
-      "what": "Whether /ask is installed for Claude Code on this Mac. partial means a part is missing or was changed by hand; modularos do ask.install puts it back, unless a file there is not from modularOS.",
+      "label": "/ask",
+      "what": "Installation status of /ask on this Mac. For a read-only check inside the asking session, use modularos ask --check. With the widget hidden, open People from the menu bar and manage /ask in Settings under Multiplayer.",
       "class": "local",
       "value": "plain",
       "rows": []
@@ -2369,64 +2313,6 @@
       "value": "plain",
       "rows": [
         "SettingsRows.module/disconnect"
-      ]
-    },
-    {
-      "key": "superagent.mode",
-      "kind": "status",
-      "type": "enum",
-      "values": [
-        "prepare",
-        "countdown",
-        "autopilot"
-      ],
-      "page": "superagent",
-      "label": "mode",
-      "what": "How the superagent sends prompts. Only the person picks autopilot.",
-      "class": "person-only",
-      "show": "superagent",
-      "value": "plain",
-      "rows": [
-        "SettingsRows.superagent/mode",
-        "SuperagentSettingsActions.setMode"
-      ]
-    },
-    {
-      "key": "superagent.chronicle",
-      "kind": "set",
-      "type": "enum",
-      "values": [
-        "on",
-        "off"
-      ],
-      "page": "superagent",
-      "label": "chronicle",
-      "what": "Glauka keeps your prompts, turn summaries and results as text files on this Mac.",
-      "class": "local",
-      "value": "plain",
-      "rows": [
-        "SettingsRows.superagent/chronicle",
-        "SuperagentSettingsActions.setKronika"
-      ]
-    },
-    {
-      "key": "superagent.chronicle-folder",
-      "kind": "status",
-      "type": "enum",
-      "values": [
-        "default",
-        "chosen"
-      ],
-      "page": "superagent",
-      "label": "folder",
-      "what": "Whether the chronicle uses its own folder. Only the person picks it.",
-      "class": "person-only",
-      "show": "superagent",
-      "value": "plain",
-      "rows": [
-        "SettingsRows.superagent/folder",
-        "SuperagentSettingsActions.chooseDir",
-        "SuperagentSettingsActions.defaultDir"
       ]
     },
     {
@@ -3115,35 +3001,43 @@
     },
     {
       "row": "MPAction.allowSuperagent",
-      "why": "A decision on one person's request (the agent answering it, Always allow from its card, starting an agent, replying to the agent) stays with the person at the card."
+      "why": "A decision on one person's request (Let my agent answer, Always for that person from its card) stays with the person at the card."
     },
     {
       "row": "MPAction.alwaysAllowSuperagent",
-      "why": "A decision on one person's request (the agent answering it, Always allow from its card, starting an agent, replying to the agent) stays with the person at the card."
-    },
-    {
-      "row": "MPAction.startAgent",
-      "why": "A decision on one person's request (the agent answering it, Always allow from its card, starting an agent, replying to the agent) stays with the person at the card."
-    },
-    {
-      "row": "MPAction.armOwnerReply",
-      "why": "A decision on one person's request (the agent answering it, Always allow from its card, starting an agent, replying to the agent) stays with the person at the card."
-    },
-    {
-      "row": "MPAction.sendOwnerReply",
-      "why": "A decision on one person's request (the agent answering it, Always allow from its card, starting an agent, replying to the agent) stays with the person at the card."
+      "why": "A decision on one person's request (Let my agent answer, Always for that person from its card) stays with the person at the card."
     },
     {
       "row": "MultiplayerAgentAnswerActions.alwaysAllow",
-      "why": "Always allow for one named person is the person's choice; names do not leave the app. To turn it off for everyone: modularos do multiplayer.always-allow.revoke-all."
+      "why": "Always allow for one named person is the person's choice on a request card; names do not leave the app, and the answers still wait for Send unless that person has Send without asking. To turn it off for everyone: modularos do multiplayer.always-allow.revoke-all."
     },
     {
       "row": "MultiplayerAgentAnswerActions.holdAnswers",
-      "why": "Hold answers for one named person is the person's choice; names do not leave the app. To hold for everyone: modularos do multiplayer.hold-answers.all-on."
+      "why": "Send without asking for one named person is the person's choice, only in the app; names do not leave the app. To review answers for everyone again: modularos do multiplayer.hold-answers.all-on."
+    },
+    {
+      "row": "MultiplayerAgentAnswerActions.openGuide",
+      "why": "Opens the modularOS guide to set what the agent knows; nothing to change here. The person edits superagent.md with the guide."
     },
     {
       "row": "MPAction.sendHeldAnswer",
       "why": "Sending a held answer of the agent to one person stays with the person at the card."
+    },
+    {
+      "row": "MPAction.editHeldAnswer",
+      "why": "Editing and sending a held answer of the agent to one person stays with the person at the card."
+    },
+    {
+      "row": "MPAction.armSelfAnswer",
+      "why": "Answer yourself, when the agent does not know, is the person's own text to one person; it stays with the person at the card."
+    },
+    {
+      "row": "MPAction.sendSelfAnswer",
+      "why": "Answer yourself, when the agent does not know, is the person's own text to one person; it stays with the person at the card."
+    },
+    {
+      "row": "MPAction.dontSend",
+      "why": "Not sending the agent's answer to one person is a decision that stays with the person at the card."
     }
   ]
 }

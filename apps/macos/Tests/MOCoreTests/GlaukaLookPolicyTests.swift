@@ -1,5 +1,5 @@
-// Autopilot Glauki, etap 1, pakiet F3-APP (projekt §2 stan 1b, §10): sekrety w tekście zrzutu, lista programów,
-// tryb bez obrazu, pętla „patrzy i słucha” (3 s ciszy = sam zrzut, ⌥V/Enter wysyła wcześniej, × wyrzuca, Esc kasuje).
+// Look (F3-APP §10 → WP-SUPERAGENT-CC §16.2, §16.6): sekrety w tekście zrzutu, lista programów, tryb bez obrazu,
+// Look tylko z kliknięcia (bez mikrofonu i skrótu), pytanie o sekret kursorem, Esc anuluje.
 // Klucze w testach są zmyślone i niedziałające (wzorce, nie sekrety).
 import Foundation
 import Testing
@@ -65,71 +65,73 @@ import Testing
     #expect(long?.text.count == 6000 && long?.shot == "s1")
   }
 
-  @Test func silenceSendsShotOnly() {
+  /// Look z kliknięcia (WP-SUPERAGENT-CC §16.2): zrzut → wysyłka od razu, bez mikrofonu, słów i skrótu.
+  @Test func clickSendsShot() {
     var s = GlaukaLookSession()
-    #expect(s.trigger(now: 0, serviceLook: "image") == [.startListening])
-    #expect(s.shotReady(name: "n1", text: "FAIL src/a.test.ts", frontApp: "md.obsidian", now: 100).isEmpty)
-    #expect(s.tick(now: 3_099).isEmpty)
-    let fx = s.tick(now: 3_100)
-    #expect(fx == [.stopListening, .submit(message: "", look: GlaukaLookPayload(shot: "n1", text: "FAIL src/a.test.ts",
-                                                                                 frontApp: "md.obsidian", noImage: false))])
-    #expect(s.phase == .sent)
-  }
-
-  @Test func wordsThenSecondShortcut() {
-    var s = GlaukaLookSession()
-    _ = s.trigger(now: 0, serviceLook: "image")
-    _ = s.shotReady(name: "n1", text: "ok", frontApp: nil, now: 0)
-    s.heard("fix this", now: 1_000)
-    #expect(s.tick(now: 9_000).isEmpty)                    // były słowa: cisza nie wysyła
-    let fx = s.trigger(now: 9_100, serviceLook: "image")   // drugie ⌥V = wyślij
-    #expect(fx.last == .submit(message: "fix this", look: GlaukaLookPayload(shot: "n1", text: "ok", frontApp: nil, noImage: false)))
-    // ⌥V w trakcie zrzutu = nic.
+    #expect(s.trigger(serviceLook: "image").isEmpty && s.phase == .shooting && s.active)
+    #expect(s.trigger(serviceLook: "image").isEmpty, "kolejny klik w trakcie zrzutu nic nie robi")
+    let fx = s.shotReady(name: "n1", text: "FAIL src/a.test.ts", frontApp: "md.obsidian")
+    #expect(fx == [.submit(GlaukaLookPayload(shot: "n1", text: "FAIL src/a.test.ts", frontApp: "md.obsidian", noImage: false))])
+    #expect(s.phase == .sent && !s.active)
+    // Tryb „tylko tekst” usługi: obraz kasowany przed wysyłką.
     var t = GlaukaLookSession()
-    _ = t.trigger(now: 0, serviceLook: nil)
-    #expect(t.trigger(now: 10, serviceLook: nil).isEmpty)
+    _ = t.trigger(serviceLook: "text")
+    #expect(t.shotReady(name: "n2", text: "ok", frontApp: nil)
+      == [.deleteShot, .submit(GlaukaLookPayload(shot: nil, text: "ok", frontApp: nil, noImage: true))])
   }
 
+  /// Sekret na zrzucie: pytanie odpowiadane wyłącznie kliknięciem (Text only / Send anyway / Cancel).
   @Test func secretAsks() {
-    var s = GlaukaLookSession()
-    _ = s.trigger(now: 0, serviceLook: "image")
     let fake = "AKIA" + String(repeating: "Q", count: 16)
-    _ = s.shotReady(name: "n1", text: "env \(fake)", frontApp: "com.googlecode.iterm2", now: 0)
-    #expect(s.submit(now: 10) == [.stopListening] && s.phase == .askingSecret(kinds: ["aws"]))
-    let fx = s.answerSecret(.textOnly)
-    #expect(fx == [.deleteShot, .submit(message: "", look: GlaukaLookPayload(shot: nil, text: "env [hidden]",
-                                                                             frontApp: "com.googlecode.iterm2", noImage: true))])
+    var s = GlaukaLookSession()
+    _ = s.trigger(serviceLook: "image")
+    #expect(s.shotReady(name: "n1", text: "env \(fake)", frontApp: "com.googlecode.iterm2").isEmpty)
+    #expect(s.phase == .askingSecret(kinds: ["aws"]))
+    #expect(s.answerSecret(.textOnly) == [.deleteShot, .submit(GlaukaLookPayload(shot: nil, text: "env [hidden]",
+                                                                                frontApp: "com.googlecode.iterm2", noImage: true))])
     var a = GlaukaLookSession()
-    _ = a.trigger(now: 0, serviceLook: "image")
-    _ = a.shotReady(name: "n2", text: fake, frontApp: nil, now: 0)
-    _ = a.submit(now: 1)
-    #expect(a.answerSecret(.anyway).last == .submit(message: "", look: GlaukaLookPayload(shot: "n2", text: fake, frontApp: nil, noImage: false, secretOk: true)))
+    _ = a.trigger(serviceLook: "image")
+    _ = a.shotReady(name: "n2", text: fake, frontApp: nil)
+    #expect(a.answerSecret(.anyway) == [.submit(GlaukaLookPayload(shot: "n2", text: fake, frontApp: nil, noImage: false, secretOk: true))])
     var c = GlaukaLookSession()
-    _ = c.trigger(now: 0, serviceLook: "image")
-    _ = c.shotReady(name: "n3", text: fake, frontApp: nil, now: 0)
-    _ = c.submit(now: 1)
+    _ = c.trigger(serviceLook: "image")
+    _ = c.shotReady(name: "n3", text: fake, frontApp: nil)
     #expect(c.answerSecret(.cancel) == [.deleteShot] && c.phase == .idle)
+    #expect(c.answerSecret(.anyway).isEmpty, "po zamknięciu pytania nic nie wychodzi")
   }
 
-  @Test func dropEscAndPasswordManager() {
-    var s = GlaukaLookSession()
-    _ = s.trigger(now: 0, serviceLook: "image")
-    _ = s.shotReady(name: "n1", text: "x", frontApp: nil, now: 0)
-    #expect(s.dropShot() == [.deleteShot])
-    #expect(s.tick(now: 5_000).isEmpty)                    // po × cisza nie wysyła pustego
-    s.heard("what is new", now: 5_100)
-    #expect(s.submit(now: 5_200).last == .submit(message: "what is new", look: GlaukaLookPayload(shot: nil, text: "", frontApp: nil, noImage: true)))
+  @Test func escLockPasswordManagerAndFailure() {
+    let fake = "AKIA" + String(repeating: "Q", count: 16)
     var e = GlaukaLookSession()
-    _ = e.trigger(now: 0, serviceLook: "image")
-    _ = e.shotReady(name: "n1", text: "x", frontApp: nil, now: 0)
-    #expect(e.cancel() == [.stopListening, .deleteShot] && e.phase == .idle)
+    _ = e.trigger(serviceLook: "image")
+    _ = e.shotReady(name: "n1", text: fake, frontApp: nil)
+    #expect(e.cancel() == [.deleteShot] && e.phase == .idle)
+    var l = GlaukaLookSession()
+    _ = l.trigger(serviceLook: "image")
+    _ = l.shotReady(name: "n1", text: fake, frontApp: nil)
+    #expect(l.lock() == [.deleteShot] && l.phase == .idle && l.shot == nil)
     var p = GlaukaLookSession()
-    _ = p.trigger(now: 0, serviceLook: "image")
-    #expect(p.shotReady(name: "n1", text: "", frontApp: "com.bitwarden.desktop", now: 0)
-      == [.deleteShot, .stopListening, .say("I don't look at password managers.")])
+    _ = p.trigger(serviceLook: "image")
+    #expect(p.shotReady(name: "n1", text: "", frontApp: "com.bitwarden.desktop") == [.deleteShot, .say("I don't look at password managers.")])
     var f = GlaukaLookSession()
-    _ = f.trigger(now: 0, serviceLook: "image")
-    #expect(f.shotFailed("Glauka needs Screen Recording.") == [.stopListening, .say("Glauka needs Screen Recording.")])
+    _ = f.trigger(serviceLook: "image")
+    #expect(f.shotFailed("Glauka needs Screen Recording.") == [.say("Glauka needs Screen Recording.")] && f.phase == .idle)
+    // Spóźniony zrzut po Esc: tylko skasowany.
+    #expect(f.shotReady(name: "late", text: "x", frontApp: nil) == [.deleteShot])
+  }
+
+  /// §16.6: przy Look jedynym klawiszem jest Esc (bez modyfikatorów); Enter, spacja i ⌘↵ nigdy nie trafiają do Look.
+  @Test func onlyEscapeRoutes() {
+    for src in [GlaukaLoopKeyPolicy.Source.owl, .other] {
+      #expect(GlaukaLoopKeyPolicy.routes(keyCode: 53, modifiers: false, source: src, lookActive: true))
+      #expect(!GlaukaLoopKeyPolicy.routes(keyCode: 53, modifiers: false, source: src, lookActive: false))
+      for k: UInt16 in [36, 76, 49] {
+        #expect(!GlaukaLoopKeyPolicy.routes(keyCode: k, modifiers: false, source: src, lookActive: true))
+        #expect(!GlaukaLoopKeyPolicy.routes(keyCode: k, modifiers: true, source: src, lookActive: true))
+      }
+    }
+    #expect(GlaukaLoopKeyPolicy.escapeEverywhere(.askingSecret(kinds: ["aws"])))
+    #expect(!GlaukaLoopKeyPolicy.escapeEverywhere(.shooting) && !GlaukaLoopKeyPolicy.escapeEverywhere(.sent))
   }
 
   // Z1 (17.11): wspólny plik przypadków z usługą (`core/packages/daemon/src/core/fixtures/glauka-secrets.json`).

@@ -102,7 +102,7 @@
 "status.card.writing" = "Saving…";
 "status.claude.available" = "board tasks work · Claude Code %@";
 "status.claude.detail" = "%@ · version %@";
-"status.claude.noClaude" = "Not on this Mac. Glauka and advisors can use Codex instead.";
+"status.claude.noClaude" = "Not on this Mac. Your Superagent, the owl and the advisors need it; agent cards can use Codex.";
 "status.claude.notLoggedIn" = "Claude Code isn't signed in — run claude in Terminal and sign in";
 "status.claude.protocol" = "this Claude Code version isn't supported yet";
 "status.claude.tooOld" = "older than required: update it (claude update)";

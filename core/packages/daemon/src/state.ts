@@ -77,6 +77,8 @@ export interface SessionRec {
   /** Kto rozstrzyga prośby o zgodę tej sesji Codexa (`approvals_reviewer` z pliku sesji): `user` = człowiek, `auto` =
    *  automatyczny recenzent Codexa (`auto_review`); brak/null = nieznane. Nie trafia na dysk. */
   codexReviewer?: CodexReviewer | null;
+  /** Tylko lokalna obserwacja pliku do pierwszego hooka. Bez PID, ścieżek, uprawnień i zapisu na dysk. */
+  codexObserved?: true;
   /** Liczba poleceń w tle (`background_tasks` ze statusem `running`) z ostatniego Stop; sam licznik, bez polecenia i
    *  opisu. Faza zostaje zwykła (po Stop `idle`): wiersz dostaje tylko dopisek, póki Stop następnej tury (zwykle tej z
    *  `<task-notification>`) nie poda innej liczby, w granicy `BACKGROUND_NOTE_MAX_MS`. Brak/0 = nic w tle. Nie trafia
@@ -127,7 +129,9 @@ export interface ProcSessionInfo {
 }
 
 export type AgentEvent =
-  | (HookBase & { kind: "session.start"; cwd: string | null; source: StartSource; title?: string | null; model?: string | null })
+  | (HookBase & { kind: "session.start"; cwd: string | null; source: StartSource; title?: string | null; model?: string | null;
+      /** Hook z tego samego PID dostarczony po prompcie. Wyznacza go odbiorca, nie treść żądania. */
+      lateCodexStart?: true })
   | (HookBase & { kind: "prompt" })
   | (HookBase & { kind: "decision.requested"; requestId: string; toolName: string; toolUseId?: string | null; agentId?: string | null })
   | (HookBase & { kind: "decision.answered"; requestId: string })
@@ -154,9 +158,10 @@ export type AgentEvent =
   | (HookBase & { kind: "codex.permission"; toolName?: string | null; toolUseId?: string | null })
   | (HookBase & { kind: "codex.stop"; messageHead?: string | null })
   | (HookBase & { kind: "codex.interrupt" })
-  | { kind: "codex.metadata"; sid: string; at: number; title?: string; model?: string; permissionMode?: PermissionMode;
+  | { kind: "codex.metadata"; sid: string; at: number; title?: string; model?: string; permissionMode?: PermissionMode | null;
       reviewer?: CodexReviewer | null }
-  | { kind: "codex.rollout"; sid: string; at: number; phase: "working" | "idle"; completed: boolean }
+  | { kind: "codex.rollout"; sid: string; at: number; phase: "working" | "idle"; completed: boolean; startedAt?: number }
+  | { kind: "codex.scan"; at: number; sessions: { sid: string; startedAt: number }[] }
   | { kind: "cli.sync"; at: number; sessions: CliSessionInfo[] }
   | { kind: "proc.sync"; at: number; sessions: ProcSessionInfo[] }
   | { kind: "rollout.touch"; sid: string; at: number; mtime: number }
@@ -267,6 +272,7 @@ function mergeTerminal(cur: SessionTerminal, t: TerminalMeta | undefined, overwr
  *  brakujące metadane uzupełnione (nadpisuje je dopiero session.start). */
 function hookCommon(rec: SessionRec, ev: HookEvent): Partial<SessionRec> {
   return {
+    ...(rec.codexObserved ? { codexObserved: undefined } : {}),
     lastHookAt: Math.max(rec.lastHookAt ?? ev.at, ev.at),
     lastEventAt: Math.max(rec.lastEventAt, ev.at),
     phaseSrc: "hook",
@@ -319,6 +325,14 @@ function applyHook(prev: SessionRec | undefined, ev: HookEvent): Step {
 
   if (ev.kind === "session.start") {
     if (prev && prev.endedAt !== null && ev.at < prev.endedAt) return keep; // start sprzed końca
+    if (ev.lateCodexStart && ev.agent === "codex" && prev?.agent === "codex") {
+      if (prev.endedAt !== null) return keep;
+      return { rec: patch(prev, {
+        cwd: prev.cwd ?? ev.cwd, transcriptPath: prev.transcriptPath ?? ev.transcriptPath ?? null,
+        title: prev.title ?? ev.title ?? null, model: prev.model ?? ev.model ?? null,
+        terminal: mergeTerminal(prev.terminal, ev.terminal, false),
+      }), superseded: EMPTY };
+    }
     const base = prev ?? newRec(ev.sid, ev.agent, ev.at);
     const meta: Partial<SessionRec> = {
       ...hookCommon(base, ev),
@@ -577,26 +591,47 @@ function commit(state: State, changed: Record<string, SessionRec>, superseded: s
 
 export function reduce(state: State, ev: AgentEvent): State {
   switch (ev.kind) {
+    case "codex.scan": {
+      // Jedynie monitor może utworzyć i usunąć taki rekord. Hook, także przychodzący w trakcie odczytu,
+      // przejmuje ten sam SID i odtąd ma własny cykl życia. Samo znalezienie pliku nie oznacza pracy.
+      const keep = new Set(ev.sessions.map(s => s.sid));
+      const sessions = { ...state.sessions };
+      let changed = false;
+      for (const rec of Object.values(sessions)) {
+        if (rec.codexObserved && !keep.has(rec.sid)) { delete sessions[rec.sid]; changed = true; }
+      }
+      for (const { sid, startedAt } of ev.sessions) {
+        if (sessions[sid] || !Number.isFinite(startedAt)) continue;
+        sessions[sid] = { ...newRec(sid, "codex", startedAt), phaseSrc: "rollout", lastEventAt: 0, codexObserved: true, rev: 1 };
+        changed = true;
+      }
+      return changed ? { sessions, rev: state.rev + 1, lastSuperseded: EMPTY } : state;
+    }
     case "codex.metadata": {
       const rec = state.sessions[ev.sid];
       if (!rec || rec.agent !== "codex") return state;
       const title = typeof ev.title === "string" && ev.title.trim() && !/[\x00-\x1f\x7f]/.test(ev.title) ? ev.title.trim().slice(0, 240) : undefined;
       const model = typeof ev.model === "string" && /^[\w.:-]{1,100}$/.test(ev.model) ? ev.model : undefined;
-      const permissionMode = ev.permissionMode && PERMISSION_MODES.includes(ev.permissionMode) ? ev.permissionMode : undefined;
-      const reviewer = ev.reviewer === null || ev.reviewer === "user" || ev.reviewer === "auto" ? ev.reviewer : undefined;
-      return commit(state, { [ev.sid]: patch(rec, { ...(title ? { title } : {}), ...(model ? { model } : {}), ...(permissionMode ? { permissionMode } : {}),
+      // Sam plik nie może ustawić sposobu obsługi pierwszej prośby o zgodę.
+      const permissionMode = !rec.codexObserved && ev.permissionMode !== undefined
+        ? ev.permissionMode && PERMISSION_MODES.includes(ev.permissionMode) ? ev.permissionMode : null : undefined;
+      const reviewer = !rec.codexObserved && (ev.reviewer === null || ev.reviewer === "user" || ev.reviewer === "auto") ? ev.reviewer : undefined;
+      return commit(state, { [ev.sid]: patch(rec, { ...(title ? { title } : {}), ...(model ? { model } : {}), ...(permissionMode !== undefined ? { permissionMode } : {}),
         ...(reviewer !== undefined ? { codexReviewer: reviewer } : {}) }) }, EMPTY);
     }
     case "codex.rollout": {
       const rec = state.sessions[ev.sid];
-      if (!rec || rec.agent !== "codex" || !Number.isFinite(ev.at) || ev.at < rec.lastEventAt) return state;
+      if (!rec || rec.agent !== "codex" || rec.endedBy === "hook" || !Number.isFinite(ev.at) || ev.at < rec.lastEventAt) return state;
       // Po restarcie ta sama ostatnia linia może potwierdzić zapisaną fazę. Remis z hookiem wygrywa hook.
-      if (ev.at === rec.lastEventAt && (rec.phaseSrc !== "restored" || rec.phase !== ev.phase || rec.lastHookAt === ev.at)) return state;
+      const sameMillisecond = rec.phaseSrc === "rollout" && ev.phase !== rec.phase;
+      if (ev.at === rec.lastEventAt && !sameMillisecond
+          && (rec.phaseSrc !== "restored" || rec.phase !== ev.phase || rec.lastHookAt === ev.at)) return state;
       // Zdarzenie z pliku nie wypiera nowszego hooka ani nie odtwarza starych decyzji.
       return commit(state, { [ev.sid]: patch(rec, {
         phase: ev.phase, phaseSrc: "rollout", certainty: "certain", lastEventAt: ev.at,
         endedAt: null, endedBy: null, detail: "", waitTool: null,
-        ...(ev.phase === "working" ? { turnStartedAt: ev.at } : {}),
+        ...(ev.phase === "working" ? { turnStartedAt: ev.at }
+          : ev.startedAt && ev.startedAt <= ev.at ? { turnStartedAt: Math.max(rec.turnStartedAt ?? 0, ev.startedAt) } : {}),
         ...(ev.completed ? { lastStop: { at: ev.at, messageHead: null } } : ev.phase === "idle" ? { lastStop: null } : {}),
       }) }, EMPTY);
     }
@@ -614,6 +649,7 @@ export function reduce(state: State, ev: AgentEvent): State {
       const changed: Record<string, SessionRec> = {};
       const superseded: string[] = [];
       for (const [sid, rec] of Object.entries(state.sessions)) {
+        if (rec.codexObserved) continue;
         const step = applyProc(rec, live.get(sid), ev.at);
         if (step.rec && step.rec !== rec) changed[sid] = step.rec;
         superseded.push(...step.superseded);
@@ -651,8 +687,8 @@ const SNAPSHOT_VERSION = 1;
 /** JSON do zapisu na dysku: bez pending (decyzje mostka nie przeżywają restartu), bez licznika poleceń w tle (dopisek
  *  nie wraca po restarcie) i bez pól technicznych uzgadniania. */
 export function snapshotForStorage(state: State): string {
-  const sessions = Object.values(state.sessions).map((r) => {
-    const { pending: _p, subPending: _s, cliDisagree: _c, inProc: _i, procMissing: _m, background: _b, ...rest } = r;
+  const sessions = Object.values(state.sessions).filter(r => !r.codexObserved).map((r) => {
+    const { pending: _p, subPending: _s, cliDisagree: _c, inProc: _i, procMissing: _m, background: _b, codexReviewer: _r, ...rest } = r;
     return rest;
   });
   return JSON.stringify({ v: SNAPSHOT_VERSION, rev: state.rev, sessions });

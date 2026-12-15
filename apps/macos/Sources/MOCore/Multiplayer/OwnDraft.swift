@@ -5,18 +5,19 @@
 //
 // Zasady, których pilnuje (testy w `OwnDraftTests`):
 //   · podgląd (`own/preview`) pobiera się raz, po `↵`; pisanie nie woła usługi; zmiana tekstu kasuje podgląd i token;
-//   · sam Enter przy wykrytym sekrecie nic nie wysyła: silny sekret nie ma żadnej akcji wysyłki, a zamaskowana wartość
-//     wychodzi tylko po `⌘↵` albo kliku, najwcześniej `MultiplayerQuestionPane.reconfirmPauseMs` po pokazaniu maski,
+//   · żaden klawisz nie wysyła szkicu (D10 z 14.12: żadnych `↵`/`⌘↵` na kartach zgody i wysyłki): `send`, `try again`
+//     i `send as shown` to wyłącznie kliknięcia (pozycje linii bez klawisza, `GlaukaReplyRows.ownAction`; przyciski
+//     po prawej, `RightDraft.route` połyka `↵` i `⌘↵`). Silny sekret nie ma żadnej akcji wysyłki, a zamaskowana
+//     wartość wychodzi tylko po kliku, najwcześniej `MultiplayerQuestionPane.reconfirmPauseMs` po pokazaniu maski,
 //     z `confirm` podglądu; maska pokazana na nowo (powrót fokusu do szkicu, pokazanie schowanej postaci) liczy
 //     przerwę od nowa, a przy schowanej postaci druga zgoda nic nie wysyła;
-//   · powtórzenie przytrzymanego klawisza nie jest gestem: `↵`, `⌘↵` i `esc` działają raz, jak w panelu
-//     (`MPKeyRoute`), więc ⌘↵ przytrzymany z nawyku przed pojawieniem się maski niczego nie wysyła;
+//   · powtórzenie przytrzymanego klawisza nie jest gestem: `esc` działa raz, jak w panelu (`MPKeyRoute`);
 //   · wygasły podgląd (409 `preview-expired`) aplikacja pobiera jeszcze raz i wysyła bez pytania, ale tylko gdy wyjdzie
 //     dokładnie ten tekst, który człowiek już zatwierdził;
 //   · wysyłka o nieznanym wyniku (brak odpowiedzi albo limit czasu, 409 `in-progress`, błąd usługi po zapisie, 200 bez
-//     czytelnego zadania) nie proponuje `↵ try again`: prompt mógł już dojść, a ponowienie wysłałoby go drugi raz.
+//     czytelnego zadania) nie proponuje `try again`: prompt mógł już dojść, a ponowienie wysłałoby go drugi raz.
 //     W rozmowie zostaje linia `may have reached mini` i idzie jeden odczyt `outbox`; znalezione zadanie zmienia ją
-//     w zwykły stan zadania. `↵ try again` jest tylko po jednoznacznej odmowie usługi, po której nic nie wyszło;
+//     w zwykły stan zadania. `try again` jest tylko po jednoznacznej odmowie usługi, po której nic nie wyszło;
 //   · `esc` po `↵`, zanim `own/send` odda numer zadania, nie czyści linii po cichu: prośba czeka na numer i kończy się
 //     jednym `outbox/{id}/cancel`; przy wyniku nieznanym czeka na zadanie z odczytu `outbox`; dopiero jednoznaczna
 //     odmowa daje `not sent` i szkic wraca;
@@ -171,16 +172,21 @@ public enum OwnDraftPhase: Equatable, Sendable {
   case checking
   /// Silny sekret: nic nie wychodzi, dopóki tekst się nie zmieni.
   case blocked
-  /// Zamaskowana wartość: wychodzi `exact` (już zamaskowany) po `⌘↵`, z `confirm`.
+  /// Zamaskowana wartość: wychodzi `exact` (już zamaskowany) po kliku `send as shown`, z `confirm`.
   case masked
-  /// Usługa jednoznacznie odmówiła i nic nie wyszło: `↵ try again`.
+  /// Usługa jednoznacznie odmówiła i nic nie wyszło: klik `try again`.
   case couldNotSend
 }
 
 public struct OwnDraft: Equatable, Sendable {
   public static let maxText = 4_000
   /// Linia pod promptem przy masce.
-  public static let enterAlone = "Enter alone won’t send a changed text"
+  public static let enterAlone = "Keys won’t send a changed text · click send as shown"
+  /// Słowa pozycji wysyłki w linii klawiszy: bez klawisza, tylko klik (`GlaukaReplyRows.ownAction`).
+  public static let sendAsShownWord = "send as shown"
+  public static let tryAgainWord = "try again"
+  /// Koniec słowa pozycji `send` (`enterWord`), po którym trasa rozpoznaje klik.
+  public static let enterWordTail = " · no one is asked"
   public static let checkingLine = "checking what leaves…"
 
   public var addressee: OwnAddressee
@@ -201,7 +207,7 @@ public struct OwnDraft: Equatable, Sendable {
   public internal(set) var onScreen = true
   /// Fragmenty wpisanego tekstu, które usługa zamaskowała (czerwone przy silnym sekrecie, bursztynowe przy masce).
   public internal(set) var spans: [MPSpan] = []
-  /// Tekst, który człowiek zatwierdził (`↵` przy czystym podglądzie, `⌘↵` przy masce); ciche ponowienie po wygasłym
+  /// Tekst, który człowiek zatwierdził (klik `send` przy czystym podglądzie, `send as shown` przy masce); ciche ponowienie po wygasłym
   /// podglądzie wysyła tylko dokładnie ten tekst.
   var approvedExact: String?
   var retriedExpired = false
@@ -224,9 +230,10 @@ public struct OwnDraft: Equatable, Sendable {
     self.reach = reach
   }
 
-  /// Słowo przy `↵`: `run on mini · no one is asked`, przy uśpionym Macu `queue for mini · no one is asked`.
+  /// Słowo pozycji wysyłki (tylko klik): `run on mini · no one is asked`, przy uśpionym Macu `queue for mini · no one
+  /// is asked`.
   public var enterWord: String {
-    (reach == .asleep ? "queue for " : "run on ") + addressee.mac + " · no one is asked"
+    (reach == .asleep ? "queue for " : "run on ") + addressee.mac + OwnDraft.enterWordTail
   }
 
   /// Linia pod promptem przy masce: `→ leaves as [redacted:hex]`.
@@ -264,9 +271,9 @@ public struct OwnDraft: Equatable, Sendable {
     case .blocked:
       return GlaukaKeyLine([K("", "secret in text · remove it to send", tone: .failed), esc])
     case .masked:
-      return GlaukaKeyLine([K("⌘↵", "send as shown"), K("esc", "edit")])
+      return GlaukaKeyLine([K("", OwnDraft.sendAsShownWord), K("esc", "edit")])
     case .couldNotSend:
-      return GlaukaKeyLine([K("", "could not send", tone: .failed), K("↵", "try again"), esc])
+      return GlaukaKeyLine([K("", "could not send", tone: .failed), K("", OwnDraft.tryAgainWord), esc])
     case .editing:
       break
     }
@@ -276,11 +283,11 @@ public struct OwnDraft: Equatable, Sendable {
     case .closed:
       return GlaukaKeyLine([K("", "its session was closed", tone: .failed), esc])
     case .asleep:
-      var left = [K("↵", enterWord)]
+      var left = [K("", enterWord)]
       if let c = counter { left.append(K("↑↓", c)) }
       return GlaukaKeyLine(left + [esc])
     case .unknown, .idle, .working, .pending:
-      var left = [K("↵", enterWord)]
+      var left = [K("", enterWord)]
       if let c = counter { left.append(K("↑↓", c)) }
       return GlaukaKeyLine(left + [K("⇥", "Glauka"), K("⌘C", "copy"), esc], [K("⌘D", "speak")])
     }
@@ -324,7 +331,7 @@ public struct OwnDraft: Equatable, Sendable {
     return [.preview(to: addressee.peerId, sid: addressee.sid, text: text, call: 0)]
   }
 
-  /// `⌘↵` albo klik `send as shown`: tylko przy masce na widoku, nowym naciśnięciem (nie powtórzeniem przytrzymanego
+  /// Klik `send as shown`: tylko przy masce na widoku, nowym naciśnięciem (nie powtórzeniem przytrzymanego
   /// klawisza) i najwcześniej po przerwie od jej pokazania.
   mutating func sendAsShown(now: Double, isRepeat: Bool) -> [OwnDraftEffect] {
     guard !isRepeat, inView, onScreen, phase == .masked, let t = token, let c = confirm,

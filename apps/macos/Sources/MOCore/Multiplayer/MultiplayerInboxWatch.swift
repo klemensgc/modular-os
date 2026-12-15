@@ -106,10 +106,29 @@ public final class MultiplayerInboxWatch {
   public private(set) var band: MultiplayerBandAsk?
   /// Czekające pytania (do licznika i do wiersza w Ustawieniach).
   public private(set) var waiting: [MultiplayerInboxRow] = []
+  /// Po zgodzie: właściciel musi jeszcze przejrzeć odpowiedź albo odpowiedzieć własnemu agentowi.
+  public private(set) var reviews: [MultiplayerInboxRow] = []
   /// Etap 4: prośby agentów tego Maca czekające na „Send” (`GET board`); do licznika w pasku menu.
   public private(set) var asksWaiting = 0
   /// Etap 4: pary, do których te prośby idą (kropka przy osobie w kolumnie People).
   public private(set) var asksWaitingPeers: Set<String> = []
+  public enum MenuTarget: Equatable, Sendable {
+    case question(String)
+    case thread(String)
+    case people
+  }
+
+  /// Licznik i klik pochodzą z tego samego odczytu. Prośba lokalnego agenta ma osobny czas na kliknięcie Send.
+  public var menuCount: Int { waiting.count + reviews.count + asksWaiting }
+  public var menuTarget: MenuTarget {
+    if asksWaiting > 0, let peer = asksWaitingPeers.filter({ !$0.isEmpty }).min() { return .thread(peer) }
+    if let row = waiting.first ?? reviews.first { return .question(row.id) }
+    return .people
+  }
+
+  public func peer(for question: String) -> String? {
+    waiting.first { $0.id == question }?.peerId ?? reviews.first { $0.id == question }?.peerId
+  }
   public var onChange: (() -> Void)?
 
   /// - Parameters:
@@ -178,9 +197,10 @@ public final class MultiplayerInboxWatch {
   /// Bez znaku i bez listy; `withdraw` zdejmuje też wszystkie dostarczone powiadomienia (Multiplayer wyłączony).
   private func clear(withdraw: Bool) {
     if withdraw { retract(shown); errors = [:] }
-    guard band != nil || !waiting.isEmpty || asksWaiting != 0 || !asksWaitingPeers.isEmpty else { return }
+    guard band != nil || !waiting.isEmpty || !reviews.isEmpty || asksWaiting != 0 || !asksWaitingPeers.isEmpty else { return }
     band = nil
     waiting = []
+    reviews = []
     asksWaiting = 0
     asksWaitingPeers = []
     onChange?()
@@ -208,9 +228,11 @@ public final class MultiplayerInboxWatch {
       let pid = r.peerId ?? ""
       return MultiplayerBandAsk(peerId: pid, metal: metals()[pid] ?? MultiplayerPeopleLook.metals[0], count: open.count, questionId: r.id)
     }
-    if next != band || open != waiting {
+    let review = accepting ? rows.filter(\.needsReview).sorted { $0.deliveredAt < $1.deliveredAt } : []
+    if next != band || open != waiting || review != reviews {
       band = next
       waiting = open
+      reviews = review
       onChange?()
     }
   }

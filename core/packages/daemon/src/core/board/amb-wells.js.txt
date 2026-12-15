@@ -1,0 +1,405 @@
+/* Flux wells: ambient animation for the agent board.
+   Fluid: Flux by Sander Melnikov (MIT), github.com/sandydoo/flux, loaded from the local bundle (index.js + wasm).
+   Flux colours each line from a VELOCITY-indexed lookup (texture(colorTexture, 0.5 * velocity + 0.5)),
+   not from its screen position, so per-agent regions are drawn by a multiply "lens" canvas laid over the fluid:
+   near-black everywhere, a feathered pool of the agent's state colour at each well. Lines light up only inside wells. */
+(function () {
+  var KEY = "wells";
+  var FH = window.__fluxHost || (window.__fluxHost = { flux: null, ready: [], hooked: false, injected: false, paused: false, offset: 0, pausedAt: 0, lastT: 0 });
+  // Capture the wasm-bindgen Flux instance BEFORE index.js loads (technique from probe-copper.html, extended):
+  // the WebGPU path builds it via Object.create (static new -> __wrap), the WebGL2 path via a plain constructor,
+  // which still passes through FinalizationRegistry.register(this, ...). Both hooks patch the shared prototype's animate.
+  function hookProto(proto) {
+    if (!proto || typeof proto.animate !== "function" || typeof proto.save_image !== "function" || proto.__fhHooked) return;
+    proto.__fhHooked = true;
+    var origAnimate = proto.animate;
+    proto.animate = function (t) {
+      FH.lastT = t;
+      if (!FH.flux) {
+        FH.flux = this;
+        var q = FH.ready.splice(0);
+        for (var i = 0; i < q.length; i++) { try { q[i](this); } catch (e) { console.log("wells ready error " + e); } }
+      }
+      if (FH.paused) return;
+      return origAnimate.call(this, t - FH.offset);
+    };
+  }
+  if (!FH.hooked) {
+    FH.hooked = true;
+    var origCreate = Object.create;
+    Object.create = function (proto) { var o = origCreate.apply(Object, arguments); try { hookProto(proto); } catch (e) {} return o; };
+    if (window.FinalizationRegistry) {
+      var origReg = FinalizationRegistry.prototype.register;
+      FinalizationRegistry.prototype.register = function (target) {
+        try { if (target && typeof target === "object") hookProto(Object.getPrototypeOf(target)); } catch (e) {}
+        return origReg.apply(this, arguments);
+      };
+    }
+  }
+  // The WebGL2 backend ignores grid/line settings pushed after construction, so the INITIAL settings must already be ours.
+  // Elm hands them to index.js through ports.initFlux; its ports object is built by plain assignment, so a one-shot
+  // Object.prototype setter can wrap initFlux.subscribe and swap in our settings before Flux is constructed.
+  if (!FH.portHooked) {
+    FH.portHooked = true;
+    var unhook = function () { try { delete Object.prototype.initFlux; } catch (e) {} };
+    try {
+      Object.defineProperty(Object.prototype, "initFlux", { configurable: true, get: function () { return undefined; }, set: function (port) {
+        if (port && typeof port.subscribe === "function") {   // Elm first registers an effect manager under the same key; wait for the port
+          unhook();
+          var sub = port.subscribe;
+          port.subscribe = function (cb) {
+            return sub.call(port, function (elmSettings) {
+              var mine = FH.initSettings ? FH.initSettings() : null;
+              if (mine && elmSettings) mine.colorMode = elmSettings.colorMode;
+              FH.initApplied = !!mine;
+              return cb(mine || elmSettings);
+            });
+          };
+        }
+        Object.defineProperty(this, "initFlux", { value: port, writable: true, configurable: true, enumerable: true });
+      } });
+    } catch (e) { console.log("wells port hook failed " + e); }
+    setTimeout(unhook, 20000);
+  }
+  function injectFlux() {
+    if (FH.injected || window.__fluxInjected) return;   /* one index.js per page, whichever Flux engine mounts first */
+    FH.injected = window.__fluxInjected = true;
+    var go = function () { var s = document.createElement("script"); s.src = (window.FLUX_BASE || "") + "index.js"; document.head.appendChild(s); };
+    // index.js picks WebGPU whenever navigator.gpu exists, and panics if no adapter is granted. Fall back to WebGL2 then.
+    FH.backend = "webgpu";
+    if (!navigator.gpu) { FH.backend = "webgl2"; go(); return; }
+    var forceGL = /[?&]gl=webgl2/.test(location.search);
+    Promise.resolve(forceGL ? null : navigator.gpu.requestAdapter()).catch(function () { return null; }).then(function (ad) {
+      if (!ad) { FH.backend = "webgl2"; try { Object.defineProperty(Navigator.prototype, "gpu", { get: function () { return undefined; }, configurable: true }); } catch (e) {} }
+      go();
+    });
+  }
+
+  // ---------- palette & helpers ----------
+  function hex(h) { var n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+  var C = { copperA: hex("#eb670f"), copperB: hex("#ff9d6b"), amber: hex("#f3bb52"), rust: hex("#5a2a12"), cream: hex("#ffe8d9"), idle: hex("#120c08") };
+  function mix(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function ease(t) { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); }
+  function hash(s) { var h = 2166136261; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+  function h01(s, salt) { return (hash(s + "|" + salt) % 10000) / 10000; }
+  function rgb(c, k, a) { return "rgba(" + Math.round(clamp(c[0] * k, 0, 255)) + "," + Math.round(clamp(c[1] * k, 0, 255)) + "," + Math.round(clamp(c[2] * k, 0, 255)) + "," + (a == null ? 1 : a) + ")"; }
+
+  // Flux settings: sparse, slow silk. Noise and drift speed are eased between "live" and "all quiet".
+  var BASE_CH = [{ scale: 2.5, multiplier: 1, offsetIncrement: 0.001 }, { scale: 15, multiplier: 0.7, offsetIncrement: 0.006 }, { scale: 30, multiplier: 0.49, offsetIncrement: 0.012 }];
+  // The WebGL2 backend draws visibly longer/brighter lines than WebGPU at equal settings; GL = per-backend trim.
+  function fluxSettings(noise, offK, band) {
+    var gl = FH.backend === "webgl2";
+    if (gl) noise *= 0.62;
+    return {
+      mode: "Normal", seed: null, fluidSize: 128, fluidFrameRate: 60, fluidTimestep: 1 / 60,
+      viscosity: band ? 18 : 14, velocityDissipation: 0, pressureMode: { ClearWith: 0 }, diffusionIterations: 3, pressureIterations: 20,
+      colorMode: { ImageFile: "/assets/flux/colors/copper.png" },
+      lineLength: band ? 300 : (gl ? 320 : 400), lineWidth: band ? 5 : (gl ? 5 : 7), lineBeginOffset: 0.4, lineVariance: 0.45, gridSpacing: band ? 22 : 22,
+      viewScale: 1.6, overallScale: 1, noiseMultiplier: noise,
+      noiseChannels: BASE_CH.map(function (c) { return { scale: c.scale, multiplier: c.multiplier, offsetIncrement: c.offsetIncrement * offK }; })
+    };
+  }
+  // Velocity-indexed colour lookup: near-white with a faint warm shimmer by direction, so the lens alone decides hue.
+  function makeColorMap() {
+    var c = document.createElement("canvas"); c.width = c.height = 500;
+    var g = c.getContext("2d"), im = g.createImageData(500, 500), d = im.data;
+    for (var y = 0; y < 500; y++) for (var x = 0; x < 500; x++) {
+      var vx = x / 249.5 - 1, vy = y / 249.5 - 1, m = Math.sqrt(vx * vx + vy * vy), a = Math.atan2(vy, vx);
+      var lum = 0.88 + 0.12 * (0.5 + 0.5 * Math.sin(a * 2)) + 0 * m;
+      var i = (y * 500 + x) * 4;
+      d[i] = 255 * lum; d[i + 1] = 238 * lum; d[i + 2] = 224 * lum; d[i + 3] = 255;
+    }
+    g.putImageData(im, 0, 0);
+    return c;
+  }
+
+  var ACT_MS = 4000, DONE_MS = 30000, IN_MS = 2500, OUT_MS = 3000;
+  var FLOOR = [13, 10, 8];         // lens value between wells: lines there drop to ~4-5%
+  var LABEL_FONT = "13px ui-monospace, SFMono-Regular, Menlo, monospace";
+
+  var A = {
+    name: "Flux wells",
+    host: null, cvFlux: null, cvLens: null, cvLab: null, gLens: null, gLab: null,
+    w: 720, h: 720, ratio: 1, lensScale: 0.25, mode: "ambient", running: false, raf: 0,
+    wells: {}, finished: {}, lastActivityAt: 0, calm: 0, pushedNoise: -1, pushedOff: -1, lastPush: 0, lastDrawT: -1, lastFrameT: 0,
+    stats: { n: 0, sum: 0, max: 0 }, widths: {},
+
+    mount: function (host) {
+      this.host = host;
+      host.style.position = "relative"; host.style.overflow = "hidden"; host.style.background = "#000"; host.style.isolation = "isolate";
+      var fc = document.getElementById("canvas") || document.createElement("canvas"); fc.id = "canvas";   /* Flux stays bound to the first #canvas: reuse it */
+      fc.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;display:block;background:#000";
+      var hid = document.createElement("div"); hid.style.display = "none"; hid.setAttribute("aria-hidden", "true");
+      if (!document.getElementById("controls")) { var ctl = document.createElement("div"); ctl.id = "controls"; hid.appendChild(ctl); }  // Elm replaces #controls; the hidden parent keeps its UI invisible
+      var lens = document.createElement("canvas");
+      lens.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;display:block;mix-blend-mode:multiply;pointer-events:none";
+      var lab = document.createElement("canvas");
+      lab.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;display:block;pointer-events:none";
+      host.appendChild(fc); host.appendChild(hid); host.appendChild(lens); host.appendChild(lab);
+      this.cvFlux = fc; this.cvLens = lens; this.cvLab = lab;
+      this.gLens = lens.getContext("2d"); this.gLab = lab.getContext("2d");
+      this.resize(host.clientWidth || 720, host.clientHeight || 720, window.devicePixelRatio || 1);
+      var self = this;
+      var onFlux = function (flux) {
+        self.pushedNoise = -1; self.applyFlux(performance.now(), true);
+        createImageBitmap(makeColorMap()).then(function (bmp) { flux.save_image(bmp); FH.colorApplied = (FH.colorApplied || 0) + 1; });
+        // Re-assert after Elm's own initial settings/colour load may have landed.
+        setTimeout(function () { self.pushedNoise = -1; self.applyFlux(performance.now(), true); createImageBitmap(makeColorMap()).then(function (bmp) { flux.save_image(bmp); FH.colorApplied = (FH.colorApplied || 0) + 1; }); }, 1500);
+      };
+      FH.initSettings = function () { return fluxSettings(0.3, 0.35, self.mode === "band"); };
+      if (FH.flux) onFlux(FH.flux); else FH.ready.push(onFlux);
+      injectFlux();
+    },
+
+    resize: function (cssW, cssH, ratio) {
+      this.w = cssW; this.h = cssH; this.ratio = ratio || 1;
+      if (!this.host) return;
+      this.host.style.width = cssW + "px"; this.host.style.height = cssH + "px";
+      this.cvLens.width = Math.max(8, Math.round(cssW * this.lensScale)); this.cvLens.height = Math.max(8, Math.round(cssH * this.lensScale));
+      this.cvLab.width = Math.round(cssW * this.ratio); this.cvLab.height = Math.round(cssH * this.ratio);
+      for (var id in this.wells) this.wells[id].placed = false;
+    },
+
+    setMode: function (m) {
+      this.mode = m;
+      if (!this.host) return;
+      this.host.style.display = m === "inline" ? "none" : "";
+      if (m === "band") this.resize(720, 120, this.ratio);
+      else if (m === "ambient") this.resize(720, 720, this.ratio);
+      this.pushedNoise = -1;
+      if (m === "inline") this.pauseFlux(); else if (this.running && FH.paused) this.resumeFlux();
+    },
+
+    pauseFlux: function () { if (!FH.paused) { FH.paused = true; FH.pausedAt = FH.lastT; } },
+    resumeFlux: function () { if (FH.paused) { FH.offset += Math.max(0, FH.lastT - FH.pausedAt); FH.paused = false; } },
+
+    start: function () {
+      if (this.running) return;
+      this.running = true; this.resumeFlux();
+      var self = this;
+      var loop = function (t) { if (!self.running) return; self.draw(t); self.raf = requestAnimationFrame(loop); };
+      this.raf = requestAnimationFrame(loop);
+    },
+    stop: function () { this.running = false; cancelAnimationFrame(this.raf); this.pauseFlux(); },
+
+    classify: function (a) {
+      var v = a.verdict, k = a.detail && a.detail.kind;
+      if (a.group === "needs" && (v === "stuck" || k === "stuck")) return "stuck";
+      if (a.group === "needs") return "needs";
+      if (a.group === "working") return "working";
+      if (a.group === "done") return "done";
+      return "idle";
+    },
+
+    update: function (agents, now) {
+      var t = performance.now(), seen = {};
+      now = now || Date.now();
+      var list = (agents || []).filter(function (a) { return a && !a.empty; });
+      for (var i = 0; i < list.length; i++) {
+        var a = list[i], st = this.classify(a), w = this.wells[a.id];
+        if (st !== "done") delete this.finished[a.id];
+        if (st === "idle" || (st === "done" && this.finished[a.id] && !w)) { if (w && !w.leaving) { w.leaving = t; } if (w) seen[a.id] = 1; continue; }
+        seen[a.id] = 1;
+        if (!w) {
+          w = this.wells[a.id] = { id: a.id, name: a.name || a.id, state: st, born: t, since: t, actAt: -1e9, leaving: 0, x: 0, y: 0, placed: false,
+            prevAge: a.ageMs, lastAct: now, shrink: 1, h: h01(a.id, "c"), ph1: h01(a.id, "p") * 6.283, ph2: h01(a.id, "q") * 6.283 };
+          if (a.ageMs != null && a.ageMs < 4000) { w.actAt = t; this.lastActivityAt = t; }
+          if (a.activity && a.activity.length) w.lastAct = Math.max.apply(null, a.activity);
+        } else {
+          if (w.leaving) { w.leaving = 0; w.born = t - IN_MS * w.presence; }
+          var act = false;
+          if (a.activity && a.activity.length) { var mx = Math.max.apply(null, a.activity); if (mx > w.lastAct) { act = true; w.lastAct = mx; } }
+          else if (a.ageMs != null && w.prevAge != null && a.ageMs + 1000 < w.prevAge) act = true;
+          w.prevAge = a.ageMs;
+          if (act) { w.actAt = t; this.lastActivityAt = t; }
+        }
+        w.name = a.name || a.id;
+        if (w.state !== st) { w.state = st; w.since = t; }
+      }
+      for (var id in this.wells) if (!seen[id] && !this.wells[id].leaving) this.wells[id].leaving = t;
+    },
+
+    // ---------- per-frame model ----------
+    frameModel: function (t) {
+      var out = [], band = this.mode === "band";
+      var baseR = band ? 46 : 100;
+      for (var id in this.wells) {
+        var w = this.wells[id];
+        var pin = ease((t - w.born) / IN_MS), pout = w.leaving ? 1 - ease((t - w.leaving) / OUT_MS) : 1;
+        var col, b, r = 1, age = t - w.since;
+        var la = 1;
+        if (w.state === "working") { col = mix(C.copperA, C.copperB, w.h); b = 0.74 + 0.1 * w.h; }
+        else if (w.state === "needs") { col = C.amber; b = 0.9 + 0.14 * Math.sin(t / 10000 * 6.283); r = 1.06; }
+        else if (w.state === "stuck") { col = C.rust; b = 1.4; r = 1 - 0.4 * ease(age / 8000); }
+        else { // done: cream cools to 25% in 6 s, then fades out over the rest of 30 s
+          col = C.cream;
+          b = age < 6000 ? 0.76 - 0.38 * ease(age / 6000) : 0.38 * (1 - ease((age - 6000) / (DONE_MS - 6000)));
+          la = clamp(b / 0.38, 0, 1);
+          r = 1 - 0.12 * ease(age / DONE_MS);
+          if (age > DONE_MS) { delete this.wells[id]; this.finished[id] = 1; continue; }
+        }
+        var ae = t - w.actAt, act = 0;
+        if (ae >= 0 && ae < ACT_MS) act = ae < 700 ? ease(ae / 700) : 0.5 + 0.5 * Math.cos((ae - 700) / (ACT_MS - 700) * Math.PI);
+        if (w.state === "working" || w.state === "needs") { r *= 1 + 0.15 * act; b *= 1 + 0.25 * act; }
+        var p = pin * pout;
+        if (w.leaving && t - w.leaving > OUT_MS) { delete this.wells[id]; continue; }
+        if (band) b *= 0.7;
+        out.push({ w: w, col: col, b: b * p * (FH.backend === "webgl2" ? 0.72 : 1), r: baseR * r * (0.75 + 0.25 * p), p: p * la });
+      }
+      // at most MAX pools: needs > stuck > working > done, older first (stable)
+      var MAX = band ? 8 : 7, PR = { needs: 0, stuck: 1, working: 2, done: 3 };
+      this.hidden = 0;
+      if (out.length > MAX) {
+        out.sort(function (a, b) { return (PR[a.w.state] - PR[b.w.state]) || (a.w.born - b.w.born); });
+        this.hidden = out.length - MAX;
+        out = out.slice(0, MAX);
+      }
+      return out;
+    },
+
+    layout: function (items, t, dt) {
+      var W = this.w, H = this.h, band = this.mode === "band", i, j;
+      items.sort(function (a, b) { return a.w.h - b.w.h; });
+      if (band) {
+        for (i = 0; i < items.length; i++) { items[i].tx = W * (i + 0.5) / items.length; items[i].ty = H / 2; }
+      } else {
+        // loose 3x3 grid; the cell comes from the id hash (probing to a free cell), plus a stable jitter
+        var taken = {}, cells = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+        var byId = items.slice().sort(function (a, b) { return a.w.born - b.w.born; });
+        for (i = 0; i < byId.length; i++) {
+          var it = byId[i], w = it.w;
+          if (w.cell == null || taken[w.cell]) {
+            var c0 = hash(w.id) % 9, k = 0;
+            while (taken[(c0 + k * 5) % 9] && k < 9) k++;
+            w.cell = (c0 + k * 5) % 9;
+          }
+          taken[w.cell] = 1;
+          var cx = w.cell % 3, cy = Math.floor(w.cell / 3);
+          it.tx = W * (0.19 + 0.31 * cx) + (h01(w.id, "jx") - 0.5) * 50;
+          it.ty = H * (0.17 + 0.31 * cy) + (h01(w.id, "jy") - 0.5) * 40;
+        }
+      }
+      var k2 = 1 - Math.exp(-dt / 2500);
+      for (i = 0; i < items.length; i++) {
+        var o = items[i];
+        if (!o.w.placed) { o.w.x = o.tx; o.w.y = o.ty; o.w.placed = true; }
+        o.w.x += (o.tx - o.w.x) * k2; o.w.y += (o.ty - o.w.y) * k2;
+      }
+      // keep pools apart: centre distance >= rA + rB + gap (soft, a few iterations)
+      var gap = band ? 16 : 40;
+      for (var it2 = 0; it2 < 3; it2++) {
+        for (i = 0; i < items.length; i++) for (j = i + 1; j < items.length; j++) {
+          var A1 = items[i].w, B1 = items[j].w, dx = B1.x - A1.x, dy = B1.y - A1.y, d = Math.sqrt(dx * dx + dy * dy) || 0.01;
+          var need = (items[i].r + items[j].r) * 0.82 + gap;
+          if (d < need) { var push = (need - d) * 0.5 * 0.5, ux = dx / d, uy = dy / d; A1.x -= ux * push; A1.y -= uy * push; B1.x += ux * push; B1.y += uy * push; }
+        }
+        for (i = 0; i < items.length; i++) {
+          var m = band ? items[i].r * 0.6 : items[i].r * 0.62;
+          items[i].w.x = clamp(items[i].w.x, m, W - m); items[i].w.y = clamp(items[i].w.y, band ? H / 2 : m, band ? H / 2 : H - m - 18);
+        }
+      }
+      // 60-s Lissajous drift, <= 20 px
+      var amp = band ? 6 : 14;
+      for (i = 0; i < items.length; i++) {
+        var q = items[i];
+        q.x = q.w.x + amp * Math.sin(t / 60000 * 6.283 + q.w.ph1);
+        q.y = q.w.y + amp * Math.sin(t / 30000 * 6.283 + q.w.ph2);
+      }
+    },
+
+    applyFlux: function (t, force) {
+      var flux = FH.flux; if (!flux) return;
+      var band = this.mode === "band";
+      var noise = band ? 0.16 : 0.3 - 0.12 * this.calm;           // 0.30 live -> 0.18 quiet (line opacity follows speed, so not lower)
+      var offK = band ? 0.25 : 0.35 - 0.35 * 0.7 * this.calm;      // x0.35 live -> x0.105 quiet (x0.3): the field itself evolves slowly
+      if (!force && Math.abs(noise - this.pushedNoise) < 0.006 && Math.abs(offK - this.pushedOff) < 0.01) return;
+      if (!force && t - this.lastPush < 700) return;
+      this.pushedNoise = noise; this.pushedOff = offK; this.lastPush = t;
+      try { flux.settings = fluxSettings(noise, offK, band); } catch (e) { console.log("wells settings error " + e); }
+    },
+
+    draw: function (t) {
+      if (!this.host || this.mode === "inline") return;
+      if (t == null) t = performance.now();
+      if (Math.abs(t - this.lastDrawT) < 2) return;               // drawn this frame already
+      var t0 = performance.now();
+      var dt = this.lastDrawT < 0 ? 16 : clamp(t - this.lastDrawT, 0, 100);
+      this.lastDrawT = t;
+      var items = this.frameModel(t);
+      this.layout(items, t, dt);
+      // calm: nobody needs you, nobody stuck, no activity for 20 s
+      var alarm = items.some(function (o) { return o.w.state === "needs" || o.w.state === "stuck"; });
+      var quiet = !alarm && (t - this.lastActivityAt > 20000);
+      this.calm += ((quiet ? 1 : 0) - this.calm) * (1 - Math.exp(-dt / 6000));
+      this.applyFlux(t, false);
+
+      // lens (multiply over the fluid; low-res, upscaled: it is all soft gradients)
+      var g = this.gLens, s = this.lensScale, LW = this.cvLens.width, LH = this.cvLens.height, i;
+      var floorK = 1 + 0.15 * this.calm;
+      g.globalCompositeOperation = "source-over";
+      g.fillStyle = rgb(FLOOR, floorK, 1); g.fillRect(0, 0, LW, LH);
+      g.globalCompositeOperation = "lighter";
+      for (i = 0; i < items.length; i++) {
+        var o = items[i]; if (o.b <= 0.002) continue;
+        var x = o.x * s, y = o.y * s, r = o.r * s, k = o.b;
+        var gr = g.createRadialGradient(x, y, 0, x, y, r);
+        gr.addColorStop(0, rgb(o.col, k, 1)); gr.addColorStop(0.45, rgb(o.col, k * 0.9, 1));
+        gr.addColorStop(0.75, rgb(o.col, k * 0.38, 1)); gr.addColorStop(1, "rgba(0,0,0,1)");
+        g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+
+      // v15: no haze behind a pool any more (a soft radial glow over the background broke into rings on the module's compressed USB
+      // picture): a pool is only where its lines are lit (the lens above). v11: no names and no "+N more" in ambient (the stage carries
+      // the shared watermark and the clock), so drawLabels below is dormant and the label layer stays clear
+      var L = this.gLab;
+      L.setTransform(1, 0, 0, 1, 0, 0); L.clearRect(0, 0, this.cvLab.width, this.cvLab.height);
+      var ms = performance.now() - t0;
+      this.stats.n++; this.stats.sum += ms; if (ms > this.stats.max && this.stats.n > 30) this.stats.max = ms;
+      this.lastItems = items;
+    },
+
+    drawLabels: function (L, items) {
+      L.font = LABEL_FONT; L.textBaseline = "top"; L.textAlign = "left";
+      var boxes = [], i, W = this.w, H = this.h, self = this;
+      var lab = items.filter(function (o) { return o.p > 0.05; }).map(function (o) {
+        var name = o.w.name.replace(/\s+/g, " ").trim(); if (name.length > 30) name = name.slice(0, 29) + "…";
+        var tag = o.w.state === "needs" ? "needs you" : o.w.state === "stuck" ? "stuck" : o.w.state === "done" ? "done" : "";
+        var key = name + "|" + tag, wd = self.widths[key];
+        if (!wd) { wd = self.widths[key] = [L.measureText(name).width, tag ? L.measureText(tag).width : 0]; }
+        var bw = Math.max(wd[0], wd[1]), bh = tag ? 31 : 15;
+        var x = clamp(o.x - bw / 2, 16, W - 16 - bw), y = o.y + o.r * 0.6 + 4;
+        return { o: o, name: name, tag: tag, wd: wd, x: x, y: y, w: bw, h: bh };
+      }).sort(function (a, b) { return a.y - b.y; });
+      for (i = 0; i < lab.length; i++) {
+        var b = lab[i], moved = true, guard = 0;
+        while (moved && guard++ < 12) {
+          moved = false;
+          for (var j = 0; j < boxes.length; j++) {
+            var c = boxes[j];
+            if (b.x < c.x + c.w + 8 && b.x + b.w + 8 > c.x && b.y < c.y + c.h + 3 && b.y + b.h + 3 > c.y) { b.y = c.y + c.h + 4; moved = true; }
+          }
+        }
+        b.y = Math.min(b.y, H - 16 - b.h);
+        boxes.push(b);
+        var a = Math.min(1, b.o.p);
+        L.fillStyle = "rgba(255,232,217," + (0.45 * a).toFixed(3) + ")";
+        L.fillText(b.name, b.x + (b.w - b.wd[0]) / 2, b.y);
+        if (b.tag) {
+          var tc = b.o.w.state === "needs" ? "rgba(243,187,82," + (0.62 * a).toFixed(3) + ")" : b.o.w.state === "stuck" ? "rgba(176,96,58," + (0.6 * a).toFixed(3) + ")" : "rgba(255,232,217," + (0.28 * a).toFixed(3) + ")";
+          L.fillStyle = tc; L.fillText(b.tag, b.x + (b.w - b.wd[1]) / 2, b.y + 16);
+        }
+      }
+    },
+
+    pick: function (x, y) {
+      var items = this.lastItems || [];
+      for (var i = items.length - 1; i >= 0; i--) {
+        var o = items[i], dx = x - o.x, dy = y - o.y;
+        if (dx * dx + dy * dy <= o.r * o.r * 0.5) return { id: o.w.id, name: o.w.name, state: o.w.state };
+      }
+      return null;
+    }
+  };
+  (window.BoardAnims = window.BoardAnims || {})[KEY] = A;
+})();

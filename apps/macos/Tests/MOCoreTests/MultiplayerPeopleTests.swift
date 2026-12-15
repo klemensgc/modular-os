@@ -52,7 +52,7 @@ private extension PanelHarness {
   }
   func serve(_ peers: [[String: Any]]) { t.replies["GET peers"] = t.json(["ok": true, "peers": peers]) }
   /// Pozycje, które widok rysuje w linii klawiszy (przy zdaniu tylko te obok niego).
-  var visibleWords: [String] { m.visibleKeys.map { $0.word.isEmpty ? $0.label : "\($0.label) \($0.word)" } }
+  var visibleWords: [String] { m.visibleKeys.map { [$0.label, $0.word].filter { !$0.isEmpty }.joined(separator: " ") } }
 }
 
 @Suite struct MultiplayerPeopleTests {
@@ -131,25 +131,25 @@ private extension PanelHarness {
     p.t.replies["POST peers/invite"] = p.t.json(["ok": true, "delivered": true, "peer": peer(nora, "Nora", "invited-out", login: nil)])
     p.panel.focus(.personField)
     #expect(p.texts.contains("share your Mac with them in Tailscale and"))
-    #expect(p.keyWords == ["↵ invite", "↑↓ row"])
+    #expect(p.keyWords == ["invite", "↑↓ row"])
     p.panel.type("nora-mbp.example")
     #expect(p.m.sentence?.text == "not a Tailscale address · name.tailnet.ts.net:8443")
     #expect(p.m.sentence?.tone == .red)
-    p.panel.press(.enter)
+    p.panel.tap(.enter)
     #expect(!p.t.posts.contains("peers/invite"))
     p.panel.type(".ts.net")
     #expect(p.m.sentence == nil)
     #expect(p.rows.last?.state == "not invited yet")
     #expect(p.rows.last?.name == "nora-mbp")
     #expect(p.rows.last?.head.outline == true)
-    #expect(p.keyWords == ["↵ invite", "⇥ name"])
+    #expect(p.keyWords == ["invite", "⇥ name"])
     p.panel.press(.tab)
     #expect(p.panel.input.focus == .personName)
     p.panel.type("Nora\u{202E}")                                   // znak zmiany kierunku pisma nie wchodzi
     #expect(p.rows.last?.name == "Nora")
     #expect(p.rows.last?.editing == true)
     p.serve([peer(nora, "Nora", "invited-out", login: nil)])
-    p.panel.press(.enter)
+    p.panel.tap(.enter)
     let call = p.t.calls.last { $0.path == "peers/invite" }
     #expect(call?.body["address"] as? String == "https://nora-mbp.example.ts.net:8443")
     #expect(call?.body["displayName"] as? String == "Nora")
@@ -170,7 +170,7 @@ private extension PanelHarness {
     p.panel.focus(.field)
     p.panel.type("mini.example.ts.net")
     p.serve([peer(mini, "mini", "invited-out", login: nil)])
-    p.panel.press(.enter)
+    p.panel.tap(.enter)
     #expect((p.memory.object(forKey: MultiplayerPeopleLook.intentKey) as? [String: String])?[mini] == "mac")
     #expect(p.macRows.map(\.peerId) == [mini])
     #expect(p.rows.isEmpty)
@@ -183,7 +183,7 @@ private extension PanelHarness {
     p.serve([peer(nora, "Nora", "invited-out", login: nil)])
     p.panel.focus(.personField)
     p.panel.type("nora-mbp.example.ts.net")
-    p.panel.press(.enter)
+    p.panel.tap(.enter)
     p.panel.focus(.person(nora))
     #expect(p.row(nora)?.state == "invited · not reached")
     #expect(p.row(nora)?.dimmed == true)
@@ -203,7 +203,7 @@ private extension PanelHarness {
     q.serve([peer(sam, "Sam", "invited-out", login: nil)])
     q.panel.focus(.personField)
     q.panel.type("sam.example.ts.net")
-    q.panel.press(.enter)
+    q.panel.tap(.enter)
     q.panel.focus(.person(sam))
     #expect(q.row(sam)?.state == "clocks differ")
     #expect(q.row(sam)?.tone == .amber)
@@ -216,7 +216,7 @@ private extension PanelHarness {
       p.t.replies["POST peers/invite"] = .refused(status: 409, code: code)
       p.panel.focus(.personField)
       p.panel.type("nora-mbp.example.ts.net")
-      p.panel.press(.enter)
+      p.panel.tap(.enter)
       #expect(p.m.sentence?.text == text)
       #expect(p.m.sentence?.tone == tone)
       #expect(p.panel.input.personField == "nora-mbp.example.ts.net")   // tekst zostaje
@@ -237,7 +237,7 @@ private extension PanelHarness {
     #expect(p.m.lines.contains(.labeled("your code", "cedar · violin · 27", right: nil, tone: .tx, strong: true)))
     #expect(p.m.lines.contains(.kv(key: "code", value: "cedar · violin · 27", strong: true)))
     #expect(p.texts.contains("paired, they can ask you at once"))
-    #expect(p.keyWords == ["⌘↵ codes match · pair", "⌘⌫ decline"])
+    #expect(p.keyWords == ["codes match · pair", "⌘⌫ decline"])
     #expect(p.m.keys.first { $0.word == "decline" }?.keeps == true)
   }
 
@@ -248,20 +248,20 @@ private extension PanelHarness {
     p.panel.press(.enter)
     p.panel.press(.space)
     #expect(!p.t.posts.contains("peers/accept"))
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     let acc = p.t.calls.last { $0.path == "peers/accept" }
     #expect(acc?.body["peerId"] as? String == sam)
     #expect(acc?.body["keyId"] as? String == keyB)
   }
 
-  /// Sam Enter wysyła zaproszenie (nie daje zaufania) i nie paruje.
+  /// Zaproszenie idzie klikiem (§7.2: Enter nie wysyła); sam Enter nie paruje.
   @Test func samEnterZapraszaAleNieParuje() {
     let p = harness([])
     p.t.replies["POST peers/invite"] = p.t.json(["ok": true, "delivered": true, "peer": peer(nora, "Nora", "invited-out", login: nil)])
     p.panel.focus(.personField)
     p.panel.type("nora-mbp.example.ts.net")
     p.serve([peer(nora, "Nora", "invited-out", login: nil)])
-    p.panel.press(.enter)
+    p.panel.tap(.enter)
     #expect(p.t.posts.contains("peers/invite"))
     let q = harness([peer(sam, "sam-studio", "invited-in", login: "sam@example.test")])
     q.panel.focus(.person(sam))
@@ -274,7 +274,7 @@ private extension PanelHarness {
     p.t.replies["POST peers/accept"] = p.t.json(["ok": true, "delivered": false, "peer": peer(sam, "sam-studio", "active", login: "sam@example.test")])
     p.panel.focus(.person(sam))
     p.serve([peer(sam, "sam-studio", "active", login: "sam@example.test")])
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     #expect(p.row(sam)?.state == "paired · not told yet")
     #expect(p.texts.contains("their Mac was not reached · it shows you"))
     #expect(p.keyWords == ["space pause", "⌘⌫ remove", "↑↓ person"])
@@ -285,13 +285,13 @@ private extension PanelHarness {
     let p = harness([peer(sam, "sam-studio", "invited-in", login: "sam@example.test")])
     p.t.replies["POST peers/accept"] = .refused(status: 409, code: "key-mismatch")
     p.panel.focus(.person(sam))
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     #expect(p.m.sentence?.text == "its key changed while you checked")
     #expect(p.m.sentence?.tone == .amber)
     // Widać to, co rysuje widok: obok zdania klikalne `decline` (nie `esc`).
     #expect(p.visibleWords == ["⌘⌫ decline"])
     p.t.replies["POST peers/accept"] = .refused(status: 503, code: "not-saved")
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     #expect(p.m.sentence?.text == "not saved · nothing changed")
     #expect(p.m.sentence?.tone == .red)
     #expect(p.m.keys.first?.word == "retry")
@@ -326,7 +326,7 @@ private extension PanelHarness {
     let p = harness([peer(sam, "sam-studio", "invited-in", login: "sam@example.test")])
     p.t.replies["POST peers/accept"] = .refused(status: 403, code: "app-only")
     p.panel.focus(.person(sam))
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     #expect(p.m.sentence == nil)
   }
 
@@ -394,7 +394,7 @@ private extension PanelHarness {
     let gone = with(["gone": true, "canReconnect": true, "protocol": 2, "needsUpdate": NSNull(), "repair": NSNull()])
     #expect(gone.row(nora)?.state == "disconnected")
     #expect(gone.texts.contains("Nora disconnected"))
-    #expect(gone.m.keys.first?.action == .reconnect(nora) && gone.keyWords.first == "⌘↵ reconnect")
+    #expect(gone.m.keys.first?.action == .reconnect(nora) && gone.keyWords.first == "reconnect")
     #expect(!gone.m.keys.contains { $0.action == .askAgent(nora) })
     let goneOld = with(["gone": true])
     #expect(!goneOld.m.keys.contains { $0.action == .reconnect(nora) }, "bez canReconnect przycisku nie ma")
@@ -404,7 +404,7 @@ private extension PanelHarness {
     let they = with(["needsUpdate": "they", "protocol": 1])
     #expect(they.row(nora)?.state == "needs an update")
     #expect(they.texts.contains("Nora needs to update modularOS"))
-    #expect(they.keyWords.first == "⌘↵ ask to update")
+    #expect(they.keyWords.first == "ask to update")
     let you = with(["needsUpdate": "you", "protocol": 3])
     #expect(you.row(nora)?.state == "needs an update")
     #expect(you.texts.contains("update modularOS to keep talking to Nora"))
@@ -426,14 +426,14 @@ private extension PanelHarness {
     #expect(p.row(nora)?.state == "paused" && p.row(nora)?.dimmed == true)
     #expect(p.m.lines.contains(.sub("questions from Nora", right: "paused", tone: .tx2, strong: false)))
     #expect(p.texts.contains("refused until you resume · pair is kept"))
-    #expect(p.keyWords == ["⌘↵ resume", "⌘⌫ remove", "↑↓ person"])
+    #expect(p.keyWords == ["resume", "⌘⌫ remove", "↑↓ person"])
     // Wznowienie podnosi zaufanie: Enter i spacja nic nie wysyłają.
     p.serve([peer(nora, "Nora", "active")])
     p.panel.press(.space)
     p.panel.press(.enter)
     #expect(!p.t.posts.contains("peers/resume"))
     #expect(p.t.posts.filter { $0 == "peers/pause" }.count == 1)
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     #expect(p.t.posts.filter { $0 == "peers/resume" }.count == 1)
     #expect(p.row(nora)?.state == "paired")
   }
@@ -473,11 +473,11 @@ private extension PanelHarness {
     #expect(p.row(nora)?.state == "key changed")
     #expect(p.m.lines.contains(.labeled("old", "maple · river · 47", right: "don’t compare", tone: .dim, strong: false, struck: true)))
     #expect(p.m.lines.contains(.labeled("new", "birch · stone · 08", right: "compare this", tone: .tx, strong: true)))
-    #expect(p.keyWords == ["⌘↵ confirm new key", "⌘⌫ remove"])
+    #expect(p.keyWords == ["confirm new key", "⌘⌫ remove"])
     p.panel.press(.enter)
     p.panel.press(.space)
     #expect(!p.t.posts.contains("peers/confirm-key"))
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     #expect(p.t.calls.last { $0.path == "peers/confirm-key" }?.body["keyId"] as? String == keyC)
   }
 
@@ -493,12 +493,12 @@ private extension PanelHarness {
     p.serve([other])
     p.panel.poll()
     #expect(p.m.lines.contains(.labeled("new", "flint · otter · 91", right: "compare this", tone: .tx, strong: true)))
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     #expect(!p.t.posts.contains("peers/confirm-key"), "podmieniony kandydat nie przechodzi bez ponownego porównania")
     #expect(p.panel.input.refusal == "the new code changed · compare it again")
     // Drugie ⌘↵ po porównaniu nowych słów: wychodzi dokładnie klucz, którego słowa są teraz na ekranie.
     p.clock = p.clock!.addingTimeInterval(MultiplayerPanel.candidateQuiet + 0.5)
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     #expect(p.t.calls.filter { $0.path == "peers/confirm-key" }.map { $0.body["keyId"] as? String } == [keyD])
   }
 
@@ -515,17 +515,17 @@ private extension PanelHarness {
     p.panel.poll()
     // Dwa ⌘↵ jedno po drugim zaraz po pokazaniu nowych słów: żadne nie przypina klucza.
     t += 0.2; p.clock = t
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     t += 0.1; p.clock = t
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     #expect(!p.t.posts.contains("peers/confirm-key"), "podwójne naciśnięcie nie porównuje słów")
     #expect(p.panel.input.refusal == "the new code changed · compare it again")
     // Ta sama przerwa liczy się od pierwszego ⌘↵, nie tylko od odczytu.
     t += 0.8; p.clock = t
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     #expect(!p.t.posts.contains("peers/confirm-key"))
     t += 1.1; p.clock = t
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     #expect(p.t.calls.filter { $0.path == "peers/confirm-key" }.map { $0.body["keyId"] as? String } == [keyD])
   }
 
@@ -537,14 +537,14 @@ private extension PanelHarness {
     p.panel.focus(.person(nora))
     #expect(p.texts.contains("paused by the update · resume to trust again"))
     for t in ["paused by the update · resume to trust again", "changed outside the app · resume to trust"] { #expect(t.count <= 44) }
-    #expect(p.keyWords == ["⌘↵ resume", "⌘⌫ remove", "↑↓ person"])
+    #expect(p.keyWords == ["resume", "⌘⌫ remove", "↑↓ person"])
     // Pauza człowieka nie ma tej linii.
     p.panel.focus(.person(sam))
     #expect(!p.texts.contains { $0.contains("update") || $0.contains("outside the app") })
     // Wznowienie: usługa oddaje parę bez powodu pauzy, linii już nie ma.
     p.panel.focus(.person(nora))
     p.serve([peer(nora, "Nora", "active"), peer(sam, "Sam", "paused", login: "sam@example.test")])
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     #expect(p.t.posts.filter { $0 == "peers/resume" }.count == 1)
     #expect(!p.texts.contains("paused by the update · resume to trust again"))
     // Stan na dysku niezgodny z pieczęcią: własne zdanie.
@@ -565,11 +565,11 @@ private extension PanelHarness {
     p.panel.focus(.mac(mini))
     #expect(p.macRows.first?.state == "paused")
     #expect(p.texts.contains("paused by the update · resume to trust again"))
-    #expect(p.keyWords.first == "⌘↵ resume")
+    #expect(p.keyWords.first == "resume")
     p.panel.press(.enter)
     p.panel.press(.space)
     #expect(!p.t.posts.contains("peers/resume"), "wznowienie tylko ⌘↵")
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     #expect(p.t.calls.last { $0.path == "peers/resume" }?.body["peerId"] as? String == mini)
   }
 
@@ -578,7 +578,7 @@ private extension PanelHarness {
     p.t.replies["POST peers/confirm-key"] = p.t.json(["ok": true])
     p.panel.focus(.person(nora))
     p.panel.poll()
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     #expect(p.t.calls.filter { $0.path == "peers/confirm-key" }.map { $0.body["keyId"] as? String } == [keyC])
   }
 
@@ -594,13 +594,13 @@ private extension PanelHarness {
     #expect(p.m.lines.contains(.title("people", right: "questions from people · off", tone: .dim, focus: .peopleSwitch)))
     #expect(p.m.lines.contains(.text("no questions or invites get in · pairs kept", .tx2)))
     #expect(p.row(nora)?.dimmed == true)
-    #expect(p.keyWords == ["⌘↵ turn on", "↑↓ person"])
+    #expect(p.keyWords == ["turn on", "↑↓ person"])
     // Włączenie przyjmowania podnosi zaufanie: Enter i spacja nic nie wysyłają.
     p.panel.press(.space)
     p.panel.press(.enter)
     #expect(p.t.posts.filter { $0 == "settings" }.count == 1)
     #expect(!p.t.calls.contains { $0.path == "settings" && $0.body["acceptRequests"] as? Bool == true })
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     #expect(p.t.calls.last { $0.path == "settings" }?.body as? [String: Bool] == ["acceptRequests": true])
   }
 
@@ -622,7 +622,7 @@ private extension PanelHarness {
       }
       #expect(!p.m.keys.contains { if case .accept = $0.action { return true } else { return false } }, "\(f)")
       #expect(!p.m.keys.contains { $0.action == .confirmPair(sam) }, "\(f)")
-      if f != .peopleSwitch { p.panel.press(.cmdEnter) }
+      if f != .peopleSwitch { p.panel.tap(.cmdEnter) }
     }
     p.panel.perform(.accept(sam))                                  // także klik spoza linii
     #expect(!p.t.posts.contains("peers/accept"))
@@ -635,11 +635,11 @@ private extension PanelHarness {
     q.panel.poll()
     q.panel.focus(.person(sam))
     #expect(q.row(sam)?.state == "asks to pair")
-    #expect(q.keyWords == ["⌘↵ codes match · pair", "⌘⌫ decline"])
+    #expect(q.keyWords == ["codes match · pair", "⌘⌫ decline"])
   }
 
   /// Na żadnym ekranie osoby Enter ani spacja nie są klawiszem przyjęcia pary, potwierdzenia kodu albo klucza,
-  /// wznowienia ani włączenia przyjmowania; te stoją tylko pod `⌘↵` (i jako przycisk).
+  /// wznowienia ani włączenia przyjmowania; te stoją wyłącznie jako przycisk (WP-SUPERAGENT-CC §7.2, D10).
   @Test func enterISpacjaNiePodnoszaZaufaniaNaZadnymEkranieOsoby() {
     func raises(_ a: MPAction) -> Bool {
       switch a {
@@ -653,7 +653,7 @@ private extension PanelHarness {
                         st: status(acceptRequests: accept))
         for f in p.m.focusOrder where f != .personField && f != .personName {
           p.panel.focus(f)
-          for k in p.m.keys where raises(k.action) { #expect(k.stroke == .cmdEnter, "\(st) \(f): \(k.word)") }
+          for k in p.m.keys where raises(k.action) { #expect(k.stroke == .click, "\(st) \(f): \(k.word)") }
         }
       }
     }
@@ -726,7 +726,7 @@ private extension PanelHarness {
     let q = harness([peer(sam, "sam-studio", "invited-in", login: "sam@example.test"), peer(nora, "Nora", "active")])
     q.t.replies["POST peers/accept"] = .refused(status: 503, code: "not-saved")
     q.panel.focus(.person(sam))
-    q.panel.press(.cmdEnter)
+    q.panel.tap(.cmdEnter)
     q.panel.press(.down)
     #expect(q.panel.input.focus == .person(nora))
     #expect(!q.keyWords.contains { $0.contains("retry") })
@@ -734,7 +734,7 @@ private extension PanelHarness {
     #expect(q.t.posts.filter { $0 == "peers/accept" }.count == 1)
     // Esc zdejmuje zdanie razem z `retry`.
     q.panel.press(.up)
-    q.panel.press(.cmdEnter)
+    q.panel.tap(.cmdEnter)
     #expect(q.m.keys.first?.word == "retry")
     q.panel.press(.esc)
     q.panel.perform(.retry)

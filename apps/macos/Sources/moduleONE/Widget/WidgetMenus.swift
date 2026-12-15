@@ -1,8 +1,7 @@
-// Menu prawego kliku widgetu (WP-MINIMAL-A §7, D5: narzędzia z linii przeniesione do prawego kliku). Pięć menu:
+// Menu prawego kliku widgetu (WP-MINIMAL-A §7, D5: narzędzia z linii przeniesione do prawego kliku). Menu:
 //   · linia agenta (lista, „Others”, „More”, linia samoczynna, karta pytania albo zgody — nagłówek i tło):
-//     Hide (w „Others” u ukrytego: Show, bez Pin) · — · What Glauka knows (przy włączonej Glauce) · — · Pin / Unpin · Auto (✓) ·
+//     Hide (w „Others” u ukrytego: Show, bez Pin) · — · What Glauka knows (przy włączonej Glauce) · — · Pin / Unpin ·
 //     Stop turn · Close — przypięty przez grupę ma nad nimi wyszarzone „Pinned via {group}”;
-//   · linia superagenta: Stop auto · Show log…;
 //   · kropka w pasie (agent albo grupa, zależnie od „Dots show”): Hide · — · Pin · — · Keep open (✓) · Customize…;
 //   · wiersz przypiętych w pasie: Unpin · — · Keep open (✓) · Customize… (bez Hide; FOLLOW, niżej);
 //   · pas poza kropkami i puste miejsce treści: Talk to Glauka · — · Keep open (✓) · Customize…;
@@ -10,18 +9,14 @@
 //   · chip projektu w „More”: Pin / Unpin (FOLLOW, niżej).
 // Słowa menu z `WidgetFollowCopy` (MOCore).
 // Gest łapie panel (`NotchPanel.onGesture`, `rightMouseDown`), linie i chipy znajduje kontroler z ramek widoku.
-// Dziennik: `widget.menu line|super|band` (bez identyfikatorów).
+// Dziennik: `widget.menu line|band` (bez identyfikatorów).
 import AppKit
 import MOCore
 
 extension WidgetController {
-  /// Prawy klik w treść: linia agenta albo superagenta; false = nie linia (dalej kropki, chipy, pas).
+  /// Prawy klik w treść: linia agenta; false = nie linia (dalej kropki, chipy, pas).
   func contentMenu(_ e: NSEvent, at p: CGPoint) -> Bool {
     guard let id = lineAt(p) else { return false }
-    if id == "superagent" {
-      superMenu(e)
-      return true
-    }
     guard let line = viewState.body?.lines?.line(id), line.kind == .agent || line.kind == .end, !line.gone,
           let agentId = line.agentId else { return false }
     agentMenu(agentId, line: line, event: e)
@@ -57,10 +52,6 @@ extension WidgetController {
     // Ukryty nie stoi po stronie przypiętych: najpierw „Show”, dopiero potem przypięcie.
     if !hiddenRows.contains(id) {
       add(menu, followed ? WidgetFollowCopy.unfollow : WidgetFollowCopy.follow) { [weak self] in self?.togglePin(id) }
-    }
-    if let auto = WidgetR3Bridge.shared.autoFor?(id), auto.available {
-      let item = add(menu, "Auto") { WidgetR3Bridge.shared.toggleAuto?(id) }
-      item.state = auto.on ? .on : .off
     }
     let row = line.row
     let stop = add(menu, "Stop turn") { [weak self] in self?.stopTurn(id) }
@@ -103,15 +94,6 @@ extension WidgetController {
     case .cu: return .working
     case .dim: return .idle
     }
-  }
-
-  /// Linia superagenta: Stop auto · Show log… („Stop auto” zawsze osiągalne, także w odliczaniu).
-  func superMenu(_ e: NSEvent) {
-    log("widget.menu super")
-    let menu = NSMenu()
-    add(menu, "Stop auto") { WidgetR3Bridge.shared.superActions.stop() }
-    add(menu, "Show log…") { WidgetR3Bridge.shared.superActions.showLog() }
-    popUp(menu, e)
   }
 
   /// Pas poza kropkami i puste miejsce treści: Talk to Glauka · — · Keep open · Customize… · — · Report a problem….

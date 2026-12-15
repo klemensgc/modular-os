@@ -15,6 +15,8 @@ export interface FlowSession {
   pending?: boolean;
   /** Permission mode known from the session's hooks; absent or null = not known. */
   permissionMode?: string | null;
+  /** Etap 6: the last sign of life of the session (the flow's clock); absent = not known. */
+  activeAt?: number;
 }
 
 /** A project this Mac knows (the board's project list and the folders of open sessions): real path and folder name. */
@@ -39,8 +41,9 @@ export interface FlowHost {
   /** Since when the board serves (on the flow's clock); null = not yet. Right after a restart the session list is empty
    *  until the board serves and its terminals show their sessions again. Absent = the list is always complete. */
   readySince?(): number | null;
-  /** One send through InputService with a one-time grant (callers `peer` / `peer-answer` / `own`). */
-  send(r: { sid: string; text: string; caller: "peer" | "peer-answer" | "own"; grant: string }): Promise<FlowSendResult>;
+  /** One send through InputService with a one-time grant. Since WP-SUPERAGENT-CC only `own` (a prompt from another Mac
+   *  of ours): another person's text and an answer are never typed into a session (callers `peer` / `peer-answer`). */
+  send(r: { sid: string; text: string; caller: "own"; grant: string }): Promise<FlowSendResult>;
   /** true = UserPromptSubmit of this send arrived; false = it did not; null = cannot be confirmed. */
   confirmed(requestId: string, sid: string): Promise<boolean | null>;
   readTurn(sid: string, marker: string): Promise<TurnRead>;
@@ -56,42 +59,22 @@ export interface FlowHost {
   codexBin?(): Promise<string | null>;
   /** Projects a new Codex task may run in (the person picks one on the card). Absent = none. */
   projects?(): FlowProject[];
+  /** Etap 6: the board's projects a new session can start in (`spawn`), as the board lists them. Absent = none. */
+  spawnable?(): FlowProject[];
   /** The session whose live process is in this process chain (a caller and its ancestors); null when none or more
    *  than one is. Absent = a caller's session is known only from its identity. */
   sessionOfChain?(chain: number[]): string | null;
-  /** What a draft of an answer may read about the agents of this Mac and how it is written (see `draft.ts`). Absent or
-   *  null = no executor on this host: a draft fails `runner-missing`, nothing else is read. */
-  draft?(): DraftSource | null;
+  /** Claude Code and the model of the agent that answers other people (the answerer, `superagent-exec.ts`). Absent or
+   *  null = no executor on this host. WP-SUPERAGENT-CC §16.3 (2.10.0): the draft of an answer (`draft.ts`) is gone. */
+  answerer?(): AnswererSource | null;
   /** Etap 2 ("Start an agent"): a new Claude Code session in the project at this real path, without a first prompt;
    *  its session id, or null when the board could not start one (no such project, no terminal). Absent = never. */
   spawn?(cwd: string): Promise<string | null>;
 }
 
-/** One agent of this Mac as the board knows it: no text of the agent, only what the board shows on its row. */
-export interface DraftAgentRow {
-  sid: string;
-  /** Title of the session as the board shows it. */
-  name: string;
-  /** Project folder name (never a path). */
-  project: string | null;
-  /** State in words as the board shows it ("working", "idle", "waiting for a decision"). */
-  state: string;
-  /** One sentence about what the agent does now, from the agent card (empty = none). */
-  now?: string | null;
-}
-
-/** The sources of a draft: the same data the service already has for the board and for Glauka. */
-export interface DraftSource {
-  /** Agents of this Mac (absent = the session list of the flow host). */
-  agents?(): DraftAgentRow[];
-  /** The person allowed reading past prompts (`agents.past-prompts`) in the modularOS window (a slow or failing answer
-   *  counts as no). */
-  pastPromptsAllowed(): boolean | Promise<boolean>;
-  /** The last prompts of one session, newest last; called only while `pastPromptsAllowed()` is true. */
-  recentPrompts?(sid: string): Promise<string[]>;
-  /** Bottom of the session's terminal screen, read the way the agent card reads it. */
-  screenTail?(sid: string): Promise<string>;
-  /** The Claude Code binary of the conversation (the same one Glauka runs); null = none. */
+/** What the answerer runs with: the same Claude Code binary and model the service already has. */
+export interface AnswererSource {
+  /** The Claude Code binary of the service; null = none. */
   claudeBin(): string | null | Promise<string | null>;
   /** Model and effort of the conversation from settings (absent = the default of the conversation). */
   model?(): { model?: unknown; effort?: unknown } | null;

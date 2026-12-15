@@ -138,8 +138,8 @@ final class QuestionHarness {
   }
 
   var m: MultiplayerPaneModel { panel.model }
-  var keyWords: [String] { m.keys.map { $0.word.isEmpty ? $0.label : "\($0.label) \($0.word)" } }
-  var visible: [String] { m.visibleKeys.map { $0.word.isEmpty ? $0.label : "\($0.label) \($0.word)" } }
+  var keyWords: [String] { m.keys.map { [$0.label, $0.word].filter { !$0.isEmpty }.joined(separator: " ") } }
+  var visible: [String] { m.visibleKeys.map { [$0.label, $0.word].filter { !$0.isEmpty }.joined(separator: " ") } }
   var texts: [String] {
     m.lines.compactMap {
       switch $0 {
@@ -175,6 +175,40 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
 }
 
 @Suite struct MultiplayerQuestionTests {
+  @Test func menuProwadziDoWlasciwejDecyzjiBezPonawianiaPowiadomien() {
+    let draft = row(q1, state: "answer-ready", remaining: 0, kind: "ask-agent")
+    var owner = row(q2, peer: sam, state: "allowed", remaining: 0, delivered: t0 + 1, kind: "ask-agent")
+    owner["ownerActionNeeded"] = true
+    let (t, n, w) = watch([owner, draft])
+    func board(_ peers: [String]) {
+      t.ok("GET board", ["ok": true, "enabled": true, "inbox": [], "outbox": [], "proposals": 0,
+                         "asksWaiting": peers.count, "asksWaitingPeers": peers])
+    }
+    board([sam])
+    w.tick()
+    #expect(w.menuCount == 3 && w.menuTarget == .thread(sam))
+    #expect(w.band == nil && w.waiting.isEmpty && n.posted.isEmpty)
+    board([])
+    w.tick()
+    #expect(w.menuCount == 2 && w.menuTarget == .question(q1))
+    #expect(w.peer(for: q1) == nora && w.peer(for: q2) == sam)
+    t.ok("GET inbox", ["ok": true, "inbox": [owner]])
+    w.tick()
+    #expect(w.menuCount == 1 && w.menuTarget == .question(q2) && w.peer(for: q1) == nil)
+    owner["ownerActionNeeded"] = false
+    t.ok("GET inbox", ["ok": true, "inbox": [owner]])
+    w.tick()
+    #expect(w.menuCount == 0 && w.menuTarget == .people)
+    #expect(n.posted.isEmpty)
+    t.ok("GET inbox", ["ok": true, "inbox": [draft, row(q2, peer: sam)]])
+    w.tick()
+    #expect(w.menuCount == 2 && w.menuTarget == .question(q2))
+    t.ok("GET status", status(accept: false))
+    w.tick()
+    #expect(w.reviews.isEmpty && w.menuCount == 0 && w.menuTarget == .people)
+    #expect(!t.calls.contains { $0.method == "POST" })
+  }
+
   // MARK: wiersz osoby
 
   @Test func wierszOsobyPokazujeCzekajacePytanieIOdliczanie() {
@@ -208,7 +242,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
                         "Which endpoint do you use for refunds?", "you answer in your own words", "nothing runs on this Mac",
                         "› type your answer"])
     #expect(q.m.lines.contains(.quote("Which endpoint do you use for refunds?", done: false)))
-    #expect(q.keyWords == ["⌘↵ send", "⌘⌫ decline", "esc later"])
+    #expect(q.keyWords == ["send", "⌘⌫ decline", "esc later"])
     #expect(q.m.side == MPSide(text: "expires 10:00", tone: .dim))
     #expect(q.m.keys.first { $0.action == .armDecline }?.keeps == true)
     #expect(width(q.m) <= 50)
@@ -242,7 +276,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     #expect(q.texts.contains("› Use /v2/refunds"))
     #expect(q.texts.contains("nothing was sent · Nora sees expired"))
     #expect(q.keyWords == ["⌘C copy your text", "esc back"])
-    q.panel.press(.cmdEnter)
+    q.panel.tap(.cmdEnter)
     #expect(q.t.posts("inbox/\(q1)/answer").isEmpty)
     q.panel.press(.cmdC)
     #expect(q.copied == ["Use /v2/refunds"])
@@ -250,7 +284,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
 
   @Test func odpowiedzIdzieZContentHashSukcesDopieroPo200() {
     let q = question()
-    q.panel.press(.cmdEnter)                                         // pusta odpowiedź: nic
+    q.panel.tap(.cmdEnter)                                         // pusta odpowiedź: nic
     #expect(q.t.posts("inbox/\(q1)/answer").isEmpty)
     q.type("Use /v2/refunds since Monday.")
     q.panel.press(.shiftEnter)
@@ -258,7 +292,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     q.t.ok("POST inbox/\(q1)/answer", ["ok": true, "state": "answered", "masked": 0])
     q.t.ok("GET inbox/\(q1)", card(state: "answered", remaining: 0, answer: "Use /v2/refunds since Monday.\nThe old /v1 path logs a warning.",
                                    decided: t0 + 7 * 60_000 + 0, seen: t0))
-    q.panel.press(.cmdEnter)
+    q.panel.tap(.cmdEnter)
     let sent = q.t.posts("inbox/\(q1)/answer")
     #expect(sent.count == 1)
     #expect(sent.first?["contentHash"] as? String == hashA)
@@ -277,7 +311,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     let q = question()
     q.type("Friday at 10.")
     q.t.refuse("POST inbox/\(q1)/answer", 503, "not-saved")
-    q.panel.press(.cmdEnter)
+    q.panel.tap(.cmdEnter)
     #expect(q.m.state == "asks you")                              // żadnego „answered”
     #expect(q.m.sentence?.tone == .red)
     #expect(q.m.sentence?.text.hasPrefix("not saved") == true)
@@ -296,7 +330,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     let q = question()
     q.type("Friday")
     q.t.refuse("POST inbox/\(q1)/answer", 503, "not-saved")
-    q.panel.press(.cmdEnter)
+    q.panel.tap(.cmdEnter)
     q.type(" at 10")
     q.panel.press(.cmdR)
     #expect(q.t.posts("inbox/\(q1)/answer").count == 1)
@@ -308,11 +342,11 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     q.type("token deadbeefcafe0123456789abcdef01234567")
     q.t.refuse("POST inbox/\(q1)/answer", 409, "reconfirm-required",
                body: ["masked": ["text": "token [redacted:hex]", "hits": 1], "confirm": confirmA])
-    q.panel.press(.cmdEnter)
+    q.panel.tap(.cmdEnter)
     #expect(q.t.posts("inbox/\(q1)/answer").count == 1)
     #expect(q.texts.contains("› token [redacted:hex]"))
     #expect(q.texts.contains("nothing was sent yet · only this text leaves"))
-    #expect(q.keyWords == ["⌘↵ send as shown", "⌘⌫ decline", "esc edit"])
+    #expect(q.keyWords == ["send as shown", "⌘⌫ decline", "esc edit"])
     #expect(width(q.m) <= 50)
     q.advance(MultiplayerQuestionPane.reconfirmPauseMs)
     q.panel.press(.enter)
@@ -320,7 +354,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     #expect(q.t.posts("inbox/\(q1)/answer").count == 1)          // sam Enter ani spacja nie wysyłają
     q.t.ok("POST inbox/\(q1)/answer", ["ok": true, "state": "answered", "masked": 1])
     q.t.ok("GET inbox/\(q1)", card(state: "answered", remaining: 0, answer: "token [redacted:hex]", decided: t0))
-    q.panel.press(.cmdEnter)
+    q.panel.tap(.cmdEnter)
     let last = q.t.posts("inbox/\(q1)/answer").last
     #expect(last?["confirm"] as? String == confirmA)
     #expect(last?["text"] as? String == "token deadbeefcafe0123456789abcdef01234567")
@@ -328,27 +362,26 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
   }
 
   @Test func podwojnyGestNieWysylaZamaskowanegoTekstu() {
-    // Dwa `⌘↵` drogą widoku, bez upływu czasu: pierwszy pyta usługę, drugi trafia w `send as shown` zaraz po 409.
+    // Dwa kliki w to samo miejsce, bez upływu czasu: pierwszy pyta usługę, drugi trafia w `send as shown` zaraz po 409.
     let q = question()
     q.keys("token deadbeefcafe0123456789abcdef01234567")
     q.t.refuse("POST inbox/\(q1)/answer", 409, "reconfirm-required",
                body: ["masked": ["text": "token [redacted:hex]", "hits": 1], "confirm": confirmA])
-    let cmdEnter = MPKeyEvent.from(key: "\r", characters: "\r", command: true)
-    q.panel.key(cmdEnter)
-    q.panel.key(cmdEnter)
+    q.panel.tap(.cmdEnter)
+    q.panel.tap(.cmdEnter)
     #expect(q.t.posts("inbox/\(q1)/answer").count == 1)
     #expect(q.t.posts("inbox/\(q1)/answer").allSatisfy { $0["confirm"] == nil })
     // Podwójny klik: `send` i `send as shown` stoją w tym samym miejscu linii klawiszy.
     q.panel.perform(.sendAsShown)
     q.advance(MultiplayerQuestionPane.reconfirmPauseMs - 1)
-    q.panel.key(cmdEnter)
+    q.panel.tap(.cmdEnter)
     #expect(q.t.posts("inbox/\(q1)/answer").allSatisfy { $0["confirm"] == nil })
-    #expect(q.keyWords == ["⌘↵ send as shown", "⌘⌫ decline", "esc edit"])
+    #expect(q.keyWords == ["send as shown", "⌘⌫ decline", "esc edit"])
     // Po przerwie, z tekstem po maskowaniu na ekranie, `⌘↵` wysyła z drugą zgodą.
     q.advance(1)
     q.t.ok("POST inbox/\(q1)/answer", ["ok": true, "state": "answered", "masked": 1])
     q.t.ok("GET inbox/\(q1)", card(state: "answered", remaining: 0, answer: "token [redacted:hex]", decided: t0))
-    q.panel.key(cmdEnter)
+    q.panel.tap(.cmdEnter)
     #expect(q.t.posts("inbox/\(q1)/answer").count == 2)
     #expect(q.t.posts("inbox/\(q1)/answer").last?["confirm"] as? String == confirmA)
   }
@@ -376,12 +409,12 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     q.type("token deadbeefcafe0123456789abcdef01234567")
     q.t.refuse("POST inbox/\(q1)/answer", 409, "reconfirm-required",
                body: ["masked": ["text": "token [redacted:hex]", "hits": 1], "confirm": confirmA])
-    q.panel.press(.cmdEnter)
+    q.panel.tap(.cmdEnter)
     q.advance(5_000)
     q.panel.press(.esc)
     q.type(" x")
-    q.panel.press(.cmdEnter)
-    q.panel.press(.cmdEnter)
+    q.panel.tap(.cmdEnter)
+    q.panel.tap(.cmdEnter)
     #expect(q.t.posts("inbox/\(q1)/answer").count == 2)
     #expect(q.t.posts("inbox/\(q1)/answer").allSatisfy { $0["confirm"] == nil })
   }
@@ -391,15 +424,15 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     q.type("token deadbeefcafe0123456789abcdef01234567")
     q.t.refuse("POST inbox/\(q1)/answer", 409, "reconfirm-required",
                body: ["masked": ["text": "token [redacted:hex]", "hits": 1], "confirm": confirmA])
-    q.panel.press(.cmdEnter)
+    q.panel.tap(.cmdEnter)
     q.panel.press(.esc)
-    #expect(q.keyWords == ["⌘↵ send", "⌘⌫ decline", "esc later"])
+    #expect(q.keyWords == ["send", "⌘⌫ decline", "esc later"])
     #expect(q.texts.contains("› token deadbeefcafe0123456789abcdef01234567"))
     // `⌘↵` po powrocie wysyła odpowiedź od nowa, bez zgody z poprzedniego kroku; usługa znów prosi o zgodę.
-    q.panel.press(.cmdEnter)
+    q.panel.tap(.cmdEnter)
     #expect(q.t.posts("inbox/\(q1)/answer").count == 2)
     #expect(q.t.posts("inbox/\(q1)/answer").last?["confirm"] == nil)
-    #expect(q.keyWords == ["⌘↵ send as shown", "⌘⌫ decline", "esc edit"])
+    #expect(q.keyWords == ["send as shown", "⌘⌫ decline", "esc edit"])
   }
 
   @Test func samEnterAniSpacjaNieWysylajaOdpowiedzi() {
@@ -412,8 +445,8 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     #expect(q.t.posts("inbox/\(q1)/answer").isEmpty)
     #expect(q.m.state == "asks you")
     #expect(!q.m.keys.contains { $0.stroke == .enter || $0.stroke == .space })
-    #expect(q.m.keys.first { $0.action == .sendAnswer }?.stroke == .cmdEnter)
-    // Klik w `send` wysyła tak samo jak `⌘↵`.
+    #expect(q.m.keys.first { $0.action == .sendAnswer }?.stroke == .click)
+    // `send` jest wyłącznie kliknięciem (§7.2).
     q.panel.perform(.sendAnswer)
     #expect(q.t.posts("inbox/\(q1)/answer").count == 1)
     #expect(q.m.state.hasPrefix("answered"))
@@ -425,13 +458,13 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     q.keys("Friday at 10")
     q.t.replies["POST inbox/\(q1)/answer"] = (.failed, nil)
     let before = q.t.gets("inbox/\(q1)")
-    q.panel.key(MPKeyEvent.from(key: "\r", characters: "\r", command: true))
+    q.panel.tap(.cmdEnter)
     #expect(q.t.gets("inbox/\(q1)") == before + 1)
     #expect(q.m.sentence?.text == "the service didn’t answer · try again")
     #expect(q.field == "Friday at 10")
     // Zapis jednak doszedł: karta mówi `answered`, a zdanie o braku odpowiedzi znika (nie stoi obok wyniku).
     q.t.ok("GET inbox/\(q1)", card(state: "answered", remaining: 0, answer: "Friday at 10", decided: t0 + 60_000))
-    q.panel.key(MPKeyEvent.from(key: "\r", characters: "\r", command: true))
+    q.panel.tap(.cmdEnter)
     #expect(q.t.gets("inbox/\(q1)") == before + 2)
     #expect(q.m.state == "answered · 8:01")
     #expect(q.m.sentence == nil)
@@ -441,7 +474,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     p.type("Friday")
     p.t.replies["POST inbox/\(q1)/answer"] = (.failed, nil)
     p.t.held = ["GET inbox/\(q1)"]
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     p.t.ok("GET inbox/\(q1)", card(state: "answered", remaining: 0, answer: "Friday", decided: t0))
     p.t.release()
     #expect(p.m.sentence == nil)
@@ -452,7 +485,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     let q = question()
     q.type("x")
     q.t.refuse("POST inbox/\(q1)/answer", 409, "strong-secret")
-    q.panel.press(.cmdEnter)
+    q.panel.tap(.cmdEnter)
     #expect(q.m.sentence?.text == "looks like a secret · remove it")
     #expect(q.m.sentence?.tone == .red)
     #expect(width(q.m) <= 50)
@@ -465,7 +498,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     #expect(q.t.posts("inbox/\(q1)/decline").isEmpty)            // pierwszy gest tylko otwiera krok powodu
     #expect(q.m.state == "decline?")
     #expect(q.m.stateTone == .amber)
-    #expect(q.keyWords == ["↵ decline", "esc back"])
+    #expect(q.keyWords == ["decline", "esc back"])
     #expect(q.texts.contains("› reason for Nora · optional"))
     #expect(q.texts.contains("Nora sees this line · 80 characters at most"))
     #expect(width(q.m) <= 50)
@@ -478,7 +511,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     #expect(shown.count == 80)                                    // powód najwyżej 80 znaków
     q.t.ok("POST inbox/\(q1)/decline", ["ok": true, "state": "declined"])
     q.t.ok("GET inbox/\(q1)", card(state: "declined", remaining: 0, decline: shown, decided: t0 + 5 * 60_000))
-    q.panel.press(.enter)
+    q.panel.tap(.enter)
     #expect(q.t.posts("inbox/\(q1)/decline").first?["reason"] as? String == shown)
     #expect(q.m.state == "declined · 8:05")
     #expect(q.texts.contains("✗ \(shown)"))
@@ -490,11 +523,11 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     let q = question()
     q.panel.press(.cmdDelete)
     q.t.refuse("POST inbox/\(q1)/decline", 503, "not-saved")
-    q.panel.press(.enter)
+    q.panel.tap(.enter)
     #expect(q.t.posts("inbox/\(q1)/decline").first?.isEmpty == true)
     #expect(q.m.state == "decline?")
     #expect(q.m.sentence?.text == "not saved · nothing was sent")
-    #expect(q.visible == ["⌘R retry", "↵ decline"])
+    #expect(q.visible == ["⌘R retry", "decline"])
     #expect(width(q.m) <= 50)
     q.t.ok("POST inbox/\(q1)/decline", ["ok": true, "state": "declined"])
     q.t.ok("GET inbox/\(q1)", card(state: "declined", remaining: 0, decided: t0))
@@ -503,7 +536,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     #expect(q.texts.contains("saved · Nora sees declined"))
   }
 
-  /// Sam Enter nie wysyła odpowiedzi, ale w kroku powodu wysyła odmowę z powodem.
+  /// Sam Enter nie wysyła odpowiedzi; odmowa z powodem idzie klikiem „decline”.
   @Test func samEnterNieWysylaOdpowiedziAleOdmawia() {
     let q = question()
     q.type("Use /v2")
@@ -513,7 +546,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     q.type("Busy")
     q.t.ok("POST inbox/\(q1)/decline", ["ok": true, "state": "declined"])
     q.t.ok("GET inbox/\(q1)", card(state: "declined", remaining: 0, decline: "Busy", decided: t0))
-    q.panel.press(.enter)
+    q.panel.tap(.enter)
     #expect(q.t.posts("inbox/\(q1)/decline").first?["reason"] as? String == "Busy")
   }
 
@@ -522,7 +555,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     q.type("Yes")
     let before = q.t.gets("inbox/\(q1)")
     q.t.refuse("POST inbox/\(q1)/answer", 409, "content-changed")
-    q.panel.press(.cmdEnter)
+    q.panel.tap(.cmdEnter)
     #expect(q.m.sentence?.text == "the question changed · read it again")
     #expect(q.m.sentence?.tone == .amber)
     #expect(q.t.gets("inbox/\(q1)") == before + 1)
@@ -535,7 +568,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     let q = question()
     q.type(String(repeating: "a", count: MultiplayerQuestionPane.answerMax + 1))
     #expect(q.m.sentence?.text == "too long · 16,000 characters at most")
-    q.panel.press(.cmdEnter)
+    q.panel.tap(.cmdEnter)
     #expect(q.t.posts("inbox/\(q1)/answer").isEmpty)
   }
 
@@ -563,7 +596,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     q.t.ok("POST inbox/\(q1)/answer", ["ok": true, "state": "answered", "masked": 0])
     q.t.ok("GET inbox/\(q1)", card(state: "answered", remaining: 0, answer: "Yes", decided: t0))
     q.t.ok("GET inbox", ["ok": true, "inbox": [row(q1, state: "answered", remaining: 0), row(q2, delivered: t0 + 1_000)]])
-    q.panel.press(.cmdEnter)
+    q.panel.tap(.cmdEnter)
     #expect(q.m.state.hasPrefix("answered"))
     #expect(q.laters.map(\.0) == [2])
     q.laters.first?.1()
@@ -577,7 +610,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     q.t.ok("POST inbox/\(q1)/answer", ["ok": true, "state": "answered", "masked": 0])
     q.t.ok("GET inbox/\(q1)", card(state: "answered", remaining: 0, answer: "Friday at 10.", decided: t0 + 60_000, seen: t0))
     q.t.ok("GET inbox", ["ok": true, "inbox": [row(q1, state: "answered", remaining: 0)]])
-    q.panel.press(.cmdEnter)
+    q.panel.tap(.cmdEnter)
     let before = q.m
     // Nowy obiekt panelu (restart aplikacji), te same odpowiedzi usługi: ten sam ekran.
     let fresh = q.makePanel()
@@ -603,7 +636,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     let q = question()
     q.type("Yes")
     q.t.refuse("POST inbox/\(q1)/answer", 403, "app-only")
-    q.panel.press(.cmdEnter)
+    q.panel.tap(.cmdEnter)
     #expect(q.m.sentence == nil)
     #expect(q.m.state == "asks you")
   }
@@ -992,6 +1025,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     w.tick()
     #expect(w.asksWaiting == 2 && w.band == nil && w.waiting.isEmpty)
     #expect(w.asksWaitingPeers == [nora], "kropka przy osobie w kolumnie People")
+    #expect(w.menuTarget == .thread(nora) && w.menuCount == 2)
     #expect(n.posted.isEmpty)
     #expect(changes == 1)
     #expect(NotchVisibility.waitingCount(asks: (w.band?.count ?? 0) + w.asksWaiting, pairing: false, multiplayerOn: true) == 2)
@@ -1005,6 +1039,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     t.ok("GET board", ["ok": true, "enabled": true, "inbox": [], "outbox": []])
     w.tick()
     #expect(w.asksWaiting == 0 && w.asksWaitingPeers.isEmpty && changes == 2)
+    #expect(w.menuTarget == .people && w.menuCount == 0)
     // Wyłączony Multiplayer: zero i nic nie czyta.
     var on = true
     let t2 = FakeMPBodyTransport()
@@ -1148,7 +1183,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     q.t.ok("POST inbox/\(q1)/answer", ["ok": true, "state": "answered", "masked": 0])
     _ = q.h.vault.disable()
     // Przed odczytem co 2 s: gest najpierw czyta sejf i zdejmuje ekran.
-    q.panel.press(.cmdEnter)
+    q.panel.tap(.cmdEnter)
     #expect(q.t.posts("inbox/\(q1)/answer").isEmpty)
     #expect(q.panel.input.question == nil)
     #expect(!q.texts.contains { $0.contains("Which") })
@@ -1294,7 +1329,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     q.panel.key(MPKeyEvent(.escape))
     q.t.ok("POST inbox/\(q1)/answer", ["ok": true, "state": "answered", "masked": 0])
     q.t.ok("GET inbox/\(q1)", card(state: "answered", remaining: 0, answer: "Friday at 10 ", decided: t0))
-    q.panel.key(MPKeyEvent(.enter, command: true))
+    q.panel.tap(.cmdEnter)
     #expect(q.t.posts("inbox/\(q1)/answer").first?["text"] as? String == "Friday at 10 ")
   }
 
@@ -1329,8 +1364,8 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     #expect(q.field == "Use v2\nsince Monday")
     q.t.ok("POST inbox/\(q1)/answer", ["ok": true, "state": "answered", "masked": 0])
     q.t.ok("GET inbox/\(q1)", card(state: "answered", remaining: 0, answer: "Use v2\nsince Monday", decided: t0))
-    q.panel.key(MPKeyEvent(.enter, command: true))                 // ⌘↵ wysyła raz
-    q.panel.key(MPKeyEvent(.enter, command: true))
+    q.panel.tap(.cmdEnter)                 // ⌘↵ wysyła raz
+    q.panel.tap(.cmdEnter)
     #expect(q.t.posts("inbox/\(q1)/answer").count == 1)
     #expect(q.m.state.hasPrefix("answered"))
     q.keys("x ")                                                   // po wyniku pole nie przyjmuje znaków
@@ -1355,7 +1390,7 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     q.panel.key(MPKeyEvent(.delete, command: true))
     q.t.ok("POST inbox/\(q1)/decline", ["ok": true, "state": "declined"])
     q.t.ok("GET inbox/\(q1)", card(state: "declined", remaining: 0, decided: t0))
-    q.panel.key(MPKeyEvent(.enter))                                // ↵ odmawia (obniżenie), raz
+    q.panel.tap(.enter)                                           // klik „decline” odmawia raz (§7.2: Enter nie odmawia)
     q.panel.key(MPKeyEvent(.enter, isRepeat: true))
     q.panel.key(MPKeyEvent(.enter))
     #expect(q.t.posts("inbox/\(q1)/decline").count == 1)
@@ -1394,12 +1429,12 @@ private func width(_ m: MultiplayerPaneModel) -> Double {
     q.type("x")
     for code in ["not-saved", "content-changed", "strong-secret", "in-progress", "unknown-task"] {
       q.t.refuse("POST inbox/\(q1)/answer", code == "not-saved" ? 503 : 409, code)
-      q.panel.press(.cmdEnter)
+      q.panel.tap(.cmdEnter)
       models.append(q.m)
       q.panel.press(.esc)
     }
     q.t.replies["POST inbox/\(q1)/answer"] = (.failed, nil)
-    q.panel.press(.cmdEnter); models.append(q.m)
+    q.panel.tap(.cmdEnter); models.append(q.m)
     for m in models { #expect(width(m) <= 50, "\(m.sentence?.text ?? m.keys.map(\.word).joined(separator: " "))") }
   }
 }

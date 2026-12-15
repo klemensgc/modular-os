@@ -1,0 +1,411 @@
+(function () {
+  "use strict";
+  var REG = (window.BoardAnims = window.BoardAnims || {});
+  var TAU = Math.PI * 2;
+  var COL = {
+    work: [240, 118, 46],
+    needs: [243, 187, 82],
+    done: [255, 232, 217],
+    idle: [139, 133, 126],
+    cream: [255, 232, 217],
+    rim: [242, 107, 94],
+    shade: [6, 5, 5]
+  };
+  var MAXB = 14, STALE_MS = 20 * 60000, AWAY_MS = 5 * 60000, GRACE_MS = 10 * 60000;
+  var RISE_MS = 4000, RELAX_MS = 9000, BREATH_MS = 20000, DONE_FADE_MS = 30000;
+  var RANK = { needs: 0, stuck: 1, working: 2, done: 3, idle: 4 };
+
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function sstep(a, b, x) { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); }
+  function ease(cur, target, dt, tau) { return cur + (target - cur) * (1 - Math.exp(-dt / tau)); }
+  function hashStr(s) { var h = 2166136261; s = String(s); for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } h ^= h >>> 13; h = Math.imul(h, 1274126177); h ^= h >>> 16; return h >>> 0; }
+  function h01(h, salt) { var n = Math.imul((h ^ Math.imul(salt, 668265263)) | 0, 374761393); n = Math.imul(n ^ (n >>> 13), 1274126177); n ^= n >>> 16; return (n >>> 0) / 4294967296; }
+  function classify(a) {
+    var k = a.detail && a.detail.kind;
+    if (k === "stuck" || k === "error") return "stuck";
+    if (a.group === "needs") return "needs";
+    if (a.group === "working") return "working";
+    if (a.group === "done") return "done";
+    return "idle";
+  }
+  function cleanName(a) {
+    var s = String(a.name || a.id || "").replace(/\s+/g, " ").trim();
+    if (s.length > 24) s = s.slice(0, 23).replace(/\s+$/, "") + "…";
+    return s;
+  }
+
+  // ---------- sprites (built once per ratio; never a per-frame gradient) ----------
+  function sprite(rgb, size, profile, core) {
+    var c = document.createElement("canvas"); c.width = c.height = size;
+    var x = c.getContext("2d"), img = x.createImageData(size, size), d = img.data, h = size / 2, seed = 12345;
+    for (var j = 0; j < size; j++) for (var i = 0; i < size; i++) {
+      var dx = (i + 0.5 - h) / h, dy = (j + 0.5 - h) / h, r = Math.sqrt(dx * dx + dy * dy), a = r >= 1 ? 0 : profile(r);
+      seed = (Math.imul(seed, 1103515245) + 12345) | 0;
+      var n = ((seed >>> 16) & 255) / 255 - 0.5, p = (j * size + i) * 4;
+      var m = core ? Math.pow(a, 1.6) : 0;
+      d[p] = rgb[0] + (core ? (core[0] - rgb[0]) * m : 0); d[p + 1] = rgb[1] + (core ? (core[1] - rgb[1]) * m : 0); d[p + 2] = rgb[2] + (core ? (core[2] - rgb[2]) * m : 0); d[p + 3] = clamp(Math.round(a * 255 + n), 0, 255);
+    }
+    x.putImageData(img, 0, 0);
+    return c;
+  }
+  function pBlob(r) { return Math.exp(-3.2 * r * r) * (1 - sstep(0.72, 1, r)); }
+  function pRing(r) { var q = (r - 0.6) / 0.24; return Math.exp(-q * q) * (1 - sstep(0.82, 1, r)) * sstep(0.1, 0.45, r); }
+  function pHaze(r) { var q = (r - 0.5) / 0.26; return Math.exp(-q * q) * (1 - sstep(0.7, 1, r)); }
+  function pPool(r) { return Math.exp(-3.4 * r * r) * (1 - sstep(0.75, 1, r)); }
+  var SPR = null, WORK_BASE = [222, 94, 30], WORK_CORE = [255, 152, 84], DONE_BASE = [236, 196, 172], DONE_CORE = [255, 242, 230];
+  function mixc(a, b, f) { return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]; }
+  function atV(c, v) { var mx = Math.max(c[0], c[1], c[2], 1), k = v * 255 / mx; return [c[0] * k, c[1] * k, c[2] * k]; }
+  // the colour preset (rgb arrays): the working and done blobs and the cream rings follow it; amber and the red rim stay
+  function setTheme(cu, cu2, cream) {
+    COL.work = mixc(cu, cu2, 0.2); COL.done = cream.slice(); COL.cream = cream.slice();
+    WORK_BASE = atV(mixc(cu, cu2, 0.1), 0.93); WORK_CORE = cu2.slice();
+    DONE_BASE = atV(mixc(cream, cu2, 0.25), 0.925); DONE_CORE = mixc(cream, [255, 255, 255], 0.5);
+    SPR = null;
+  }
+  function buildSprites() {
+    if (SPR) return SPR;
+    SPR = {
+      work: sprite(WORK_BASE, 160, pBlob, WORK_CORE),
+      needs: sprite([236, 146, 46], 160, pBlob, [255, 200, 108]),
+      done: sprite(DONE_BASE, 160, pBlob, DONE_CORE),
+      idle: sprite(COL.idle, 160, pBlob),
+      ring: sprite(COL.cream, 192, pRing),
+      rim: sprite(COL.rim, 192, pHaze),
+      pool: sprite(COL.shade, 128, pPool)
+    };
+    return SPR;
+  }
+
+  // v15: no overlay over the stage (it was soft background-coloured edges plus a static grain): the background is the flat stage
+  // colour and nothing else, since on the module's compressed USB picture any full-stage ramp or grain breaks into rings
+
+  function create() {
+    var canvas = null, ctx = null, mode = "ambient", W = 720, H = 720, ratio = 1, bg = "#161514";
+    var blobs = Object.create(null), order = [], lastT = -1, clock = 0, running = false, raf = 0, lastFrame = -1e9;
+    var dataNow = Date.now(), dataPerf = performance.now(), owner = null, ownerReturnAt = -Infinity, ownerWasAway = false;
+    var global = { live: 0, ph1: 0, ph2: 0, ph3: 0 }, anyPulse = false, labelsDirty = true;
+    var hiId = null, hiAt = -1e9, lineBuf = null;
+    var LBL = window.AmbLabels ? window.AmbLabels.create({ maxChars: 22 }) : null, lastDt = 16;
+
+    function geomOf(B) {
+      // resting point (anchor) in the current mode's coordinates
+      if (mode === "ambient") {
+        var L = 92, R = 628, T = 168, Bt = 560, cols = 4, rows = 3, cw = (R - L) / (cols - 1), rh = (Bt - T) / (rows - 1);
+        var c = B.cell % cols, r = Math.floor(B.cell / cols) % rows, stag = (r % 2) ? cw * 0.32 : -cw * 0.12;
+        B.ax = clamp(L + c * cw + stag + (B.j1 - 0.5) * 56, 80, 640) * W / 720;
+        B.ay = (T + r * rh + (B.j2 - 0.5) * 52) * H / 720;
+        B.amp = Math.min(W, H) / 720 * (30 + 22 * B.j3);
+        B.ampY = B.amp * 0.72;
+        B.size = Math.min(W, H) / 720 * (184 + 72 * B.j4);
+        B.sy = 1;
+      } else if (mode === "band") {
+        var u = H / 120, slot = (B.cell * 7 + 3) % 12;
+        B.ax = (54 + slot * (612 / 11) + (B.j1 - 0.5) * 24) * W / 720;
+        B.ay = H * 0.5 + (B.j2 - 0.5) * 14 * u;
+        B.amp = (18 + 16 * B.j3) * W / 720; B.ampY = 5 * u;
+        B.size = (150 + 60 * B.j4) * W / 720; B.sy = clamp(0.62 * H / (B.size * 0.82), 0.2, 1);
+      } else {
+        B.ax = W * 0.5; B.ay = H * 0.5; B.amp = W * 0.12; B.ampY = H * 0.06; B.size = W * 0.42; B.sy = clamp(H * 1.4 / B.size, 0.05, 1);
+      }
+    }
+    function freeCell(h, takenSet) {
+      for (var k = 0; k < 12; k++) { var c = (h + k * 5) % 12; if (!takenSet[c]) return c; }
+      return h % 12;
+    }
+    function newBlob(a, takenSet) {
+      var h = hashStr(a.id);
+      var B = {
+        id: a.id, name: "", cls: "idle", h: h,
+        cell: freeCell(h % 12, takenSet),
+        j1: h01(h, 1), j2: h01(h, 2), j3: h01(h, 3), j4: h01(h, 4),
+        px: 40000 + 30000 * h01(h, 5), py: 40000 + 30000 * h01(h, 6),
+        phx: TAU * h01(h, 7), phy: TAU * h01(h, 8), brPh: TAU * h01(h, 9),
+        vis: 0, tVis: 1, wW: 0, wN: 0, wD: 0, wI: 0, wS: 0,
+        live: 0, tLive: 0, level: 0, tLevel: 0, pulse: 0, riseLeft: 0,
+        judge: 0, tJudge: 0, doneAt: null, stale: false, staleAt: 0,
+        lastAgeSeen: null, lastActSeen: 0, x: 0, y: 0, lx: 0, ly: 0, lw: 0, labelA: 0
+      };
+      B.wanted = true;
+      geomOf(B);
+      return B;
+    }
+    function modelNow() { return dataNow + (clock - dataPerf); }
+
+    function update(agents, now, extra) {
+      agents = Array.isArray(agents) ? agents : [];
+      if (isFinite(now)) { dataNow = now; dataPerf = clock || performance.now(); }
+      var ow = (extra && extra.owner) || agents.owner || null;
+      if (ow && isFinite(ow.idleMs)) {
+        owner = ow;
+        var away = ow.idleMs >= AWAY_MS;
+        if (ownerWasAway && !away) ownerReturnAt = dataNow - ow.idleMs;
+        ownerWasAway = away;
+      }
+      var list = [], i, a, B, id;
+      for (i = 0; i < agents.length; i++) {
+        a = agents[i]; if (!a || !a.id || a.empty) continue;
+        if (a.group === "terminal" || a.kind === "terminal") continue;
+        var c = classify(a), age = isFinite(a.ageMs) ? a.ageMs : 0;
+        if (c === "idle" && age > 30 * 60000) continue;
+        if (c === "done" && age > 3 * 3600000) continue;
+        list.push({ a: a, c: c });
+      }
+      list.sort(function (x, y) { return RANK[x.c] - RANK[y.c] || (x.a.id < y.a.id ? -1 : x.a.id > y.a.id ? 1 : 0); });
+      if (mode === "inline") list = list.slice(0, 1); else list = list.slice(0, MAXB);
+      for (id in blobs) blobs[id].wanted = false;
+      var taken = {};
+      for (id in blobs) if (blobs[id].vis > 0.02 || blobs[id].tVis > 0) taken[blobs[id].cell] = 1;
+      var changed = false;
+      for (i = 0; i < list.length; i++) {
+        a = list[i].a; var cls = list[i].c;
+        B = blobs[a.id];
+        if (!B) {
+          // a fading-out ghost may hold the cell; reclaim it only if it is gone
+          for (id in blobs) if (!blobs[id].wanted && blobs[id].tVis === 0 && blobs[id].vis < 0.05) delete taken[blobs[id].cell];
+          B = blobs[a.id] = newBlob(a, taken); taken[B.cell] = 1; changed = true;
+        }
+        B.wanted = true; B.tVis = 1;
+        var nm = cleanName(a); if (nm !== B.name) { B.name = nm; changed = true; }
+        var age = isFinite(a.ageMs) ? a.ageMs : 0;
+        // activity events: the activity array when present, else ageMs drops
+        var ev = 0, recent = 0, mNow = dataNow;
+        if (Array.isArray(a.activity) && a.activity.length) {
+          for (var k = 0; k < a.activity.length; k++) {
+            var ts = a.activity[k];
+            if (ts > B.lastActSeen) ev++;
+            if (mNow - ts < 120000) recent++;
+          }
+          if (B.lastActSeen === 0) ev = 0;
+          B.lastActSeen = a.activity[a.activity.length - 1];
+        } else {
+          if (B.lastAgeSeen != null && age + 250 < B.lastAgeSeen) ev = 1;
+          recent = age < 120000 ? Math.max(1, Math.round(6 * (1 - age / 120000))) : 0;
+        }
+        B.lastAgeSeen = age;
+        if (cls !== B.cls) {
+          if (cls === "done") B.doneAt = dataNow - Math.min(age, DONE_FADE_MS * 4);
+          if (B.cls !== "idle" || B.vis > 0) changed = true;
+          B.cls = cls;
+        }
+        // stale ask: grey after 20 min, unless the owner has been away (then it stays his next step)
+        var stale = false;
+        if (cls === "needs" && !a.pendingCodexAction && age > STALE_MS) {
+          var staleAt = dataNow - age + STALE_MS;
+          if (!owner) stale = true;
+          else if (owner.idleMs >= AWAY_MS) stale = false;
+          else stale = !(ownerReturnAt > staleAt - AWAY_MS && dataNow - ownerReturnAt < GRACE_MS);
+        }
+        if (stale !== B.stale) { B.stale = stale; changed = true; }
+        if (ev && cls !== "stuck") { B.riseLeft = RISE_MS; }
+        var lvl = cls === "working" ? clamp(recent / 5, 0, 1) : cls === "needs" ? 0.4 : 0;
+        if (cls === "working" && !Array.isArray(a.activity)) lvl = clamp(1 - age / 180000, 0, 1);
+        B.tLevel = lvl;
+        B.tLive = cls === "working" ? 0.35 + 0.65 * lvl : cls === "needs" ? (stale ? 0.12 : 0.4) : cls === "done" ? 0.2 : cls === "stuck" ? 0.06 : 0.1;
+        B.tJudge = a.judging ? 1 : 0;
+      }
+      for (id in blobs) { B = blobs[id]; if (!B.wanted) { if (B.tVis !== 0) changed = true; B.tVis = 0; } }
+      order = Object.keys(blobs).sort();
+      if (changed) labelsDirty = true;
+    }
+
+    function advance(dt) {
+      var sumLive = 0, n = 0;
+      anyPulse = false;
+      for (var id in blobs) {
+        var B = blobs[id];
+        B.vis = ease(B.vis, B.tVis, dt, B.tVis ? 2200 : 2600);
+        if (!B.wanted && B.vis < 0.004) { delete blobs[id]; labelsDirty = true; continue; }
+        var c = B.cls, st = B.stale;
+        B.wW = ease(B.wW, c === "working" ? 1 : 0, dt, 1600);
+        B.wN = ease(B.wN, c === "needs" && !st ? 1 : 0, dt, 1600);
+        B.wD = ease(B.wD, c === "done" ? 1 : 0, dt, 1600);
+        B.wS = ease(B.wS, c === "stuck" ? 1 : 0, dt, 2200);
+        B.wI = ease(B.wI, c === "idle" || (c === "needs" && st) ? 1 : 0, dt, 2200);
+        B.level = ease(B.level, B.tLevel, dt, 6000);
+        B.live = ease(B.live, B.tLive, dt, 5000);
+        B.judge = ease(B.judge, B.tJudge, dt, 1400);
+        if (B.riseLeft > 0) { B.pulse = Math.min(1, B.pulse + dt / RISE_MS); B.riseLeft -= dt; anyPulse = true; }
+        else if (B.pulse > 0.001) { B.pulse = Math.max(0, B.pulse - dt / RELAX_MS); anyPulse = true; }
+        // phase advances at a speed tied to liveliness: quiet agents almost stop
+        var sp = 0.12 + 0.88 * B.live;
+        B.phx += TAU * dt / B.px * sp; B.phy += TAU * dt / B.py * sp;
+        sumLive += B.vis * (c === "working" ? 0.4 + 0.6 * B.level : c === "needs" ? 0.25 : 0.08);
+        n++;
+      }
+      global.live = ease(global.live, clamp(sumLive / 3, 0, 1), dt, 8000);
+      var gs = 0.15 + 0.85 * global.live;
+      global.ph1 += TAU * dt / 97000 * gs; global.ph2 += TAU * dt / 131000 * gs; global.ph3 += TAU * dt / 61000 * gs;
+    }
+
+    function blobIntensity(B, t) {
+      // returns per-color alpha weights for this frame
+      var mNow = modelNow(), vis = B.vis;
+      var work = B.wW * (0.13 + 0.07 * B.level + 0.08 * B.pulse);
+      var br = 0.5 - 0.5 * Math.cos(TAU * t / BREATH_MS + B.brPh);
+      var needs = B.wN * (0.17 + 0.1 * br + 0.03 * B.pulse);
+      var dEl = B.doneAt == null ? 1e9 : mNow - B.doneAt;
+      var fresh = 1 - sstep(0, DONE_FADE_MS, dEl);
+      var done = B.wD * (0.04 + 0.16 * fresh + 0.04 * B.pulse);
+      var idle = B.wI * 0.06;
+      return { work: work * vis, needs: needs * vis, done: done * vis, idle: idle * vis, stuck: B.wS * vis, br: br };
+    }
+
+    function place(B) {
+      B.x = B.ax + B.amp * Math.sin(B.phx);
+      B.y = B.ay + B.ampY * Math.sin(B.phy);
+    }
+
+    function drawStaff(t) {
+      var u = Math.min(W, H) / 720, lines = mode === "inline" ? 1 : 5;
+      var sp = mode === "ambient" ? 18 * u : mode === "band" ? 9 * H / 120 : 0;
+      var cy = mode === "ambient" ? H * 0.52 : H * 0.5, segs = mode === "inline" ? 40 : 48;
+      var x0 = W * 0.03, x1 = W * 0.97, amp = mode === "ambient" ? 3.2 * u : 1.2 * H / 120;
+      if (!lineBuf || lineBuf.length < 32) { lineBuf = []; for (var q = 0; q < 32; q++) lineBuf.push([]); }
+      for (q = 0; q < 32; q++) lineBuf[q].length = 0;
+      var lit = [];
+      for (var id in blobs) { var B = blobs[id], I = B._I; if (!I) continue; var s = I.work + I.needs * 0.8 + I.done * 0.9 + I.idle * 0.5; if (s > 0.01) lit.push(B.x, B.y, s, B.size * 0.36 * B.sy, B.size * 0.36); }
+      var wph = global.ph3;
+      for (var i = 0; i < lines; i++) {
+        var base = cy + (i - (lines - 1) / 2) * sp, prevX = 0, prevY = 0;
+        for (var k = 0; k <= segs; k++) {
+          var f = k / segs, x = x0 + (x1 - x0) * f;
+          var y = base + amp * Math.sin(TAU * (f * 0.8 + i * 0.07) + wph) + amp * 0.5 * Math.sin(TAU * (f * 1.7 - i * 0.11) - wph * 0.6);
+          if (k > 0) {
+            var mx = (x + prevX) / 2, my = (y + prevY) / 2, light = 0;
+            for (var b = 0; b < lit.length; b += 5) {
+              var dx = (mx - lit[b]) / lit[b + 4], dy = (my - lit[b + 1]) / Math.max(1, lit[b + 3]);
+              var d2 = dx * dx + dy * dy; if (d2 < 6) light += lit[b + 2] * Math.exp(-d2);
+            }
+            var env = sstep(0, 0.14, f) * (1 - sstep(0.86, 1, f));
+            var al = env * (0.055 + 0.2 * Math.min(1, light));
+            var bucket = clamp(Math.round(al * 120), 0, 31);
+            if (bucket > 0) lineBuf[bucket].push(prevX, prevY, x, y);
+          }
+          prevX = x; prevY = y;
+        }
+      }
+      ctx.lineWidth = Math.max(0.8, 1 * u);
+      ctx.strokeStyle = "rgb(" + (COL.cream[0] | 0) + "," + (COL.cream[1] | 0) + "," + (COL.cream[2] | 0) + ")";
+      for (q = 1; q < 32; q++) {
+        var L = lineBuf[q]; if (!L.length) continue;
+        ctx.globalAlpha = q / 120;
+        ctx.beginPath();
+        for (var m = 0; m < L.length; m += 4) { ctx.moveTo(L[m], L[m + 1]); ctx.lineTo(L[m + 2], L[m + 3]); }
+        ctx.stroke();
+      }
+    }
+
+    function spr(img, x, y, w, h, a) {
+      if (a < 0.003) return;
+      ctx.globalAlpha = a > 1 ? 1 : a;
+      ctx.drawImage(img, x - w / 2, y - h / 2, w, h);
+    }
+
+    function draw(tMs) {
+      if (!ctx) return;
+      var t = isFinite(tMs) ? tMs : performance.now();
+      var dt = lastT < 0 ? 16 : clamp(t - lastT, 0, 1000); lastT = t; clock = t; lastDt = dt;
+      advance(dt);
+      labelsDirty = false;
+      var S = buildSprites(), u = Math.min(W, H) / 720, id, B, I;
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+
+      // 1. (v15) no full-stage warmth any more: the background stays the flat stage colour; the agents' own pools carry the work
+
+      for (id in blobs) { B = blobs[id]; place(B); B._I = blobIntensity(B, t); }
+
+      // 2. stuck: a dark pool that swallows the warmth, a faint red rim
+      ctx.globalCompositeOperation = "source-over";
+      for (var oi = 0; oi < order.length; oi++) {
+        B = blobs[order[oi]]; if (!B) continue; I = B._I;
+        if (I.stuck > 0.01) { var ps = B.size * 0.85; spr(S.pool, B.x, B.y, ps, ps * B.sy, 0.6 * I.stuck); }
+      }
+
+      // 3. the staff: five hairlines that catch the light of nearby agents
+      drawStaff(t);
+
+      // 4. agents: additive glows from cached sprites
+      ctx.globalCompositeOperation = "lighter";
+      for (oi = 0; oi < order.length; oi++) {
+        B = blobs[order[oi]]; if (!B) continue; I = B._I;
+        var sw = B.size * (1 + 0.15 * B.pulse + 0.05 * I.br * B.wN), sh = sw * B.sy;
+        spr(S.work, B.x, B.y, sw, sh, I.work);
+        spr(S.needs, B.x, B.y, sw * 1.04, sh * 1.04, I.needs);
+        spr(S.done, B.x, B.y, sw, sh, I.done);
+        spr(S.idle, B.x, B.y, sw * 0.86, sh * 0.86, I.idle);
+        if (I.stuck > 0.01) { var rs = B.size * 1.05; spr(S.rim, B.x, B.y, rs, rs * B.sy, 0.045 * I.stuck); }
+        if (B.judge > 0.01) { var js = sw * 1.05; spr(S.ring, B.x, B.y, js, js * B.sy, 0.026 * B.judge * B.vis); }
+      }
+
+      // 5. (v15) no overlay: no background-coloured edges, no grain
+
+      // 6. (v11) no names in ambient: the pools speak for themselves; the stage carries the shared watermark and the clock
+
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+    }
+
+    function frame(t) {
+      raf = 0;
+      if (!running) return;
+      if (!document.hidden) {
+        var gap = anyPulse || (hiId && t - hiAt < 5000) || (mode === "ambient" && LBL && LBL.busy()) ? 33 : 50;
+        if (t - lastFrame >= gap - 2) { lastFrame = t; draw(t); }
+      }
+      raf = requestAnimationFrame(frame);
+    }
+    function onVis() { if (!running) return; if (document.hidden) { if (raf) cancelAnimationFrame(raf); raf = 0; } else if (!raf) raf = requestAnimationFrame(frame); }
+    function relayout() { for (var id in blobs) geomOf(blobs[id]); labelsDirty = true; }
+
+    function pick(x, y) {
+      var best = null, bd = mode === "ambient" ? 110 * Math.min(W, H) / 720 : mode === "band" ? 70 * W / 720 : 1e9;
+      for (var id in blobs) {
+        var B = blobs[id]; if (!B.wanted || B.vis < 0.25) continue;
+        var d = Math.hypot((B.x - x) * (mode === "band" ? 1 : 1), (B.y - y) / (mode === "band" ? 0.5 : 1));
+        if (mode === "ambient" && LBL && LBL.hit(x, y, 6) === B.id) d = 0;
+        if (d < bd) { bd = d; best = B; }
+      }
+      return best ? { id: best.id, name: best.name } : null;
+    }
+
+    var api = {
+      name: "Tide",
+      mount: function (c) {
+        canvas = c; ctx = c.getContext("2d");
+        try { var v = getComputedStyle(c).getPropertyValue("--anim-bg"); if (v && v.trim()) bg = v.trim(); } catch (e) {}
+      },
+      resize: function (cssW, cssH, r) {
+        W = cssW || W; H = cssH || H; ratio = r || 1;
+        if (canvas) {
+          canvas.width = Math.max(1, Math.round(W * ratio)); canvas.height = Math.max(1, Math.round(H * ratio));
+          canvas.style.width = W + "px"; canvas.style.height = H + "px"; ctx = canvas.getContext("2d");
+        }
+        relayout();
+        if (ctx) draw(clock || performance.now());
+      },
+      update: update,
+      start: function () {
+        if (!canvas) return;
+        ctx = canvas.getContext("2d"); lastT = -1;
+        draw(performance.now());
+        if (running) return;
+        running = true; document.addEventListener("visibilitychange", onVis);
+        raf = requestAnimationFrame(frame);
+      },
+      stop: function () { running = false; if (raf) cancelAnimationFrame(raf); raf = 0; document.removeEventListener("visibilitychange", onVis); },
+      draw: draw,
+      setMode: function (m) { var nm = m === "band" || m === "inline" ? m : "ambient"; if (nm !== mode && LBL) LBL.reset(); mode = nm; relayout(); },
+      pick: pick,
+      hit: function (x, y) { var p = pick(x, y); return p ? p.id : null; },
+      // test hook: the name boxes as drawn
+      labels: function () { return LBL ? LBL.boxes() : null; },
+      highlight: function (id) { hiId = id; hiAt = clock || performance.now(); var B = blobs[id]; if (B) B.riseLeft = Math.max(B.riseLeft, 1500); },
+      setTheme: function (cu, cu2, cream) { setTheme(cu, cu2, cream); if (ctx) draw(clock || performance.now()); }
+    };
+    return api;
+  }
+  REG.tide = create();
+  REG.tide.create = create;
+})();

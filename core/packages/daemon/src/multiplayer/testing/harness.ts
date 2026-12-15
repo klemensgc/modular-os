@@ -9,6 +9,13 @@ import { MultiplayerCore } from "../core";
 import { KeySigner } from "../signer";
 import { startFakeServe, type FakeServe } from "./fake-serve";
 
+/** Hold an operation at a known step until the test explicitly lets it continue. */
+export function barrier() {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  return { release, wait };
+}
+
 export class FakeClock {
   constructor(public t = Date.UTC(2026, 10, 18, 10, 0, 0)) {}
   now = (): number => this.t;

@@ -91,6 +91,7 @@ public enum MPKeyRoute: Equatable, Sendable {
         case "c": return .press(.cmdC)
         case "r": return .press(.cmdR)
         case "g": return .press(.cmdG)
+        case "e": return .press(.cmdE)
         case ".": return .press(.cmdPeriod)
         case "v": return .paste
         default: return .ignore

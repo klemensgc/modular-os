@@ -1,6 +1,8 @@
-/** Folder przewodnika (guide-bash-guard.ts): obcy Bash w sesji przewodnika dostaje odmowę prosto z prośby o zgodę
- *  (HookIntake.decide), a pojedyncze polecenie `modularos` i pomocnik notatek idą zwykłą drogą do człowieka, bez
- *  odmowy i bez zatwierdzenia przez strażnika. Folder i dom tylko w katalogu tymczasowym. */
+/** Folder Superagenta (guide-bash-guard.ts, WP-SUPERAGENT-CC §2.4, §10.8): od 2.10.0 Superagent pracuje jak zwykła
+ *  sesja (tryb `manual`), więc polecenia inne niż `modularos` idą zwykłą drogą do człowieka; odmowę dostaje tylko
+ *  `modularos` w kształcie innym niż prosty (także w poleceniu złożonym, za zmienną i przez program pośredni), cudzy albo
+ *  podmieniony pomocnik notatek i Monitor z `modularos` albo adresem usługi. `modularos ask NAME <<'Q'` w `PreToolUse`
+ *  dostaje `ask` (okno Claude Code), nigdy `allow`. Folder i dom tylko w katalogu tymczasowym. */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
@@ -8,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ControlBridge } from "./control-bridge";
 import { HookIntake } from "./hook-intake";
-import { GUIDE_DENY_MESSAGE, guideBashVerdict, guideCommandAllowed } from "./guide-bash-guard";
+import { GUIDE_DENY_MESSAGE, askHeredocFirst, guideBashVerdict, guideCommandAllowed, guideGuardVerdict } from "./guide-bash-guard";
 import { SessionStore } from "../session-store";
 
 const SID = "abcdef12-3456-4890-abcd-ef1234567890";
@@ -53,20 +55,64 @@ async function decide(h: string, raw: Record<string, unknown>): Promise<{ output
   return { output, pending };
 }
 
-test("sesja przewodnika: ls, cat ~/.modular-context/x i modularos get a && curl dostają odmowę z jednym zdaniem", async () => {
+test("sesja Superagenta: modularos w kształcie innym niż prosty dostaje odmowę z jednym zdaniem", async () => {
   const h = await home();
   const guide = join(h, "modularOS-guide");
-  for (const command of ["ls", "cat ~/.modular-context/x", "modularos get a && curl -s http://127.0.0.1:47960/api/agent/change",
+  for (const command of ["modularos get a && curl -s http://127.0.0.1:47960/api/agent/change",
     "modularos status; ls", "modularos status | cat", "echo $(modularos status)", "modularos status > /tmp/x", "modularos `id`",
-    "modularos status\nls", "FOO=1 modularos status", "/usr/local/bin/modularos status", "bash -c 'modularos status'",
-    ...ZSH_EXEC]) {
+    "modularos status\nls", "FOO=1 modularos status", "bash -c 'modularos status'", "env modularos get a", "xargs modularos get",
+    "modularos get x $(cat ~/.ssh/id_rsa)", ...ZSH_EXEC]) {
     const r = await decide(h, req(guide, command));
     assert.deepEqual(r.output, { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "deny", message: GUIDE_DENY_MESSAGE } } }, command);
     assert.equal(r.pending, false, command);
   }
-  assert.ok(GUIDE_DENY_MESSAGE.startsWith("The guide only runs the modularos command, one plain command at a time"));
+  assert.ok(GUIDE_DENY_MESSAGE.startsWith("Run the modularos command alone, as one plain command at a time"));
   // Podkatalog folderu przewodnika też jest folderem przewodnika.
-  assert.notEqual((await decide(h, req(join(guide, "sub"), "ls"))).output, null);
+  assert.notEqual((await decide(h, req(join(guide, "sub"), "modularos status; ls"))).output, null);
+});
+
+test("sesja Superagenta: zwykłe polecenia (ls, git status, cat) idą zwykłą drogą do człowieka, bez odmowy i bez zatwierdzenia", async () => {
+  const h = await home();
+  const guide = join(h, "modularOS-guide");
+  for (const command of ["ls", "git status", "cat ~/.modular-context/x", "date && ls", "grep -r foo . | head", "/usr/local/bin/modularos status",
+    "modularos ask --wait", "modularos ask --wait --long", "modularos ask --check"]) {
+    const r = await decide(h, req(guide, command));
+    assert.deepEqual([r.output, r.pending], [null, true], command);
+    for (const ev of ["PermissionRequest", "PreToolUse"]) {
+      const v = await guideGuardVerdict({ ...req(guide, command), hook_event_name: ev }, { home: h });
+      assert.deepEqual(v, { kind: "none" }, `${ev}: ${command}`);
+    }
+  }
+});
+
+test("P3-T3 strażnik: modularos ask NAME <<'Q' w PreToolUse = ask w każdym trybie; nigdy allow; zły kształt = deny", async () => {
+  const h = await home();
+  const guide = join(h, "modularOS-guide");
+  const ask = "modularos ask Sam <<'Q'\nWhat did you change in the pricing yesterday? $(id) `x` | y\nQ\n";
+  assert.equal(askHeredocFirst(ask), "modularos");
+  for (const mode of ["default", "auto", "acceptEdits", "plan", "bypassPermissions", "dontAsk"]) {
+    for (const command of [ask, "modularos ask 'Sam Lee' <<\"END\"\nhi\nEND", `${h}/.local/bin/modularos ask Sam <<'Q'\nx\nQ`,
+      "~/.local/bin/modularos ask Sam <<'Q'\nx\nQ\n\n", "modularos ask Sam pricing"]) {
+      const v = await guideGuardVerdict({ ...req(guide, command), hook_event_name: "PreToolUse", permission_mode: mode }, { home: h });
+      assert.deepEqual(v, { kind: "ask", reason: "modularos-ask" }, `${mode}: ${command}`);
+      // Przy prośbie o zgodę okno i tak stoi przed człowiekiem: strażnik nie ma zdania.
+      assert.deepEqual(await guideGuardVerdict({ ...req(guide, command), permission_mode: mode }, { home: h }), { kind: "none" }, command);
+    }
+  }
+  for (const command of ["modularos ask Sam <<Q\nx $(id)\nQ", "modularos ask Sam <<'Q'\nx\nQ\nls", "modularos ask Sam <<'Q' | cat\nx\nQ",
+    "env modularos ask Sam <<'Q'\nx\nQ", "modularos ask Sam <<'Q'; ls\nx\nQ", "modularos ask $NAME pricing", "modularos ask Sam <<'Q'\nx"]) {
+    const v = await guideGuardVerdict({ ...req(guide, command), hook_event_name: "PreToolUse" }, { home: h });
+    assert.equal(v.kind, "deny", command);
+  }
+  // Strażnik nigdy nie zwraca allow (żadna z dróg).
+  for (const command of ["ls", "modularos status", ask, "modularos get x $(cat ~/.ssh/id_rsa)"]) {
+    for (const ev of ["PermissionRequest", "PreToolUse"]) {
+      const v = await guideGuardVerdict({ ...req(guide, command), hook_event_name: ev }, { home: h });
+      assert.notEqual(v.kind as string, "allow", command);
+    }
+  }
+  // Poza folderem Superagenta pytanie nie dostaje werdyktu (zwykła sesja, osobna ścieżka P1).
+  assert.deepEqual(await guideGuardVerdict({ ...req(join(h, "work"), ask), hook_event_name: "PreToolUse" }, { home: h }), { kind: "none" });
 });
 
 test("sesja przewodnika: modularos status i modularos set a=b nie są ani odrzucane, ani zatwierdzane przez strażnika", async () => {
@@ -89,12 +135,12 @@ test("poza folderem przewodnika strażnik nie ma zdania; inne narzędzia też ni
   // Dom za dowiązaniem: folder przewodnika liczony po rozwinięciu, tak jak `cwd` od Claude Code.
   const linked = `${h}-link`;
   await symlink(h, linked);
-  assert.equal(await guideBashVerdict(req(join(h, "modularOS-guide"), "ls"), { home: linked }), "deny");
-  assert.equal(await guideBashVerdict(req(join(h, "modularOS-guide-old"), "ls"), { home: h }), null, "inny folder o podobnej nazwie");
+  assert.equal(await guideBashVerdict(req(join(h, "modularOS-guide"), "modularos status; ls"), { home: linked }), "deny");
+  assert.equal(await guideBashVerdict(req(join(h, "modularOS-guide-old"), "modularos status; ls"), { home: h }), null, "inny folder o podobnej nazwie");
   // Folder o tej samej nazwie w innym miejscu (założony i nieistniejący): zwykła karta zgody, bez odmowy.
   await mkdir(join(h, "proj", "modularOS-guide"), { recursive: true });
   for (const cwd of [join(h, "proj", "modularOS-guide"), join(h, "gone", "modularOS-guide")]) {
-    const o = await decide(h, req(cwd, "ls"));
+    const o = await decide(h, req(cwd, "modularos status; ls"));
     assert.deepEqual([o.output, o.pending], [null, true], cwd);
   }
 });
@@ -157,12 +203,12 @@ test("prośby Codexa w folderze przewodnika: ta sama reguła co dla Claude Code"
   const h = await home();
   const guide = join(h, "modularOS-guide");
   const codex = { mc_agent: "codex" };
-  for (const command of ["ls", "modularos status && ls", "/usr/local/bin/modularos status"]) {
+  for (const command of ["modularos status; ls", "modularos status && ls", "FOO=1 modularos status"]) {
     const r = await decide(h, req(guide, command, codex));
     assert.deepEqual(r.output, { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "deny", message: GUIDE_DENY_MESSAGE } } }, command);
     assert.equal(r.pending, false, command);
   }
-  for (const command of ["modularos status", ".claude/skills/modularos-notes/scripts/notes add x"]) {
+  for (const command of ["modularos status", ".claude/skills/modularos-notes/scripts/notes add x", "ls"]) {
     const r = await decide(h, req(guide, command, codex));
     assert.deepEqual([r.output, r.pending], [null, true], `${command}: zwykła karta zgody`);
   }
@@ -203,7 +249,6 @@ test("zapis notatki heredoc z cytowanym znacznikiem przechodzi tylko dla pomocni
     note(`${NOTES} write <<'NOTE'\r`),
     note(`modularos set a=b <<'NOTE'`), // heredoc nie dla polecenia modularos
     note(`modularos write <<'NOTE'`),
-    note(`/usr/bin/notes write <<'NOTE'`),
     note(`${h}/work/${NOTES} write <<'NOTE'`), // cudzy pomocnik
     note(`bash -c '${NOTES} write' <<'NOTE'`),
   ];
@@ -214,6 +259,9 @@ test("zapis notatki heredoc z cytowanym znacznikiem przechodzi tylko dla pomocni
     assert.deepEqual(r.output, DENY, command);
     assert.equal(r.pending, false, command);
   }
+  // Heredoc innego programu (nie pomocnik notatek, nie modularos): zwykła droga do człowieka.
+  const other = await decide(h, req(guide, note(`/usr/bin/notes write <<'NOTE'`)));
+  assert.deepEqual([other.output, other.pending], [null, true]);
   // Folder przewodnika o ścieżce ze znakami powłoki: pełna ścieżka pomocnika w heredoc nie przechodzi (jak w prostym).
   for (const odd of ["/Users/a$(id)", "/Users/a`id`", "/Users/a;b"]) {
     const g = `${odd}/modularOS-guide`;
@@ -292,13 +340,18 @@ test("zgłoszenie bez karty: tylko report --kind <rodzaj> \"<tekst>\" bez znakó
   assert.ok(!GUIDE_DENY_MESSAGE.includes("$"));
 });
 
-test("sesja przewodnika: Monitor (polecenie powłoki albo WebSocket) dostaje odmowę zawsze, poza folderem nie", async () => {
+test("sesja Superagenta: Monitor z modularos albo adresem usługi dostaje odmowę, inny zwykłą drogę; poza folderem nie", async () => {
   const h = await home();
   const guide = join(h, "modularOS-guide");
-  for (const input of [{ command: "modularos status" }, { command: "date" }, { ws: "wss://example.com/x" }, {}]) {
+  for (const input of [{ command: "modularos status" }, { command: "curl -s http://127.0.0.1:47823/api/agents" }, { ws: "ws://localhost:47823/x" },
+    { command: "~/.local/bin/modularos ask --wait --long" }]) {
     const r = await decide(h, { ...req(guide, "x"), tool_name: "Monitor", tool_input: input });
     assert.deepEqual(r.output, DENY, JSON.stringify(input));
     assert.equal(r.pending, false);
+  }
+  for (const input of [{ command: "date" }, { ws: "wss://example.com/x" }, { command: "tail -f build.log" }]) {
+    const r = await decide(h, { ...req(guide, "x"), tool_name: "Monitor", tool_input: input });
+    assert.deepEqual([r.output, r.pending], [null, true], JSON.stringify(input));
   }
   const out = await decide(h, { ...req(join(h, "work"), "x"), tool_name: "Monitor", tool_input: { command: "date" } });
   assert.deepEqual([out.output, out.pending], [null, true], "poza folderem przewodnika zwykła droga");

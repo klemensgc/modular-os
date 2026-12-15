@@ -473,7 +473,7 @@ export function startProblems(md: string): string[] {
   if (!no.includes("The Superagent path ends there: no more questions")) out.push("Not now: rozmowa idzie dalej");
   if (!no.includes('"Add context from my other agents" stays off')) out.push("Not now: kontekst nie zostaje wyłączony");
   if (/plus\.add-context=on|\bask\b/.test(no)) out.push("Not now: kontekst włączony albo pytanie");
-  if (!no.includes('"Talk to the modularOS guide…"') || !no.includes('"Learn how you work"')) out.push("Not now: bez drogi na później");
+  if (!no.includes('"Open Superagent…"') || !no.includes('"Learn how you work"')) out.push("Not now: bez drogi na później");
   // P3: bez pytania, sam odczyt Maca, zwykła zmiana, nic z pytaniem aplikacji.
   const where = step(PATH_STEPS[4]!);
   out.push(...missingInOrder(where, ["modularos list this-mac", "modularos mark where-found"], "P3"));
@@ -497,7 +497,8 @@ export function startProblems(md: string): string[] {
   if (!lines.includes(OWN_MAC_LINE)) out.push("M1: bez linii o własnym Macu");
   if (!lines.includes(OWN_MAC_NEVER)) out.push("M1: bez zakazu roli i wysyłki");
   for (const { verb, args } of namedCommands(mp)) {
-    if (verb === "do" && args[0] !== "multiplayer.invite" && args[0] !== "multiplayer.join") out.push(`M1: działanie ${args.join(" ")}`);
+    // WP-MP6 §3.10: `do ask.install` (karta pytania u góry ekranu) to jedyne działanie poza parowaniem.
+    if (verb === "do" && !["multiplayer.invite", "multiplayer.join", "ask.install"].includes(args[0]!)) out.push(`M1: działanie ${args.join(" ")}`);
     if (verb === "set" && /^multiplayer\.(own|macs|role|send|prompt)/.test(args[0]!)) out.push(`M1: zmiana roli albo wysyłki ${args[0]}`);
   }
   return out;
@@ -803,7 +804,11 @@ test("skill: rozmowa z menu zaczyna od jednego pytania z czterema odpowiedziami 
   const guide = readFileSync(join(repo, "apps/macos/Sources/MOCore/Hub/AgentGuideSkill.swift"), "utf8");
   const first = /static let prompt = "\/modularos-guide Hi! ([^"]+)"/.exec(guide)?.[1] ?? "";
   assert.ok(first && MODES_LINE.includes(first.replace(/\.$/, "")), "linia trybów zna pierwszą wiadomość konfiguracji");
-  assert.match(layout, /askClaude = "Talk to the modularOS guide…"/);
+  // WP-SUPERAGENT-CC §2.2: pozycja menu to „Open Superagent…” (stała klienta sesji), dawny prompt menu zostaje rozpoznawany.
+  assert.match(layout, /askClaude = SuperagentSessionCopy\.menuItem/);
+  const client = readFileSync(join(repo, "apps/macos/Sources/MOCore/Hub/SuperagentSessionClient.swift"), "utf8");
+  assert.match(client, /menuItem = "Open Superagent…"/);
+  assert.ok(md.includes('"Open Superagent…"'), "skill zna nazwę pozycji menu");
 });
 
 /** Zdania `facts.md` (ten sam podział co limit 25 zdań). */
@@ -909,4 +914,19 @@ test("skill: ścieżka Multiplayera to parowanie linkiem z obu Maków, bez krok�
   for (const m of path.matchAll(/modularos (?:get|do|set) ([a-z][a-z0-9.=-]*(?: [a-z][a-z0-9-]*\.[a-z0-9.=-]+)*)/g)) {
     for (const k of m[1].split(" ")) assert.ok(findOp(k.split("=")[0]!), k);
   }
+});
+
+/** WP-MP6 §3.10: trzy linie etapu 6 dosłownie (pisze TOR-S w SKILL.md, przypina ten test). */
+const MP6_LINES = [
+  "   - /ask: run `modularos get ask.command`; if it is not `installed`, run `modularos do ask.install` alone; the person clicks the question at the top of the screen. Then say in one sentence, like: /ask is in Claude Code and Codex now: type /ask NAME question in Claude Code or $ask NAME question in Codex.",
+  "   - Their agent: say in two short lines that when someone asks, their agent drafts the answer from their recent sessions and the file superagent.md, shows where it took it from, and sends nothing until they click \"Send\". If `modularos get agents.superagent-file` is not `has notes`, offer the Superagent path.",
+  "- If the first message asks to set what your agent knows, walk the Superagent path and skip the first setup.",
+];
+
+test("skill: etap 6 — /ask w Claude Code i Codexie, agent osoby i ścieżka superagenta z pierwszej wiadomości (trzy linie dosłownie)", () => {
+  const lines = body(skill()).split("\n");
+  for (const l of MP6_LINES) assert.ok(lines.includes(l), `SKILL.md: ${l.slice(0, 60)}`);
+  const paired = lines.findIndex((l) => l.includes("modularos get multiplayer.people.paired"));
+  assert.ok(paired >= 0 && lines.indexOf(MP6_LINES[0]) > paired && lines.indexOf(MP6_LINES[1]) > lines.indexOf(MP6_LINES[0]),
+    "po linii o multiplayer.people.paired: najpierw /ask, potem agent osoby");
 });

@@ -51,7 +51,8 @@ export interface SlimState {
   glauka?: SlimGlauka;
 }
 
-export interface SlimGlauka { talk: boolean; draft: { id: string; rev: number; sig: string } | null }
+/** Sowa w `state.get` (§16.5): `talk` = pytanie dojdzie do sesji dnia; `session` = stan i ostatnia odpowiedź po masce. */
+export interface SlimGlauka { talk: boolean; session: { state: string; lastReply: string | null; lastReplyAt: number | null } | null }
 
 export const LINE_MAX = 200;
 export const FEED_MAX_ITEMS = 12;
@@ -211,7 +212,7 @@ export function buildSlimState(inp: SlimInput): SlimState {
   for (const a of agents) if (!a.tidied) counts[a.group]++;
   const history = { count: Math.max(0, Math.floor(inp.historyCount ?? 0)) };
   const people = inp.people?.length ? inp.people.map((p) => ({ ...p })) : null;
-  const glauka = inp.glauka ? { talk: inp.glauka.talk === true, draft: inp.glauka.draft ? { ...inp.glauka.draft } : null } : null;
+  const glauka = inp.glauka ? { talk: inp.glauka.talk === true, session: inp.glauka.session ? { ...inp.glauka.session } : null } : null;
   const view = { v: 1 as const, mac: { id: inp.mac.id, name: maskLine(inp.mac.name, 60) }, counts, agents, queue, history, ...(people ? { people } : {}), ...(glauka ? { glauka } : {}) };
   return { v: 1, rev: revOf(view), now, mac: view.mac, counts, agents, queue, history, ...(people ? { people } : {}), ...(glauka ? { glauka } : {}) };
 }

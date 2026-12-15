@@ -47,11 +47,8 @@ struct GlaukaInputCapsule: View {
   var levels: [Double] = []
   var heard: String?
   let actions: GlaukaPetActions
-  var picker: GlaukaPerspectivePicker?
   /// Runda 3: wiersz pytania w powierzchni rozmowy — bez własnego tła, obrysu i znaku ↵ (linia klawiszy go niesie).
   var embedded = false
-  /// Odnośniki pod odpowiedzią: `↑ ↓ ↵ esc` z pola idą najpierw tu (true = obsłużone, pole klawisza nie dostaje).
-  var linkKey: ((GlaukaLinks.Key, Bool) -> Bool)?
   @FocusState private var focused: Bool
 
   private var listening: Bool { conversation.phase == .recording }
@@ -83,10 +80,10 @@ struct GlaukaInputCapsule: View {
   }
 
   /// Podpowiedź mówi, kto odpowie: „Ask Glauka” albo „Ask <doradca>” (pytanie z pola i z głosu idzie wtedy do niego).
-  private var hintText: String { picker?.fieldHint(base: conversation.prompt) ?? conversation.prompt }
+  private var hintText: String { conversation.prompt }
 
   /// 304 pt z Glauką, 360 pt z doradcą (nazwa w pigułce i podpowiedź bez obcięcia).
-  private var width: CGFloat { picker?.fieldWidth ?? GlaukaCapsuleStyle.fieldWidth }
+  private var width: CGFloat { GlaukaCapsuleStyle.fieldWidth }
 
   var body: some View {
     HStack(spacing: 6) {
@@ -110,16 +107,15 @@ struct GlaukaInputCapsule: View {
         .foregroundStyle(WidgetUI.tx)
         .lineLimit(listening ? 1...1 : 1...4)
         .focused($focused)
-        .onKeyPress(keys: [.upArrow, .downArrow, .return, .escape], phases: [.down, .repeat]) { k in
-          guard let linkKey else { return .ignored }
-          let key: GlaukaLinks.Key = k.key == .upArrow ? .up : k.key == .downArrow ? .down : k.key == .return ? .enter : .escape
-          // `⇧↵` i inne kombinacje zostają w polu (nowa linia).
-          if key == .enter, !k.modifiers.isEmpty { return .ignored }
-          return linkKey(key, k.phase == .repeat) ? .handled : .ignored
-        }
         .onSubmit { actions.submit() }
         .onExitCommand { actions.close() }
         .frame(maxWidth: .infinity, alignment: .leading)
+      if !listening {
+        // WP-SUPERAGENT-CC §16.2: oko = drugie wejście Look (zrzut do sesji dnia), tylko kursorem — bez fokusu,
+        // więc Enter i spacja w polu nigdy go nie wciskają.
+        CapsuleIconButton(kind: .eye, help: GlaukaFloatMenuItem.lookTitle, action: actions.eye)
+          .focusable(false)
+      }
       if listening {
         // Szlif Z11a/b: bez przycisku stop (kończy drugi klik w sowę albo Enter); język jako dwa segmenty „PL EN”.
         GlaukaLangSwitch(inputLang: conversation.inputLang, toggle: actions.toggleLang).padding(.trailing, 6)
@@ -178,10 +174,6 @@ struct GlaukaReplyBubble: View {
   var now: Double = 0
   /// Runda 3: rozmowa w powierzchni po lewej — bez nagłówka (niesie go wiersz adresata), tła, obrysu, cienia i ramek.
   var embedded = false
-  /// Odnośnik pod odpowiedzią z fokusem klawiatury (`↑` z pola pytania); nil = żaden.
-  var linkFocus: Int?
-  /// Szkic bieżącej karty pod wcięciem (`GlaukaDraftCard.notchDraftId`): dopisek „under the notch” tylko przy nim.
-  var notchDraftId: String?
 
   static let maxHeight: CGFloat = 360
   static let embeddedBodyCap: CGFloat = 200
@@ -192,7 +184,7 @@ struct GlaukaReplyBubble: View {
   /// Dymek ma treść do pokazania (pytanie, odpowiedź, stan, notka).
   static func hasContent(_ c: GlaukaConversation) -> Bool {
     c.you != nil || c.reply != nil || c.note != nil || c.voiceNote != nil || c.phase == .thinking
-      || c.phase == .follow || !c.proposals.isEmpty || !c.exchanges.isEmpty
+      || c.phase == .follow || !c.exchanges.isEmpty
   }
 
   private var c: GlaukaConversation { conversation }
@@ -324,66 +316,15 @@ struct GlaukaReplyBubble: View {
 
   // MARK: treść
 
-  private var hasBody: Bool {
-    c.reply != nil || c.modelNote != nil || !c.points.isEmpty || !c.outgoingShown.isEmpty || !c.proposals.isEmpty || draftFor != nil || held != nil
-      || !c.links.isEmpty || c.source != nil || !c.reads.isEmpty
-  }
-
-  /// Adresat szkicu z pokazanej odpowiedzi (karta pod wcięciem).
-  private var draftFor: String? { c.phase == .thinking ? nil : c.shown?.draftFor }
-  private var draftUnderNotch: Bool { c.shownIndex.map { c.underNotch(at: $0, cardDraftId: notchDraftId) } ?? false }
-  /// Prompt, który czeka za innym szkicem (tekst do skopiowania).
-  private var held: GlaukaHeldPrompt? { c.phase == .thinking ? nil : c.shown?.held }
+  private var hasBody: Bool { c.reply != nil }
 
   private var bodyContent: some View {
     VStack(alignment: .leading, spacing: 6) {
-      // Potwierdzenie zmiany modelu (złożone przez usługę): znak ✓ w kolumnie znaku, kolor zwykłej wartości.
-      if let n = c.modelNote {
-        // Znak w kolumnie znaku powierzchni (pod „›”), tekst w kolumnie odpowiedzi.
-        if embedded { SurfaceSignRow(sign: "✓", text: n, tone: SurfaceUI.confirmation, signTone: SurfaceUI.confirmation).padding(.leading, -GlaukaSurfaceStyle.column) }
-        else { Text(verbatim: "✓ " + n).font(WidgetUI.sans(size)).foregroundStyle(WidgetUI.tx2).fixedSize(horizontal: false, vertical: true) }
-      }
       if let r = c.reply {
         Text(verbatim: r)
           .font(embedded ? SurfaceUI.body() : WidgetUI.sans(size)).foregroundStyle(WidgetUI.tx)
           .lineSpacing(embedded ? SurfaceUI.bodyLineSpacing : GlaukaReplyStyle.bodyLine - GlaukaReplyStyle.bodySize)
           .fixedSize(horizontal: false, vertical: true)
-      }
-      if !c.points.isEmpty {
-        VStack(alignment: .leading, spacing: 3) {
-          ForEach(Array(c.points.enumerated()), id: \.offset) { _, pt in
-            Text(verbatim: (embedded ? "· " : "") + pt).font(embedded ? SurfaceUI.body() : WidgetUI.sans(GlaukaReplyStyle.pointSize)).foregroundStyle(WidgetUI.tx2)
-              .fixedSize(horizontal: false, vertical: true)
-          }
-        }
-      }
-      // Znak `→` w kolumnie znaku (treść stoi od kolumny 14 pt).
-      if let d = draftFor {
-        GlaukaDraftForRow(name: d, underNotch: draftUnderNotch).padding(.leading, embedded ? -GlaukaSurfaceStyle.column : 0)
-      }
-      if let h = held {
-        GlaukaHeldPromptRows(held: h, copy: c.browsing ? nil : actions.copyText)
-          .padding(.leading, embedded ? -GlaukaSurfaceStyle.column : 0)
-      }
-      // Odnośniki do wpisów historii, zdanie o źródle i pliki z wiadomości: znak w kolumnie znaku powierzchni.
-      if !c.links.isEmpty || c.source != nil || !c.reads.isEmpty {
-        GlaukaAnswerSources(links: c.links, source: c.source, reads: c.reads, focus: linkFocus, now: now, open: actions.openLink)
-          .padding(.leading, embedded ? -GlaukaSurfaceStyle.column : 0)
-      }
-      ForEach(c.outgoingShown) { o in
-        VStack(alignment: .leading, spacing: 2) {
-          Text(verbatim: "To \(o.name)").font(embedded ? SurfaceUI.body(.semibold) : WidgetUI.sans(12, .semibold)).foregroundStyle(WidgetUI.dim)
-          // cała treść polecenia: właściciel zatwierdza dokładnie to, co widzi (dymek przewija się w środku)
-          Text(verbatim: o.text).font(embedded ? SurfaceUI.body() : WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim)
-            .fixedSize(horizontal: false, vertical: true).help(o.text)
-        }
-        .padding(.horizontal, embedded ? 0 : 8).padding(.vertical, embedded ? 0 : 5)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(embedded ? nil : RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.05)))
-      }
-      ForEach(c.proposals) { p in
-        GlaukaProposalBlock(proposal: p, compact: c.proposals.count > 1 || p.shown.count > 2,
-                            busy: c.busyProposal, flat: embedded, tap: { actions.tapProposal(p.id) })
       }
     }
   }
@@ -418,68 +359,10 @@ struct GlaukaReplyBubble: View {
   }
 }
 
-/// `→ Draft for Invoices · under the notch`: prompt z tej odpowiedzi czeka na karcie szkicu (tam jest Send). Dopisek
-/// tylko przy wymianie, której szkic jest bieżącą kartą; po wysłaniu, zamknięciu albo nowszej wymianie — samo „Draft for X”.
-struct GlaukaDraftForRow: View {
-  let name: String
-  var underNotch = true
-
-  var body: some View {
-    HStack(alignment: .firstTextBaseline, spacing: 0) {
-      Text(verbatim: "→").font(SurfaceUI.body()).foregroundStyle(SurfaceUI.muted)
-        .frame(width: GlaukaSurfaceStyle.column, alignment: .leading)
-      (Text(verbatim: "Draft for ").foregroundColor(SurfaceUI.value)
-        + Text(verbatim: name).fontWeight(.semibold).foregroundColor(SurfaceUI.text)
-        + Text(verbatim: underNotch ? " · under the notch" : "").foregroundColor(SurfaceUI.value))
-        .font(SurfaceUI.body()).lineLimit(2).truncationMode(.middle)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-    .help(underNotch ? "Draft for \(name) · under the notch" : "Draft for \(name)")
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel(underNotch ? "Draft for \(name) is under the notch" : "Draft for \(name)")
-  }
-}
-
-/// Prompt, który nie stanął na karcie, bo pod wcięciem czeka inny szkic: wiersz `→ Draft for b waits until…`, pod nim
-/// cały prompt zwykłym tekstem (zaznaczalny) i „Copy” (sam schowek). Wysyłki tu nie ma.
-struct GlaukaHeldPromptRows: View {
-  let held: GlaukaHeldPrompt
-  /// nil = bez przycisku (starsza wymiana).
-  var copy: ((String) -> Void)?
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: SurfaceTokens.partGap) {
-      HStack(alignment: .firstTextBaseline, spacing: 0) {
-        Text(verbatim: "→").font(SurfaceUI.body()).foregroundStyle(SurfaceUI.muted)
-          .frame(width: GlaukaSurfaceStyle.column, alignment: .leading)
-        Text(verbatim: held.waitLine).font(SurfaceUI.body()).foregroundStyle(SurfaceUI.value)
-          .lineSpacing(SurfaceUI.bodyLineSpacing).fixedSize(horizontal: false, vertical: true)
-      }
-      .accessibilityElement(children: .combine)
-      VStack(alignment: .leading, spacing: SurfaceTokens.partGap) {
-        Text(verbatim: held.prompt).font(SurfaceUI.body()).foregroundStyle(WidgetUI.tx2)
-          .lineSpacing(SurfaceUI.bodyLineSpacing).fixedSize(horizontal: false, vertical: true)
-          .textSelection(.enabled)
-        if let copy {
-          Button(action: { copy(held.prompt) }) { Text("Copy").lineLimit(1) }
-            .moButton(.secondary, size: .small)
-            .help("Copies the prompt for \(held.name). Nothing is sent.")
-            .accessibilityLabel("Copy the prompt for \(held.name)")
-        }
-      }
-      .padding(.leading, GlaukaSurfaceStyle.column)
-    }
-  }
-}
-
 /// Wcześniejsza wymiana rozmowy (bez akcji): Twoje słowa ze znakiem `›`, odpowiedź i punkty od kolumny znaku.
 struct GlaukaExchangeRows: View {
   let exchange: GlaukaExchange
   var now: Double = 0
-  /// Odnośnik z wcześniejszej odpowiedzi też otwiera wpis.
-  var open: (GlaukaLink) -> Void = { _ in }
-  /// Szkic tej wymiany jest bieżącą kartą (`GlaukaConversation.underNotch`).
-  var underNotch = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
@@ -492,29 +375,9 @@ struct GlaukaExchangeRows: View {
         }
       }
       VStack(alignment: .leading, spacing: 6) {
-        if let n = exchange.modelNote {
-          SurfaceSignRow(sign: "✓", text: n, tone: SurfaceUI.confirmation, signTone: SurfaceUI.confirmation).padding(.leading, -GlaukaSurfaceStyle.column)
-        }
         if let r = exchange.say {
           Text(verbatim: r).font(SurfaceUI.body()).foregroundStyle(WidgetUI.tx)
             .lineSpacing(SurfaceUI.bodyLineSpacing).fixedSize(horizontal: false, vertical: true)
-        }
-        if !exchange.points.isEmpty {
-          VStack(alignment: .leading, spacing: 3) {
-            ForEach(Array(exchange.points.enumerated()), id: \.offset) { _, pt in
-              Text(verbatim: "· " + pt).font(SurfaceUI.body()).foregroundStyle(WidgetUI.tx2)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-          }
-        }
-        if let d = exchange.draftFor {
-          GlaukaDraftForRow(name: d, underNotch: underNotch).padding(.leading, -GlaukaSurfaceStyle.column)
-        }
-        if let h = exchange.held { GlaukaHeldPromptRows(held: h).padding(.leading, -GlaukaSurfaceStyle.column) }
-        // Wcześniejsza odpowiedź: odnośniki i źródło zostają; prośba o odczyt obowiązuje tylko w najnowszej.
-        if !exchange.links.isEmpty || exchange.source != nil {
-          GlaukaAnswerSources(links: exchange.links, source: exchange.source, reads: exchange.reads.filter { $0.state == .refused }, now: now, open: open)
-            .padding(.leading, -GlaukaSurfaceStyle.column)
         }
       }
       .padding(.leading, GlaukaSurfaceStyle.column)
@@ -589,45 +452,9 @@ struct GlaukaSpeakerGlyph: View {
   }
 }
 
-/// Propozycja z rozmowy: najpierw dokładnie to, co zrobi klik (komu i jaki prompt; jaki cel auto), pod spodem jedna
-/// pigułka. Plan = jedna wysyłka do wszystkich swoich odbiorców, więc pigułka wymienia ich wszystkich.
-struct GlaukaProposalBlock: View {
-  let proposal: GlaukaProposal
-  /// Kilka wiadomości albo propozycji: prompt w 2 liniach (pełny w podpowiedzi), inaczej do 4.
-  var compact = false
-  let busy: String?
-  /// Runda 3: w powierzchni rozmowy bez tła wiadomości (zakaz ramki w ramce).
-  var flat = false
-  let tap: () -> Void
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      ForEach(Array(proposal.shown.enumerated()), id: \.offset) { _, item in
-        VStack(alignment: .leading, spacing: 2) {
-          Text(verbatim: item.label).font(WidgetUI.sans(12, .semibold)).foregroundStyle(WidgetUI.dim)
-          Text(verbatim: item.text)
-            .font(WidgetUI.sans(13)).foregroundStyle(WidgetUI.tx2)
-            .lineLimit(compact ? 2 : 4).truncationMode(.tail)
-            .fixedSize(horizontal: false, vertical: true)
-            .help(item.text)
-        }
-        .padding(.horizontal, flat ? 0 : 10)
-        .padding(.vertical, flat ? 0 : 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(flat ? nil : RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.05)))
-        .accessibilityElement(children: .combine)
-      }
-      Button(action: tap) { Text(verbatim: proposal.label).lineLimit(1) }
-        .moButton(.primary, size: .small)
-        .disabled(busy != nil)
-        .opacity(busy == nil || busy == proposal.id ? 1 : 0.4)
-    }
-  }
-}
-
 /// Przycisk w kapsule: ołówek, fala albo kwadrat stopu (rysowane ścieżką, bez zasobów).
 struct CapsuleIconButton: View {
-  enum Kind { case pencil, wave, stop }
+  enum Kind { case pencil, wave, stop, eye }
   let kind: Kind
   var active = false
   let help: String
@@ -646,6 +473,8 @@ struct CapsuleIconButton: View {
         case .stop:
           Circle().strokeBorder(WidgetUI.cu, lineWidth: 1.5).frame(width: 24, height: 24)
           RoundedRectangle(cornerRadius: 2).fill(WidgetUI.cu).frame(width: 8, height: 8)
+        case .eye:
+          Image(systemName: "eye").font(.system(size: 13, weight: .regular)).foregroundStyle(WidgetUI.tx2)
         }
       }
       .frame(width: GlaukaCapsuleStyle.button, height: GlaukaCapsuleStyle.height)

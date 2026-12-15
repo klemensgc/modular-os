@@ -94,7 +94,6 @@ public enum HubPart: Equatable, Sendable {
   case note(String)
   case sign(String, String, HubTone)
   case progress(label: String, done: Int, total: Int)
-  case drum([Advisor])
   case boxTitle(String, String)
   case example(label: String, text: String)
   /// Odstęp grupy przed następną częścią.
@@ -241,9 +240,6 @@ public enum HubLines {
       case let .note(t): out.append(.note(t))
       case let .message(t): out.append(.sign("!", t, .waiting))
       case let .notice(t, m): out.append(.sign(m == .warning ? "!" : "·", t, m == .warning ? .waiting : .value))
-      case let .drum(list, it):
-        out.append(.drum(list))
-        out.append(item(it))
       case let .box(title, text, choices):
         out.append(.boxTitle(title, text))
         for c in choices {

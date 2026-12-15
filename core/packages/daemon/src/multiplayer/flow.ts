@@ -1,8 +1,13 @@
 /** Multiplayer (experimental, off by default): the flow package (A8–A12) on top of the core.
  *
- *  Starts lazily when the supervisor frame enables the feature: approval card and decisions, execution through
- *  InputService with one-time grants, answers from the transcript, delivery to the sender's waiting session,
+ *  Starts lazily when the supervisor frame enables the feature: approval card and decisions, the agent that answers
+ *  other people (`superagent-exec.ts`), prompts from another Mac of ours through InputService with one-time grants,
  *  sending with a preview of what leaves, chained requests, and one read route for the widget (`board`).
+ *
+ *  WP-SUPERAGENT-CC (2.10): nothing of another person is typed into a session (no `give`, no paste of an answer, no
+ *  session or Codex task as the executor of a person's request); a question of an agent of this Mac leaves at once
+ *  only after the person approved its command in the Claude Code window (`ask-approved.ts`), otherwise it waits for
+ *  Send in People.
  *
  *  Agents of this Mac asking a person (`agent/*`, see `agent-asks.ts`): the only routes an agent may call. They record
  *  a request and read its state; they answer 404 while the service setting is off. Sending or declining such a request,
@@ -15,18 +20,23 @@
  *  and every view of the task carries `cancelSaved:false` until a retry saves it). Canceling a request the other side
  *  has (or may have) is written before it is asked there: 503 leaves it open on both sides. */
 import type { MultiplayerCore } from "./core";
-import { AgentAsks } from "./agent-asks";
+import { AgentAsks, approvalOf, returnsOf } from "./agent-asks";
 import { AnswerDelivery } from "./answer-delivery";
 import { Chains } from "./chain";
-import { CodexRunner } from "./codex-exec";
+import { CodexRunner, projectName, projectReal } from "./codex-exec";
 import { Consent } from "./consent";
-import { Drafts } from "./draft";
 import { Executor } from "./executor";
-import { SuperagentRunner } from "./superagent-exec";
-import { AgentProjects } from "./agent-projects";
+import { SuperagentRunner, type RunContext } from "./superagent-exec";
+import { ReadScope } from "./read-scope";
+import { AgentTrace } from "./agent-trace";
+import { AskApprovals } from "./ask-approved";
+import { type LearnConsentView } from "./read-scope";
+import type { PeerBrief } from "./superagent-exec";
+import { cutAtLine, readSuperagentFile, superagentFilePath } from "../core/superagent-file";
+import { maskForPeer } from "./mask";
+import { AGENT_NOTES_MAX } from "./constants";
 import { GrantBook } from "./grants";
-import { boardSettled, BUSY_REASONS, type FlowHost, type FlowSendResult } from "./host";
-import { newMarker } from "./prompt-templates";
+import { boardSettled, type FlowHost } from "./host";
 import { buildThread, outDecideBy, outWait, threadLimit, type ThreadView } from "./thread";
 import { appOnly, callerOf, LocalRouteError, type LocalCtx, type LocalHandler, type LocalRoutes } from "./local-routes";
 import { Outbound, OutboundError, parseDraft } from "./outbound";
@@ -71,19 +81,25 @@ export class MultiplayerFlow {
   exec!: Executor;
   /** New Codex tasks that answer approved requests (recipient side). */
   codex!: CodexRunner;
-  /** Etap 2: the agent that answers other people (Superagent) and the list of projects it may read. */
+  /** Etap 2: the agent that answers other people (Superagent); etap 6: what it may read and its visible steps. */
   superagent!: SuperagentRunner;
-  agentProjects!: AgentProjects;
+  readScope!: ReadScope;
+  readonly trace: AgentTrace;
+  /** Etap 6: superagent.md (the owner's notes and the block `modularos:routing`); tests point it elsewhere. */
+  superagentFile: string = superagentFilePath();
+  /** WP-SUPERAGENT-CC §4.2: approvals of questions in the Claude Code window (memory only). */
+  readonly approvals: AskApprovals;
   delivery!: AnswerDelivery;
   consent!: Consent;
-  /** Drafts of answers written by the owner's agent, locally (`draft.ts`). */
-  drafts!: Drafts;
   outbound!: Outbound;
   chains!: Chains;
   agentAsks!: AgentAsks;
   own!: OwnControl;
   private started: Promise<void> | null = null;
   private readonly now: () => number;
+  /** §10.5: the Superagent's session of the day (never throws). */
+  superagentSid(): string | null { try { return this.sidOfDay() ?? null; } catch { return null; } }
+
   /** When this service process built the flow: a task that started working before it belongs to an earlier process. */
   private readonly bootAt: number;
   /** `ps` for telling a recorded Codex process from a reused pid. */
@@ -105,15 +121,27 @@ export class MultiplayerFlow {
     return mark !== undefined && this.core.store.savedMark("outbox") <= mark;
   }
 
-  /** Draft time limits (tests shorten them). */
-  private readonly draftOpts: { timeoutMs?: number; sourceMs?: number };
-
   /** `sessionsRoot`: where Claude Code keeps sessions (past sessions for the agent that answers); absent = none read. */
   private readonly sessionsRoot: string | null;
+  private readonly codexSessionsRoot?: string;
+  private readonly offline?: () => boolean;
+  /** §10.5: the brief `peer`; absent = the minimum (day, name, superagent.md). Tests replace it. */
+  brief: ((profile: "peer") => Promise<PeerBrief | null>) | undefined;
+  /** §10.5: the session of the day of the Superagent; null = none known. Tests replace it. */
+  sidOfDay: () => string | null;
+  /** §6.3: the Learn consent (`PromptCollection.consent()`); null = never given (no past session is read). Tests
+   *  replace it. */
+  learn: () => Promise<LearnConsentView | null>;
 
   constructor(readonly core: MultiplayerCore, readonly host: FlowHost, opts: { now?: () => number; log?: LogFn; tapMs?: number; ps?: PsRun;
-    draft?: { timeoutMs?: number; sourceMs?: number }; sessionsRoot?: string } = {}) {
-    this.draftOpts = opts.draft ?? {};
+    sessionsRoot?: string; codexSessionsRoot?: string;
+    offline?: () => boolean; brief?: (profile: "peer") => Promise<PeerBrief | null>; superagentSid?: () => string | null;
+    learn?: () => Promise<LearnConsentView | null>; home?: string } = {}) {
+    this.brief = opts.brief;
+    this.sidOfDay = opts.superagentSid ?? (() => null);
+    this.learn = opts.learn ?? (async () => null);
+    this.codexSessionsRoot = opts.codexSessionsRoot;
+    this.offline = opts.offline;
     this.sessionsRoot = opts.sessionsRoot ?? null;
     this.now = opts.now ?? Date.now;
     this.bootAt = this.now();
@@ -121,6 +149,8 @@ export class MultiplayerFlow {
     this.log = opts.log ?? (() => undefined);
     this.tapMs = opts.tapMs ?? LIVE_TAP_MS;
     this.grants = new GrantBook(this.now);
+    this.trace = new AgentTrace(this.now);
+    this.approvals = new AskApprovals(this.now, opts.home);
     core.events.onEnabled = () => { void this.start().catch(() => this.log("mp.flow.start-failed")); };
   }
 
@@ -135,20 +165,32 @@ export class MultiplayerFlow {
       // Right after a restart the board may not have read its sessions yet: a missing one is not taken as gone.
       const settled = boardSettled(this.host, this.now, BOARD_GRACE_MS);
       this.exec = new Executor({ store: c.store, trust: c.trust, journal: c.journal, grants: this.grants, host: this.host, files: this.files, now: this.now,
-        reviewAnswers: () => c.store.config().reviewAnswers, log: this.log, seal: (id, peerId, text) => c.sealText(id, peerId, "answer", text),
+        review: (peerId) => this.review(peerId), log: this.log, seal: (id, peerId, text) => c.sealText(id, peerId, "answer", text),
         permitted: (t) => c.inboundPermitted(t), settled, onWorking: (t) => this.startTap(t), beforeFinish: (t) => this.drainTap(t) });
-      this.delivery = new AnswerDelivery({ store: c.store, trust: c.trust, journal: c.journal, grants: this.grants, host: this.host, files: this.files, now: this.now,
-        beta: () => c.beta, config: () => c.store.config(), settled, agentAsked: (id) => this.agentAsks?.sentFromAsk(id) === true });
+      this.delivery = new AnswerDelivery({ store: c.store, journal: c.journal, now: this.now });
       this.codex = new CodexRunner({ store: c.store, trust: c.trust, journal: c.journal, now: this.now, log: this.log,
         codexBin: () => this.host.codexBin?.() ?? Promise.resolve(null), seal: (id, peerId, text) => c.sealText(id, peerId, "answer", text),
+        review: (peerId) => this.review(peerId),
         displayName: () => c.displayName, sealDecline: (id, peerId, text) => c.sealText(id, peerId, "decline", text) });
       this.consent = new Consent(c, this.exec, this.grants, this.host, this.now, this.codex);
       // Etap 2: the agent that answers other people. Claude Code and the model come from the same source as a draft
-      // (Glauka's binary and the conversation's model); the projects from the sealed list in config.json.
-      this.agentProjects = new AgentProjects(c, this.host, () => ({ home: this.codex.home, dockDir: this.codex.dockDir }));
+      // (Glauka's binary and the conversation's model); etap 6: the folders from the read scope, computed per run.
+      this.readScope = new ReadScope(this.host, () => ({ home: this.codex.home, dockDir: this.codex.dockDir }),
+        () => this.superagent.sessionsRoot, this.now, this.codexSessionsRoot, () => this.learn());
+      this.outbound = new Outbound(c, this.host, this.now);
+      this.chains = new Chains(c, this.outbound, this.now);
+      this.agentAsks = new AgentAsks(c, this.outbound, this.host, this.now, this.approvals);
+      // §5.2: a Mac whose protocol was never said is asked for it (a read without content) before the frame is picked.
+      this.agentAsks.probe = (peerId) => c.runner.probeProtocol(peerId);
+      await this.agentAsks.load();
+      // WP-SUPERAGENT-CC §16.3 (2.10.0): the draft of an answer and its engine choice are gone; `drafts.json` and the
+      // older `answerProvider` in agent-asks.json stay on disk unread (going back to 2.9 finds them).
       this.superagent = new SuperagentRunner({ store: c.store, trust: c.trust, journal: c.journal, now: this.now, log: this.log,
+        offline: this.offline, codexSessionsRoot: this.codexSessionsRoot,
+        brief: async () => (this.brief ? this.brief("peer") : null), owner: () => c.displayName ?? "",
         claude: async () => {
-          const src = this.host.draft?.() ?? null;
+          if (this.offline?.()) return null;
+          const src = this.host.answerer?.() ?? null;
           if (!src) return null;
           const bin = await Promise.resolve(src.claudeBin()).catch(() => null);
           if (!bin) return null;
@@ -156,23 +198,19 @@ export class MultiplayerFlow {
           try { model = src.model?.() ?? null; } catch { model = null; }
           return { bin, model };
         },
-        projects: () => this.agentProjects.list(), sessionsRoot: this.sessionsRoot ?? "/nonexistent",
+        context: () => this.runContext(), trace: this.trace, sessionsRoot: this.sessionsRoot ?? "/nonexistent",
         seal: (id, peerId, text) => c.sealText(id, peerId, "answer", text),
-        permitted: (t) => c.enabled && c.store.config().acceptRequests === true && c.inboundPermitted(t),
-        hold: (peerId) => c.trust.byId(peerId)?.holdAnswers === true });
+        permitted: (t) => c.enabled && c.store.config().acceptRequests === true && c.inboundPermitted(t)
+          && (t.executor?.kind !== "superagent" || !t.executor.auto || c.trust.byId(t.peerId)?.alwaysOpenQuestions === true),
+        hold: (peerId) => this.review(peerId) });
       this.consent.superagent = this.superagent;
-      c.agentCounts = () => ({ answersDay: (peerId) => this.consent.agentAnswersDay(peerId), projects: this.agentProjects.list().length });
+      this.consent.trace = this.trace;
+      this.consent.scope = this.readScope;
+      c.agentCounts = () => ({ answersDay: (peerId) => this.consent.agentAnswersDay(peerId) });
       void this.superagent.available();
       this.migrateAlwaysAllow();
       // A request of a pair with "Always allow" goes to the agent as soon as it is on disk.
       c.events.onInbound = (t) => { void this.consent.autoAllow(t).catch(() => undefined); };
-      this.drafts = new Drafts({ core: c, host: this.host, consentHash: (t) => this.consent.consentHash(t), now: this.now,
-        foreign: (sid) => this.foreignSession(sid), ...this.draftOpts });
-      this.consent.draftReady = (id) => this.drafts.ready(id);
-      this.outbound = new Outbound(c, this.host, this.now);
-      this.chains = new Chains(c, this.outbound, this.now);
-      this.agentAsks = new AgentAsks(c, this.outbound, this.host, this.now);
-      await this.agentAsks.load();
       this.own = new OwnControl(c, this.now);
       c.events.onOutboundUpdate = (t) => this.delivery.consider(t);
       // Stage 1c: an own-prompt is approved by the role on arrival; the sender's cancel of a working one is Esc.
@@ -228,6 +266,7 @@ export class MultiplayerFlow {
         this.tapTimer = setInterval(() => { void this.liveTick(); }, this.tapMs);
         this.tapTimer.unref?.();
       }
+      await this.migrate();
       await this.codex.recover();
       await this.superagent.recover();
       this.superagent.attach();
@@ -258,7 +297,6 @@ export class MultiplayerFlow {
   }
 
   stop(): void {
-    this.drafts?.stopAll();
     this.superagent?.detach();
     this.exec?.detach();
     if (this.tapTimer) clearInterval(this.tapTimer);
@@ -275,7 +313,8 @@ export class MultiplayerFlow {
     hub.begin(t);
     const read = this.host.readLive.bind(this.host);
     const tap = new LiveTap(t.id, t.agentSid, t.promptMarker, (sid, m, cur) => read(sid, m, cur), (e) => hub.push(t.id, e),
-      { say: t.kind === "own-prompt" || !this.core.store.config().reviewAnswers });
+      // Etap 6: with review (the default) the agent's words never stream to the other side before Send.
+      { say: t.kind === "own-prompt" || !this.review(t.peerId) });
     this.taps.set(t.id, tap);
     void tap.pump().then(() => hub.flush(t.id));
   }
@@ -358,6 +397,50 @@ export class MultiplayerFlow {
     return run;
   }
 
+  /** Etap 6: answers to this pair wait for the person here's Send unless the pair has "Send without review"
+   *  (`holdAnswers: false`, counted only under the pair's seal). The retired setting `reviewAnswers` still adds review
+   *  for everyone when config.json holds `true` from before etap 6 (outside the beta; `POST settings` no longer changes
+   *  it, so such a Mac has no working "Send without review"). */
+  review(peerId: string): boolean {
+    return this.core.store.config().reviewAnswers === true || this.core.trust.byId(peerId)?.holdAnswers !== false;
+  }
+
+  /** What the next run of the agent that answers may read (WP-SUPERAGENT-CC §6.3): the read scope computed now,
+   *  the owner's notes (the minimum without a brief) and whether past sessions may be read (the Learn consent; never
+   *  the sessions of the Superagent's folder or of the service's folders). */
+  async runContext(): Promise<RunContext> {
+    const folders = await this.readScope.folders();
+    const labels = this.readScope.labels(folders);
+    const consent = await this.readScope.pastAllowed();
+    let notes: string | null = null;
+    if (!this.brief) {
+      // Without a brief (P3 not wired): superagent.md as it is, masked and cut (the minimum, §6.2).
+      const notesRead = await readSuperagentFile(this.superagentFile, { routingFirst: true }).catch(() => null);
+      notes = notesRead?.state === "notes" && notesRead.text ? cutAtLine(maskForPeer(notesRead.text).text, AGENT_NOTES_MAX).text || null : null;
+    }
+    return { folders, labels, notes, past: !!consent, exclude: [...this.readScope.excluded(), ...(consent?.excluded ?? [])] };
+  }
+
+  /** WP-SUPERAGENT-CC §7.4, once per start: a request of a person approved by an older build for a session or a Codex
+   *  task and never handed off fails `recipient-restarted` (the other side knows the reason); one handed off ends as
+   *  before. A request left by the agent with a proposal or a question to its person is failed by its runner's
+   *  `recover`. Returns how many ended here. */
+  async migrate(): Promise<number> {
+    let n = 0;
+    for (const t of this.core.store.listInbound()) {
+      if (t.state !== "allowed" || t.kind === "own-prompt" || t.handedOffAt) continue;
+      const kind = t.executor?.kind ?? (t.agentSid ? "claude-session" : null);
+      if (kind !== "claude-session" && kind !== "codex-task") continue;
+      try {
+        await this.core.store.commitInbound(t.id, { state: "failed", reason: "recipient-restarted", agentStage: null }, { expectState: "allowed" });
+        n++;
+        void this.core.journal.append({ ev: "in.failed", side: "in", taskId: t.id, kind: t.kind, peer: { login: t.owner, displayName: this.core.trust.byId(t.peerId)?.displayName ?? t.owner },
+          content: { reason: "recipient-restarted" } });
+      } catch { /* moved meanwhile, or not saved: the next start tries again */ }
+    }
+    return n;
+  }
+
   /** Etap 2: "Always allow" once meant "open questions for my answer". Its new meaning is stronger (answers leave
    *  without a click), so every flag set before this build is lowered once (never raised by an update); the marker
    *  `agentV` in config.json says it was done. Returns how many flags were lowered. */
@@ -375,7 +458,7 @@ export class MultiplayerFlow {
   superagentPids(): number[] { try { return this.superagent?.pids() ?? []; } catch { return []; } }
 
   /** Etap 2: rows of the agent that answers for the board (`mpRuns` in `/api/agents`); null before the flow started. */
-  mpRuns(): { taskId: string; name: string; state: string; since: number; peerId: string }[] | null {
+  mpRuns(): { taskId: string; name: string; state: string; since: number; peerId: string; now?: string }[] | null {
     try { return this.consent ? this.consent.runs() : null; } catch { return null; }
   }
 
@@ -467,14 +550,26 @@ export class MultiplayerFlow {
       current: (t) => c.handler.expireIfDue(t), ladder: (t) => LADDER.map((l) => ({ label: l, at: t.statusAt[LADDER_KEY[l]] ?? null })),
       now: this.now,
       // Etap 3: the agent that answers people (why it cannot run here, Always allow), names of sessions and projects.
-      agentBar: () => this.consent ? this.consent.superagentBar() : null,
+      // The thread keeps its two values (§3.5); an empty read scope shows on the card only (`why: no-scope`).
+      agentBar: () => { const b = this.consent ? this.consent.superagentBar() : null; return b === "no-scope" ? null : b; },
       alwaysAllow: (id) => c.trust.byId(id)?.alwaysOpenQuestions === true,
       sessionName: (sid) => { const s = this.host.sessions().find((x) => x.sid === sid); return s ? sessionTitle(s.name, s.cwd).title : null; },
-      projectLabels: (paths) => this.consent ? this.consent.projectNames(paths) : [],
+      projectOf: (sid) => { const s = this.host.sessions().find((x) => x.sid === sid); return s ? sessionTitle(s.name, s.cwd).project : null; },
+      source: (t) => this.consent ? this.consent.sourceOf(t) : null,
       // Etap 4: questions agents of this Mac asked (and those waiting for "Send"), with the session they came from.
       askOf: (outId) => {
         const a = this.agentAsks?.askOf(outId);
         return a ? { ...this.askSession(a.sid), typed: a.mode === "typed", returned: a.returned } : null;
+      },
+      // §10.4: who asked (the Superagent's session of the day, another session, Codex, or the person in the app).
+      viaOf: (outId) => {
+        const a = this.agentAsks?.askOf(outId);
+        if (!a) return null;
+        const sa = this.superagentSid();
+        // (the session of the day of the Superagent, as P3 knows it)
+        const via = sa && a.sid.toLowerCase() === sa.toLowerCase() ? "superagent" as const
+          : (a.agent ?? this.host.sessions().find((x) => x.sid.toLowerCase() === a.sid.toLowerCase())?.agent) === "codex" ? "codex" as const : "session" as const;
+        return { via, asUpdate: a.asUpdate };
       },
       waiting: (id) => (this.agentAsks?.waitingFor(id) ?? []).map((a) => ({ id: a.id, quote: a.preview.exact.quote, at: a.createdAt,
         ask: { ...this.askSession(a.sid), typed: false, returned: false, masked: a.preview.masked.hits, confirm: a.preview.confirm } })),
@@ -487,32 +582,6 @@ export class MultiplayerFlow {
     return { by: s?.agent ?? "agent", session: s ? listName(s.name, s.cwd).name.slice(0, 80) : null };
   }
 
-  /** The person gives the answer of an outgoing request to a session of this Mac (I4): pasted the way an answer is
-   *  pasted into `returnTo` (as data, never submitted), only into a session that works for nobody else (not on another
-   *  person's request, not controlled by another Mac). One journal line: the outcome class only. */
-  async give(id: string, body: Record<string, unknown>): Promise<object> {
-    if (!isObj(body) || Object.keys(body).some((k) => k !== "sid") || typeof body.sid !== "string" || !GIVE_SID_RE.test(body.sid)) throw new SchemaError("sid");
-    const sid = body.sid;
-    const t = this.core.store.getOutbound(id);
-    if (!t) throw new OutboundError(404, "unknown-task");
-    if (t.state !== "answered" || !t.answer || typeof t.answer.text !== "string" || !t.answer.text.trim()) throw new OutboundError(409, "no-answer");
-    const s = this.host.sessions().find((x) => x.sid === sid);
-    if (!s) throw new OutboundError(404, "unknown-session");
-    if (this.foreignSession(sid)) throw new OutboundError(409, "not-own-session");
-    const fromName = this.core.trust.byId(t.peerId)?.displayName ?? "the other person";
-    const answerFile = await this.files.write(t.id, "answer.md", t.answer.text);
-    let r: FlowSendResult;
-    try { r = await this.delivery.paste(t, s, fromName, newMarker(), answerFile); }
-    catch { r = { outcome: "refused", reason: "error", requestId: "", uncertain: true }; }
-    const outcome = r.outcome === "typed-not-submitted" ? "pasted"
-      : r.outcome !== "refused" || r.uncertain || r.reason === "error" ? "unsure"
-      : r.reason === "unsupported-terminal" ? "terminal-app" : r.reason === "unsupported" ? "codex"
-      : r.reason && BUSY_REASONS.has(r.reason) ? "busy" : "refused";
-    void this.core.journal.append({ ev: "out.give", side: "out", taskId: t.id, kind: t.kind, verdict: outcome });
-    if (outcome !== "pasted") throw new OutboundError(409, outcome);
-    return { outcome };
-  }
-
   /** Etap 4, `/ask` from the terminal: what the `modularos people` / `modularos ask` routes ask of Multiplayer (see
    *  `core/agent-ask-routes.ts`). Multiplayer off = `off`; questions from agents off = `asks-off`. Errors become codes. */
   askBridge(): AgentAskBridge {
@@ -523,16 +592,29 @@ export class MultiplayerFlow {
     };
     const refused = (e: unknown): AskReply => e instanceof OutboundError
       ? { result: "refused", code: e.code, ...(typeof e.extra.retryAfter === "number" ? { retryAfter: e.extra.retryAfter } : {}),
-        ...(Array.isArray(e.extra.names) ? { names: e.extra.names.filter((n): n is string => typeof n === "string") } : {}) }
+        ...(Array.isArray(e.extra.candidates) ? { candidates: e.extra.candidates.filter((n): n is string => typeof n === "string") } : {}),
+        ...(Array.isArray(e.extra.people) ? { people: e.extra.people.filter((n): n is string => typeof n === "string") } : {}) }
       : { result: "refused", code: e instanceof PersistError ? "not-saved" : "failed" };
     const nameOf = (a: { draft: { to: string } }) => safeAskName(this.core.trust.byId(a.draft.to)?.displayName ?? "");
     return {
       people: async () => (await ready()) ?? this.agentAsks.peopleView(),
+      check: async (sid) => {
+        const no = await ready();
+        if (no) return no;
+        const s = this.host.sessions().find((row) => row.sid.toLowerCase() === sid.toLowerCase());
+        if (!s) return "no-session";
+        // §4.4: `replies` keeps its older meaning; `returns` says whether the text comes back (a safe mode only).
+        return { agent: s.agent, replies: s.permissionMode && s.permissionMode !== "bypassPermissions" ? "session" : "people",
+          approval: approvalOf(s), returns: returnsOf(s) };
+      },
       typed: async (sid, taken) => {
         const no = await ready();
         if (no) return { result: "refused", code: no };
         try {
-          if (taken.consent) {
+          // WP-MP6 §8 p. 5: a name found only as its start or with a typo (`tier` 2) waits for "Send" like any request.
+          const claude = this.host.sessions().some((s) => s.sid === sid && s.agent === "claude");
+          const who = taken.consent && claude ? this.agentAsks.resolveAsk(taken.text) : null;
+          if (who && !("refusal" in who) && who.tier < 2) {
             const r = await this.agentAsks.sendTyped(sid, taken.text);
             return { result: "sent", name: nameOf(r.ask), masked: r.masked };
           }
@@ -543,31 +625,45 @@ export class MultiplayerFlow {
       propose: async (sid, person, text) => {
         const no = await ready();
         if (no) return { result: "refused", code: no };
-        // The name must be the whole PERSON argument: the question is never taken from argv.
-        const who = this.agentAsks.resolve(`${person}\n${text}`);
-        if (!("refusal" in who) && who.question !== text.replace(/\r\n?/g, "\n").trim().replace(/^[\s,:;]+/, "").trim()) {
-          return { result: "refused", code: "unknown-person", names: this.agentAsks.askableNames() };
-        }
+        // The name is the whole PERSON argument; the question is never taken from argv.
         try {
-          const a = await this.agentAsks.proposeFromCommand(sid, `${person}\n${text}`, "agent");
-          return { result: "waiting", name: nameOf(a) };
+          const r = await this.agentAsks.askFromCommand(sid, text, person);
+          if (r.sent) return { result: "sent", name: nameOf(r.ask), masked: r.masked, via: "approved", ...(r.asUpdate ? { asUpdate: true } : {}), ...(r.updateAsked ? { updateAsked: true } : {}) };
+          return { result: "waiting", name: nameOf(r.ask), why: "no-approval" };
         } catch (e) { return refused(e); }
       },
       position: async (sid) => {
         const no = await ready();
         if (no) return no;
         const p = this.agentAsks.position(sid);
-        return p ? { stage: p.pos.stage, ...(p.pos.minutes !== undefined ? { minutes: p.pos.minutes } : {}), name: p.name, outId: p.outId } : null;
+        return p ? { askId: p.askId, stage: p.pos.stage, ...(p.pos.minutes !== undefined ? { minutes: p.pos.minutes } : {}), name: p.name, outId: p.outId } : null;
       },
       answer: async (sid, outId) => {
         const no = await ready();
         if (no) return null;
         return this.agentAsks.returnAnswer(sid, outId);
       },
-      detach: async (sid) => {
+      detach: async (sid, askId) => {
         const no = await ready();
         if (no) return "none";
-        return this.agentAsks.withdraw(sid);
+        return this.agentAsks.withdraw(sid, askId);
+      },
+      // §10.5: what hook-intake sees of the Claude Code window (never changes an answer of a hook; memory only).
+      noteRequest: (sid, command, requestId, at) => { if (this.core.enabled) this.approvals.noteRequest(sid, command, requestId, at); },
+      noteWindow: (sid, requestId, at) => this.approvals.noteWindow(sid, requestId, at),
+      dropRequest: (sid, requestId, why) => this.approvals.dropRequest(sid, requestId, why),
+      bind: async (sid, outId) => {
+        const no = await ready();
+        if (no) return "unknown";
+        return this.agentAsks.bind(sid, outId);
+      },
+      promptNote: async (sid) => {
+        if (!this.core.enabled || !this.agentAsks?.on) return null;
+        return this.agentAsks.promptNote(sid);
+      },
+      answerRef: async (sid, outId) => {
+        if (!this.core.enabled || !this.agentAsks) return null;
+        return this.agentAsks.answerRef(sid, outId);
       },
     };
   }
@@ -607,7 +703,8 @@ export class MultiplayerFlow {
       }
       return ok({ peer: this.core.peerView(p) });
     });
-    // Etap 2: "Hold answers for review" for one person. On is a lowering (any human, at once); off is the app's.
+    // Etap 2 (etap 6): answer review for one person. On (review, the default) is a lowering: any human, at once. Off
+    // ("Send without review") is the app's and counts once on disk.
     reg("POST", "peers/hold", async (c) => {
       const { peerId, on } = parsePeerIdInput(c.body, ["on"]);
       if (typeof on !== "boolean") throw new SchemaError("on");
@@ -615,21 +712,12 @@ export class MultiplayerFlow {
       const ch = this.core.trust.planHold(on ? null : c.approve("always-open", peerId), peerId, on);
       const p = on ? this.core.trust.apply(ch) : await this.core.trust.commit(ch);
       if (on) await this.core.trust.persist();
+      void this.core.journal.append({ ev: "settings.hold-answers", side: "peer", caller: callerOf(c.peer), peer: { login: p.login, displayName: p.displayName },
+        content: { reason: on ? "on" : "off" } });
       return ok({ peer: this.core.peerView(p) });
     });
-    // Etap 2: the list "What my agent may read for others" (`agent-projects.ts`).
-    reg("GET", "agent-projects", () => ok(this.agentProjects.view()));
-    reg("POST", "agent-projects", async (c) => {
-      if (!isObj(c.body) || Object.keys(c.body).some((k) => k !== "project" && k !== "on") || typeof c.body.project !== "string" || typeof c.body.on !== "boolean") {
-        throw new SchemaError("body");
-      }
-      // Ticking a project lets the agent read it for other people: the app process only. Unticking is any human's.
-      if (c.body.on) app(c);
-      const out = await this.agentProjects.set(c.body.project, c.body.on);
-      void this.core.journal.append({ ev: "settings.agent-projects", side: "peer", caller: callerOf(c.peer), content: { reason: c.body.on ? "on" : "off" } });
-      if (!c.body.on) await this.superagent.pump();
-      return ok(out);
-    });
+    // Etap 6: the list "What my agent may read for others" is gone (`GET/POST agent-projects` answer 404 like any
+    // unknown route).
     reg("GET", "board", () => ({ status: 200, body: this.board() }));
     reg("GET", "inbox", () => ok({ inbox: this.consent.list() }));
     reg("GET", "inbox/{id}", (c) => ok({ card: this.consent.card(c.params[0]) }));
@@ -653,38 +741,16 @@ export class MultiplayerFlow {
     reg("POST", "inbox/{id}/decline", async (c) => {
       // Declining lowers trust and is open to any human; a reason is text the other person reads.
       if (Consent.declineReason(c.body)) app(c);
-      const out = await this.consent.decline(c.params[0], c.body);
-      this.drafts.drop(c.params[0]);
-      return { status: 200, body: out };
+      return { status: 200, body: await this.consent.decline(c.params[0], c.body) };
     });
-    reg("POST", "inbox/{id}/answer", async (c) => {
-      app(c);
-      const out = await this.consent.answer(c.params[0], c.body);
-      this.drafts.drop(c.params[0]);
-      return { status: 200, body: out };
-    });
-    // A draft of an answer by the owner's agent (`draft.ts`): the app process only, for every route (the draft reads
-    // the agents of this Mac and its text is the owner's to send); a start carries the card's content hash. Nothing of
-    // it leaves this Mac: sending stays the answer route above.
-    reg("POST", "inbox/{id}/draft", (c) => { app(c); return ok({ draft: this.drafts.start(c.params[0], c.body) }); });
-    reg("GET", "inbox/{id}/draft", (c) => { app(c); return ok({ draft: this.drafts.read(c.params[0]) }); });
-    reg("POST", "inbox/{id}/draft/stop", async (c) => {
-      app(c);
-      if (Object.keys(c.body).length) throw new SchemaError("body");
-      return ok({ draft: await this.drafts.stop(c.params[0]) });
-    });
-    reg("POST", "inbox/{id}/draft/discard", async (c) => {
-      app(c);
-      if (Object.keys(c.body).length) throw new SchemaError("body");
-      await this.drafts.discard(c.params[0]);
-      return ok({});
-    });
+    // "Answer yourself": the owner's own text, also on an open `ask-agent` card before Allow (§16.5).
+    reg("POST", "inbox/{id}/answer", async (c) => { app(c); return { status: 200, body: await this.consent.answer(c.params[0], c.body) }; });
+    // WP-SUPERAGENT-CC §16.3 (2.10.0): `inbox/{id}/draft`, `/draft/stop` and `/draft/discard` are gone (404): the
+    // answerer (Allow) writes the answer for review, the owner answers on the card.
     // A held answer (answer review, or "Hold answers for review" of the agent that answers) leaves with the person's click.
     reg("POST", "inbox/{id}/send", async (c) => { app(c); return { status: 200, body: await this.consent.send(c.params[0], c.body) }; });
-    // Etap 2: "Start an agent" (work the agent proposed, or "Start a new agent instead" of a busy session) and the
-    // person's reply to the agent's question: the app process only.
-    reg("POST", "inbox/{id}/start-agent", async (c) => { app(c); return { status: 200, body: await this.consent.startAgent(c.params[0], c.body) }; });
-    reg("POST", "inbox/{id}/owner-reply", async (c) => { app(c); return { status: 200, body: await this.consent.ownerReply(c.params[0], c.body) }; });
+    // WP-SUPERAGENT-CC §10.2: `start-agent`, `owner-reply`, `GET inbox/{id}/agents` and `outbox/{id}/give` are gone
+    // (404 like any unknown route).
     // The board's rows of the agent that answers (names and stages only).
     reg("GET", "agent-runs", () => ok({ runs: this.consent.runs() }));
     reg("POST", "inbox/{id}/stop-sharing", async (c) => {
@@ -695,7 +761,16 @@ export class MultiplayerFlow {
       if (Object.keys(c.body).length) throw new SchemaError("body");
       return { status: 200, body: await this.consent.stop(c.params[0]) };
     });
-    reg("GET", "inbox/{id}/agents", async (c) => ({ status: 200, body: await this.consent.agents(c.params[0]) }));
+    // Etap 6: the visible steps of the agent that answers (the app only; memory only: after a restart none, done).
+    reg("GET", "inbox/{id}/agent-log", (c) => {
+      app(c);
+      const id = c.params[0];
+      if (!this.core.store.getInbound(id)) throw new OutboundError(404, "unknown-task");
+      const raw = c.query.get("after");
+      const after = raw === null || raw === "" ? 0 : Number(raw);
+      if (!Number.isSafeInteger(after) || after < 0) throw new SchemaError("after");
+      return ok(this.trace.read(id, after));
+    });
 
     // Sessions of this Mac an agent's answer may be pasted into (`returnTo`): Claude Code sessions known to ask permission
     // questions. Names and project folder names only; the person picks one in the app.
@@ -708,8 +783,6 @@ export class MultiplayerFlow {
     });
     // The conversation with one pair (`thread.ts`): both lists by pair, the full texts, for the app.
     reg("GET", "thread/{id}", (c) => ok(this.thread(c.params[0], threadLimit(c.query.get("limit")))));
-    // The person gives a received answer to a session of this Mac: pasted as data, never submitted (the app only).
-    reg("POST", "outbox/{id}/give", async (c) => { app(c); return ok(await this.give(c.params[0], c.body)); });
     reg("GET", "outbox/{id}/live", async (c) => {
       const t = this.core.store.getOutbound(c.params[0]);
       if (!t) throw new LocalRouteError(404, "unknown-task");
@@ -806,20 +879,20 @@ export class MultiplayerFlow {
       return ok({});
     });
     // The setting: on only from the app process and only once on disk; off from any human, at once.
-    reg("GET", "agent/settings", () => ok({ agentAsks: this.agentAsks.on }));
+    // WP-SUPERAGENT-CC §16.3 (2.10.0): `answerProvider` (the engine of drafts) is gone with the drafts; the answerer is
+    // always Claude Code. A body with it is refused like any other field.
+    const agentSettings = async () => ok({ agentAsks: this.agentAsks.on });
+    reg("GET", "agent/settings", agentSettings);
     reg("POST", "agent/settings", async (c) => {
       if (!isObj(c.body) || Object.keys(c.body).some((k) => k !== "agentAsks") || typeof c.body.agentAsks !== "boolean") throw new SchemaError("agentAsks");
       const on = c.body.agentAsks;
       if (on) appOnly(this.core, c);
       await this.agentAsks.setOn(on);
       void this.core.journal.append({ ev: "settings.agent-asks", side: "peer", caller: callerOf(c.peer), content: { reason: on ? "on" : "off" } });
-      return ok({ agentAsks: this.agentAsks.on });
+      return agentSettings();
     });
   }
 }
-
-/** A session id the person picks for `give` (the same shape the approval takes). */
-const GIVE_SID_RE = /^[A-Za-z0-9_-]{8,128}$/;
 
 /** Characters of the question in a list row (the full text comes with `outbox/{id}`). */
 const QUOTE_HEAD = 160;

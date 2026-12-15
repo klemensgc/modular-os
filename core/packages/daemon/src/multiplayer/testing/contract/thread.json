@@ -9,6 +9,8 @@
         "id": "mpo_000000000000000000000001",
         "dir": "out",
         "kind": "ask-person",
+        "via": "superagent",
+        "asUpdate": false,
         "quote": "When is the demo?",
         "at": 1800000000000,
         "state": "answered",
@@ -25,7 +27,8 @@
           "truncated": false,
           "masked": 0,
           "at": 1800000000000,
-          "viaAgent": true
+          "viaAgent": true,
+          "returned": "superagent"
         },
         "wait": {
           "why": "offline",
@@ -43,9 +46,12 @@
         "executor": {
           "kind": "superagent",
           "session": "api-refactor",
-          "projects": [
-            "northwind"
-          ]
+          "project": "northwind"
+        },
+        "source": {
+          "kind": "past-session",
+          "project": "northwind",
+          "session": "fix login"
         },
         "workingAt": 1800000000000
       }
@@ -61,12 +67,18 @@
     "items[].remainingMs",
     "items[].answer",
     "items[].answer.at",
+    "items[].answer.returned",
     "items[].wait.why",
     "items[].wait.reason",
     "items[].agent.stage",
-    "items[].agent.since"
+    "items[].agent.since",
+    "items[].source.project",
+    "items[].source.session"
   ],
   "optional": [
+    "items[].via",
+    "items[].asUpdate",
+    "items[].answer.returned",
     "items[].wait",
     "items[].decideBy",
     "items[].note",
@@ -76,7 +88,8 @@
     "items[].needs",
     "items[].executor",
     "items[].executor.session",
-    "items[].executor.projects",
+    "items[].executor.project",
+    "items[].source",
     "items[].workingAt",
     "agentBar"
   ]

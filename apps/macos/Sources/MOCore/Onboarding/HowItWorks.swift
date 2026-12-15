@@ -394,9 +394,7 @@ public enum HowItWorksDemo {
       if e >= 1_850 {
         _ = p.prepare()
         if e >= 2_700 {
-          let spawn = CommanderSpawn(project: folder.id, projectLabel: folder.label, prompt: assistPrompt, provider: "claude")
-          let plan = CommanderPlan(id: "demo-plan", reply: "Changelog", spawn: spawn)
-          _ = p.prepared(token: 1, .success(CommanderPlanReply(plan: plan)))
+          _ = p.prepared(token: 1, .ready(assistPrompt))
         }
       }
       f.plus = p

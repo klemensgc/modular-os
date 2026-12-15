@@ -152,7 +152,7 @@ final class MultiplayerWiring {
 
   func makePanel(port: @escaping () -> Int, serviceTooOld: Bool) -> MultiplayerPanel {
     let name = TailscaleProbe.commandName(TailscaleProbe.install(pathEnv: loginPath))
-    return MultiplayerPanel(
+    let p = MultiplayerPanel(
       controller: controller, client: MultiplayerClient(transport: LocalMultiplayerTransport(port: port)),
       command: MultiplayerPane.command(name), thisMac: Host.current().localizedName ?? "Mac", serviceTooOld: serviceTooOld,
       copy: { s in
@@ -175,6 +175,12 @@ final class MultiplayerWiring {
       log: { log($0) }, memory: deps.memory,
       selfVersion: DaemonSupervisor.appVersion(info: Bundle.main.infoDictionary),
       gesture: { [weak self] in self?.gesture() })
+    // WP-MP6 (§3.11): po włączeniu Multiplayera plik `superagent.md` istnieje (szablon bez zmian, nic nie nadpisuje).
+    p.onEnabled = {
+      guard !TestRun.isActive else { return }
+      _ = try? SuperagentFile.ensure(folder: AgentGuideSkill.folder(home: NSHomeDirectory()))
+    }
+    return p
   }
 
   // MARK: pytania od osób poza oknem Ustawień (znak w pasie, powiadomienie)
@@ -229,16 +235,16 @@ final class MultiplayerWiring {
   /// Decline). Bez znanej osoby albo gdy prawa powierzchnia nie może stać: pełna karta jak dotąd.
   func openQuestion(_ id: String) {
     guard Flags.standard.multiplayer else { return }
-    let peer = bandAsk.flatMap { $0.questionId == id ? $0.peerId : nil }
+    let peer = watch?.peer(for: id)
       ?? RightSurfaceStore.shared.peopleModel.inbox.first { $0.id == id }?.peerId
     if let peer, RightSurfaceController.shared.showThread(peer) { return }
     openQuestionCard(id)
   }
 
   /// Pełna karta prośby pod wcięciem („More…”, „Reply myself”, wybór zadania), inaczej Ustawienia.
-  func openQuestionCard(_ id: String) {
+  func openQuestionCard(_ id: String, edit: Bool = false) {
     guard Flags.standard.multiplayer else { return }
-    if RightSurfaceController.shared.showQuestion(id, make: { makePanel(port: { AppConfig.paths.port }, serviceTooOld: false) }) {
+    if RightSurfaceController.shared.showQuestion(id, edit: edit, make: { makePanel(port: { AppConfig.paths.port }, serviceTooOld: false) }) {
       return
     }
     SettingsWindow.openMultiplayer(question: id)
@@ -266,7 +272,7 @@ final class MultiplayerWiring {
   var waitingCount: Int {
     let on = OwnDraftStore.multiplayerShown()
     let m = RightSurfaceStore.shared.peopleModel
-    let asks = (bandAsk?.count ?? 0) + (watch?.asksWaiting ?? 0)
+    let asks = watch?.menuCount ?? 0
     return NotchVisibility.waitingCount(asks: on ? asks : 0, pairing: on && (m.pairRequest || m.consentWaiting),
                                         multiplayerOn: on)
   }
@@ -277,11 +283,20 @@ final class MultiplayerWiring {
   /// sowa zostaje ukryta. Nic nie wysyła.
   func openWaiting() {
     guard Flags.standard.multiplayer else { return }
-    if let a = bandAsk {
-      openQuestion(a.questionId)
-      return
+    switch watch?.menuTarget ?? .people {
+    case let .question(id): openQuestion(id); return
+    case let .thread(peer):
+      if RightSurfaceController.shared.showThread(peer) { return }
+    case .people:
+      if RightSurfaceController.shared.showPairCard() { return }
     }
-    if RightSurfaceController.shared.showPairCard() { return }
+    SettingsWindow.show(section: .multiplayer)
+  }
+
+  /// Wejście niezależne od licznika. Gdy Multiplayer wyłączono po pierwszym starcie, prowadzi do jego przełącznika.
+  func openPeople() {
+    guard Flags.standard.multiplayer else { return }
+    if RightSurfaceController.shared.presentPeople(fromMenu: true) { return }
     SettingsWindow.show(section: .multiplayer)
   }
 

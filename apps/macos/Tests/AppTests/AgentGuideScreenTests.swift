@@ -78,6 +78,9 @@ private final class World: @unchecked Sendable {
   var shown: AgentShowRequest?
   var shownConnect: AgentShowRequest?
   var cleared: [String] = []
+  /// „Open Superagent…” i Learn: prośby do trasy sesji dnia (folder + `from`), bez Terminala.
+  var sessions: [(req: GuideLaunchRequest, from: SuperagentFrom, prompt: String?)] = []
+  var sessionAnswer: Result<SuperagentSessionReply, SuperagentSessionFailure> = .success(.init(result: .started))
 }
 
 private let home = "/tmp/mo-guide-home-not-used"
@@ -134,6 +137,10 @@ private let guideFolder = AgentGuideSkill.folder(home: home)
   s.focusAgent = { w.focused.append($0) }
   s.showRequest = { $0 == w.shown?.screen ? w.shown : $0 == w.shownConnect?.screen ? w.shownConnect : nil }
   s.clearShowRequest = { w.cleared.append($0) }
+  s.openSuperagent = { req, r, _, done in
+    w.sessions.append((req, r.from, r.prompt))
+    done(w.sessionAnswer)
+  }
   HubController.sources = s
   HubController.guideWatch = GuideStartWatch()
   let c = HubController(start: .connect, storage: flags)
@@ -199,11 +206,11 @@ extension HubAddFolderTests {
     var p = WidgetPlus()
     let opened = p.openGuide(GuideLaunch.field(for: req))
     func starts(_ fx: [WidgetPlusEffect]) -> Int {
-      fx.filter { if case .launchGuide = $0 { return true }; if case .spawn = $0 { return true }; return false }.count
+      fx.filter { if case .openSuperagent = $0 { return true }; if case .spawn = $0 { return true }; return false }.count
     }
     #expect(starts(opened) == 0 && p.open && p.guide?.note == AgentGuideCopy.noteNew)
     #expect(starts(p.submit()) == 0, "Enter przy podstawionym tekście")
-    #expect(starts(p.start()) == 1, "„Start” przygotowuje folder, dopiero potem spawn")
+    #expect(starts(p.start()) == 1, "„Start” otwiera sesję dnia Superagenta")
     await MainActor.run { reset() }
   }
 
@@ -333,44 +340,37 @@ extension HubAddFolderTests {
     await MainActor.run { reset() }
   }
 
-  /// Menu paska „Talk to the modularOS guide…”: pole przewodnika z przygotowanym tekstem; niczego nie czyta i nie
-  /// uruchamia, a ten sam tekst w automacie pola rusza wyłącznie po „Start”. Wyłączony przełącznik: nic. Wcięcie
-  /// niegotowe: okno z listą zamiast pola.
-  @Test func menuAskClaudeOtwieraPoleZTekstem() async throws {
+  /// Menu paska „Open Superagent…” (WP-SUPERAGENT-CC §2.2): jedno kliknięcie = folder i trasa sesji dnia z
+  /// `from:"menu"` (bez pola przewodnika i bez promptu); niczego nie czyta z dawnych promptów. Nie zależy od
+  /// przełącznika sterowania ani od wcięcia. Bez Claude Code: okno z listą, bez trasy i bez odczytu.
+  @Test func menuOpenSuperagentWolaTraseSesji() async throws {
     let svc = Onb(), w = World()
     _ = await MainActor.run { guideController(svc, w, Mem()) }
     await MainActor.run { HubController.askClaudeFromMenu() }
     await settle()
-    let req = try #require(w.guides.first)
-    #expect(w.guides.count == 1 && req.prompt == StatusMenuLayout.askClaudePrompt && req.notes == nil && req.home == home)
-    #expect(StatusMenuLayout.askClaudePrompt == "/modularos-guide I want to talk to the modularOS guide.")
+    #expect(w.guides.isEmpty && w.sessions.count == 1)
+    #expect(w.sessions.first?.from == .menu && w.sessions.first?.prompt == nil && w.sessions.first?.req.home == home)
+    #expect(w.sessions.first?.req.notes == nil)
     #expect(svc.ops.filter { $0 == "learn-read" }.isEmpty)
-    let field = GuideLaunch.field(for: req)
-    #expect(field.prompt == StatusMenuLayout.askClaudePrompt)
-    var p = WidgetPlus()
-    func starts(_ fx: [WidgetPlusEffect]) -> Int {
-      fx.filter { if case .launchGuide = $0 { return true }; if case .spawn = $0 { return true }; return false }.count
-    }
-    #expect(starts(p.openGuide(field)) == 0 && p.draft == StatusMenuLayout.askClaudePrompt)
-    #expect(starts(p.submit()) == 0, "Enter przy podstawionym tekście")
-    #expect(starts(p.start()) == 1)
+    #expect(StatusMenuLayout.askClaude == "Open Superagent…")
     w.switchOn = false
-    await MainActor.run { HubController.askClaudeFromMenu() }
-    await settle()
-    #expect(w.guides.count == 1 && w.lists == 0)
-    w.switchOn = true
     w.notchReady = false
     await MainActor.run { HubController.askClaudeFromMenu() }
     await settle()
-    #expect(w.guides.count == 1 && w.lists == 1)
-    // Claude Code zniknął od budowy menu: lista z krokiem 3, bez pola i bez odczytu.
-    w.notchReady = true
+    #expect(w.sessions.count == 2 && w.lists == 0, "przełącznik i wcięcie nie blokują sesji dnia")
+    // Claude Code zniknął od budowy menu: lista z krokiem 3, bez trasy i bez odczytu.
     w.claude = false
     let statusReads = svc.ops.filter { $0 == "status" }.count
     await MainActor.run { HubController.askClaudeFromMenu() }
     await settle()
-    #expect(w.guides.count == 1 && w.lists == 2)
+    #expect(w.sessions.count == 2 && w.lists == 1)
     #expect(svc.ops.filter { $0 == "status" }.count == statusReads)
+    // Usługa odpowiada `409 no-claude`: okno z listą.
+    w.claude = true
+    w.sessionAnswer = .failure(.noClaude)
+    await MainActor.run { HubController.askClaudeFromMenu() }
+    await settle()
+    #expect(w.sessions.count == 3 && w.lists == 2)
     await MainActor.run { reset() }
   }
 
@@ -392,8 +392,8 @@ extension HubAddFolderTests {
       #expect(w.guides.count == 1 && w.guides.first?.notes == expected, "krok 3: \(consented) \(String(describing: prompts))")
       await MainActor.run { HubController.askClaudeFromMenu() }
       await settle()
-      #expect(w.guides.count == 2 && w.guides.last?.notes == expected, "menu: \(consented) \(String(describing: prompts))")
-      #expect(w.guides.last?.prompt == StatusMenuLayout.askClaudePrompt)
+      #expect(w.sessions.count == 1 && w.sessions.last?.req.notes == expected, "menu: \(consented) \(String(describing: prompts))")
+      #expect(w.sessions.last?.from == .menu)
       #expect(svc.reads == 0, "otwarcie pola niczego nie czyta")
       await MainActor.run { reset() }
     }
@@ -404,20 +404,19 @@ extension HubAddFolderTests {
     svc.prompts = 5
     await MainActor.run { HubController.askClaudeFromMenu() }
     await settle()
-    #expect(w.guides.last?.notes == notes)
-    // Usługa nie odpowiada: pole bez notatek, jak przy nieznanym stanie.
+    #expect(w.sessions.last?.req.notes == notes)
+    // Usługa nie odpowiada: folder bez notatek, jak przy nieznanym stanie.
     svc.statusFails = true
     await MainActor.run { HubController.askClaudeFromMenu() }
     await settle()
-    #expect(w.guides.count == 2 && w.guides.last?.notes == nil)
+    #expect(w.sessions.count == 2 && w.sessions.last?.req.notes == nil)
     await MainActor.run { reset() }
   }
 
-  /// Zgoda kliknięta w Learn w trakcie żywej rozmowy przewodnika dociera do niej: folder przewodnika założony wcześniej
-  /// bez notatek dostaje skill notatek i pomocnika w regułach przy odczycie stanu po zgodzie, bez nowego „Start”,
-  /// z zachowanym hookiem strażnika. Bez zgody albo bez odczytanego zbioru nic nie trafia do folderu (linia zgody: test
-  /// pada, gdy dostarczenie nie sprawdza zgody); bez folderu przewodnika nic nie powstaje; bez portu usługi (reguły bez
-  /// strażnika) nic się nie zmienia. Samo dostarczenie niczego nie czyta.
+  /// Zgoda kliknięta w Learn w trakcie żywej rozmowy Superagenta dociera do niej: folder założony wcześniej bez notatek
+  /// dostaje skill notatek przy odczycie stanu po zgodzie, bez nowego „Start” i bez pliku reguł w folderze (reguły sesji
+  /// podaje usługa, WP-SUPERAGENT-CC §2.4). Bez zgody albo bez odczytanego zbioru nic nie trafia do folderu; bez folderu
+  /// nic nie powstaje (także z menu paska, które otwiera sesję przez trasę). Samo dostarczenie niczego nie czyta.
   @Test func zgodaWTrakcieRozmowyDocieraDoZywegoPrzewodnika() async throws {
     let fm = FileManager.default
     let skills = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -427,19 +426,17 @@ extension HubAddFolderTests {
       try fm.createDirectory(atPath: d, withIntermediateDirectories: true)
       return (d as NSString).resolvingSymlinksInPath
     }
-    let g = GuideLaunch.skillSource, n = NotesTerminal.skillSource, node = NotesTerminal.node, port = GuideLaunch.hookPort
+    let g = GuideLaunch.skillSource, n = NotesTerminal.skillSource, node = NotesTerminal.node
     GuideLaunch.skillSource = { skills + "/modularos-guide" }
     NotesTerminal.skillSource = { skills + "/modularos-notes" }
     NotesTerminal.node = { nil }
-    GuideLaunch.hookPort = { _ in 4242 }
-    defer { GuideLaunch.skillSource = g; NotesTerminal.skillSource = n; NotesTerminal.node = node; GuideLaunch.hookPort = port }
+    defer { GuideLaunch.skillSource = g; NotesTerminal.skillSource = n; NotesTerminal.node = node }
 
     let h = try tmpHome(); defer { try? fm.removeItem(atPath: h) }
     let folder = AgentGuideSkill.folder(home: h)
-    try AgentGuideSkill.install(source: skills + "/modularos-guide", folder: folder, notes: nil, home: h, hookPort: 4242)
+    try AgentGuideSkill.install(source: skills + "/modularos-guide", folder: folder, notes: nil, home: h)
     let settings = (folder as NSString).appendingPathComponent(".claude/settings.json")
     let notesSkill = (NotesSkill.skillDir(vault: folder) as NSString).appendingPathComponent("SKILL.md")
-    let before = try #require(fm.contents(atPath: settings))
     #expect(AgentGuideSkill.awaitsNotes(folder: folder, home: h))
 
     let svc = Onb(), w = World()
@@ -451,36 +448,24 @@ extension HubAddFolderTests {
       await MainActor.run { c.poll() }
       await settle()
       #expect(!fm.fileExists(atPath: notesSkill), "skill notatek bez zgody: \(consented) \(String(describing: prompts))")
-      #expect(fm.contents(atPath: settings) == before, "reguły zmienione bez zgody")
     }
     svc.consented = true
     svc.prompts = 5
     await MainActor.run { c.poll() }
     await settle()
     #expect(fm.fileExists(atPath: notesSkill), "zgoda nie dotarła do żywej rozmowy")
-    let after = String(decoding: try #require(fm.contents(atPath: settings)), as: UTF8.self)
-    #expect(after.contains(AgentGuideSkill.notesHelperRule) && after.contains(AgentGuideSkill.hookURL(port: 4242)))
-    #expect(!AgentGuideSkill.foreignSettings(folder: folder, home: h), "reguły po dostarczeniu to nadal reguły przewodnika")
+    #expect(!fm.fileExists(atPath: settings), "plik reguł w folderze Superagenta")
     #expect(!AgentGuideSkill.awaitsNotes(folder: folder, home: h))
     #expect(svc.reads == 0, "dostarczenie niczego nie czyta")
-    #expect(w.guides.isEmpty, "bez nowego pola i bez nowego „Start”")
+    #expect(w.guides.isEmpty && w.sessions.isEmpty, "bez nowego pola i bez nowego „Start”")
 
-    // Bez folderu przewodnika: nic nie powstaje, także z menu paska.
+    // Bez folderu: dostarczenie nic nie zakłada (menu paska idzie przez atrapę trasy, która niczego nie instaluje).
     let h2 = try tmpHome(); defer { try? fm.removeItem(atPath: h2) }
     await MainActor.run { HubController.sources.home = { h2 } }
     await MainActor.run { c.poll(); HubController.askClaudeFromMenu() }
     await settle()
     #expect(!fm.fileExists(atPath: AgentGuideSkill.folder(home: h2)))
-
-    // Bez portu usługi reguły straciłyby hook strażnika: nic się nie zmienia.
-    let h3 = try tmpHome(); defer { try? fm.removeItem(atPath: h3) }
-    let folder3 = AgentGuideSkill.folder(home: h3)
-    try AgentGuideSkill.install(source: skills + "/modularos-guide", folder: folder3, notes: nil, home: h3, hookPort: 4242)
-    GuideLaunch.hookPort = { _ in nil }
-    await MainActor.run { HubController.sources.home = { h3 } }
-    await MainActor.run { c.poll() }
-    await settle()
-    #expect(!fm.fileExists(atPath: (NotesSkill.skillDir(vault: folder3) as NSString).appendingPathComponent("SKILL.md")))
+    #expect(w.sessions.count == 1 && w.sessions.last?.from == .menu)
     await MainActor.run { reset() }
   }
 
@@ -559,7 +544,9 @@ extension HubAddFolderTests {
     #expect(buttons == ["MOCore/Hub/LearnFlow.swift", "MOCore/Hub/LearnFlow.swift"], "\(buttons)")
     #expect(Self.hits("HubAction.allowRead", f).isEmpty)
     #expect(Self.hits("\"learn-read\"", f) == ["MOCore/Hub/OnboardingStatus.swift"], "\(Self.hits("\"learn-read\"", f))")
-    #expect(Self.hits("client.read(", f) == ["moduleONE/Hub/HubController.swift"], "\(Self.hits("client.read(", f))")
+    // Only the Learn API takes excluded paths. A read of unrelated Multiplayer settings has no consent side effects.
+    let reads = Self.hits(".read(excluded:", f).filter { $0 != "MOCore/Hub/LearnFlow.swift" }
+    #expect(reads == ["moduleONE/Hub/HubController.swift"], "\(reads)")
     // Drugie, dopuszczone miejsce zapisu tej samej zgody w oknie aplikacji: Agent Gallery (`op: consent` na trasie
     // promptów Glauki). Każde nowe miejsce czerwieni test.
     let gallery = Self.hits("\"op\": \"consent\"", f)

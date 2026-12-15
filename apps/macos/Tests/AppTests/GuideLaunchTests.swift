@@ -1,13 +1,12 @@
 // Pole „+” przewodnika przez prawdziwy `PlusAgentDriver` i `GuideLaunch` (katalog domowy tymczasowy, usługa
-// podmieniona na nagrywający transport, bez Terminala i bez claude):
-//   · otwarcie pola i Enter przy nietkniętym tekście nie zakładają folderu, plików ani wpisu projektu i nie wołają usługi;
-//   · „Start” zakłada folder i skill, potem `projects/add`, potem `POST /api/spawn` drogą bezpośrednią z nazwą „Guide”
-//     i tekstem z pola — nigdy `planSpawn`, także przy zapamiętanym „Add context…”;
-//   · porażka `projects/add` = zdanie pod polem; ponowny „Start” niczego nie dubluje;
-//   · wariant z notatkami tylko po zgodzie; cudze ustawienia folderu = zdanie w polu bez względu na zgodę, „Start” nie
-//     zapisuje żadnego pliku i nie woła usługi, a po usunięciu przeszkody ponowny „Start” działa;
-//   · folder przewodnika nie jest domyślnym folderem zwykłego pola: ani po udanym starcie przewodnika, ani gdy
-//     przewodnik jest najświeższym agentem w migawce.
+// podmieniona na nagrywający transport, bez Terminala i bez claude), WP-SUPERAGENT-CC §2.2:
+//   · otwarcie pola i Enter przy nietkniętym tekście nie zakładają folderu ani plików i nie wołają usługi;
+//   · „Start” zakłada folder i skill (bez `.claude/settings.json`: profil sesji podaje usługa), potem jedno
+//     `POST /api/superagent/session {from:"start", prompt}` — nigdy `projects/add`, `/api/spawn` ani `planSpawn`;
+//   · tekst spoza zamkniętej listy promptów nie idzie do trasy (sesja otwiera się bez promptu);
+//   · odmowa trasy = zdanie pod polem; ponowny „Start” niczego nie dubluje;
+//   · wariant z notatkami tylko po zgodzie; cudze ustawienia folderu zostają nietknięte i niczego nie blokują;
+//   · folder przewodnika nie jest domyślnym folderem zwykłego pola.
 import Foundation
 import Testing
 @testable import MOCore
@@ -17,25 +16,23 @@ import Testing
 @Suite(.serialized) struct GuideLaunchTests {
   private final class Service: DaemonPoster, @unchecked Sendable {
     var calls: [(path: String, body: [String: Any])] = []
-    var addFails = 0
+    var sessionFails = 0
     func postJSON(path: String, body: Data, timeoutMs: Int, completion: @escaping @Sendable (LocalHTTPResult) -> Void) {
       let b = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
       calls.append((path, b))
       switch path {
-      case "/api/projects/add":
-        if addFails > 0 {
-          addFails -= 1
-          return completion(.response(status: 500, body: Data("{\"ok\":false}".utf8)))
+      case SuperagentSessionClient.path:
+        if sessionFails > 0 {
+          sessionFails -= 1
+          return completion(.response(status: 502, body: Data("{\"ok\":false,\"error\":\"host-error\"}".utf8)))
         }
-        completion(.response(status: 200, body: Data("{\"ok\":true,\"project\":{\"id\":\"p_0123abcd\",\"name\":\"modularOS-guide\"}}".utf8)))
-      case "/api/spawn":
-        completion(.response(status: 200, body: Data("{\"ok\":true,\"spawnId\":\"s_1\",\"provider\":\"claude\",\"target\":\"terminal\"}".utf8)))
+        completion(.response(status: 200, body: Data("{\"ok\":true,\"result\":\"started\",\"sid\":\"s\",\"day\":\"2026-12-14\"}".utf8)))
       default:
         completion(.response(status: 404, body: Data()))
       }
     }
     func paths() -> [String] { calls.map(\.path) }
-    var spawnBodies: [[String: Any]] { calls.filter { $0.path == "/api/spawn" }.map(\.body) }
+    var sessionBodies: [[String: Any]] { calls.filter { $0.path == SuperagentSessionClient.path }.map(\.body) }
   }
 
   static let skills = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -57,7 +54,7 @@ import Testing
     d.saveAssist = { _ in Issue.record("pole wyboru zapisane z pola przewodnika") }
     d.codexOn = { false }
     d.pickFolder = { _ in Issue.record("systemowy wybór folderu w polu przewodnika") }
-    d.launchGuide = { req, poster, done in GuideLaunch.run(req, poster: poster, done: done) }
+    d.openSuperagent = { req, prompt, poster, done in GuideLaunch.run(req, prompt: prompt, poster: poster, done: done) }
     return d
   }
 
@@ -70,7 +67,7 @@ import Testing
     try body()
   }
 
-  @Test func bezStartuNicNiePowstajeStartIdzieDrogaBezposredniaZNazwaGuide() throws {
+  @Test func bezStartuNicNiePowstajeStartOtwieraSesjeDnia() throws {
     try withSkills {
       let home = tmp(); defer { try? FileManager.default.removeItem(atPath: home) }
       let svc = Service()
@@ -85,66 +82,63 @@ import Testing
       #expect(tree(home).isEmpty, "folder albo pliki przed kliknięciem Start")
       #expect(svc.calls.isEmpty && d.spawnCalls == 0 && d.prepareCalls == 0 && d.guideLaunches == 0)
       #expect(d.lastGuideLaunchAt == nil)
-      // „Start”: folder i skill, potem wpis projektu, potem spawn z tekstem z pola i nazwą „Guide”. Chwila kliknięcia
-      // zostaje w sterowniku (zegar kroku 3 liczy od niej, także przy zamkniętym oknie „Get started”).
       let clicked = Date(timeIntervalSince1970: 3_000_000)
       d.now = { clicked }
       d.start()
       #expect(d.lastGuideLaunchAt == clicked)
-      #expect(svc.paths() == ["/api/projects/add", "/api/spawn"])
-      #expect(svc.calls[0].body["cwd"] as? String == AgentGuideSkill.folder(home: home))
-      let s = svc.calls[1].body
-      #expect(s["prompt"] as? String == AgentGuideSkill.prompt && s["name"] as? String == "Guide")
-      #expect(s["project"] as? String == "p_0123abcd" && s["provider"] as? String == "claude" && s["confirm"] as? Bool == true)
-      #expect(d.prepareCalls == 0 && d.spawnCalls == 1 && d.guideLaunches == 1)
+      // Jedna trasa sesji: bez projects/add i bez /api/spawn.
+      #expect(svc.paths() == [SuperagentSessionClient.path])
+      let s = svc.calls[0].body
+      #expect(s["from"] as? String == "start" && s["prompt"] as? String == AgentGuideSkill.prompt)
+      #expect(!s.keys.contains { $0.lowercased().contains("mode") || $0 == "cwd" || $0 == "name" }, "aplikacja nie wysyła trybu ani folderu")
+      #expect(d.prepareCalls == 0 && d.spawnCalls == 0 && d.guideLaunches == 1)
       let folder = AgentGuideSkill.folder(home: home)
       #expect(FileManager.default.fileExists(atPath: folder + "/.claude/skills/modularos-guide/SKILL.md"))
+      #expect(FileManager.default.fileExists(atPath: folder + "/CLAUDE.md"))
       #expect(!FileManager.default.fileExists(atPath: folder + "/.claude/skills/modularos-notes"), "bez zgody bez skilla notatek")
-      let settings = try String(contentsOfFile: folder + "/.claude/settings.json", encoding: .utf8)
-      #expect(settings == AgentGuideSkill.settingsJSON(promptsConsent: false, home: home), "reguły z odczytami polecenia w katalogu domowym prośby")
-      #expect(settings.contains("Bash(\(home)/.local/bin/modularos status)") && !settings.contains("modularos set"))
-      #expect(!FileManager.default.fileExists(atPath: folder + "/.claude/skills/modularos-guide/knowledge.md"), "skill bez dawnej wiedzy")
+      #expect(!FileManager.default.fileExists(atPath: folder + "/.claude/settings.json"), "profil sesji daje usługa (--settings)")
       #expect(!d.state.open, "sukces zamyka pole")
       // Ponowne otwarcie: folder już jest, nic nie powstaje ani nie startuje.
       let before = tree(home)
       d.openGuide(GuideLaunchRequest(home: home, notes: nil))
       #expect(d.state.guide?.folderLabel == AgentGuideCopy.folderExisting && d.state.guide?.note == AgentGuideCopy.noteExisting)
-      #expect(tree(home) == before && svc.calls.count == 2)
+      #expect(tree(home) == before && svc.calls.count == 1)
     }
   }
 
-  @Test func zmienionyTekstIdzieZPolaAEnterGoUruchamia() throws {
+  /// Tekst spoza zamkniętej listy nie idzie do trasy (§10.1): sesja się otwiera, człowiek pisze w niej sam.
+  @Test func zmienionyTekstNieIdzieDoTrasy() throws {
     try withSkills {
       let home = tmp(); defer { try? FileManager.default.removeItem(atPath: home) }
       let svc = Service()
       let d = driver(svc)
       d.openGuide(GuideLaunchRequest(home: home, notes: nil))
-      let mine = AgentGuideSkill.prompt + " I mostly write docs."
-      d.type(mine)
+      d.type(AgentGuideSkill.prompt + " I mostly write docs.")
       d.submit()
-      #expect(svc.spawnBodies.first?["prompt"] as? String == mine && d.prepareCalls == 0)
+      #expect(svc.sessionBodies.count == 1 && svc.sessionBodies[0]["prompt"] == nil && svc.sessionBodies[0]["from"] as? String == "start")
+      #expect(d.prepareCalls == 0 && d.spawnCalls == 0)
     }
   }
 
-  @Test func porazkaProjectsAddToZdanieAPonownyStartNiczegoNieDubluje() throws {
+  @Test func odmowaTrasyToZdanieAPonownyStartNiczegoNieDubluje() throws {
     try withSkills {
       let home = tmp(); defer { try? FileManager.default.removeItem(atPath: home) }
       let svc = Service()
-      svc.addFails = 1
+      svc.sessionFails = 1
       let d = driver(svc)
       d.openGuide(GuideLaunchRequest(home: home, notes: nil))
       d.start()
-      #expect(d.spawnCalls == 0 && d.state.notice == AgentGuideCopy.addFailed && d.state.phase == .compose)
+      #expect(d.state.notice == SuperagentSessionCopy.hostError && d.state.phase == .compose)
       #expect(d.state.draft == AgentGuideSkill.prompt)
       let after = tree(home)
       d.start()
-      #expect(d.spawnCalls == 1 && svc.paths() == ["/api/projects/add", "/api/projects/add", "/api/spawn"])
+      #expect(svc.paths() == [SuperagentSessionClient.path, SuperagentSessionClient.path] && d.spawnCalls == 0 && !d.state.open)
       #expect(tree(home) == after, "ponowny Start nie dubluje plików")
       #expect(!after.contains { $0.hasSuffix(".tmp") })
     }
   }
 
-  @Test func brakSkillaWPaczceToZdanieBezSpawnuIBezPlikow() throws {
+  @Test func brakSkillaWPaczceToZdanieBezTrasyIBezPlikow() throws {
     let home = tmp(); defer { try? FileManager.default.removeItem(atPath: home) }
     let g = GuideLaunch.skillSource
     GuideLaunch.skillSource = { nil }
@@ -160,7 +154,6 @@ import Testing
     try withSkills {
       let home = tmp(); defer { try? FileManager.default.removeItem(atPath: home) }
       let paths = NotesPaths(vault: home + "/autopilot/vault", prompts: home + "/autopilot/prompts")
-      // Zgoda i udany odczyt: skill notatek w folderze przewodnika, jedyny allow to pomocnik.
       let svc = Service()
       let d = driver(svc)
       d.openGuide(GuideLaunchRequest(home: home, notes: paths))
@@ -168,16 +161,14 @@ import Testing
       d.start()
       let folder = AgentGuideSkill.folder(home: home)
       #expect(FileManager.default.fileExists(atPath: folder + "/.claude/skills/modularos-notes/paths.json"))
-      let rules = try String(contentsOfFile: folder + "/.claude/settings.json", encoding: .utf8)
-      #expect(rules == AgentGuideSkill.settingsJSON(promptsConsent: true, home: home))
+      #expect(!FileManager.default.fileExists(atPath: folder + "/.claude/settings.json"))
       #expect(!FileManager.default.fileExists(atPath: home + "/autopilot"), "katalog notatek nie powstaje")
-
     }
   }
 
-  /// Folder z cudzymi ustawieniami Claude Code: jedno zdanie w polu bez względu na zgodę, „Start” nie zapisuje
-  /// żadnego pliku i nie woła usługi; po usunięciu przeszkody ponowny „Start” zakłada folder i uruchamia przewodnika.
-  @Test func cudzeUstawieniaPrzewodnikNieRuszaINicNieZapisuje() throws {
+  /// Folder z cudzymi ustawieniami Claude Code: plik zostaje nietknięty, pole bez ostrzeżenia, „Start” otwiera sesję
+  /// (tryb i reguły sesji Superagenta podaje usługa: `--permission-mode manual --settings`).
+  @Test func cudzeUstawieniaZostajaNietkniete() throws {
     try withSkills {
       for consent in [false, true] {
         let home = tmp(); defer { try? FileManager.default.removeItem(atPath: home) }
@@ -186,21 +177,13 @@ import Testing
         let settings = f + "/.claude/settings.json"
         try FileManager.default.createDirectory(atPath: f + "/.claude", withIntermediateDirectories: true)
         try Data("{\"permissions\":{}}".utf8).write(to: URL(fileURLWithPath: settings))
-        let before = tree(home)
         let svc = Service()
         let d = driver(svc)
         d.openGuide(GuideLaunchRequest(home: home, notes: paths))
-        #expect(d.state.guide?.warning == AgentGuideCopy.foreignSettings, "zgoda=\(consent)")
+        #expect(d.state.guide?.warning == nil, "zgoda=\(consent)")
         d.start()
-        #expect(d.spawnCalls == 0 && svc.calls.isEmpty, "zgoda=\(consent)")
-        #expect(tree(home) == before, "zapis w folderze z cudzymi ustawieniami, zgoda=\(consent)")
-        #expect(d.state.open && d.state.phase == .compose && d.state.notice == nil, "jedno zdanie, bez powtórzenia")
+        #expect(svc.paths() == [SuperagentSessionClient.path] && d.spawnCalls == 0, "zgoda=\(consent)")
         #expect(try String(contentsOfFile: settings, encoding: .utf8) == "{\"permissions\":{}}")
-        // Człowiek przeniósł swoje ustawienia: ponowny „Start” działa.
-        try FileManager.default.removeItem(atPath: settings)
-        d.start()
-        #expect(svc.paths() == ["/api/projects/add", "/api/spawn"] && d.spawnCalls == 1, "zgoda=\(consent)")
-        #expect(try String(contentsOfFile: settings, encoding: .utf8) == AgentGuideSkill.settingsJSON(promptsConsent: consent, home: home))
       }
     }
   }
@@ -236,7 +219,7 @@ import Testing
       #expect(d.state.folder?.id == "p_89abcdef")
       d.openGuide(GuideLaunchRequest(home: home, notes: nil))
       d.start()
-      #expect(d.spawnCalls == 1 && !d.state.open)
+      #expect(d.spawnCalls == 0 && !d.state.open)
       // Przewodnik jest teraz najświeższym agentem.
       d.snapshot(snapshot(home: home, guideFreshest: true))
       d.toggle()
@@ -272,39 +255,5 @@ import Testing
     d.openGuide(GuideLaunchRequest(home: home, notes: nil))
     #expect(d.state.draft == "Fix the login page" && d.state.guide == nil && d.state.notice == WidgetPlusCopy.guideKeptDraft)
     #expect(tree(home).isEmpty && svc.calls.isEmpty)
-  }
-
-  /// Tryb uprawnień przewodnika: plik reguł zawsze `default`, z hookiem strażnika na port usługi z lokalnego połączenia
-  /// (atrapa portu); prośba o start (`POST /api/spawn`) nie niesie trybu (rozstrzyga usługa: wersja Claude Code,
-  /// folder przewodnika, hook w regułach), więc aplikacja nie potrzebuje wersji Claude Code i nie czeka na nią.
-  @Test func trybAutoRozstrzygaUslugaPlikDefaultZHookiem() throws {
-    let p = GuideLaunch.hookPort
-    defer { GuideLaunch.hookPort = p }
-    try withSkills {
-      var bodies: [[String: Any]] = []
-      for port in [47823, nil] as [Int?] {
-        let home = tmp(); defer { try? FileManager.default.removeItem(atPath: home) }
-        GuideLaunch.hookPort = { _ in port }
-        let svc = Service()
-        let d = driver(svc)
-        d.openGuide(GuideLaunchRequest(home: home, notes: nil))
-        d.start()
-        #expect(svc.paths() == ["/api/projects/add", "/api/spawn"])
-        let settings = try String(contentsOfFile: AgentGuideSkill.folder(home: home) + "/.claude/settings.json", encoding: .utf8)
-        #expect(settings == AgentGuideSkill.settingsJSON(promptsConsent: false, home: home, hookPort: port))
-        #expect(settings.contains("\"defaultMode\": \"default\"") && !settings.contains("\"auto\""))
-        #expect(settings.contains("/hook/decide") == (port != nil))
-        bodies += svc.spawnBodies
-        #expect(!d.state.open, "start bez błędu")
-      }
-      #expect(bodies.count == 2)
-      for b in bodies {
-        #expect(!b.keys.contains { $0.lowercased().contains("permission") || $0.lowercased().contains("mode") }, "aplikacja nie wysyła trybu")
-      }
-    }
-    // Domyślny port: tylko z lokalnego połączenia z usługą; inny transport = bez hooka.
-    GuideLaunch.hookPort = p
-    #expect(GuideLaunch.hookPort(Service()) == nil)
-    #expect(GuideLaunch.hookPort(LocalDaemonPoster(port: 47999)) == 47999)
   }
 }

@@ -26,9 +26,11 @@ export function boardFlowHost(d: BoardHostDeps): FlowHost {
     // Live view and Esc (Stop, and cancel of a prompt from another Mac of ours).
     readLive: (sid, m, cur) => h()?.readLive?.(sid, m, cur) ?? Promise.resolve({ found: false, records: [], cursor: 0 }),
     interrupt: (sid) => h()?.interrupt?.(sid) ?? Promise.resolve(false),
+    sessionOfChain: (chain) => h()?.sessionOfChain?.(chain) ?? null,
+    spawnable: () => h()?.spawnable?.() ?? [],
     projects: () => h()?.projects?.() ?? [],
-    // Sources of a draft of an answer (none until the board core offers them: a draft then fails `runner-missing`).
-    draft: () => h()?.draft?.() ?? null,
+    // Claude Code and the model of the answerer (none until the board core offers them).
+    answerer: () => h()?.answerer?.() ?? null,
     // Etap 2: "Start an agent" starts a new session in a project of the board.
     spawn: (cwd) => h()?.spawn?.(cwd) ?? Promise.resolve(null),
     codexBin: d.codexBin,

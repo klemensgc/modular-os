@@ -62,7 +62,25 @@ function timingArgs(source) {
   const flag = TIMING === 'skip' ? '--test-skip-pattern' : '--test-name-pattern';
   return TIMING_TESTS.filter((t) => source.endsWith(`/${t.file}`)).map((t) => `${flag}=^${escapeRe(t.name)}$`);
 }
-const selected = TIMING === 'only' ? sources.filter((s) => timingArgs(s).length > 0) : sources;
+// Szybka regresja na PR i lokalnie: node scripts/test.mjs --files src/multiplayer/agent-asks.test.ts
+// Dokładne ścieżki z tego samego zbioru co pełny zestaw. Literówka ma przerwać CI przed budową.
+const defaultJobs = Math.max(1, availableParallelism() - 1);
+const maxJobs = Number(process.env.MC_TEST_JOBS ?? defaultJobs);
+if (!Number.isSafeInteger(maxJobs) || maxJobs < 1) {
+  console.error('MC_TEST_JOBS musi być dodatnią liczbą całkowitą');
+  process.exit(2);
+}
+const [mode, ...filesRequested] = process.argv.slice(2);
+const focused = mode === '--files';
+if (mode !== undefined && (!focused || !filesRequested.length || TIMING)) {
+  console.error('Użycie: node scripts/test.mjs [--files src/…test.ts …] (wybór plików bez MC_TEST_TIMING)');
+  process.exit(2);
+}
+const selected = focused ? [...new Set(filesRequested)].map((file) => {
+  const full = resolve(root, file);
+  if (!sources.includes(full)) throw new Error('Nieznany plik testowy: ' + file);
+  return full;
+}) : TIMING === 'only' ? sources.filter((s) => timingArgs(s).length > 0) : sources;
 
 /** python3 z PATH (pierwszy wykonywalny plik, jak execvp), gdy można go uruchomić bez okna instalacji CLT:
  *  inny niż /usr/bin/python3, albo /usr/bin/python3 przy zainstalowanych narzędziach (`xcode-select -p` → 0).
@@ -83,7 +101,7 @@ function pythonUsable() {
 const FILE_TIMEOUT_S = Number(process.env.MC_TEST_FILE_TIMEOUT_S) > 0 ? Number(process.env.MC_TEST_FILE_TIMEOUT_S) : 120;
 const KEYS = ['tests', 'suites', 'pass', 'fail', 'cancelled', 'skipped', 'todo'];
 
-/** Każdy plik w osobnym `node --test` (reporter spec, własna grupa procesów), najwyżej `availableParallelism() - 1`
+/** Każdy plik w osobnym `node --test` (reporter spec, własna grupa procesów), do `defaultJobs` (mniej przy `MC_TEST_JOBS`)
  *  naraz, jak domyślny runner. Wyjście pliku drukowane w całości po jego końcu (bez przeplatania), na końcu suma
  *  w formacie reportera spec („ℹ tests N”…), którą czyta make-app.sh. `files`: { path, args } (args = filtr nazw
  *  node --test). Wynik: 0 albo 1. */
@@ -132,7 +150,7 @@ async function runFiles(files, env) {
     });
   });
   const worker = async () => { while (queue.length) await runOne(queue.shift()); };
-  const width = Math.max(1, Math.min(files.length, availableParallelism() - 1));
+  const width = Math.min(files.length, defaultJobs, maxJobs);
   await Promise.all(Array.from({ length: width }, worker));
   process.stdout.write('\n');
   if (failedFiles.length) process.stdout.write(`✖ failing files: ${failedFiles.join(', ')}\n`);
@@ -165,9 +183,10 @@ try {
     // Po testach TS: test od końca do końca polecenia `modularos` (scripts/t-agent-e2e.mjs, własny katalog tymczasowy,
     // kod 77 = NOT_RUN poza macOS, nie liczony jako błąd), potem testy klienta hooków i instalatora (python3,
     // biblioteka standardowa), po kolei.
-    const scripts = TIMING !== 'only' ? [{ bin: process.execPath, file: 'scripts/t-agent-e2e.mjs', notRun: 77 }] : [];
-    if (python.path && TIMING !== 'only') scripts.push({ bin: python.path, file: 'hooks/test-dock-hook.py' }, { bin: python.path, file: 'hooks/test-install-dock-hooks.py' });
-    if (!python.path) console.error(`[test] pominięto testy Pythona (hooks/test-*.py): ${python.reason}`);
+    const extras = !focused && TIMING !== 'only';
+    const scripts = extras ? [{ bin: process.execPath, file: 'scripts/t-agent-e2e.mjs', notRun: 77 }] : [];
+    if (python.path && extras) scripts.push({ bin: python.path, file: 'hooks/test-dock-hook.py' }, { bin: python.path, file: 'hooks/test-install-dock-hooks.py' });
+    if (extras && !python.path) console.error(`[test] pominięto testy Pythona (hooks/test-*.py): ${python.reason}`);
     const codes = [code ?? 1];
     const next = () => {
       const script = scripts.shift();

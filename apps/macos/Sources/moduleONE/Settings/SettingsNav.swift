@@ -140,7 +140,6 @@ extension SettingsState {
       case .mac: return "this Mac"
       case .off: return "off"
       }
-    case .superagent: return superagent.settings?.mode.title.lowercased() ?? ""
     case .claude:
       if case let .status(t, _, _) = hooks.trailing { return t.lowercased() }
       return ""

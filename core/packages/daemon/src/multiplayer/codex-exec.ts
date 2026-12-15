@@ -190,6 +190,8 @@ export interface CodexRunnerDeps {
   trust: TrustStore;
   journal: MpJournal;
   now: () => number;
+  /** Etap 6: the answer to this pair waits for the person here's Send (absent = never). */
+  review?: (peerId: string) => boolean;
   codexBin: () => Promise<string | null>;
   seal?: (taskId: string, peerId: string, text: string) => Promise<ContentSeal | null>;
   log?: LogFn;
@@ -342,11 +344,14 @@ export class CodexRunner {
   }
 
   /** The answer counts once it is on disk; a failed write keeps the task working and is tried again. Once the tries
-   *  run out the task fails `error`, so it no longer holds the pair's place. */
+   *  run out the task fails `error`, so it no longer holds the pair's place. Etap 6: with review (the default) it waits
+   *  for the person here's Send (`answer-ready`). */
   private async answer(t: InboundTask, a: Answer, tries = 0): Promise<void> {
+    const review = this.d.review?.(t.peerId) === true;
     try {
       const seal = this.d.seal ? await this.d.seal(t.id, t.peerId, a.text) : null;
-      await this.d.store.commitInbound(t.id, { state: "answered", answer: a, answeredAt: this.d.now(), ...(seal ? { answerSeal: seal } : {}) }, { expectState: "working" });
+      await this.d.store.commitInbound(t.id, review ? { state: "answer-ready", answer: a, ...(seal ? { answerSeal: seal } : {}) }
+        : { state: "answered", answer: a, answeredAt: this.d.now(), ...(seal ? { answerSeal: seal } : {}) }, { expectState: "working" });
     } catch (e) {
       if (e instanceof StoreError && e.code !== "in-progress") return;
       if (!(e instanceof PersistError) && !(e instanceof StoreError)) throw e;
@@ -357,8 +362,8 @@ export class CodexRunner {
       if (again?.state === "working") await this.answer(again, a, tries + 1);
       return;
     }
-    void this.d.journal.append({ ev: "in.answer", side: "in", taskId: t.id, kind: t.kind, peer: { login: t.owner, displayName: this.nameOf(t) }, content: { answer: a.text } });
-    this.journalExec("in.exec.end", t, "answered", null);
+    void this.d.journal.append({ ev: review ? "in.answer-ready" : "in.answer", side: "in", taskId: t.id, kind: t.kind, peer: { login: t.owner, displayName: this.nameOf(t) }, content: { answer: a.text } });
+    this.journalExec("in.exec.end", t, review ? "held" : "answered", null);
   }
 
   /** Stops the task's process tree; with a reason the task fails with it (if still open). true = nothing is left. */

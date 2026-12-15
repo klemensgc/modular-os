@@ -4,7 +4,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { GlaukaModels, childEnv, glaukaModelsRoute, modelArgs, modelUsed, resultObject, runWithModel, type ClaudeRun, type GlaukaModelSettings } from "./glauka-model";
-import { parseModelAsk, splitModelAsk } from "./glauka-intent";
 import type { ExecFileException } from "node:child_process";
 
 const ok = (model = "claude-sonnet-5-5"): ClaudeRun => ({ error: null, stderr: "",
@@ -99,39 +98,4 @@ test("trasa models: zły kształt albo wartość spoza listy = 400 i nic nie zmi
   assert.equal(r2.status, 200);
   assert.deepEqual((r2.body.models as any).conversation, { model: "opus", effort: "medium" });
   assert.equal(r2.body.claude, true);
-});
-
-test("prośba o model w rozmowie: cała wiadomość, kod rozpoznaje model, wysiłek, powrót i prośbę spoza listy", () => {
-  assert.deepEqual(parseModelAsk("use Opus"), { kind: "set", model: "opus" });
-  assert.deepEqual(parseModelAsk("Use Opus and think hard."), { kind: "set", model: "opus", effort: "high" });
-  assert.deepEqual(parseModelAsk("think hard"), { kind: "set", effort: "high" });
-  assert.deepEqual(parseModelAsk("Glauka, please use haiku"), { kind: "set", model: "haiku" });
-  assert.deepEqual(parseModelAsk("użyj Opusa"), { kind: "set", model: "opus" });
-  assert.deepEqual(parseModelAsk("zrób to dokładnie"), { kind: "set", effort: "high" });
-  assert.deepEqual(parseModelAsk("use model sonnet"), { kind: "set", model: "sonnet" });
-  assert.deepEqual(parseModelAsk("back to the usual model"), { kind: "reset" });
-  assert.deepEqual(parseModelAsk("use gpt-6"), { kind: "invalid" });
-  assert.deepEqual(parseModelAsk("use max effort"), { kind: "invalid" });
-  assert.deepEqual(parseModelAsk("use high effort"), { kind: "set", effort: "high" });
-  assert.deepEqual(parseModelAsk("max effort"), { kind: "invalid" });
-  assert.deepEqual(parseModelAsk("use opus and think max"), { kind: "invalid" });
-  assert.equal(parseModelAsk("use the tests from yesterday"), null);
-  assert.equal(parseModelAsk("use opus and tell me what Landing did"), null, "dalsza treść = zwykłe pytanie");
-  assert.equal(parseModelAsk("what did we do today"), null);
-  assert.deepEqual(parseModelAsk("use the biggest model there is and max effort"), { kind: "invalid" });
-  assert.deepEqual(splitModelAsk("Use Opus and think hard: draft the release note"), { ask: { kind: "set", model: "opus", effort: "high" }, rest: "draft the release note" });
-  assert.equal(splitModelAsk("use gpt-6: draft it"), null, "prośba spoza listy z treścią = zwykła wiadomość");
-  assert.equal(splitModelAsk("Landing: what is it doing"), null);
-});
-
-test("prośba o model a nazwa agenta: otwarcie i zwykła wiadomość nie są prośbą o model", () => {
-  const agents = ["Codex", "api2", "Landing page"];
-  const table: [string, ReturnType<typeof parseModelAsk>][] = [
-    ["switch to codex", null], ["switch to api2", null], ["przełącz na codex", null], ["use v2", null], ["try v2", null],
-    ["switch to landing", null], ["switch to codex-cli", null],
-    ["use opus", { kind: "set", model: "opus" }], ["use gpt-5 model", { kind: "invalid" }], ["switch model to gpt-5", { kind: "invalid" }],
-    ["switch model to opus", { kind: "set", model: "opus" }], ["use api2 model", { kind: "invalid" }], ["use gpt-6", { kind: "invalid" }],
-  ];
-  for (const [message, want] of table) assert.deepEqual(parseModelAsk(message, agents), want, message);
-  assert.equal(splitModelAsk("switch to api2: what is it doing", agents), null);
 });

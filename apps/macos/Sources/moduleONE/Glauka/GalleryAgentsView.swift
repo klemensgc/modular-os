@@ -17,6 +17,8 @@ struct GalleryActions {
   var cancel: () -> Void = {}
   var confirm: (String, String) -> Void = { _, _ in }
   var duplicate: (String) -> Void = { _ in }
+  /// „Ask”: pytanie do sesji dnia Superagenta w stylu doradcy (tylko klik, WP-SUPERAGENT-CC §16.2).
+  var ask: (String) -> Void = { _ in }
   var copyPath: (String) -> Void = { _ in }
   var addPath: () -> Void = {}
   var removePath: (String) -> Void = { _ in }
@@ -205,6 +207,9 @@ struct GalleryAgentsView<Host: View>: View {
             .foregroundStyle(a.enabled ? OnbColor.green : OnbColor.dim)
         }
         Spacer()
+        if !a.isHost, a.enabled, a.state == .ready, !model.needsClaude {
+          Button("Ask") { actions.ask(a.id) }.buttonStyle(GalleryPillStyle()).focusable(false)
+        }
         Button("Duplicate") { actions.duplicate(a.id) }.buttonStyle(GalleryPillStyle())
       }
       guardBanner(a)
@@ -226,7 +231,7 @@ struct GalleryAgentsView<Host: View>: View {
         Text(guardSentence(a, badge: badge, waiting: waiting.count))
           .font(OnbFont.ui(13, .medium)).foregroundStyle(OnbColor.amber).fixedSize(horizontal: false, vertical: true)
         if a.state == .pausedPaths {
-          ForEach(waiting, id: \.path) { p in pathLine(p, chars: nil) }
+          ForEach(waiting, id: \.path) { p in pathLine(p) }
         }
         if let c = a.state.confirm {
           Button(c.label) { actions.confirm(a.id, c.what) }.moButton(.secondary, size: .small)
@@ -288,8 +293,7 @@ struct GalleryAgentsView<Host: View>: View {
   }
 
   private func contextBlock(_ a: Advisor) -> some View {
-    let report = model.reports[a.id]
-    return VStack(alignment: .leading, spacing: 10) {
+    VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 8) {
         Text("Context").font(OnbFont.ui(14, .semibold)).foregroundStyle(OnbColor.tx)
         Text("what this advisor reads before answering").font(OnbFont.ui(12)).foregroundStyle(OnbColor.dim)
@@ -301,17 +305,14 @@ struct GalleryAgentsView<Host: View>: View {
         actions.change { $0.recent = v }
       }
       ForEach(a.paths, id: \.path) { p in
-        pathLine(p, chars: report?.under(p.path).map { u in ContextReport.filesLine(files: u.files, chars: u.chars) })
+        pathLine(p)
       }
       HStack(spacing: 10) {
-        Text(report?.summary ?? "\(a.paths.count) path\(a.paths.count == 1 ? "" : "s")").font(OnbFont.mono(12))
+        Text("\(a.paths.count) path\(a.paths.count == 1 ? "" : "s")").font(OnbFont.mono(12))
           .foregroundStyle(OnbColor.tx2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
         Spacer()
         Button("Add path…") { actions.addPath() }.buttonStyle(GalleryPillStyle())
           .disabled(a.paths.count >= AdvisorEdit.maxPaths)
-      }
-      if let w = model.clipWarning(a.id) {
-        Text(w).font(OnbFont.ui(12)).foregroundStyle(OnbColor.amber).fixedSize(horizontal: false, vertical: true)
       }
     }
     .padding(14)
@@ -332,7 +333,7 @@ struct GalleryAgentsView<Host: View>: View {
     }
   }
 
-  private func pathLine(_ p: AdvisorPath, chars: String?) -> some View {
+  private func pathLine(_ p: AdvisorPath) -> some View {
     let bad = p.kind == "denied" || p.kind == "missing"
     return HStack(spacing: 10) {
       Text(GlaukaDeskText.shortPath(p.path, home: home, max: 46)).font(OnbFont.mono(12))
@@ -344,8 +345,6 @@ struct GalleryAgentsView<Host: View>: View {
         Text("missing").font(OnbFont.ui(12)).foregroundStyle(OnbColor.amber)
       } else if !p.confirmed {
         Text("waiting").font(OnbFont.ui(12)).foregroundStyle(OnbColor.amber)
-      } else if let chars {
-        Text(chars).font(OnbFont.mono(12)).foregroundStyle(OnbColor.dim).lineLimit(1)
       }
       copyButton(p.path)
     }

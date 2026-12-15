@@ -119,8 +119,6 @@ public enum HubBlock: Equatable, Sendable {
   case message(String)
   /// Komunikat w karcie bez alarmu: puste kółko („Nothing to read yet”, „Skipped”) albo bez znaku (szlif 11).
   case notice(String, HubNoticeMark)
-  /// Nieruchoma miniatura bębna 96 pt z Glauką i włączonymi doradcami (szlif 6).
-  case drum([Advisor], HubItem)
   case box(title: String, text: String, choices: [HubChoice])
   /// Pole z poleceniem (wpisanie w Terminalu, przykład dla Glauki).
   case example(label: String, text: String)
@@ -157,7 +155,6 @@ public struct HubScreen: Equatable, Sendable {
         for i in items { t += [i.title] + [i.text, i.trailing, i.button?.label, i.tag].compactMap { $0 } }
       case let .progress(l, _, _): t.append(l)
       case let .note(s), let .message(s), let .notice(s, _): t.append(s)
-      case let .drum(a, i): t += a.map(\.name) + [i.title] + [i.text, i.button?.label].compactMap { $0 }
       case let .box(ti, tx, ch): t += [ti, tx] + ch.flatMap { [$0.title, $0.text] }
       case let .example(l, tx): t += [l, tx]
       }
@@ -171,7 +168,6 @@ public struct HubScreen: Equatable, Sendable {
     var b = [primary].compactMap { $0 } + secondary + links
     for bl in blocks {
       if case let .items(_, items) = bl { b += items.compactMap(\.button) }
-      if case let .drum(_, i) = bl, let x = i.button { b.append(x) }
       if case let .table(rows) = bl { b += rows.compactMap(\.link) }
     }
     return b

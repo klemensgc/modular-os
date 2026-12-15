@@ -33,6 +33,17 @@ private func linkDoc(_ result: HooksResult, command: HooksCommand = .install, dr
 }
 private let linkPreview = linkDoc(.preview, expect: linkSha, files: [commandFile, noteFile])
 
+// Pozostałe testy onboardingu mają własne scenariusze hooków. Podgląd i zapis agent-link są niezależne.
+extension ConnectFlow {
+  mutating func confirmLinkPreviewForTests() {
+    _ = handle(link: .previewOutput(.success(linkPreview)))
+  }
+
+  mutating func finishLinkForTests() {
+    _ = handle(link: .installOutput(.success(linkDoc(.installed, dryRun: false))))
+  }
+}
+
 @Suite struct FirstRunTests {
   @Test func nowyUzytkownikDostajeConnectNieSetUp() {
     let s = PamiecFlag()
@@ -138,40 +149,68 @@ private let linkPreview = linkDoc(.preview, expect: linkSha, files: [commandFile
     let fx = f.handle(.installOutput(.success(doc(.installed, dryRun: false,
                                                   backups: [home + "/.modular-context/dock/backups/settings.json.1"]))))
     // Najpierw hooki, potem polecenie i notka z sumą ich podglądu.
-    #expect(fx == [.markConnectDone, .recheckHooks, .linkInstall(expect: linkSha)])
-    #expect(f.phase == .connected && f.linking)
+    #expect(fx == [.recheckHooks, .linkInstall(expect: linkSha)])
+    #expect(f.phase == .installing && f.linking)
+    #expect(ConnectScreen.make(f).primary?.enabled == false)
     #expect(f.installed?.codex == true)
-    #expect(f.handle(link: .installOutput(.success(linkDoc(.installed, dryRun: false)))) == [.setLinkedByGesture(true)])
+    #expect(f.handle(link: .installOutput(.success(linkDoc(.installed, dryRun: false)))) == [.setLinkedByGesture(true), .markConnectDone])
     #expect(!f.linking && f.linked && f.problem == nil)
   }
 
-  /// Polecenie i notka nie weszły po hookach: główny przycisk „Next: …” zostaje, powód stoi w jednym cichym zdaniu.
-  /// Przyczyna trwała (cudzy plik): zdanie mówi, co zrobić, bez „Try again” w pętli. Przyczyna chwilowa: cichy
-  /// „Try again” obok zdania zapisuje tylko polecenie i notkę.
+  /// Częściowy sukces nie ukrywa błędu ani nie wymaga ponownego zapisu hooków.
   @Test func drugiZapisPrzyConnectNieWyszedl() {
     var f = connected(sessions: 0, linked: false)
     let refused = linkDoc(.refused, dryRun: false, error: DaemonCLIErrorInfo(kind: "refusal", code: "foreign-file",
                                                                              path: home + "/.local/bin/modularos"), exit: 2)
     #expect(f.handle(link: .installOutput(.success(refused))) == [], "bez znacznika gestu")
-    #expect(f.phase == .connected && !f.linked)
-    var s = ConnectScreen.make(f)
+    #expect(f.phase == .partial && !f.linked)
+    let s = ConnectScreen.make(f)
+    #expect(s.title == ConnectCopy.settingsReady && s.message?.tone == .bad)
     #expect(s.primary == ConnectButton("Next: set up with Claude", .meetGuide))
-    #expect(s.message == nil)
-    #expect(s.quiet == "The modularos command can't be added: a different file is already at ~/.local/bin/modularos. "
+    #expect(s.message?.text == "The modularos command can't be added: a different file is already at ~/.local/bin/modularos. "
       + "Move that file, then choose Set up… in Settings › Agents.")
-    #expect(s.quietLink == nil, "bez „Try again” przy przyczynie trwałej")
     #expect(f.handle(.connect) == [], "powtórka bez zmiany na dysku nie idzie")
     #expect(f.handle(.meetGuide) == [.markConnectDone, .meetGuide])
-    // Awaria wywołania (usługa nie odpowiada): zdanie, cichy „Try again” i dalej główny przycisk.
-    var g = connected(sessions: 0, linked: false)
-    _ = g.handle(link: .installOutput(.failure(.timeout)))
-    s = ConnectScreen.make(g)
-    #expect(s.primary == ConnectButton("Next: set up with Claude", .meetGuide))
-    #expect(s.quiet == "The agents service did not answer in time, so the command for Claude was not changed.")
-    #expect(s.quietLink == ConnectLink("Try again", .connect))
-    #expect(g.handle(.connect) == [.linkInstall(expect: nil)])
-    #expect(g.handle(link: .installOutput(.success(linkDoc(.installed, dryRun: false)))) == [.setLinkedByGesture(true)])
-    #expect(ConnectScreen.make(g).quiet == nil && ConnectScreen.make(g).quietLink == nil)
+  }
+
+  @Test func ponowienieTylkoPoleceniaPoZmianiePlikow() {
+    var f = connected(sessions: 0, codex: true, linked: false)
+    _ = f.handle(.claude(.missing))
+    let stale = linkDoc(.error, dryRun: false, error: DaemonCLIErrorInfo(kind: "conflict", code: "changed-since-preview"), exit: 1)
+    #expect(f.handle(link: .installOutput(.success(stale))) == [])
+    let s = ConnectScreen.make(f)
+    #expect(f.phase == .partial && !f.linked && f.installed?.codex == true)
+    #expect(s.title == ConnectCopy.settingsReady && s.message?.text == ConnectCopy.linkChanged)
+    #expect(s.primary == ConnectButton("Try again", .connect) && s.secondary?.event == .meetGuide)
+    #expect(s.links.contains { $0.event == .undo })
+    #expect(f.handle(.connect) == [.linkPreview])
+    #expect(f.handle(.connect).isEmpty && f.handle(.undo).isEmpty)
+    _ = f.handle(link: .previewOutput(.failure(.timeout)))
+    #expect(f.handle(.connect) == [.linkPreview])
+    let fresh = String(repeating: "c", count: 64)
+    let plan = linkDoc(.preview, expect: fresh, files: [commandFile, noteFile])
+    #expect(f.handle(link: .previewOutput(.success(plan))).isEmpty)
+    let retry = ConnectScreen.make(f)
+    #expect(retry.primary == ConnectButton("Set up", .connect))
+    #expect(retry.note?.contains("~/.local/bin/modularos") == true && retry.diff == "=== command\n=== note")
+    #expect(f.handle(.connect) == [.linkInstall(expect: fresh)])
+    #expect(f.handle(.connect).isEmpty && ConnectScreen.make(f).primary?.enabled == false)
+    #expect(f.handle(link: .installOutput(.success(linkDoc(.installed, dryRun: false)))) == [.setLinkedByGesture(true), .markConnectDone])
+    #expect(f.phase == .connected && f.linked && f.problem == nil)
+    #expect(ConnectScreen.make(f).primary == ConnectButton(ConnectCopy.firstAgentNext, .meetGuide))
+  }
+
+  @Test func brakDrugiegoPodgladuNiePozwalaNaZapis() {
+    var f = ConnectFlow(hasNotch: true)
+    _ = f.handle(.start)
+    _ = f.handle(.previewOutput(.success(doc(.preview, expect: sha))))
+    #expect(ConnectScreen.make(f).primary?.enabled == false && f.handle(.connect).isEmpty)
+    _ = f.handle(link: .previewOutput(.failure(.timeout)))
+    #expect(ConnectScreen.make(f).primary == ConnectButton(ConnectCopy.refreshPreview, .connect))
+    #expect(f.handle(.connect) == [.preview(codex: false)])
+    _ = f.handle(link: .previewOutput(.success(linkDoc(.preview, expect: nil))))
+    _ = f.handle(.previewOutput(.success(doc(.preview, expect: sha))))
+    #expect(f.handle(.connect) == [.preview(codex: false)])
   }
 
   /// Podgląd agent-link odmówił (cudzy `~/.local/bin/modularos`): ekran obiecuje tylko ustawienia i mówi jednym cichym
@@ -192,11 +231,11 @@ private let linkPreview = linkDoc(.preview, expect: linkSha, files: [commandFile
     // „Show changes” stoi przy cichym zdaniu o odmowie (pokazuje, co Connect jednak zapisze), nie w stopce.
     #expect(s.quietLink == ConnectLink("Show changes", nil, showsDiff: true) && !s.links.contains { $0.showsDiff })
     #expect(f.handle(.connect) == [.setHooksSkipped(false), .install(expect: sha, codex: false)])
-    #expect(f.handle(.installOutput(.success(doc(.installed, dryRun: false)))) == [.markConnectDone, .recheckHooks])
+    #expect(f.handle(.installOutput(.success(doc(.installed, dryRun: false)))) == [.recheckHooks])
     #expect(!f.linking && !f.linked)
     s = ConnectScreen.make(f)
-    #expect(s.title == "Connected." && s.primary == ConnectButton("Next: set up with Claude", .meetGuide))
-    #expect(s.quiet?.hasSuffix("Move that file, then choose Set up… in Settings › Agents.") == true && s.quietLink == nil)
+    #expect(s.title == ConnectCopy.settingsReady && s.primary == ConnectButton("Next: set up with Claude", .meetGuide))
+    #expect(s.message?.text.hasSuffix("Move that file, then choose Set up… in Settings › Agents.") == true && s.quietLink == nil)
     // Notka: instalacja odmawia w całości, więc zdanie mówi o obu.
     var g = ConnectFlow(hasNotch: true)
     _ = g.handle(.start)
@@ -205,7 +244,7 @@ private let linkPreview = linkDoc(.preview, expect: linkSha, files: [commandFile
     _ = g.handle(link: .previewOutput(.success(note)))
     #expect(ConnectScreen.make(g).quiet == "The modularos command and note can't be added: a different file is already at "
       + "~/.claude/skills/modularos/SKILL.md.")
-    // Odmowa chwilowa (usługa nie odpowiada) nie odbiera obietnicy: zapis i tak spróbuje.
+    // Odmowa chwilowa pozwala ponowić podgląd.
     var h = ConnectFlow(hasNotch: true)
     _ = h.handle(.start)
     _ = h.handle(link: .previewOutput(.failure(.timeout)))
@@ -298,26 +337,71 @@ private let linkPreview = linkDoc(.preview, expect: linkSha, files: [commandFile
     #expect(h.codexSelected)
   }
 
-  @Test func zmienionyPlikJedenPonownyPodglad() {
+  @Test func poznyWynikPathNieZmieniaPotwierdzonegoZapisu() {
+    for originallyPresent in [false, true] {
+      var f = ConnectFlow(hasNotch: true, codexFound: originallyPresent)
+      _ = f.handle(.start)
+      _ = f.handle(.previewOutput(.success(doc(.preview, expect: sha, files: [claudeFile]))))
+      f.confirmLinkPreviewForTests()
+      #expect(f.handle(.connect) == [.setHooksSkipped(false), .install(expect: sha, codex: originallyPresent)])
+      #expect(f.handle(.codexDetected(!originallyPresent)).isEmpty)
+      #expect(f.codexSelected == originallyPresent)
+      #expect(f.handle(.installOutput(.success(doc(.installed, dryRun: false)))) == [.recheckHooks, .linkInstall(expect: linkSha)])
+      f.finishLinkForTests()
+      #expect(f.installed?.codex == originallyPresent && f.codexSelected == originallyPresent)
+      #expect(f.codexFound == !originallyPresent && f.phase == .connected)
+    }
+  }
+
+  @Test func poznyWynikPathPrzedLubPoBledzieUniewazniaObaPodglady() {
+    for duringWrite in [false, true] {
+      var f = ConnectFlow(hasNotch: true)
+      _ = f.handle(.start)
+      _ = f.handle(.previewOutput(.success(doc(.preview, expect: sha, files: [claudeFile]))))
+      f.confirmLinkPreviewForTests()
+      _ = f.handle(.connect)
+      if duringWrite { _ = f.handle(.codexDetected(true)) }
+      #expect(f.handle(.installOutput(.failure(.timeout))) == [.preview(codex: duringWrite)])
+      if !duringWrite {
+        _ = f.handle(.previewOutput(.success(doc(.preview, expect: sha, files: [claudeFile]))))
+        f.confirmLinkPreviewForTests()
+        #expect(f.handle(.codexDetected(true)) == [.preview(codex: true)])
+      }
+      #expect(f.codexSelected && f.preview == nil && f.linkPart == nil)
+      #expect(f.handle(.connect).isEmpty)
+      let fresh = String(repeating: "e", count: 64)
+      _ = f.handle(.previewOutput(.success(doc(.preview, expect: fresh, files: [claudeFile, codexFile]))))
+      #expect(ConnectScreen.make(f).primary?.enabled == false && f.handle(.connect).isEmpty)
+      f.confirmLinkPreviewForTests()
+      #expect(f.handle(.connect) == [.setHooksSkipped(false), .install(expect: fresh, codex: true)])
+    }
+  }
+
+  @Test func obaKonfliktyWymagajaNowegoPodgladuIPotwierdzenia() {
     var f = ConnectFlow(hasNotch: true)
     _ = f.handle(.start)
-    _ = f.handle(.previewOutput(.success(doc(.preview, expect: sha, files: [claudeFile]))))
-    _ = f.handle(.connect)
     let stale = doc(.error, dryRun: false, error: DaemonCLIErrorInfo(kind: "conflict", code: "changed-since-preview",
                                                                      message: "The file changed."), exit: 1)
-    #expect(f.handle(.installOutput(.success(stale))) == [.preview(codex: false)])
-    #expect(f.phase == .rows)
-    _ = f.handle(.previewOutput(.success(doc(.preview, expect: sha, files: [claudeFile]))))
-    _ = f.handle(.connect)
-    _ = f.handle(.installOutput(.success(stale)))
+    for (index, sum) in [sha, String(repeating: "c", count: 64)].enumerated() {
+      _ = f.handle(.previewOutput(.success(doc(.preview, expect: sum, files: [claudeFile]))))
+      f.confirmLinkPreviewForTests()
+      #expect(f.handle(.connect) == [.setHooksSkipped(false), .install(expect: sum, codex: false)])
+      #expect(f.handle(.installOutput(.success(stale))) == [.preview(codex: false)])
+      #expect(f.preview == nil && f.linkPart == nil && f.handle(.connect).isEmpty)
+      if index == 0 { #expect(f.phase == .rows) }
+    }
     #expect(f.phase == .failed("The file changed."))
-    // Zawsze droga dalej: Try again (= Connect) i Not now.
+    #expect(ConnectScreen.make(f).primary?.enabled == false)
+    let fresh = String(repeating: "d", count: 64)
+    f.confirmLinkPreviewForTests()
+    #expect(f.handle(.connect).isEmpty)
+    #expect(f.handle(.previewOutput(.success(doc(.preview, expect: fresh, files: [claudeFile])))).isEmpty)
     let s = ConnectScreen.make(f)
-    #expect(s.primary?.event == .connect && s.links.contains { $0.event == .notNow })
-    // „Try again” to znów zapis: stała stopka okna niesie zdanie ostatniego podglądu z pełną ścieżką pliku (K6H).
+    #expect(s.primary == ConnectButton("Try again", .connect) && s.links.contains { $0.event == .notNow })
     #expect(s.note != nil && s.note == f.preview?.sentence)
     let lay = HubConnectLines.layout(s)
     #expect(lay.mainWrite?.kind == .connectWrite(.connect) && lay.footer == [f.preview!.sentence])
+    #expect(f.handle(.connect) == [.setHooksSkipped(false), .install(expect: fresh, codex: false)])
   }
 
   @Test func notNowZamykaIPomijaHooki() {
@@ -533,7 +617,11 @@ private let linkPreview = linkDoc(.preview, expect: linkSha, files: [commandFile
     _ = f.handle(.start)
     _ = f.handle(.previewOutput(.failure(.launchFailed("no-supervisor"))))
     #expect(f.previewError == "The agents service is not available yet. Wait a moment, then try again.")
-    #expect(ConnectScreen.make(f).primary?.enabled == true)                 // Connect próbuje i tak
+    f.confirmLinkPreviewForTests()
+    #expect(ConnectScreen.make(f).primary == ConnectButton(ConnectCopy.refreshPreview, .connect))
+    #expect(f.handle(.connect) == [.preview(codex: false)])
+    _ = f.handle(.previewOutput(.success(doc(.preview, expect: sha))))
+    f.confirmLinkPreviewForTests()
     _ = f.handle(.connect)
     _ = f.handle(.installOutput(.failure(.timeout)))
     let s = ConnectScreen.make(f)
@@ -546,6 +634,7 @@ private let linkPreview = linkDoc(.preview, expect: linkSha, files: [commandFile
     _ = f.handle(.start)
     _ = f.handle(.claude(.found(version: "2.1.326", minOk: true)))
     _ = f.handle(.previewOutput(.success(doc(.preview, expect: sha, files: [claudeFile]))))
+    f.confirmLinkPreviewForTests()
     _ = f.handle(.connect)
     _ = f.handle(.installOutput(.success(doc(.installed, dryRun: false))))
     if linked { _ = f.handle(link: .installOutput(.success(linkDoc(.installed, dryRun: false)))) }

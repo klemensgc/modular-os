@@ -1,34 +1,35 @@
 import Foundation
 
-// Etap 2: agent, który odpowiada innym (Superagent). Po drugiej stronie pytanie nie trafia do sesji, w której ktoś
-// pracuje: odpowiada świeży agent Claude Code, który tylko czyta projekty zaznaczone w „What my agent may read for
-// others”. Ten plik: lista projektów z usługi, wywołania tras i zdania stanu (czat: Nora pyta, Sam odpowiada).
+// Odpowiadający (WP-SUPERAGENT-CC §6): ukryty `claude -p` tylko do odczytu, nowy na każde pytanie, rusza po kliknięciu
+// „Let my agent answer” albo po „Always for Nora”. Odpowiedź czeka na „Send” (chyba że osoba ma „Send without asking”);
+// gdy agent nie wie (`needs-owner`), zostaje pole „Answer yourself…”. Werdyktów, propozycji sesji i pytań agenta do
+// swojej osoby już nie ma (§7). Ten plik: kroki agenta, wywołania tras i zdania stanu (Nora pyta, Sam odpowiada).
 
-/// Wiersz listy „What my agent may read for others” (`GET /api/multiplayer/agent-projects`).
-public struct MPAgentProject: Decodable, Equatable, Sendable, Identifiable {
-  /// Prawdziwa ścieżka (klucz zmiany); ekran pokazuje `label` i `shown` (`~/…`).
-  public var path: String
-  public var name: String
-  public var label: String
-  public var shown: String
-  public var on: Bool
-  /// false = zaznaczony projekt, którego tablica już nie zna (zostaje do odznaczenia).
-  public var known: Bool
-  public var id: String { path }
+/// Kroki agenta, który odpowiada (`GET inbox/{id}/agent-log?after=N`, tylko aplikacja; WP-MP6 §3.6): linie od
+/// usługi (`Read …`, `Search … in …`), bez treści plików. Najwyżej 200 ostatnich, tylko w pamięci usługi.
+public struct MPAgentLog: Decodable, Equatable, Sendable {
+  public struct Line: Decodable, Equatable, Sendable {
+    public var n: Int
+    public var at: Double
+    public var text: String
+    public init(n: Int, at: Double, text: String) { self.n = n; self.at = at; self.text = text }
+  }
+  public var lines: [Line]
+  public var next: Int
+  public var done: Bool
+  public init(lines: [Line], next: Int, done: Bool) { self.lines = lines; self.next = next; self.done = done }
 
-  public init(path: String, name: String, label: String, shown: String, on: Bool, known: Bool = true) {
-    self.path = path; self.name = name; self.label = label; self.shown = shown; self.on = on; self.known = known
+  enum CodingKeys: String, CodingKey { case lines, next, done }
+  public init(from d: Decoder) throws {
+    let c = try d.container(keyedBy: CodingKeys.self)
+    lines = (try? c.decode([Line].self, forKey: .lines)) ?? []
+    next = (try? c.decode(Int.self, forKey: .next)) ?? 0
+    done = (try? c.decode(Bool.self, forKey: .done)) ?? true
   }
 }
 
-public struct MPAgentProjects: Decodable, Equatable, Sendable {
-  public var projects: [MPAgentProject]
-  public var ticked: Int
-  public init(projects: [MPAgentProject], ticked: Int) { self.projects = projects; self.ticked = ticked }
-}
-
 extension MultiplayerDecode {
-  public static func agentProjects(_ d: Data) throws -> MPAgentProjects { try JSONDecoder().decode(MPAgentProjects.self, from: d) }
+  public static func agentLog(_ d: Data) throws -> MPAgentLog { try JSONDecoder().decode(MPAgentLog.self, from: d) }
 }
 
 extension MultiplayerClient {
@@ -39,19 +40,30 @@ extension MultiplayerClient {
     call("POST", "inbox/\(id)/allow", b, done)
   }
 
-  /// „Start an agent”: nowa sesja Claude Code w projekcie dostaje prośbę (propozycja agenta albo zajęta sesja).
-  public func startAgent(id: String, contentHash: String, _ done: @escaping (MultiplayerCallResult) -> Void) {
-    call("POST", "inbox/\(id)/start-agent", ["contentHash": contentHash], done)
+  /// Wysyłka odpowiedzi trzymanej do przejrzenia (`answer-ready` → `answered`). Tylko z procesu aplikacji. `text` =
+  /// szkic po `Edit` (usługa maskuje go jeszcze raz; mocny sekret = 409 `strong-secret`); nil = szkic agenta.
+  public func sendHeld(id: String, text: String? = nil, _ done: @escaping (MultiplayerCallResult) -> Void) {
+    sendHeld(id: id, text: text) { r, _ in done(r) }
   }
 
-  /// Wysyłka odpowiedzi trzymanej do przejrzenia (`answer-ready` → `answered`). Tylko z procesu aplikacji.
-  public func sendHeld(id: String, _ done: @escaping (MultiplayerCallResult) -> Void) {
-    call("POST", "inbox/\(id)/send", [:], done)
+  /// To samo z ciałem odpowiedzi: 409 `reconfirm-required` niesie tekst człowieka po maskowaniu (`MultiplayerReconfirm`).
+  public func sendHeld(id: String, text: String?, _ done: @escaping (MultiplayerCallResult, Data?) -> Void) {
+    var b: [String: Any] = [:]
+    if let text { b["text"] = text }
+    callWithBody("POST", "inbox/\(id)/send", b, done)
   }
 
-  /// Odpowiedź osoby tutaj na pytanie agenta; agent czyta jeszcze raz z tą odpowiedzią.
-  public func ownerReply(id: String, text: String, _ done: @escaping (MultiplayerCallResult) -> Void) {
-    call("POST", "inbox/\(id)/owner-reply", ["text": text], done)
+  /// Kroki agenta od numeru `after` (tylko aplikacja).
+  public func agentLog(id: String, after: Int, _ done: @escaping (Result<MPAgentLog, MultiplayerCallError>) -> Void) {
+    read("inbox/\(id)/agent-log?after=\(max(0, after))", MultiplayerDecode.agentLog, done)
+  }
+
+  /// „Answer yourself” (§10.2, W18): własny tekst człowieka zamiast szkicu odpowiadającego; jedyna trasa przy
+  /// `needs-owner`. Drugi argument wyniku to ciało odpowiedzi (409 `reconfirm-required` niesie tekst po maskowaniu).
+  public func answerSelf(id: String, text: String, confirm: String? = nil, _ done: @escaping (MultiplayerCallResult, Data?) -> Void) {
+    var b: [String: Any] = ["text": text]
+    if let confirm { b["confirm"] = confirm }
+    callWithBody("POST", "inbox/\(id)/answer", b, done)
   }
 
   /// „Always allow” jednej osoby (włączenie tylko z aplikacji; wyłączenie od razu).
@@ -59,18 +71,9 @@ extension MultiplayerClient {
     call("POST", "peers/always-open", ["peerId": peerId, "on": on], done)
   }
 
-  /// „Hold answers for review” jednej osoby (włączenie od razu; wyłączenie tylko z aplikacji).
+  /// Przegląd odpowiedzi jednej osoby (`on: true` od razu; `on: false` = „Send without asking”, tylko z aplikacji).
   public func setHoldAnswers(peerId: String, on: Bool, _ done: @escaping (MultiplayerCallResult) -> Void) {
     call("POST", "peers/hold", ["peerId": peerId, "on": on], done)
-  }
-
-  public func agentProjects(_ done: @escaping (Result<MPAgentProjects, MultiplayerCallError>) -> Void) {
-    read("agent-projects", MultiplayerDecode.agentProjects, done)
-  }
-
-  /// Zaznaczenie projektu (tylko z aplikacji, liczy się po zapisie) albo odznaczenie (od razu).
-  public func setAgentProject(path: String, on: Bool, _ done: @escaping (MultiplayerCallResult) -> Void) {
-    call("POST", "agent-projects", ["project": path, "on": on], done)
   }
 }
 
@@ -79,21 +82,21 @@ public enum MPSuperagentText {
   /// Dlaczego agent nie weźmie prośby (karta zamiast „Allow”).
   public static func unavailable(_ why: String?) -> String {
     switch why {
-    case "no-projects": return "Your agent has no projects to read yet"
-    case "no-claude": return "Your agent needs Claude Code on this Mac"
+    case "no-agent", "no-claude": return "Your agent is unavailable. Check Claude Code in \(AgentCopy.settingsPath(.plugins, .multiplayer))."
     case "not-in-beta": return "Your agent can’t answer in this beta"
+    // WP-MP6: pusty zakres odczytu (żadnej otwartej sesji, projektu tablicy ani świeżej sesji Claude Code).
+    case "no-scope": return "Your agent has no folders to read yet. Open a session in a project first."
     default: return "Your agent can’t answer this"
     }
   }
 
   /// Stan po zgodzie (`stage` usługi) jednym zdaniem.
   public static func stage(_ s: MultiplayerInboxCard.Superagent?) -> String {
-    let projects = s?.projects ?? []
     switch s?.stage {
     case "queued"?: return "Your agent will answer in a moment"
-    case "working"?: return projects.isEmpty ? "Your agent is reading" : "Your agent is reading \(projects.joined(separator: ", "))"
-    case "needs-person"?: return "Your agent says this needs changes"
-    case "asks-owner"?: return "Your agent asks you"
+    case "working"?: return "Your agent is looking"
+    case "review"?: return "Your agent’s answer waits for you"
+    case "needs-owner"?: return "Your agent doesn’t know"
     default: return "Your agent is answering"
     }
   }
@@ -101,12 +104,17 @@ public enum MPSuperagentText {
   /// Po stronie pytającego: gdzie jest agent drugiej osoby (`agent.stage` z `outbox`).
   public static func remote(_ stage: String?, name: String) -> String? {
     switch stage {
-    case "queued"?, "working"?: return "\(name)’s agent is answering"
-    case "needs-person"?: return "\(name)’s agent passed it to \(name)"
-    case "asks-owner"?: return "\(name)’s agent is checking with \(name)"
+    case "queued"?, "working"?: return "\(name)’s agent is looking"
+    case "review"?, "needs-owner"?: return "\(name) is checking the answer"
     default: return nil
     }
   }
+
+  /// Odmowa `send {text}`, gdy maskowanie zmieniło tekst człowieka (409 `reconfirm-required`): w polu stoi wersja
+  /// po maskowaniu, druga wysyłka wysyła ją taką, jaka jest.
+  public static let reconfirm = "Some of it was hidden · read it and send again"
+  /// Odmowa `send {text}` z mocnym sekretem (409 `strong-secret`): nic nie wyszło.
+  public static let strongSecret = "That looks like a key or password · nothing was sent"
 
   /// Powody końca, które daje agent (karta i wątek).
   public static func failed(_ reason: String?) -> String? {

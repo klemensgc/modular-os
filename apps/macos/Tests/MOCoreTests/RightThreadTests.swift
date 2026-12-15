@@ -44,6 +44,23 @@ private func thread(_ items: [[String: Any]], peer: String = nora, more: Bool = 
 private func decode(_ o: [String: Any]) -> MPThread { try! MultiplayerDecode.thread(try! JSONSerialization.data(withJSONObject: o)) }
 
 /// Sterownik People na atrapie usługi z zegarem testu.
+/// Atrapa trasy sesji dnia: zapisuje wywołania i oddaje stałą odpowiedź od razu.
+final class SessionPoster: DaemonPoster, @unchecked Sendable {
+  var calls: [(path: String, body: Data)] = []
+  let status: Int
+  let body: [String: Any]
+  init(status: Int, body: [String: Any]) { self.status = status; self.body = body }
+  func postJSON(path: String, body: Data, timeoutMs: Int, completion: @escaping @Sendable (LocalHTTPResult) -> Void) {
+    calls.append((path, body))
+    completion(.response(status: status, body: try! JSONSerialization.data(withJSONObject: self.body)))
+  }
+  func postJSONCancellable(path: String, body: Data, timeoutMs: Int,
+                           completion: @escaping @Sendable (LocalHTTPResult) -> Void) -> DaemonRequestCancel {
+    postJSON(path: path, body: body, timeoutMs: timeoutMs, completion: completion)
+    return .none
+  }
+}
+
 private final class ThreadHarness {
   let t = FakeMPBodyTransport()
   var clock: Double = t0 + 10 * hour
@@ -153,7 +170,7 @@ private final class ThreadHarness {
     // Etap 3: odpowiedź agenta ma jedną linię nadawcy nad dymkiem („Their agent”), zwykła odpowiedź osoby jej nie ma.
     let senders = kinds.compactMap { if case let .sender(false, x) = $0 { return x } else { return nil } }
     #expect(senders.filter { $0 == RightThread.theirAgent("") }.count == 1, "metka agenta tylko przy odpowiedzi agenta")
-    // Kolejność: najnowsza odpowiedź na dole, pod nią „Give to my agent” i „Copy”.
+    // Kolejność: najnowsza odpowiedź na dole, pod nią „Continue in Superagent” i „Copy”.
     let lastBubble = rows.last { if case .bubble = $0.kind { return true } else { return false } }
     #expect(lastBubble?.kind == .bubble(mine: false, text: "The billing export."))
     #expect(rows.last?.kind == .tools(taskId: "mpo_3", answer: "The billing export."))
@@ -165,7 +182,8 @@ private final class ThreadHarness {
   /// stronie, wygaśnięcie, „Didn’t arrive”, „Canceled”.
   @Test func stanyPodMojaWiadomoscia() {
     // Etap 3: Sent → Delivered → … → Answered; „working” to dymek-zastępca po ich stronie (jeden sygnał naraz).
-    let table: [(String, String)] = [("queued", "Sent"), ("waiting-for-peer", "Sent"), ("held", "Sent"),
+    // WP-SUPERAGENT-CC T2: przed doręczeniem „Sending…”, nie „Sent”.
+    let table: [(String, String)] = [("queued", "Sending…"), ("waiting-for-peer", "Sending…"), ("held", "Sending…"),
                                      ("delivered", "Delivered"), ("seen", "Seen"), ("allowed", "Allowed · waiting for their agent"),
                                      ("declined", "Declined"), ("expired", "Expired"), ("failed", "Didn’t arrive"), ("canceled", "Canceled"),
                                      ("answered", "Answered")]
@@ -244,9 +262,9 @@ private final class ThreadHarness {
         }
       }
     }
-    // Starsza usługa (bez `wait` i bez pól pary): „Sent”, bez przycisku.
+    // Starsza usługa (bez `wait` i bez pól pary): „Sending…”, bez przycisku.
     let old = RightThread.rows(decode(thread([item("mpo_1", "out", "waiting-for-peer")])), now: now, readAt: now, zone: utc)
-    #expect(old.compactMap { if case let .meta(_, x, t) = $0.kind { return "\(x)|\(t)" } else { return nil } } == ["Sent|dim"])
+    #expect(old.compactMap { if case let .meta(_, x, t) = $0.kind { return "\(x)|\(t)" } else { return nil } } == ["Sending…|dim"])
     #expect(!old.contains { if case .fix = $0.kind { return true } else { return false } })
   }
 
@@ -318,45 +336,37 @@ private final class ThreadHarness {
     #expect(!done.contains { if case .request = $0.kind { return true } else { return false } })
   }
 
-  // MARK: „Give to my agent”
+  // MARK: „Continue in Superagent” (WP-SUPERAGENT-CC §4.5)
 
-  /// Lista własnych sesji po kliku „Give to my agent” (sam odczyt, bez wyboru domyślnego i bez POST); tekst trafia do
-  /// sesji wyłącznie po kliku w jej wiersz (`outbox/{id}/give` z tą sesją), potem jedna linia „not sent”. Sesja spoza
-  /// listy nic nie robi; odmowa usługi zostawia listę ze zdaniem. Pada, gdy wpisanie rusza bez kliku sesji.
-  @Test func giveTylkoPoKliknieciuSesji() {
+  /// Pod odpowiedzią drugiej strony: jeden klik woła trasę sesji dnia z `from: "answer"` i `outId` (bez listy sesji,
+  /// bez `outbox/{id}/give`), potem jedno zdanie. Odmowa usługi mówi zdaniem; bez odpowiedzi nic nie wychodzi.
+  @MainActor @Test func continueInSuperagentJednymKlikiem() throws {
     let items = [item("mpo_1", "out", "answered", answer: answer("Sam is on the billing export.", at: t0 + 10 * hour, via: true))]
     let h = ThreadHarness(items: items)
-    h.t.ok("GET outbox/sessions", ["ok": true, "sessions": [["sid": "sess_0000000000000001", "name": "nora-api", "project": "api"],
-                                                            ["sid": "sess_0000000000000002", "name": "docs", "project": NSNull()]]])
-    h.t.ok("POST outbox/mpo_1/give", ["ok": true, "outcome": "pasted"])
+    let poster = SessionPoster(status: 200, body: ["ok": true, "result": "sent"])
     h.d.show()
     h.d.openThread(nora)
-    h.d.openGive("mpo_1")
-    #expect(h.view?.give?.sessions?.map(\.name) == ["nora-api", "docs"] && h.view?.give?.busy == nil)
-    h.at(10_000); h.at(20_000)
-    #expect(h.t.posts("outbox/mpo_1/give").isEmpty, "bez kliku w sesję nic nie jest wpisywane")
-    h.d.giveTo("sess_0000000000000009")
-    #expect(h.t.posts("outbox/mpo_1/give").isEmpty, "sesja spoza pokazanej listy")
-    h.d.giveTo("sess_0000000000000001")
-    #expect(h.t.posts("outbox/mpo_1/give").count == 1 && h.t.posts("outbox/mpo_1/give")[0]["sid"] as? String == "sess_0000000000000001")
-    #expect(h.view?.give == nil)
-    #expect(h.view?.rows?.contains { $0.kind == .given("In nora-api’s prompt · not sent") } == true)
-    // Odmowa: lista zostaje ze zdaniem, linii „not sent” nie ma.
+    #expect(h.view?.rows?.contains { if case .tools = $0.kind { return true } else { return false } } == true)
+    h.d.continueInSuperagent("mpo_1", session: PeopleSuperagentSession(poster: poster))
+    #expect(poster.calls.count == 1 && poster.calls[0].path == "/api/superagent/session")
+    let body = try #require(try JSONSerialization.jsonObject(with: poster.calls[0].body) as? [String: Any])
+    #expect(body["from"] as? String == "answer" && body["outId"] as? String == "mpo_1" && body["text"] == nil)
+    #expect(h.view?.continued == RightThreadContinued(taskId: "mpo_1", text: "Sent to your Superagent", tone: .dim))
+    #expect(h.t.posts("outbox/mpo_1/give").isEmpty && h.t.gets("outbox/sessions") == 0)
+    // Odmowa: zdanie z kodu, nic poza trasą sesji.
     let f = ThreadHarness(items: items)
-    f.t.ok("GET outbox/sessions", ["ok": true, "sessions": [["sid": "sess_0000000000000001", "name": "nora-api", "project": "api"]]])
-    f.t.refuse("POST outbox/mpo_1/give", 409, "busy")
+    let busy = SessionPoster(status: 409, body: ["ok": false, "error": "busy"])
     f.d.show()
     f.d.openThread(nora)
-    f.d.openGive("mpo_1")
-    f.d.giveTo("sess_0000000000000001")
-    #expect(f.view?.give?.failed == RightThread.giveRefusal("busy"))
-    #expect(f.view?.rows?.contains { if case .given = $0.kind { return true } else { return false } } == false)
-    // Bez odpowiedzi nie ma listy.
+    f.d.continueInSuperagent("mpo_1", session: PeopleSuperagentSession(poster: busy))
+    #expect(f.view?.continued?.text == "Your Superagent is busy · try again when it’s done")
+    // Bez odpowiedzi (wiadomość w drodze) nic nie wychodzi.
     let e = ThreadHarness(items: [item("mpo_1", "out", "delivered")])
+    let none = SessionPoster(status: 200, body: ["ok": true, "result": "sent"])
     e.d.show()
     e.d.openThread(nora)
-    e.d.openGive("mpo_1")
-    #expect(e.view?.give == nil && e.t.gets("outbox/sessions") == 0)
+    e.d.continueInSuperagent("mpo_1", session: PeopleSuperagentSession(poster: none))
+    #expect(none.calls.isEmpty && e.view?.continued == nil)
   }
 
   /// Tożsamość pod tarczą: konto i kod słowny z pary, widoczne dopiero po kliku.

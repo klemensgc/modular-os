@@ -5,7 +5,7 @@
 //
 // Odczyty: `GET status` (wyłącznik przyjmowania), `GET peers`, `GET outbox`, `GET inbox` (sygnał przy osobie), przy
 // otwartym wątku `GET thread/{peerId}` (jeden odczyt na cały wątek: co 2 s, gdy coś w nim jest w toku, inaczej co
-// 10 s), `GET outbox/sessions` po kliku „Give to my agent”.
+// 10 s). „Ask my agent” i „Continue in Superagent” wołają trasę sesji dnia (`POST /api/superagent/session`, §10.1).
 //
 // Zasady, których pilnuje (testy w `RightPeopleTests`):
 //   · sowa stoi w pasie wyłącznie przy włączonym Multiplayerze i co najmniej jednej aktywnej parze z osobą (nie
@@ -19,12 +19,15 @@
 //   · kropka przy sowie = odpowiedź, której karty człowiek jeszcze nie zamknął przyciskiem „Done”; to, co skończyło
 //     się przed pierwszym odczytem, liczy się jako otwarte (start aplikacji nie zapala starych kropek);
 //   · otwarcie wątku liczy odpowiedzi tej osoby jako otwarte (kropka przy sowie gaśnie), także te, które przyjdą przy
-//     otwartym wątku; wpisanie odpowiedzi do własnej sesji wyłącznie po kliku w jej wiersz, bez wyboru domyślnego;
-//   · wiadomość (na drucie zwykłe pytanie do osoby, `ask-person`) wychodzi wyłącznie z gestu „Send” (klik albo Enter
-//     w polu wątku) przez `MultiplayerPanel` tymi samymi trasami
+//     otwartym wątku;
+//   · wiadomość (zwykła wiadomość do osoby, `ask-person`, §5.1) wychodzi wyłącznie z gestu „Send” (klik; Enter w polu
+//     przy `PeopleCompose.enterSends`, dziś `true`) przez `MultiplayerPanel` tymi samymi trasami
 //     i strażnikami co w Ustawieniach (podgląd, token, druga zgoda przy masce, silny sekret bez wysyłki). Jeden gest
 //     „Ask” pobiera podgląd i, gdy usługa niczego nie zamaskowała, wysyła dokładnie ten tekst; przy masce wysyłka
 //     czeka na osobny klik „Send as shown” po przerwie od pokazania maski; bez gestu nic nie wychodzi;
+//   · „Ask my agent” (tylko kursor, nigdy Enter) daje tekst z pola sesji dnia Superagenta jako polecenie tej osoby; po
+//     sukcesie pole jest puste i przez 5 s stoi „Sent to your Superagent · Open”, przy `busy`/`needs-you` tekst zostaje
+//     w polu, a pod nim „Your Superagent is busy · Open”. Sesję otwiera tylko ten klik (P-4 A);
 //   · odpowiedź osoby to dane: bez sekwencji sterujących i zmiany kierunku pisma, pokazana w całości (zawijana).
 import CoreGraphics
 import Foundation
@@ -177,10 +180,10 @@ public struct RightPeople: Equatable, Sendable {
   public private(set) var threadFailed = false
   /// Tarcza w nagłówku wątku rozwinięta.
   public internal(set) var identityOpen = false
-  /// Lista „Give to my agent” pod odpowiedzią (nil = zwinięta).
-  public internal(set) var give: RightThreadGive?
-  /// Odpowiedzi wpisane do własnej sesji: zadanie → nazwa sesji (linia „In <sesja>’s prompt · not sent”).
-  public internal(set) var given: [String: String] = [:]
+  /// Zdanie po „Continue in Superagent” pod odpowiedzią (nil = nic nie kliknięto w tym wątku).
+  public internal(set) var continued: RightThreadContinued?
+  /// „Continue in Superagent” w drodze (zadanie).
+  public internal(set) var continuing: String?
   /// Oryginały moich wiadomości z zakrytym fragmentem (zadanie → tekst sprzed zakrycia). Wyłącznie pamięć aplikacji
   /// nadawcy: nigdy dysk, dziennik ani telemetria; po restarcie zostaje samo „1 item hidden”. Najwyżej `originalsMax`.
   public internal(set) var originals: [String: String] = [:]
@@ -303,9 +306,11 @@ public struct RightPeople: Equatable, Sendable {
   public mutating func openThread(_ peerId: String) {
     if threadPeer != peerId {
       threadLimit = nil
+      askErrors.removeAll()
       thread = nil
       threadFailed = false
-      give = nil
+      continued = nil
+      continuing = nil
       identityOpen = false
     }
     threadPeer = peerId
@@ -317,10 +322,12 @@ public struct RightPeople: Equatable, Sendable {
   /// Powrót do People.
   public mutating func closeThread() {
     threadPeer = nil
+    askErrors.removeAll()
     thread = nil
     threadFailed = false
     identityOpen = false
-    give = nil
+    continued = nil
+    continuing = nil
   }
 
   /// Wynik `GET thread/{peerId}` (tylko dla wątku, który nadal stoi).
@@ -329,11 +336,12 @@ public struct RightPeople: Equatable, Sendable {
     switch r {
     case let .success(t) where t.peerId == peerId:
       thread = t
+      askErrors = askErrors.filter { id, _ in t.items.contains { $0.id == id && $0.state == "needs-send" } }
       threadReadAt = at
       threadFailed = false
       markThreadOpened()
-      // Lista „Give to my agent” stoi tylko przy odpowiedzi, która nadal jest w wątku.
-      if let g = give, !t.items.contains(where: { $0.id == g.taskId && $0.answer != nil }) { give = nil }
+      // Zdanie po „Continue” stoi tylko przy odpowiedzi, która nadal jest w wątku.
+      if let c = continued, !t.items.contains(where: { $0.id == c.taskId && $0.answer != nil }) { continued = nil }
     default:
       if thread == nil { threadFailed = true }
     }
@@ -347,11 +355,11 @@ public struct RightPeople: Equatable, Sendable {
     // Puste imię: nazwa Maca (nigdy „Someone”).
     let name = peer.map { Self.name($0.displayName) } ?? thread?.displayName.map { Self.name($0) } ?? ""
     let identity = peer.map { RightThreadIdentity(login: MultiplayerPane.clean($0.login ?? "—"), words: $0.words.map { MultiplayerPane.clean($0) }) }
-    let rows = thread.map { RightThread.rows($0, now: now, readAt: threadReadAt, zone: zone, given: given, peer: peer,
+    let rows = thread.map { RightThread.rows($0, now: now, readAt: threadReadAt, zone: zone, peer: peer,
                                              name: name, originals: originals, revealed: revealed) }
     return RightThreadView(peerId: p, name: name.isEmpty ? mac : name, mac: name.isEmpty ? "" : mac, metal: metals[p] ?? "patina",
                            identity: identity, identityOpen: identityOpen, rows: rows, more: thread?.more ?? false,
-                           failed: threadFailed && thread == nil, give: give)
+                           failed: threadFailed && thread == nil, continued: continued)
   }
 
   /// Wysłana wiadomość z zakrytym fragmentem: oryginał zostaje w pamięci aplikacji (najwyżej `originalsMax`).
@@ -376,6 +384,8 @@ public struct RightPeople: Equatable, Sendable {
   public func pick(waiting: String?, last: String?) -> String? {
     let ids = Set(people.map(\.peerId))
     if let w = waiting, ids.contains(w) { return w }
+    if let pending = askPeers.intersection(ids).min() { return pending }
+    if let review = inbox.first(where: { $0.needsReview && ids.contains($0.peerId ?? "") }) { return review.peerId }
     if let l = last, ids.contains(l) { return l }
     let newest = (rows.map { ($0.to.peerId, $0.createdAt) } + inbox.compactMap { r in r.peerId.map { ($0, r.deliveredAt) } })
       .filter { ids.contains($0.0) }.max { $0.1 < $1.1 }
@@ -409,7 +419,7 @@ public struct RightPeople: Equatable, Sendable {
       let id = person.peerId
       // Etap 4: prośba agenta tego Maca czeka na „Send” do tej osoby (otwarty wątek z własnego odczytu, reszta z `board`).
       let asks = thread?.peerId == id ? thread?.items.contains { $0.mine && $0.state == "needs-send" } == true : askPeers.contains(id)
-      let waits = inbox.contains { $0.peerId == id && ["received", "answering", "answer-ready"].contains($0.state) }
+      let waits = inbox.contains { $0.peerId == id && ($0.isOpenItem || $0.needsReview) }
         || (thread?.peerId == id && thread?.items.contains { !$0.mine && $0.needs != nil } == true) || asks
       let unread = rows.contains { $0.to.peerId == id && $0.state == "answered" && !opened.contains($0.id) }
       let busy = rows.contains { $0.to.peerId == id && ($0.isOpen || $0.state == "canceling") }
@@ -442,6 +452,7 @@ public struct RightPeople: Equatable, Sendable {
   public internal(set) var askPeers: Set<String> = []
   /// Etap 4: „Send” albo „Not now” przy prośbie agenta w drodze (id prośby).
   public internal(set) var askBusy: String?
+  public internal(set) var askErrors: [String: String] = [:]
 
   /// Reconnect albo prośba o aktualizację w drodze (para) i zdanie po wyniku.
   public internal(set) var fixBusy: String?
@@ -567,6 +578,14 @@ public final class RightPeopleDriver {
   private let clock: () -> Double
   private let memory: () -> (metals: [String: String], intents: [String: String])
   private var busy = 0
+  /// Numer ostatniego rozpoczętego odczytu. Klik „Connect” zapamiętuje go przed `show()`, aby nie
+  /// reagować na status z pamięci albo na wynik odczytu, który już był w drodze.
+  public private(set) var statusRequest = 0
+  private var lastGoodStatusRequest = 0
+
+  public func status(after request: Int) -> MultiplayerStatus? {
+    lastGoodStatusRequest > request ? model.status : nil
+  }
   /// Wołane po każdej zmianie (pas, okno).
   public var changed: () -> Void = {}
 
@@ -603,12 +622,15 @@ public final class RightPeopleDriver {
     switch e {
     case .readPeers:
       // Najpierw wyłącznik przyjmowania, potem pary: sowa wie, czy zaproszenie od osoby stoi w „Waiting for you”.
+      statusRequest += 1
+      let request = statusRequest
       client.status { [weak self] st in
         guard let self else { return }
         self.client.peers { [weak self] r in
           guard let self else { return }
           self.busy -= 1
           guard self.isOn() else { return }
+          if case .success = st { self.lastGoodStatusRequest = request }
           self.model.status(st)
           self.model.peers(r)
           self.changed()
@@ -732,42 +754,23 @@ public final class RightPeopleDriver {
     tick()
   }
 
-  /// Klik „Give to my agent” pod odpowiedzią: lista własnych sesji, które przyjmują prompt (`outbox/sessions`). Nic nie
-  /// wpisuje; drugi klik zwija listę.
-  public func openGive(_ taskId: String) {
-    guard isOn(), model.give?.busy == nil else { return }
-    if model.give?.taskId == taskId { model.give = nil; changed(); return }
-    guard model.thread?.items.contains(where: { $0.id == taskId && $0.mine && $0.answer != nil }) == true else { return }
-    model.give = RightThreadGive(taskId: taskId)
+  /// „Continue in Superagent” pod odpowiedzią drugiej strony (§4.5): trasa sesji dnia z `from: "answer"`; usługa
+  /// przypina odpowiedź do sesji i wpisuje stałą linię `[modularOS] …` (treści odpowiedzi nie wkleja). Jeden gest naraz;
+  /// tylko moja wiadomość z odpowiedzią w otwartym wątku.
+  public func continueInSuperagent(_ taskId: String, session: PeopleSuperagentSession) {
+    guard isOn(), model.continuing == nil,
+          model.thread?.items.contains(where: { $0.id == taskId && $0.mine && $0.answer != nil }) == true else { return }
+    model.continuing = taskId
+    model.continued = nil
     changed()
-    client.returnSessions { [weak self] r in
-      guard let self, self.model.give?.taskId == taskId else { return }
-      switch r {
-      case let .success(list): self.model.give?.sessions = list
-      case .failure: self.model.give?.sessions = []; self.model.give?.failed = RightThread.giveRefusal(nil)
+    session.open(.answer(outId: taskId)) { [weak self] r in
+      PeopleSuperagentSession.onMain {
+        guard let self, self.model.continuing == taskId else { return }
+        self.model.continuing = nil
+        let (text, tone) = RightThread.continued(r.delivered ? nil : r.error)
+        self.model.continued = RightThreadContinued(taskId: taskId, text: text, tone: tone)
+        self.changed()
       }
-      self.changed()
-    }
-  }
-
-  /// Klik w wiersz sesji na liście: tekst odpowiedzi wpisany do tej sesji bez Entera (`outbox/{id}/give`). Tylko sesja,
-  /// która stoi na pokazanej liście; jeden gest naraz.
-  public func giveTo(_ sid: String) {
-    guard isOn(), let g = model.give, g.busy == nil, let s = g.sessions?.first(where: { $0.sid == sid }) else { return }
-    model.give?.busy = sid
-    model.give?.failed = nil
-    changed()
-    client.give(taskId: g.taskId, sid: sid) { [weak self] r in
-      guard let self, self.model.give?.taskId == g.taskId else { return }
-      self.model.give?.busy = nil
-      switch r {
-      case .ok:
-        self.model.given[g.taskId] = MultiplayerPane.clean(s.name)
-        self.model.give = nil
-      case let .refused(_, code): self.model.give?.failed = RightThread.giveRefusal(code)
-      case .failed: self.model.give?.failed = RightThread.giveRefusal(nil)
-      }
-      self.changed()
     }
   }
 
@@ -787,19 +790,23 @@ public final class RightPeopleDriver {
   public func askSend(_ id: String, confirm: String?) {
     guard isOn(), askBusy == nil, model.thread?.items.contains(where: { $0.id == id && $0.state == "needs-send" }) == true else { return }
     model.askBusy = id
+    model.askErrors[id] = nil
     changed()
-    client.agentAskSend(id: id, confirm: confirm) { [weak self] _ in
-      guard let self else { return }
-      self.model.askBusy = nil
-      self.rereadThread()
-      self.changed()
+    client.agentAskSend(id: id, confirm: confirm) { [weak self] result in
+      self?.askFinished(id, result: result, sending: true)
     }
+  }
+
+  /// Obecność plików po ponownym otwarciu nie potwierdza włączenia pytań w usłudze.
+  public func readAgentAsks(_ done: @escaping (Bool?) -> Void) {
+    client.agentAsksStatus { result in done(try? result.get()) }
   }
 
   /// „Install /ask” i „Undo”: pytania agentów tego Maca włączone albo wyłączone (`agent/settings`); done(true) = zapisane.
   public func setAgentAsks(_ on: Bool, _ done: @escaping (Bool) -> Void) {
     client.agentAsks(on: on) { r in
-      if case .ok = r { done(true) } else { done(false) }
+      guard case let .ok(data) = r else { done(false); return }
+      done((try? MultiplayerClient.decodeAgentAsks(data)) == on)
     }
   }
 
@@ -807,13 +814,30 @@ public final class RightPeopleDriver {
   public func askDecline(_ id: String) {
     guard isOn(), askBusy == nil, model.thread?.items.contains(where: { $0.id == id && $0.state == "needs-send" }) == true else { return }
     model.askBusy = id
+    model.askErrors[id] = nil
     changed()
-    client.agentAskDecline(id: id) { [weak self] _ in
-      guard let self else { return }
-      self.model.askBusy = nil
-      self.rereadThread()
-      self.changed()
+    client.agentAskDecline(id: id) { [weak self] result in
+      self?.askFinished(id, result: result, sending: false)
     }
+  }
+
+  /// Nie ponawiaj automatycznie po utracie odpowiedzi. Wynik należy wyłącznie do nadal widocznej prośby.
+  private func askFinished(_ id: String, result: MultiplayerCallResult, sending: Bool) {
+    guard model.askBusy == id else { return }
+    model.askBusy = nil
+    if model.thread?.items.contains(where: { $0.id == id && $0.state == "needs-send" }) == true {
+      switch result {
+      case .ok: break
+      case .refused(409, "strong-secret"), .refused(409, "content-changed"):
+        model.askErrors[id] = "This version can’t be sent. Choose Not now and ask your agent for a new question."
+      case .refused:
+        model.askErrors[id] = sending ? "Couldn’t send. Review the question and try again." : "Couldn’t decline. Try Not now again."
+      case .failed:
+        model.askErrors[id] = "No confirmation. Check the conversation before trying again."
+      }
+    }
+    rereadThread()
+    changed()
   }
 
   // MARK: naprawa pary
@@ -888,6 +912,175 @@ public final class RightPeopleDriver {
   }
 }
 
+// MARK: - pole wiadomości: Send i „Ask my agent” (WP-SUPERAGENT-CC §1.2)
+
+/// Zachowanie pola wiadomości w People. Enter w polu wysyła wiadomość do osoby (`enterSends`, P-3);
+/// „Ask my agent” i każdy przycisk zgody działają wyłącznie kursorem.
+public enum PeopleCompose {
+  /// P-3 = A (WP-SUPERAGENT-CC §16): Enter w polu wiadomości wysyła ją do osoby jak
+  /// w czacie (ta sama droga co klik „Send”). To wiadomość, nie zgoda: druga zgoda przy zakrytym fragmencie
+  /// (`reconfirm-required`), „Ask my agent” i przyciski zgody zostają wyłącznie pod kursorem.
+  public static let enterSends = true
+  public static let send = "Send"
+  public static let askMyAgent = "Ask my agent"
+  public static let open = "Open"
+  public static let sentLine = "Sent to your Superagent"
+  public static let busyLine = "Your Superagent is busy"
+  /// Jak długo stoi „Sent to your Superagent · Open” (§1.2).
+  public static let sentMs: Double = 5_000
+  /// Najdłuższy tekst trasy sesji (§10.1, `text` ≤ 4000).
+  public static let textMax = 4_000
+
+  /// Zdanie pod polem po „Ask my agent” (kod odmowy trasy sesji; nil = wysłane). `open` = przy zdaniu stoi „Open”.
+  public static func line(_ error: String?) -> (text: String, tone: MPTone, open: Bool) {
+    switch error {
+    case nil: return (sentLine, .dim, true)
+    case "busy"?, "needs-you"?: return (busyLine, .tx2, true)
+    case "unsafe-mode"?, "mode-unknown"?: return ("Your Superagent isn’t in a mode that asks first", .tx2, true)
+    case "no-claude"?: return ("Claude Code isn’t on this Mac", .tx2, false)
+    case "host-error"?: return ("Terminal didn’t open · allow modularOS to control Terminal", .tx2, false)
+    case "rate-limit"?: return ("Too many in a row · try again in a minute", .tx2, false)
+    case "superagent-session-unavailable"?: return ("Your Superagent needs a newer modularOS service", .tx2, false)
+    default: return ("That didn’t go through. Your text is still here.", .tx2, false)
+    }
+  }
+}
+
+/// Wynik trasy sesji dnia (§10.1): `result` przy 200, `error` przy odmowie, nil-e przy braku odpowiedzi usługi.
+public struct PeopleSuperagentOutcome: Equatable, Sendable {
+  public var result: String?
+  public var error: String?
+  public init(result: String? = nil, error: String? = nil) { self.result = result; self.error = error }
+  /// Tekst trafił do sesji (albo ją otworzył): pole można wyczyścić.
+  public var delivered: Bool { error == nil && result != nil }
+
+  public static func decode(_ r: LocalHTTPResult) -> PeopleSuperagentOutcome {
+    switch r {
+    case let .response(status, body):
+      let o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+      if status == 200, o?["ok"] as? Bool == true, let res = o?["result"] as? String { return .init(result: res) }
+      return .init(error: (o?["error"] as? String) ?? "http-\(status)")
+    case .failed: return .init(error: "unreachable")
+    }
+  }
+}
+
+/// Wywołanie trasy sesji dnia Superagenta (`POST /api/superagent/session`, §10.1) z People: własne krótkie wywołanie
+/// przez `DaemonPoster` (bez zależności od klienta paczki P3). Tylko kliknięcia człowieka w aplikacji je wołają.
+public struct PeopleSuperagentSession: Sendable {
+  public enum Request: Equatable, Sendable {
+    /// „Ask my agent”: tekst z pola i osoba wątku (imię do prefiksu bierze usługa).
+    case people(text: String, peerId: String)
+    /// „Continue in Superagent” pod odpowiedzią.
+    case answer(outId: String)
+    /// „Open” przy zdaniu pod polem: samo otwarcie (focus) sesji dnia.
+    case menu
+
+    /// Ciało żądania (§10.1); nil = tekst pusty albo za długi (nic nie wychodzi).
+    public var body: [String: Any]? {
+      switch self {
+      case let .people(text, peerId):
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, t.count <= PeopleCompose.textMax, !peerId.isEmpty else { return nil }
+        return ["from": "people", "text": t, "peerId": peerId]
+      case let .answer(outId): return outId.isEmpty ? nil : ["from": "answer", "outId": outId]
+      case .menu: return ["from": "menu"]
+      }
+    }
+  }
+
+  public static let path = "/api/superagent/session"
+  /// Start Terminal.app może chwilę trwać (okno zaufania, `do script`).
+  public static let timeoutMs = 15_000
+  let poster: DaemonPoster
+
+  public init(poster: DaemonPoster) { self.poster = poster }
+
+  /// Wynik trasy na wątku głównym: od razu, gdy już na nim jest (atrapa w testach), inaczej w kolejce.
+  static func onMain(_ f: @escaping () -> Void) {
+    if Thread.isMainThread { f() } else { DispatchQueue.main.async(execute: f) }
+  }
+
+  public func open(_ req: Request, _ done: @escaping @Sendable (PeopleSuperagentOutcome) -> Void) {
+    guard let b = req.body, let data = try? JSONSerialization.data(withJSONObject: b, options: [.sortedKeys]) else {
+      done(.init(error: "bad-request"))
+      return
+    }
+    poster.postJSON(path: Self.path, body: data, timeoutMs: Self.timeoutMs) { r in done(PeopleSuperagentOutcome.decode(r)) }
+  }
+}
+
+/// Zdanie pod polem po „Ask my agent”: tekst, barwa, „Open” i do kiedy stoi (nil = do następnego gestu).
+public struct PeopleAskMyAgentLine: Equatable, Sendable {
+  public var peerId: String
+  public var text: String
+  public var tone: MPTone
+  public var open: Bool
+  public var until: Double?
+  public init(peerId: String, text: String, tone: MPTone, open: Bool, until: Double?) {
+    self.peerId = peerId; self.text = text; self.tone = tone; self.open = open; self.until = until
+  }
+
+  /// Linia po wyniku trasy w chwili `now`; sukces znika po `PeopleCompose.sentMs`.
+  public static func after(_ o: PeopleSuperagentOutcome, peerId: String, now: Double) -> PeopleAskMyAgentLine {
+    let l = PeopleCompose.line(o.delivered ? nil : o.error)
+    return PeopleAskMyAgentLine(peerId: peerId, text: l.text, tone: l.tone, open: l.open,
+                                until: o.delivered ? now + PeopleCompose.sentMs : nil)
+  }
+
+  public func shown(now: Double) -> Bool { until.map { now < $0 } ?? true }
+}
+
+/// „Ask my agent” w polu People: jeden gest naraz, tekst czyści się tylko po przyjęciu przez sesję dnia.
+public final class PeopleAskMyAgent: @unchecked Sendable {
+  public private(set) var busy = false
+  public private(set) var line: PeopleAskMyAgentLine?
+  private let session: PeopleSuperagentSession
+  private let clock: () -> Double
+  /// Wołane po zmianie (rysunek).
+  public var changed: () -> Void = {}
+
+  public init(session: PeopleSuperagentSession, clock: @escaping () -> Double) {
+    self.session = session
+    self.clock = clock
+  }
+
+  /// Klik „Ask my agent”: `text` z pola dla osoby `peerId`. `clear` czyści pole po przyjęciu tekstu przez sesję.
+  public func ask(text: String, peerId: String, clear: @escaping () -> Void) {
+    guard !busy, PeopleSuperagentSession.Request.people(text: text, peerId: peerId).body != nil else { return }
+    busy = true
+    line = nil
+    changed()
+    session.open(.people(text: text, peerId: peerId)) { [weak self] o in
+      PeopleSuperagentSession.onMain {
+        guard let self else { return }
+        self.busy = false
+        if o.delivered { clear() }
+        self.line = PeopleAskMyAgentLine.after(o, peerId: peerId, now: self.clock())
+        self.changed()
+      }
+    }
+  }
+
+  /// „Open” przy zdaniu: sama sesja dnia (focus albo wznowienie), bez tekstu.
+  public func open() {
+    session.open(.menu) { _ in }
+  }
+
+  /// Zdanie dla osoby `peerId` w chwili `now` (wygasłe znika).
+  public func line(for peerId: String, now: Double) -> PeopleAskMyAgentLine? {
+    guard let l = line, l.peerId == peerId, l.shown(now: now) else { return nil }
+    return l
+  }
+
+  /// Pisanie w polu kasuje zdanie (nowy tekst, nowy gest).
+  public func forget() {
+    guard line != nil else { return }
+    line = nil
+    changed()
+  }
+}
+
 // MARK: - pole wiadomości
 
 /// Pole wiadomości w rozmowie pod wcięciem jako dane do rysunku (z `MultiplayerPanel.askModel(notch:)`): jedno pole,
@@ -906,6 +1099,14 @@ public struct RightPeopleAsk: Equatable, Sendable {
   public var canAsk: Bool
   /// Mocny sekret: nic nie wychodzi, tekst zostaje w polu.
   public var blocked: Bool
+  /// Zdanie pod polem po „Ask my agent” (nil = nic) i czy wywołanie jest w drodze.
+  public var agentLine: PeopleAskMyAgentLine? = nil
+  public var agentBusy = false
+  /// „Ask my agent” może ruszyć: jest tekst (≤ 4000 znaków), nic w drodze. Sekret maskuje usługa sesji, nie to pole.
+  public var canAskAgent: Bool {
+    editable && !blocked && !agentBusy && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && text.count <= PeopleCompose.textMax
+  }
 
   public static let strongSecret = "That looks like a key or token. Remove it to send."
 
@@ -989,28 +1190,40 @@ public final class RightPeopleAskFlow {
   /// Pole zamknięte: czekająca osoba przepada.
   public func forget() { pending = nil }
 
-  /// Klik strzałki albo Enter w polu.
-  public func ask() {
+  /// Gest uzbrojony Enterem (`ask(byKey: true)`): przy zakrytym fragmencie nie daje drugiej zgody.
+  public private(set) var armedByKey = false
+
+  /// Klik strzałki „Send” (`byKey: false`) albo Enter w polu (`byKey: true`). Enter wysyła zwykłą wiadomość tak samo
+  /// jak klik, ale nigdy nie jest drugą zgodą: gdy usługa zakryła fragment (podgląd z `hits > 0`, także po odmowie
+  /// `reconfirm-required`), podgląd zostaje i wysyła go dopiero klik „Send” (WP-SUPERAGENT-CC §16.7 A-T1).
+  public func ask(byKey: Bool = false) {
     let keys = panel.model.keys
-    armedText = panel.input.person?.text
-    armedHidden = false
     if keys.contains(where: { $0.action == .sendQuestion }) {
+      armedText = panel.input.person?.text
+      armedHidden = false
       armed = false
+      armedByKey = false
       panel.perform(.sendQuestion)
     } else if let p = panel.input.person?.preview, p.hits > 0, !p.blocked, p.token != nil {
-      // Podgląd z zakrytym fragmentem już stoi (np. po odmowie `reconfirm-required`): ten sam gest go wysyła.
+      // Podgląd z zakrytym fragmentem już stoi (np. po odmowie `reconfirm-required`): wysyła go wyłącznie klik.
+      guard !byKey else { return }
+      armedText = panel.input.person?.text
       armed = false
+      armedByKey = false
       armedHidden = true
       panel.sendMaskedNow()
     } else if keys.contains(where: { $0.action == .previewQuestion }) {
+      armedText = panel.input.person?.text
+      armedHidden = false
       armed = true
+      armedByKey = byKey
       panel.perform(.previewQuestion)
       changed()
     }
   }
 
   /// Rezygnacja z gestu (Cancel, zamknięcie pola, zmiana tekstu).
-  public func disarm() { armed = false }
+  public func disarm() { armed = false; armedByKey = false }
 
   /// Klawisz pisania w polu (znak, ⌫, ⇧↵, ⌘V). Do panelu idzie wyłącznie przy stojącym polu wiadomości; bez niego
   /// (pole czeka na status) jest połykany, więc nic nie trafia do klawiszy sekcji Multiplayera. Pisanie kończy gest.
@@ -1033,34 +1246,50 @@ public final class RightPeopleAskFlow {
       return
     }
     armed = false
+    let byKey = armedByKey
+    armedByKey = false
     guard !p.blocked, p.token != nil else { return }
     if p.hits == 0 {
       guard panel.model.keys.contains(where: { $0.action == .sendQuestion }) else { return }
       panel.perform(.sendQuestion)
-    } else {
+    } else if !byKey {
       armedHidden = true
       panel.sendMaskedNow()
     }
+    // Enter przy zakrytym fragmencie: podgląd stoi, druga zgoda tylko klikiem „Send”.
   }
 }
 
 // MARK: - klawisze
 
-/// Klawisze okna People. Wysyłka wyłącznie z Enter w polu (sam albo z ⌘) — ta sama droga co klik „Ask”; powtórzenie
-/// klawisza, `⌥↵` i `⌃↵` nic nie robią, `⇧↵` to nowy wiersz w polu. `⇥` i strzałki w polu są połykane (pole nie zmienia
-/// rodzaju prośby ani sesji powrotu).
+/// Klawisze okna People. Enter w polu (sam albo z ⌘) wysyła wiadomość do osoby (ta sama droga co klik „Send”,
+/// `PeopleCompose.enterSends`; bez przełącznika jest połykany). „Ask my agent” nie ma klawisza. Powtórzenie klawisza,
+/// `⌥↵` i `⌃↵` nic nie robią, `⇧↵` to nowy wiersz w polu. Enter w trakcie składania znaków metodą wprowadzania (IME,
+/// `composing`) należy do metody wprowadzania (`.pass`) i niczego nie wysyła. `⇥` i strzałki w polu są połykane.
 public enum RightPeopleKeys: Equatable, Sendable {
-  case ask, cancel, close, swallow, pass, field
+  case ask, cancel, close, closeInvite, swallow, pass, field
 
   public static func route(keyCode: UInt16, field: Bool, command: Bool, shift: Bool, option: Bool, control: Bool,
-                           isRepeat: Bool) -> RightPeopleKeys {
+                           inviteOpen: Bool = false, isRepeat: Bool, composing: Bool = false,
+                           enterSends: Bool = PeopleCompose.enterSends) -> RightPeopleKeys {
+    // „+ Invite” i karta odebranego linku przykrywają rozmowę. Esc wraca do szkicu, a Enter (także
+    // numeryczny i z ⌘) ani pisanie nie mogą trafić do pola pod spodem.
+    if inviteOpen {
+      switch keyCode {
+      case 53: return isRepeat ? .swallow : .closeInvite
+      case 36, 76: return .swallow
+      default: return .pass
+      }
+    }
     switch keyCode {
     case 53: return field ? .cancel : .close
     case 36, 76:
       guard field else { return .pass }
+      // Składanie znaków (IME): Enter zatwierdza kandydata w metodzie wprowadzania, nie wysyła wiadomości.
+      if composing { return .pass }
       if isRepeat || option || control { return .swallow }
       if shift { return command ? .swallow : .field }
-      return .ask
+      return enterSends ? .ask : .swallow
     case 48, 125, 126:
       return field ? .swallow : .pass
     default:
@@ -1103,9 +1332,9 @@ public struct RightPeopleCodeConsent: Equatable, Sendable {
   public static let button = "Open Settings"
 }
 
-/// Menu „⋯” osoby w nagłówku rozmowy pod wcięciem (etap 3): ustawienia agenta dla tej osoby (przeniesione z części
-/// „What my agent may read for others”), wyciszenie i „Remove” (z „Undo”, bez okna). Każda pozycja obniża zaufanie albo
-/// je przywraca do stanu sprzed wyciszenia; „Always allow” włącza się tylko na wpisie prośby w rozmowie.
+/// Menu „⋯” osoby w nagłówku rozmowy pod wcięciem: ustawienia agenta dla tej osoby („Send without asking” jako
+/// znacznik), wyciszenie i „Remove” (z „Undo”, bez okna). Każda pozycja obniża zaufanie albo je przywraca do stanu
+/// sprzed wyciszenia; „Always for <imię>” włącza się tylko na karcie prośby w rozmowie.
 public enum RightPeoplePersonMenu {
   public enum Action: Equatable, Sendable {
     case turnOffAlways, hold(Bool), mute, unmute, remove
@@ -1114,15 +1343,31 @@ public enum RightPeoplePersonMenu {
     public var title: String
     /// nil = linia informacyjna (nieklikalna).
     public var action: Action?
+    /// Znacznik przy pozycji („Send without asking” włączone).
+    public var checked = false
+    /// Zdanie pomocy przy pozycji.
+    public var help: String?
+    public init(title: String, action: Action?, checked: Bool = false, help: String? = nil) {
+      self.title = title; self.action = action; self.checked = checked; self.help = help
+    }
   }
 
   public static func items(_ p: MultiplayerPeer) -> [Item] {
     let a = MPAgentPerson(p)
     var out = [Item(title: a.line, action: nil)]
     if a.alwaysAllow { out.append(Item(title: MPAgentPerson.turnOff, action: .turnOffAlways)) }
-    out.append(Item(title: a.hold ? "Stop holding answers" : MPAgentPerson.holdLabel, action: .hold(!a.hold)))
+    // Przegląd domyślny; znacznik „Send without asking” = odpowiedzi wychodzą bez przeglądu (włączenie tylko
+    // z aplikacji). Nie dotyczy „nie wiem” (`needs-owner`), §6.5.
+    out.append(Item(title: MPAgentPerson.sendWithoutAsking, action: .hold(!a.hold), checked: !a.hold,
+                    help: MPAgentPerson.noReviewHelp(RightPeople.name(p.displayName))))
     out.append(p.state == "paused" ? Item(title: "Unmute", action: .unmute) : Item(title: "Mute", action: .mute))
     out.append(Item(title: "Remove", action: .remove))
     return out
   }
+}
+
+extension MPAgentPerson {
+  /// WP-SUPERAGENT-CC §6.5: dawne „Send without review” (`noReviewLabel`) w menu osoby i w Settings; semantyka bez
+  /// zmian (`holdAnswers: false`).
+  public static let sendWithoutAsking = "Send without asking"
 }

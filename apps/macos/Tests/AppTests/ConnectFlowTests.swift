@@ -1,7 +1,7 @@
 // Connect przez prawdziwy kontroler (`ConnectController`) z atrapami CLI hooków i `dockd agent-link`: znacznik gestu
 // przełącznika (`AgentSwitch.installedByGesture`) stawia wyłącznie udany zapis polecenia i notki po kliknięciu
 // „Connect”, Undo zdejmuje go od razu (przed usunięciem plików), a polecenie zainstalowane wcześniej z Terminala
-// (podgląd „już jest”) znacznika nie stawia. Porażka drugiego zapisu zostawia główny przycisk „Next: …”, który prowadzi
+// (podgląd „już jest”) znacznika nie stawia. Porażka drugiego zapisu zostawia drugi przycisk „Next: …”, który prowadzi
 // dalej; wynik zapisu, który wraca po zwolnieniu kontrolera, nadal stawia znacznik (i tylko udany zapis). Atrapa nie
 // uruchamia żadnego procesu. W zestawie `HubAddFolderTests` (podmienia statyczne `ConnectController.sources`).
 import Foundation
@@ -143,7 +143,7 @@ extension HubAddFolderTests {
 }
 
 extension HubAddFolderTests {
-  /// Drugi zapis nie wyszedł: główny przycisk „Next: set up with Claude” zostaje i kliknięty prowadzi do kroku 3.
+  /// Drugi zapis nie wyszedł: drugi przycisk „Next: set up with Claude” zostaje i kliknięty prowadzi do kroku 3.
   @Test func porazkaDrugiegoZapisuZostawiaPrzyciskDalej() async throws {
     let log = LinkLog(), flags = Mem()
     log.failInstall = true
@@ -165,13 +165,14 @@ extension HubAddFolderTests {
     await MainActor.run { c.meetGuide = { next.n += 1 } }
     #expect(await waitFor { !c.flow.previewing && !c.flow.linkPreviewing })
     await MainActor.run { c.perform(.connect) }
-    #expect(await waitFor { c.flow.phase == .connected && !c.flow.linking && c.flow.problem != nil
-      && c.screen.primary?.event == .meetGuide })
-    let primary = try #require(await MainActor.run { c.screen.primary })
-    #expect(primary.label == "Next: set up with Claude" && primary.enabled)
-    #expect(await MainActor.run { c.screen.quietLink } == ConnectLink("Try again", .connect))
-    #expect(!AgentSwitch(storage: flags).installedByGesture)
-    await MainActor.run { c.perform(primary.event) }
+    #expect(await waitFor { c.flow.phase == .partial && !c.flow.linking && c.flow.problem != nil
+      && c.screen.secondary?.event == .meetGuide })
+    let proceed = try #require(await MainActor.run { c.screen.secondary })
+    #expect(proceed.label == "Next: set up with Claude" && proceed.enabled)
+    #expect(await MainActor.run { c.screen.primary } == ConnectButton("Try again", .connect))
+    #expect(await MainActor.run { c.screen.message?.tone } == .bad)
+    #expect(!AgentSwitch(storage: flags).installedByGesture && !FirstRun.connectDone(storage: flags))
+    await MainActor.run { c.perform(proceed.event) }
     #expect(next.n == 1)
     #expect(FirstRun.connectDone(storage: flags))
     await MainActor.run { c.stop() }

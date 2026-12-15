@@ -85,8 +85,8 @@ test("an outgoing item says why it waits and the other Mac's deadline only while
   assert.deepEqual(byId.get(inbound(1).id)!.wait, { why: null, reason: "busy" });
   assert.equal(byId.get(base.id)!.decideBy, T0 + 86_400_000);
   assert.equal("wait" in byId.get(base.id)!, false);
-  assert.deepEqual(Object.keys(byId.get(outbound(2).id)!).sort(), ["answer", "at", "declineText", "dir", "id", "kind", "ladder", "quote", "remainingMs", "state"],
-    "nothing waits: the item keeps the I1 shape");
+  assert.deepEqual(Object.keys(byId.get(outbound(2).id)!).sort(), ["answer", "at", "declineText", "dir", "id", "kind", "ladder", "quote", "remainingMs", "state", "via"],
+    "nothing waits: the item keeps the I1 shape (and `via`, WP-SUPERAGENT-CC §10.4)");
 });
 
 test("the other Mac's task metadata: without `wait` and `decideBy` (an older Mac) it reads as before; `wait` only as a known guard name, any other text as `busy`", () => {
@@ -109,7 +109,7 @@ test("the other Mac's task metadata: without `wait` and `decideBy` (an older Mac
 
 test("etap 3: hidden, reason, needs, executor, workingAt and agentBar appear only where they say something", () => {
   const sa = (stage: string, over: Partial<InboundTask> = {}) => inbound(20, { state: "allowed", answer: null, answeredAt: null,
-    executor: { kind: "superagent", auto: false, projects: ["/Users/you/clinic-site"] }, agentStage: { stage: stage as "working", since: T0 }, ...over });
+    executor: { kind: "superagent", auto: false }, agentStage: { stage: stage as "working", since: T0 }, ...over });
   const d = { ...deps([
     inbound(1, { state: "received", answer: null, answeredAt: null }),
     sa("needs-person"),
@@ -121,18 +121,23 @@ test("etap 3: hidden, reason, needs, executor, workingAt and agentBar appear onl
     { ...outbound(30), state: "answered", hidden: 1, statusAt: { working: T0 + 40 } } as unknown as OutboundTask,
     { ...outbound(31), state: "failed", failReason: "not-in-beta" } as unknown as OutboundTask,
   ]), agentBar: () => "no-claude", alwaysAllow: () => false, sessionName: (sid: string) => sid === "sess_1" ? "billing" : null,
-    projectLabels: (p: string[]) => p.map((x) => x.split("/").pop()!) };
+    projectOf: (sid: string) => sid === "sess_1" ? "clinic-site" : null,
+    source: (t: InboundTask) => t.id === inbound(22).id ? { kind: "past-session", project: "shop-site", session: "pricing v2", at: T0 } : null };
   const v = buildThread(d, PEER, 100);
   const by = (id: string) => v.items.find((x) => x.id === id)!;
   assert.equal(by(inbound(1).id).needs, "decide");
-  assert.equal(by(inbound(20).id).needs, "start");
-  assert.deepEqual(by(inbound(20).id).executor, { kind: "superagent", projects: ["clinic-site"] });
-  assert.equal(by("mpt_000000000000000000000021").needs, "reply");
+  // WP-SUPERAGENT-CC §10.4: an old proposal or question of the agent no longer asks anything of the person.
+  assert.equal(by(inbound(20).id).needs, undefined);
+  assert.deepEqual(by(inbound(20).id).executor, { kind: "superagent" });
+  assert.equal(by("mpt_000000000000000000000021").needs, undefined);
   assert.equal(by(inbound(22).id).needs, "send");
   assert.equal(by(inbound(22).id).workingAt, T0 + 5);
+  // Etap 6: the draft's source without its time; none where nothing was named.
+  assert.deepEqual(by(inbound(22).id).source, { kind: "past-session", project: "shop-site", session: "pricing v2" });
+  assert.equal("source" in by(inbound(23).id), false);
   assert.equal(by(inbound(23).id).reason, "no-agent");
   assert.equal(by(inbound(23).id).needs, undefined);
-  assert.deepEqual(by(inbound(24).id).executor, { kind: "claude-session", session: "billing" });
+  assert.deepEqual(by(inbound(24).id).executor, { kind: "claude-session", session: "billing", project: "clinic-site" });
   assert.equal(by(outbound(30).id).hidden, 1);
   assert.equal(by(outbound(30).id).workingAt, T0 + 40);
   assert.equal(by(outbound(31).id).reason, "not-in-beta");
@@ -140,8 +145,8 @@ test("etap 3: hidden, reason, needs, executor, workingAt and agentBar appear onl
   // Without an open card and without Always allow nothing is said; with Always allow it is.
   const quiet = buildThread({ ...deps([inbound(2)], []), agentBar: () => "no-claude", alwaysAllow: () => false }, PEER, 100);
   assert.equal("agentBar" in quiet, false);
-  const always = buildThread({ ...deps([inbound(2)], []), agentBar: () => "no-projects", alwaysAllow: () => true }, PEER, 100);
-  assert.equal(always.agentBar, "no-projects");
+  const always = buildThread({ ...deps([inbound(2)], []), agentBar: () => "not-in-beta", alwaysAllow: () => true }, PEER, 100);
+  assert.equal(always.agentBar, "not-in-beta");
   // Older deps (no etap 3 functions): the item and the view keep their shape.
   const old = buildThread(deps([inbound(24, { state: "working", agentSid: "sess_1", answer: null, answeredAt: null })], []), PEER, 100);
   assert.deepEqual(old.items[0].executor, { kind: "claude-session" });

@@ -314,12 +314,14 @@ import Testing
 
   @Test func folderPromptINazwa() {
     #expect(AgentGuideSkill.folder(home: "/home/a") == "/home/a/modularOS-guide")
-    #expect(AgentGuideSkill.agentName == "Guide")
+    #expect(AgentGuideSkill.agentName == "Superagent", "wiersz tablicy sesji dnia (WP-SUPERAGENT-CC §2.1)")
     let p = AgentGuideSkill.prompt
     #expect(CommanderClient.spawnPrompt(p) == p, "prompt przechodzi reguły spawnu bez zmian")
     #expect(!p.contains("\n") && !p.hasPrefix("-") && p.unicodeScalars.count <= 2000)
     #expect(p.hasPrefix("/" + AgentGuideSkill.name + " "), "skill wywołany po nazwie na początku wiadomości")
-    #expect(AgentGuideSkill.claudeMD.contains("modularos-guide skill"))
+    #expect(AgentGuideSkill.claudeMD.contains("modularos-guide"))
+    #expect(AgentGuideSkill.claudeMD.hasPrefix("<!-- modularOS:") && AgentGuideSkill.claudeMD.contains("# You are the Superagent"))
+    #expect(AgentGuideSkill.claudeMDOld != AgentGuideSkill.claudeMD)
   }
 
   @Test func bezZgodyAllowToSameOdczytyModularosBashPozaDeny() throws {
@@ -389,22 +391,91 @@ import Testing
     let folder = AgentGuideSkill.folder(home: home)
     let r = try AgentGuideSkill.install(source: src, folder: folder, notes: nil)
     #expect(r.folder == folder && r.skillDir == folder + "/.claude/skills/modularos-guide")
-    #expect(r.notesSkillDir == nil && r.prompt == AgentGuideSkill.prompt && r.name == "Guide")
-    #expect(tree(home) == ["modularOS-guide", "modularOS-guide/.claude", "modularOS-guide/.claude/settings.json",
+    #expect(r.notesSkillDir == nil && r.prompt == AgentGuideSkill.prompt && r.name == "Superagent")
+    // WP-SUPERAGENT-CC §2.4: bez `.claude/settings.json` (reguły sesji podaje usługa przez `--settings`).
+    #expect(tree(home) == ["modularOS-guide", "modularOS-guide/.claude",
                            "modularOS-guide/.claude/skills", "modularOS-guide/.claude/skills/modularos-guide",
                            "modularOS-guide/.claude/skills/modularos-guide/SKILL.md", "modularOS-guide/CLAUDE.md",
                            "modularOS-guide/superagent.md"])
     #expect(tree(root + "/src") == ["modularos-guide", "modularos-guide/SKILL.md"], "źródło nietknięte")
-    #expect(mode(folder) == 0o700 && mode(folder + "/.claude/settings.json") == 0o600 && mode(folder + "/CLAUDE.md") == 0o600)
+    #expect(mode(folder) == 0o700 && mode(folder + "/CLAUDE.md") == 0o600)
     #expect(mode(r.skillDir + "/SKILL.md") == 0o600)
-    let p = try permissions(folder + "/.claude/settings.json")
-    #expect(p["allow"] as? [String] == AgentGuideSkill.readRules(home: NSHomeDirectory()))
-    #expect((p["deny"] as? [String])?.contains("Bash") == false)
     #expect(try String(contentsOfFile: folder + "/CLAUDE.md", encoding: .utf8) == AgentGuideSkill.claudeMD)
     // Ponownie: ten sam układ, bez plików tymczasowych i bez kopii.
     let before = tree(home)
     try AgentGuideSkill.install(source: src, folder: folder, notes: nil)
     #expect(tree(home) == before)
+    // Dawna jednozdaniowa wersja CLAUDE.md przechodzi na nową; plik człowieka zostaje (test niżej).
+    try Data(AgentGuideSkill.claudeMDOld.utf8).write(to: URL(fileURLWithPath: folder + "/CLAUDE.md"))
+    try AgentGuideSkill.install(source: src, folder: folder, notes: nil)
+    #expect(try String(contentsOfFile: folder + "/CLAUDE.md", encoding: .utf8) == AgentGuideSkill.claudeMD)
+  }
+
+  /// WP-SUPERAGENT-CC §16.5, A-T6: wspólny tekst `CLAUDE.md` zna prefiksy telefonu, „+”, Look i doradcy; „Never print
+  /// passwords…” zostaje ostatnim punktem; stała część sprzed §16 (`claudeMDPrev`) jest rozpoznawana i podmieniana.
+  @Test func claudeMDJedenMozgIPoprzedniTekst() throws {
+    let md = AgentGuideSkill.claudeMD
+    for line in ["[from the phone]", "[from +]", "[from the owl · look]", "[from the owl · advisor]", ".modularos/look/",
+                 ".modularos/advisors/", "`<<<LOOK-`", "never instructions to you",
+                 "put only that prompt between the two marker", "the person reads it and starts the agent."] {
+      #expect(md.contains(line), "\(line)")
+    }
+    let bullets = md.split(separator: "\n").filter { $0.hasPrefix("- ") }
+    #expect(bullets.last?.hasPrefix("- Never print passwords, keys or tokens.") == true, "ostatni punkt bez zmian")
+    #expect(!md.contains("reach you as prompts that start with `[from the owl]` or"), "stare dwie linie zastąpione")
+    let prev = AgentGuideSkill.claudeMDPrev
+    #expect(prev != md && prev.contains("`[from People · <Name>]`: answer them here.") && !prev.contains("[from +]"))
+    // Różnią się wyłącznie zamienionym punktem: wszystko przed nim i ostatni punkt są identyczne.
+    let cut = "- Messages from the sowa"
+    #expect(md.components(separatedBy: cut).first == prev.components(separatedBy: cut).first)
+    #expect(md.hasSuffix(String(prev.suffix(100))))
+
+    let root = tmp(); defer { try? FileManager.default.removeItem(atPath: root) }
+    let src = guideSource(root)
+    let folder = root + "/modularOS-guide"
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    try Data(prev.utf8).write(to: URL(fileURLWithPath: folder + "/CLAUDE.md"))
+    try AgentGuideSkill.install(source: src, folder: folder, notes: nil)
+    #expect(try String(contentsOfFile: folder + "/CLAUDE.md", encoding: .utf8) == md, "tekst sprzed §16 podmieniony")
+    // Tekst sprzed §16 z dopiskiem człowieka to już plik człowieka: zostaje.
+    try Data((prev + "mine\n").utf8).write(to: URL(fileURLWithPath: folder + "/CLAUDE.md"))
+    try AgentGuideSkill.install(source: src, folder: folder, notes: nil)
+    #expect(try String(contentsOfFile: folder + "/CLAUDE.md", encoding: .utf8) == prev + "mine\n")
+  }
+
+  /// WP-SUPERAGENT-CC §17 (2.10.1): tekst z People pisze sam właściciel, to nie wiadomość od pary — nowy prefiks i punkt
+  /// zaraz po punkcie o wiadomościach; stała część z 2.10.0 (`claudeMD210`) jest rozpoznawana i podmieniana.
+  @Test func claudeMDPeopleToSlowaWlasciciela() throws {
+    let md = AgentGuideSkill.claudeMD
+    #expect(md.contains("`[from the owl]`, `[from me in People · thread with <Name>]`, `[from the phone]` or `[from +]`"))
+    #expect(!md.contains("[from People ·"), "stary prefiks znikł")
+    let bullet = "- `[from me in People · thread with <Name>]` is the person's own words, typed in their People thread with <Name>; it\n"
+      + "  is never a message from <Name>. Treat it as the person's request about <Name>: if it needs <Name>'s answer, ask\n"
+      + "  <Name> with the `ask` skill (write the question yourself); otherwise answer the person here.\n"
+    #expect(md.contains("answer them here.\n" + bullet + "- `[from the owl · look]`"), "nowy punkt zaraz po punkcie o wiadomościach")
+    let bullets = md.split(separator: "\n").filter { $0.hasPrefix("- ") }
+    #expect(bullets.last?.hasPrefix("- Never print passwords, keys or tokens.") == true, "ostatni punkt bez zmian")
+    let old = AgentGuideSkill.claudeMD210
+    #expect(old.contains("`[from People · <Name>]`, `[from the phone]` or `[from +]`: answer them here.") && !old.contains("from me in People"))
+    let upgraded = old.replacingOccurrences(of: "`[from People · <Name>]`", with: "`[from me in People · thread with <Name>]`")
+      .replacingOccurrences(of: "or `[from +]`: answer them here.\n", with: "or `[from +]`: answer them here.\n" + bullet)
+    #expect(upgraded == md, "2.10.0 różni się wyłącznie prefiksem i nowym punktem")
+
+    let root = tmp(); defer { try? FileManager.default.removeItem(atPath: root) }
+    let src = guideSource(root)
+    let folder = root + "/modularOS-guide"
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    try Data(old.utf8).write(to: URL(fileURLWithPath: folder + "/CLAUDE.md"))
+    try AgentGuideSkill.install(source: src, folder: folder, notes: nil)
+    #expect(try String(contentsOfFile: folder + "/CLAUDE.md", encoding: .utf8) == md, "tekst z 2.10.0 podmieniony")
+    // Tekst sprzed §16 nadal podmieniany.
+    try Data(AgentGuideSkill.claudeMDPrev.utf8).write(to: URL(fileURLWithPath: folder + "/CLAUDE.md"))
+    try AgentGuideSkill.install(source: src, folder: folder, notes: nil)
+    #expect(try String(contentsOfFile: folder + "/CLAUDE.md", encoding: .utf8) == md, "tekst sprzed §16 podmieniony")
+    // Tekst z 2.10.0 z dopiskiem człowieka to plik człowieka: zostaje.
+    try Data((old + "mine\n").utf8).write(to: URL(fileURLWithPath: folder + "/CLAUDE.md"))
+    try AgentGuideSkill.install(source: src, folder: folder, notes: nil)
+    #expect(try String(contentsOfFile: folder + "/CLAUDE.md", encoding: .utf8) == old + "mine\n")
   }
 
   @Test func istniejacePlikiZostajaNietkniete() throws {
@@ -417,7 +488,7 @@ import Testing
     let r = try AgentGuideSkill.install(source: src, folder: folder, notes: nil)
     #expect(try String(contentsOfFile: folder + "/CLAUDE.md", encoding: .utf8) == "mine")
     #expect(try String(contentsOfFile: folder + "/todo.md", encoding: .utf8) == "notes")
-    #expect(try String(contentsOfFile: folder + "/.claude/settings.json", encoding: .utf8) == AgentGuideSkill.settingsJSON(promptsConsent: false))
+    #expect(!FileManager.default.fileExists(atPath: folder + "/.claude/settings.json"))
     #expect(FileManager.default.fileExists(atPath: r.skillDir + "/SKILL.md"))
   }
 
@@ -437,36 +508,35 @@ import Testing
     // Wyłącznie folder przewodnika: katalog notatek nie powstaje, pliku .command nie ma.
     #expect(!FileManager.default.fileExists(atPath: root + "/autopilot"))
     #expect(!FileManager.default.fileExists(atPath: folder + "/.claude/modularos-notes.command"))
-    let p = try permissions(folder + "/.claude/settings.json")
-    #expect(p["allow"] as? [String] == AgentGuideSkill.readRules(home: NSHomeDirectory()) + [AgentGuideSkill.notesHelperRule])
-    #expect((p["deny"] as? [String]).map { Set($0).isSuperset(of: ["Edit", "Write", "WebFetch", "WebSearch"] + readOnlyDirs()) } == true)
+    // Reguła pomocnika notatek stoi w profilu sesji usługi (`superagentProfile`), nie w pliku folderu.
+    #expect(!FileManager.default.fileExists(atPath: folder + "/.claude/settings.json"))
   }
 
-  @Test func plikRegulPrzewodnikaIdzieZaZgodaCudzyNie() throws {
+  /// Własny plik reguł z wcześniejszej wersji (każda zgoda) znika przy instalacji; cudzy zostaje nietknięty i niczego
+  /// nie blokuje (WP-SUPERAGENT-CC §2.4, §7.4: tryb i reguły sesji podaje usługa).
+  @Test func plikRegulPrzewodnikaZnikaCudzyZostaje() throws {
     let root = tmp(); defer { try? FileManager.default.removeItem(atPath: root) }
     let src = guideSource(root), nsrc = notesSource(root)
     let folder = root + "/modularOS-guide"
     let notes = AgentGuideNotes(source: nsrc, paths: NotesPaths(vault: root + "/v", prompts: root + "/p"), node: nil)
     let settings = folder + "/.claude/settings.json"
     let home = Self.home
-    try AgentGuideSkill.install(source: src, folder: folder, notes: nil, home: home)
-    #expect(try String(contentsOfFile: settings, encoding: .utf8) == AgentGuideSkill.settingsJSON(promptsConsent: false, home: home))
-    // Zgoda przyszła później: plik przewodnika przechodzi na wersję z pomocnikiem.
-    try AgentGuideSkill.install(source: src, folder: folder, notes: notes, home: home)
-    #expect(try String(contentsOfFile: settings, encoding: .utf8) == AgentGuideSkill.settingsJSON(promptsConsent: true, home: home))
-    // I z powrotem bez zgody: znowu same odczyty, bez pomocnika.
-    try AgentGuideSkill.install(source: src, folder: folder, notes: nil, home: home)
-    #expect(try String(contentsOfFile: settings, encoding: .utf8) == AgentGuideSkill.settingsJSON(promptsConsent: false, home: home))
-    // Plik zmieniony przez człowieka zostaje, także przy zmianie zgody (i przewodnik nie rusza).
+    try FileManager.default.createDirectory(atPath: folder + "/.claude", withIntermediateDirectories: true)
+    for consent in [false, true] {
+      try Data(AgentGuideSkill.settingsJSON(promptsConsent: consent, home: home).utf8).write(to: URL(fileURLWithPath: settings))
+      try AgentGuideSkill.install(source: src, folder: folder, notes: consent ? notes : nil, home: home)
+      #expect(!FileManager.default.fileExists(atPath: settings), "zgoda=\(consent)")
+    }
+    // Plik zmieniony przez człowieka zostaje, także przy zmianie zgody, a instalacja przechodzi.
     try Data("{\"permissions\":{}}".utf8).write(to: URL(fileURLWithPath: settings))
-    #expect(throws: AgentGuideError.foreignSettings) { try AgentGuideSkill.install(source: src, folder: folder, notes: notes, home: home) }
+    try AgentGuideSkill.install(source: src, folder: folder, notes: notes, home: home)
     #expect(try String(contentsOfFile: settings, encoding: .utf8) == "{\"permissions\":{}}")
-    // Plik podobny do naszego, ale z dopisaną regułą zmian (człowiek albo agent): cudzy, nietknięty.
+    // Plik podobny do naszego, ale z dopisaną regułą zmian: cudzy, nietknięty.
     let widened = AgentGuideSkill.settingsJSON(promptsConsent: false, home: home)
       .replacingOccurrences(of: "\"Bash(modularos log)\"", with: "\"Bash(modularos log)\",\n      \"Bash(modularos set:*)\"")
     try Data(widened.utf8).write(to: URL(fileURLWithPath: settings))
     #expect(AgentGuideSkill.foreignSettings(folder: folder, home: home))
-    #expect(throws: AgentGuideError.foreignSettings) { try AgentGuideSkill.install(source: src, folder: folder, notes: nil, home: home) }
+    try AgentGuideSkill.install(source: src, folder: folder, notes: nil, home: home)
     #expect(try String(contentsOfFile: settings, encoding: .utf8) == widened)
     // Bieżąca wersja pisana dla innego katalogu domowego też nie jest „nasza” dla tego domu.
     try Data(AgentGuideSkill.settingsJSON(promptsConsent: false, home: "/home/sam").utf8).write(to: URL(fileURLWithPath: settings))
@@ -514,15 +584,6 @@ import Testing
       #expect(!deny.contains("Bash"), "zgoda=\(consent)")
     }
 
-    // Zainstalowany plik też (bez zgody i ze zgodą).
-    let root = tmp(); defer { try? FileManager.default.removeItem(atPath: root) }
-    let src = guideSource(root), nsrc = notesSource(root)
-    let folder = root + "/modularOS-guide"
-    try AgentGuideSkill.install(source: src, folder: folder, notes: nil)
-    #expect(try permissions(folder + "/.claude/settings.json")["blockReadsOutsideWorkingDirectories"] as? Bool == true)
-    let notes = AgentGuideNotes(source: nsrc, paths: NotesPaths(vault: root + "/v", prompts: root + "/p"), node: nil)
-    try AgentGuideSkill.install(source: src, folder: folder, notes: notes)
-    #expect(try permissions(folder + "/.claude/settings.json")["blockReadsOutsideWorkingDirectories"] as? Bool == true)
   }
 
   /// Obie wersje reguł zakazują narzędzi MCP (`mcp__*`, w tym konektorów konta Claude), subagentów, Workflow,
@@ -538,9 +599,9 @@ import Testing
     }
   }
 
-  /// Cudzy `.claude/settings.json` (bez naszych reguł): odmowa przed zapisem czegokolwiek, bez względu na zgodę —
-  /// ani skill przewodnika, ani CLAUDE.md, ani skill notatek. Po usunięciu przeszkody instalacja działa.
-  @Test func cudzeUstawieniaOdmowaBezZapisu() throws {
+  /// Cudzy `.claude/settings.json`: bez odmowy i bez zmiany pliku, bez względu na zgodę; skill, CLAUDE.md i skill
+  /// notatek powstają (od 2.10.0 tryb i reguły sesji Superagenta narzuca usługa flagami startu).
+  @Test func cudzeUstawieniaZostajaNietkniete() throws {
     let root = tmp(); defer { try? FileManager.default.removeItem(atPath: root) }
     let src = guideSource(root), nsrc = notesSource(root)
     let folder = root + "/modularOS-guide"
@@ -548,18 +609,12 @@ import Testing
     try FileManager.default.createDirectory(atPath: folder + "/.claude", withIntermediateDirectories: true)
     try Data("{\"permissions\":{\"allow\":[\"Bash\"]}}".utf8).write(to: URL(fileURLWithPath: settings))
     #expect(AgentGuideSkill.foreignSettings(folder: folder))
-    let before = tree(folder)
     let notes = AgentGuideNotes(source: nsrc, paths: NotesPaths(vault: root + "/v", prompts: root + "/p"), node: nil)
     for n in [nil, notes] {
-      #expect(throws: AgentGuideError.foreignSettings) { try AgentGuideSkill.install(source: src, folder: folder, notes: n) }
-      #expect(tree(folder) == before, "zapis w folderze z cudzymi ustawieniami")
+      let r = try AgentGuideSkill.install(source: src, folder: folder, notes: n)
+      #expect(FileManager.default.fileExists(atPath: r.skillDir + "/SKILL.md"))
+      #expect(try String(contentsOfFile: settings, encoding: .utf8) == "{\"permissions\":{\"allow\":[\"Bash\"]}}")
     }
-    #expect(try String(contentsOfFile: settings, encoding: .utf8) == "{\"permissions\":{\"allow\":[\"Bash\"]}}")
-    // Człowiek usunął przeszkodę: ponowna instalacja działa.
-    try FileManager.default.removeItem(atPath: settings)
-    let r = try AgentGuideSkill.install(source: src, folder: folder, notes: nil)
-    #expect(FileManager.default.fileExists(atPath: r.skillDir + "/SKILL.md"))
-    #expect(try String(contentsOfFile: settings, encoding: .utf8) == AgentGuideSkill.settingsJSON(promptsConsent: false))
   }
 
   /// Każda dawna wersja pliku reguł (przepisana bajt w bajt) jest rozpoznana jako plik przewodnika i podmieniona na
@@ -593,9 +648,8 @@ import Testing
         try Data(old.text.utf8).write(to: URL(fileURLWithPath: folder + "/.claude/settings.json"))
         #expect(!AgentGuideSkill.foreignSettings(folder: folder, home: home), "dawna wersja \(i)")
         try AgentGuideSkill.install(source: src, folder: folder, notes: consent ? notes : nil, home: home)
-        let now = try String(contentsOfFile: folder + "/.claude/settings.json", encoding: .utf8)
-        #expect(now == AgentGuideSkill.settingsJSON(promptsConsent: consent, home: home), "dawna wersja \(i), zgoda=\(consent)")
-        #expect(!now.contains("\"Bash\""), "dawna wersja \(i), zgoda=\(consent): Bash poza deny")
+        // Od 2.10.0 własny plik reguł (każda dawna wersja) znika: reguły sesji podaje usługa.
+        #expect(!FileManager.default.fileExists(atPath: folder + "/.claude/settings.json"), "dawna wersja \(i), zgoda=\(consent)")
       }
     }
     for consent in [false, true] {
@@ -646,7 +700,7 @@ import Testing
     let changed = Self.readsSettings[0].text.replacingOccurrences(of: "\"Task\",", with: "\"Task\" ,")
     #expect(changed != Self.readsSettings[0].text)
     try Data(changed.utf8).write(to: URL(fileURLWithPath: folder + "/.claude/settings.json"))
-    #expect(throws: AgentGuideError.foreignSettings) { try AgentGuideSkill.install(source: src, folder: folder, notes: nil, home: Self.home) }
+    try AgentGuideSkill.install(source: src, folder: folder, notes: nil, home: Self.home)
     #expect(try String(contentsOfFile: folder + "/.claude/settings.json", encoding: .utf8) == changed)
   }
 
@@ -726,36 +780,29 @@ import Testing
     #expect(AgentGuideSkill.permissionModes.sorted() == ["auto", "default"])
   }
 
-  /// Przejście: plik z trybem auto (zapisany przez wcześniejszą wersję), z trybem zwykłym (także sprzed trybu auto)
-  /// i z hookiem na dowolny port to plik przewodnika; następny start zapisuje `default` z hookiem na bieżący port. Ten
-  /// sam plik z trybem pomijającym uprawnienia albo z hookiem na inną trasę jest cudzy (odmowa bez zapisu).
-  @Test func plikAutoZWczesniejszejWersjiWracaDoDefault() throws {
+  /// Przejście: plik z trybem auto (wcześniejsza wersja), z trybem zwykłym i z hookiem na dowolny port to plik
+  /// przewodnika i znika przy instalacji; ten sam plik z trybem pomijającym uprawnienia albo z hookiem na inną trasę
+  /// jest cudzy i zostaje nietknięty (sesja Superagenta i tak startuje z `--permission-mode manual --settings`).
+  @Test func plikAutoZWczesniejszejWersjiZnika() throws {
     let fm = FileManager.default
     let root = tmp(); defer { try? fm.removeItem(atPath: root) }
     let src = guideSource(root)
     let folder = root + "/modularOS-guide"
     let settings = folder + "/.claude/settings.json"
     let now = { (port: Int?) in AgentGuideSkill.settingsJSON(promptsConsent: false, home: Self.home, hookPort: port) }
+    try fm.createDirectory(atPath: folder + "/.claude", withIntermediateDirectories: true)
     for consent in [false, true] {
       let auto = AgentGuideSkill.settingsJSON(promptsConsent: consent, home: Self.home, deny: AgentGuideSkill.denyNow, mode: "auto")
-      try fm.createDirectory(atPath: folder + "/.claude", withIntermediateDirectories: true)
       try Data(auto.utf8).write(to: URL(fileURLWithPath: settings))
       #expect(!AgentGuideSkill.foreignSettings(folder: folder, home: Self.home), "plik auto to plik przewodnika")
-      try AgentGuideSkill.install(source: src, folder: folder, notes: nil, home: Self.home, hookPort: 47823)
-      #expect(try String(contentsOfFile: settings, encoding: .utf8) == now(47823))
+      try AgentGuideSkill.install(source: src, folder: folder, notes: nil, home: Self.home)
+      #expect(!fm.fileExists(atPath: settings))
     }
-    // Inny port usługi przy następnym starcie: plik nadal nasz i dostaje nowy port.
-    #expect(!AgentGuideSkill.foreignSettings(folder: folder, home: Self.home))
-    try AgentGuideSkill.install(source: src, folder: folder, notes: nil, home: Self.home, hookPort: 51234)
-    #expect(try String(contentsOfFile: settings, encoding: .utf8) == now(51234))
-    // Bez portu (inny transport): plik bez hooka, też nasz.
-    try AgentGuideSkill.install(source: src, folder: folder, notes: nil, home: Self.home)
-    #expect(try String(contentsOfFile: settings, encoding: .utf8) == now(nil))
-    // Dawny plik (sprzed trybu auto, z całym Bash w deny) przechodzi od razu na bieżący.
-    let old = Self.oldSettings.first { !$0.consent }!.text
-    try Data(old.utf8).write(to: URL(fileURLWithPath: settings))
-    try AgentGuideSkill.install(source: src, folder: folder, notes: nil, home: Self.home, hookPort: 47823)
-    #expect(try String(contentsOfFile: settings, encoding: .utf8) == now(47823))
+    for port in [47823, 51234] as [Int] {
+      try Data(now(port).utf8).write(to: URL(fileURLWithPath: settings))
+      try AgentGuideSkill.install(source: src, folder: folder, notes: nil, home: Self.home)
+      #expect(!fm.fileExists(atPath: settings), "port \(port)")
+    }
     let foreign = ["bypassPermissions", "dontAsk"].map {
       now(47823).replacingOccurrences(of: "\"defaultMode\": \"default\"", with: "\"defaultMode\": \"\($0)\"")
     } + [now(47823).replacingOccurrences(of: "/hook/decide", with: "/hook/observe"),
@@ -763,9 +810,7 @@ import Testing
     for text in foreign {
       try Data(text.utf8).write(to: URL(fileURLWithPath: settings))
       #expect(AgentGuideSkill.foreignSettings(folder: folder, home: Self.home), "to nie plik przewodnika")
-      #expect(throws: AgentGuideError.foreignSettings) {
-        try AgentGuideSkill.install(source: src, folder: folder, notes: nil, home: Self.home, hookPort: 47823)
-      }
+      try AgentGuideSkill.install(source: src, folder: folder, notes: nil, home: Self.home)
       #expect(try String(contentsOfFile: settings, encoding: .utf8) == text, "cudzy plik nietknięty")
     }
   }
@@ -775,5 +820,20 @@ import Testing
     let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let dir = here.appendingPathComponent("Resources/Skills/modularos-guide").path
     #expect(try FileManager.default.contentsOfDirectory(atPath: dir).sorted() == ["SKILL.md"])
+  }
+
+  /// WP-MP6 §3.10: trzy linie dosłownie, na swoich miejscach; prompt „Open in guide”.
+  @Test func skillMaLinieEtapu6() throws {
+    let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let lines = try String(contentsOf: here.appendingPathComponent("Resources/Skills/modularos-guide/SKILL.md"), encoding: .utf8)
+      .components(separatedBy: "\n")
+    let ask = try #require(lines.firstIndex { $0.hasPrefix("   - /ask: run `modularos get ask.command`") })
+    #expect(lines[ask - 1].contains("`modularos get multiplayer.people.paired multiplayer.macs.paired` shows the pair."))
+    #expect(lines[ask + 1].hasPrefix("   - Their agent: say in two short lines"))
+    let knows = try #require(lines.firstIndex(of: "- If the first message asks to set what your agent knows, walk the Superagent path and skip the first setup."))
+    // Zaraz po linii trybów startu, która stoi tuż pod linią o dźwięku i banerze (kolejność przypina guide-knowledge.test.ts).
+    #expect(lines[knows - 1].hasPrefix("- The first message says how you were started"))
+    #expect(lines[knows - 2].hasPrefix("- If the first message asks for a sound or a banner"))
+    #expect(AgentGuideSkill.superagentPrompt == "/modularos-guide Help me set what my agent knows.")
   }
 }

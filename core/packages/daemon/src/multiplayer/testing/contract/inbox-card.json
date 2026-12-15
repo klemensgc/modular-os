@@ -13,7 +13,7 @@
       },
       "kind": "ask-person",
       "scope": [
-        "You reply yourself, or your agent drafts a reply for you.",
+        "You reply yourself.",
         "The reply leaves only when you send it."
       ],
       "liveView": {
@@ -65,32 +65,34 @@
       },
       "superagent": {
         "available": true,
-        "why": "no-projects",
-        "projects": [
-          "northwind"
-        ],
+        "why": "no-claude",
         "scope": [
-          "Reads: northwind."
+          "Reads your project folders and up to 30 days of Claude Code and Codex sessions after you allowed Learn.",
+          "Only reads: no commands, no changes, no files with keys.",
+          "You read the answer before it goes to Sam."
         ],
         "contentHash": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
         "alwaysAllow": false,
         "auto": false,
-        "stage": "needs-person",
+        "holdAnswers": true,
+        "stage": "review",
         "since": 1800000000000,
-        "proposal": {
-          "summary": "Add a retry to the sync job.",
-          "project": "northwind",
-          "at": 1800000000000,
-          "contentHash": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-        },
-        "ownerAsk": {
-          "text": "Which branch?",
-          "askedAt": 1800000000000,
-          "replied": false
-        },
-        "tries": 1
+        "steps": 4,
+        "answer": {
+          "text": "Wczoraj: lista cen sklepu i poprawki w api.",
+          "knows": true,
+          "source": {
+            "kind": "past-session",
+            "label": "api · 13.12"
+          }
+        }
       },
-      "startHash": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "source": {
+        "kind": "past-session",
+        "project": "northwind",
+        "session": "fix login",
+        "at": 1800000000000
+      },
       "stop": "confirmed",
       "note": "update"
     }
@@ -122,13 +124,15 @@
     "card.superagent.auto",
     "card.superagent.stage",
     "card.superagent.since",
-    "card.superagent.proposal",
-    "card.superagent.proposal.project",
-    "card.superagent.proposal.contentHash",
-    "card.superagent.ownerAsk",
-    "card.startHash"
+    "card.superagent.answer",
+    "card.superagent.answer.source",
+    "card.source",
+    "card.source.project",
+    "card.source.session",
+    "card.source.at"
   ],
   "optional": [
-    "card.note"
+    "card.note",
+    "card.superagent.holdAnswers"
   ]
 }

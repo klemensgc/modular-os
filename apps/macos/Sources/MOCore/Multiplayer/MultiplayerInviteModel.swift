@@ -146,6 +146,9 @@ public final class MultiplayerInviteModel {
   private let log: (String) -> Void
   /// Numer bieżącej strony: odpowiedź, która przyszła po `forget()`, nie wraca na ekran.
   private var epoch = 0
+  /// Wynik dołączenia należy do jednej karty. Zastąpienie jej linkiem z URL nie przerywa tworzenia
+  /// własnego zaproszenia na tej samej stronie, więc ma osobny znacznik od `epoch`.
+  private var activeJoin: UUID?
 
   public init(client: MultiplayerClient, copy: @escaping (String) -> Void, now: @escaping () -> Date = Date.init,
               log: @escaping (String) -> Void = { _ in }) {
@@ -196,7 +199,8 @@ public final class MultiplayerInviteModel {
       if waitingToJoin {
         let clicked = pendingJoin
         stopWaiting()
-        if let clicked, currentCard() == clicked { join() }
+        // Link mógł wygasnąć w czasie uruchamiania. Pokaż odmowę zamiast zostawiać „Connecting…”.
+        if let clicked, currentCard() == clicked { join() } else { setField(field) }
       }
       return
     }
@@ -282,8 +286,10 @@ public final class MultiplayerInviteModel {
 
   /// Tekst w polu (pisanie albo wklejenie z klawiatury): karta, gdy to poprawny link; nic nie idzie do usługi.
   public func setField(_ text: String) {
-    // Inny tekst w polu to inna karta: czekające „Connect” nie przechodzi na nią.
+    // Kolejna karta nie przejmuje ani oczekiwania, ani odpowiedzi na już wysłane żądanie.
     stopWaiting()
+    activeJoin = nil
+    joining = false
     field = text
     let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
     sentence = nil
@@ -329,21 +335,14 @@ public final class MultiplayerInviteModel {
     return MultiplayerInviteLink.isExpired(t, nowMs: nowMs) ? Copy.expired : Copy.invalid
   }
 
-  /// Link z adresu `modularos://`: tylko karta, nigdy dołączenie. Dziś nikt tego nie woła (schemat nie jest
-  /// zarejestrowany); zostaje jako jedyne wejście, którym taki adres miałby trafić na kartę.
+  /// Link z adresu `modularos://`: tylko karta, nigdy dołączenie.
   public func open(_ text: String) {
-    guard !joining else { return }
     setField(text)
   }
 
   /// Klik „Cancel” na karcie (także gdy „Connect” czeka na nasłuch: wtedy nic nie wyjdzie).
   public func cancelCard() {
-    field = ""
-    card = nil
-    sentence = nil
-    asked = nil
-    stopWaiting()
-    onChange?()
+    setField("")
   }
 
   /// Zdejmuje czekające dołączenie (nic nie wyjdzie przy nasłuchu). Dołączenia już w drodze nie dotyka.
@@ -385,12 +384,14 @@ public final class MultiplayerInviteModel {
   private func join() {
     guard let l = currentCard() else { setField(field); return }
     let text = field.trimmingCharacters(in: .whitespacesAndNewlines)
+    let request = UUID()
+    activeJoin = request
     joining = true
     sentence = nil
     onChange?()
-    let e = epoch
     client.join(link: text) { [weak self] r in
-      guard let self, self.epoch == e else { return }
+      guard let self, self.activeJoin == request else { return }
+      self.activeJoin = nil
       self.joining = false
       switch r {
       case let .ok(d):
@@ -465,6 +466,7 @@ public final class MultiplayerInviteModel {
   /// usługi nie wraca na ekran.
   public func forget() {
     epoch += 1
+    activeJoin = nil
     forLogin = nil
     stage = .none
     copied = false

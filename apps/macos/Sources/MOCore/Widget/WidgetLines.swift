@@ -22,7 +22,7 @@ public enum WidgetLineLayout {
   /// Jedyny narzut treści bez linii: 4 + 6 = 10 pt.
   public static let padTop: CGFloat = 4
   public static let padBottom: CGFloat = 6
-  /// Linia agenta, linia superagenta, nagłówek otwartej linii, linia samoczynna.
+  /// Linia agenta, nagłówek otwartej linii, linia samoczynna.
   public static let line: CGFloat = 26
   /// Linia „Listening…” (WIDGET-R4): zapas pod linią na pierścień przycisku Glauki.
   public static let listeningExtra: CGFloat = 10
@@ -56,8 +56,6 @@ public enum WidgetLineLayout {
   /// „Allow” / „Deny” / „Send N”.
   public static let pill: CGFloat = 22
   public static let pillPad: CGFloat = 10
-  /// Pasek odliczania na dolnej krawędzi linii superagenta (w obrębie 26 pt).
-  public static let countBar: CGFloat = 2
   /// Promień dolnych rogów, ten sam w spoczynku i po rozwinięciu.
   public static let radius: CGFloat = 14
 
@@ -231,8 +229,6 @@ public struct WidgetLine: Equatable, Sendable, Identifiable {
   public var hue: WidgetHue
   /// Kropka przygaszona (bezczynny, zniknięty).
   public var dimDot = false
-  /// Agent z włączonym auto: niebieska obwódka kropki.
-  public var autoRing = false
   public var sentence: String
   /// Zdanie w `tx` (agent czeka); inaczej `tx2`. Notka: `dim`.
   public var strong = false
@@ -246,8 +242,6 @@ public struct WidgetLine: Equatable, Sendable, Identifiable {
   public var rank = 5
   public var action: WidgetLineAction = .none
   public var pin: WidgetLinePin = .off
-  /// Akcja tekstowa „Set goal” (auto bez celu, §4.9).
-  public var setGoal = false
   /// Linia powrotu: liczniki z kropkami.
   public var counts: [WidgetBackCount] = []
   /// Linia mignie raz (`blink`) w swoim miejscu, gdy jej agent dał alarm przy rozwiniętej skorupie.
@@ -479,20 +473,6 @@ public struct WidgetOpenLine: Equatable, Sendable {
   public var ask: AppAskFace? = nil
 }
 
-/// Linia superagenta w widoku (§4.9).
-public struct SuperagentLine: Equatable, Sendable {
-  public var state: SuperagentLineState
-  /// Notka (4 s) w miejscu zdania. W odliczaniu nigdy: linia niesie wtedy prompt („Deck ← tekst”), a notka za
-  /// prefiksem „Deck ←” czytałaby się jak prompt wysyłany do Decka — kontroler wstrzymuje ją do
-  /// końca odliczania.
-  public var note: String?
-
-  public init(state: SuperagentLineState, note: String?) {
-    self.state = state
-    self.note = state.fireAt == nil ? note : nil
-  }
-}
-
 /// Ramka wiersza w przewijanym oknie (szuflada „Others”, widok wszystkich agentów). Przewijanie przycina rysunek, ale
 /// nie ramki geometrii: wiersz przewinięty poza okno zgłaszałby ramkę nad widocznymi wierszami i kursor albo prawy klik
 /// trafiałby w agenta, którego nie widać. Kursor liczy więc tylko część wiersza widoczną w oknie; okno jeszcze
@@ -515,10 +495,8 @@ public struct WidgetLinesBody: Equatable, Sendable {
   }
 
   public var mode: Mode
-  /// Tryb `lines`: linie agentów (bez superagenta).
+  /// Tryb `lines`: linie agentów.
   public var lines: [WidgetLine] = []
-  /// Linia superagenta (pierwsza z trzech) — w trybie `lines` i jako linia samoczynna odliczania.
-  public var superLine: SuperagentLine?
   /// Etap 3: wiersze agenta, który odpowiada innym (najwyżej `MPRunLine.shown`, reszta jako `mpRunsMore`); nie zabierają
   /// miejsc agentom.
   public var mpRuns: [MPRunLine] = []
@@ -533,7 +511,7 @@ public struct WidgetLinesBody: Equatable, Sendable {
   public var looseNote: String?
   public var moreView: WidgetMoreView?
   public var open: WidgetOpenLine?
-  /// Tryb `auto`: linia samoczynna (nil przy odliczaniu — wtedy `superLine`).
+  /// Tryb `auto`: linia samoczynna.
   public var auto: WidgetLine?
   /// Linia pod kursorem (pinezka).
   public var hoverId: String?
@@ -572,8 +550,7 @@ public struct WidgetLinesBody: Equatable, Sendable {
 
 public enum WidgetLineUrgency {
   /// Ranga linii (niższa = wyżej). Skończony po krótkiej turze stoi za pracującym nawet nieobejrzany.
-  public static func rank(_ row: WidgetListRow, unseenDone: Bool, autoAttention: Bool) -> Int {
-    if autoAttention { return 0 }
+  public static func rank(_ row: WidgetListRow, unseenDone: Bool) -> Int {
     switch row.state {
     case .question, .permission, .waiting: return 0
     case .failed: return 1
@@ -680,9 +657,6 @@ public enum WidgetLines {
                           follow: WidgetFollowState?, r3: WidgetR3Context, keepOpen: Bool) -> WidgetLinesBody {
     let bodyMax = WidgetLineLayout.bodyMax(band: r3.bandHeight, ceiling: r3.ceiling)
     let all = agentLines(model: m, interaction: i, follow: follow, r3: r3)
-    let superLine = link == .up ? r3.superagent.flatMap { v in
-      SuperagentLineState.make(v).map { SuperagentLine(state: $0, note: r3.superNote) }
-    } : nil
 
     // WIDGET-R4: Glauka słucha (przycisk Glauki) — jedna linia „Listening…” z transkrypcją na żywo, ponad każdym
     // innym trybem (powód `listening` trzyma skorupę, dopóki trwa nagranie).
@@ -701,9 +675,6 @@ public enum WidgetLines {
       b.keepOpen = keepOpen
       b.height = WidgetLineLayout.autoHeight
       switch k {
-      case .countdown:
-        b.superLine = superLine
-        if superLine == nil { b.auto = WidgetLine.note("Auto") }
       case let .alarm(id):
         b.auto = all.byId[id] ?? WidgetLine.note(waitingText)
       case let .end(endId, rowId):
@@ -713,15 +684,9 @@ public enum WidgetLines {
         b.auto = backLine(m.away?.id == awayId ? m.away : nil, awayId: awayId)
       case let .note(text, agentId):
         b.auto = noteLine(text, agentId: agentId, lines: all.byId, model: m)
-      case let .superNote(text):
-        var l = WidgetLine(id: "super-note", kind: .note, name: "Auto", hue: .dim, sentence: text)
-        l.action = .lines
-        l.autoRing = true
-        b.auto = l
       }
       b.hoverId = i.hoverRow.flatMap { b.auto?.id == $0 ? $0 : nil }
-      b.height = WidgetLineLayout.listHeight(rows: [b.superLine != nil && b.auto == nil ? WidgetLineLayout.line
-                                                     : (b.auto?.height ?? WidgetLineLayout.row)], title: false)
+      b.height = WidgetLineLayout.listHeight(rows: [b.auto?.height ?? WidgetLineLayout.row], title: false)
       return b
     }
 
@@ -765,7 +730,6 @@ public enum WidgetLines {
     case .up:
       break
     }
-    b.superLine = superLine
     b.mpRuns = Array(r3.mpRuns.prefix(MPRunLine.shown))
     b.mpRunsMore = max(0, r3.mpRuns.count - MPRunLine.shown)
     var shown: [WidgetLine]
@@ -781,21 +745,13 @@ public enum WidgetLines {
                              return shape(x, forced: false) } ?? gone(h)
       }
     } else {
-      let k = superLine == nil ? WidgetLineLayout.maxLines : WidgetLineLayout.maxLines - 1
-      shown = all.chosen(k)
-      // Linia superagenta zabiera jedno z trzech miejsc. Gdy pod „More” zostałby jeden agent z listy (bez filtra),
-      // pokazujemy jego linię (26 pt) zamiast „More · 1” (22 pt): +4 pt, jedno kliknięcie mniej, nadal ≤ 3 linie
-      // agentów. Jedyny niepokazany kandydat = wszyscy kandydaci, każdy w swoim miejscu kolejności.
-      if superLine != nil, all.filterName == nil {
-        let hidden = all.universe.filter { id in !shown.contains { $0.id == id } }
-        if hidden.count == 1, all.candidates.contains(where: { $0.id == hidden[0] }) { shown = all.chosen(k + 1) }
-      }
+      shown = all.chosen(WidgetLineLayout.maxLines)
       // Wiersze listy równe, po jednym wierszu tekstu (22 pt): za długie zdanie kończy się wielokropkiem, całość
       // pokazuje rozłożona karta albo terminal.
       shown = shown.map { var x = shape($0, forced: false); x.listRow = true; return x }
       // stosy przebiegów w granicach sufitu (pierwsze narysowanie; potem trzyma zamrożenie).
       let more = all.universe.count > shown.count
-      let fixed = (superLine != nil ? WidgetLineLayout.line : 0) + (r3.note != nil ? WidgetLineLayout.row : 0)
+      let fixed = (r3.note != nil ? WidgetLineLayout.row : 0)
         + CGFloat(b.mpRuns.count) * WidgetLineLayout.line
         + (more ? WidgetLineLayout.othersRow : 0)
       shown = fitStacks(shown, bodyMax: bodyMax - fixed, more: more)
@@ -827,14 +783,13 @@ public enum WidgetLines {
     if let n = r3.note, n.agentId == nil || all.byId[n.agentId!] == nil || !shownIds.contains(n.agentId!) {
       b.looseNote = n.text
     }
-    if b.lines.isEmpty && superLine == nil && b.more == nil && b.looseNote == nil && b.mpRuns.isEmpty {
+    if b.lines.isEmpty && b.more == nil && b.looseNote == nil && b.mpRuns.isEmpty {
       b.lines = [WidgetLine.note(noAgents, id: "empty")]
     }
     b.hints = r3.keyHints
     b.dictation = r3.dictation
     // Lista bez wiersza tytułu (także przy kilku Makach): resztę zwija wiersz „› Others · N” pod listą.
     var heights = b.lines.map(\.height)
-    if superLine != nil { heights.append(WidgetLineLayout.line) }
     heights += b.mpRuns.map { _ in WidgetLineLayout.line }
     if b.looseNote != nil { heights.append(WidgetLineLayout.row) }
     if b.title == nil, b.more != nil { heights.append(WidgetLineLayout.othersRow) }
@@ -904,9 +859,7 @@ public enum WidgetLines {
     x.faded = true
     x.dimDot = true
     x.strong = false
-    x.autoRing = false
     x.blink = false
-    x.setGoal = false
     x.action = .none
     x.pin = .off
     x.row = nil
@@ -956,8 +909,6 @@ public enum WidgetLines {
     let staleIds = Set(mn.stale)
     let unseen = Set(mn.unseen)
     let unseenEnds = Set((m.workflowEnds ?? []).filter { !$0.seen }.map(\.rowId))
-    let saNotes = r3.superagent.map(SuperagentLineState.agentNotes) ?? [:]
-    let autoIds = Set((r3.superagent?.agents ?? []).filter(\.driving).map(\.id))
     let visibleIds = mn.visible
     let othersIds = mn.others.filter { !visibleIds.contains($0) }
     let order = Dictionary((visibleIds + othersIds).enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
@@ -983,7 +934,6 @@ public enum WidgetLines {
       let entered = i.enteredDone.contains(WidgetInteraction.doneKey(a))
       let endUnseen = unseenEnds.contains(id) && !entered
       let unseenDone = r.state == .done && !entered && (endUnseen || (mn.unseenKnown ? unseen.contains(id) : true))
-      let note = saNotes[id]
       // Nazwa z etykietą i tytułem (`distinctNames`) ma własny, dłuższy limit; poza wierszem czekającym na człowieka.
       let nameMax = names[id] != nil && !waits ? WidgetList.labeledNameMax : WidgetLineText.nameMax
       var l = WidgetLine(id: id, kind: .agent, agentId: id, name: WidgetLineText.name(r.displayName, max: nameMax), hue: r.hue,
@@ -991,11 +941,10 @@ public enum WidgetLines {
       l.row = r
       // Kropka agenta, który skończył, zostaje zielona (także po obejrzeniu); przygasa tylko bezczynny.
       l.dimDot = r.state == .idle
-      l.autoRing = autoIds.contains(id)
       l.strong = r.state.waits && r.state != .failed
       l.corner = r.corner
       l.faded = r.stale
-      l.rank = WidgetLineUrgency.rank(r, unseenDone: unseenDone, autoAttention: note != nil)
+      l.rank = WidgetLineUrgency.rank(r, unseenDone: unseenDone)
       switch r.card {
       // Pytanie z opcjami rozkłada się zawsze (także kilka naraz i pytanie oddane do terminala: do przeczytania).
       case let .question(q): l.action = q.steps <= 1 || q.inTerminal ? .open(id) : .terminal(id)
@@ -1048,12 +997,6 @@ public enum WidgetLines {
           l.allowTall = false
         }
       }
-      if let n = note {
-        l.sentence = n.text
-        l.setGoal = n.setGoal
-        l.strong = true
-        l.hue = .amber
-      }
       l.origin = r3.trails[id]
       if let n = r3.note, n.agentId == id {
         l.sentence = n.text
@@ -1064,7 +1007,7 @@ public enum WidgetLines {
       case true: l.pin = .on
       case false: l.pin = r.via.map { .via($0) } ?? .off
       }
-      if note != nil || r3.note?.agentId == id { l.progress = nil; l.glyph = nil }
+      if r3.note?.agentId == id { l.progress = nil; l.glyph = nil }
       l.full = l.sentence
       return shape(l)
     }
@@ -1412,7 +1355,6 @@ public enum WidgetLines {
     l.strong = false
     l.command = nil
     l.corner = nil
-    l.setGoal = false
     l.action = .lines
     return shape(l)
   }

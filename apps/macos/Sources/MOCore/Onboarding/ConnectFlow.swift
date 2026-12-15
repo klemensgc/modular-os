@@ -245,6 +245,8 @@ public enum ConnectPhase: Equatable, Sendable {
   case installing
   /// Zapis nie wyszedł: zdanie z demona (po angielsku) i droga dalej („Try again”, „Not now”).
   case failed(String)
+  /// Hooki założone, ale polecenie modularos wymaga uwagi. Można je ponowić niezależnie od hooków.
+  case partial
   /// Hooki założone — ekran sterowany stanem usługi (`ConnectedScene`).
   case connected
   /// Cofnięcie w toku.
@@ -420,14 +422,14 @@ public struct ConnectFlow: Equatable, Sendable {
   public private(set) var preview: ConnectPreview?
   /// Podgląd zlecony, wyniku jeszcze nie ma.
   public private(set) var previewing = false
-  /// Podgląd nie wyszedł (np. odmowa demona) — Connect i tak próbuje zapisu bez `--expect`.
+  /// Nieudany podgląd: ponowienie zaczyna od odczytu, nigdy od zapisu bez `--expect`.
   public private(set) var previewError: String?
   public private(set) var installed: ConnectInstalled?
   public private(set) var terminal: ConnectTerminal = .idle
   /// Licznik zdarzeń w chwili podłączenia (nil przed podłączeniem albo bez odczytu).
   public private(set) var eventsBaseline: Int?
   public private(set) var liveEvent = false
-  /// Jeden ponowny podgląd po `changed-since-preview` na okno; drugi raz = komunikat i „Try again”.
+  /// Pierwszy konflikt odświeża podgląd po cichu. Kolejne mają również komunikat i „Try again”.
   private var retriedStale = false
   /// Zamknięcie okna zlecone przez automat (efekt `.close`): następne `.closed` nie jest krzyżykiem.
   private var closing = false
@@ -457,6 +459,7 @@ public struct ConnectFlow: Equatable, Sendable {
   /// Stan zwykłego Connect sprzed „Set up…” (wraca po zamknięciu).
   private var phaseBeforeLink: ConnectPhase = .rows
   private var installedBeforeLink: ConnectInstalled?
+  private var problemBeforeLink: ConnectProblem?
 
   enum UndoStage: Equatable, Sendable { case link, hooks }
 
@@ -467,6 +470,14 @@ public struct ConnectFlow: Equatable, Sendable {
     self.codexSelected = codexFound && (codexChoice ?? true)
   }
 
+  /// Connect i „Set up…” mogą zapisać tylko zmiany z ukończonego podglądu.
+  var checking: Bool { linkPreviewing || (!linkOnly && previewing) }
+  var previewProblem: String? {
+    if !linkOnly, let previewError { return previewError }
+    return linkBlocked == nil ? linkPreviewError : nil
+  }
+  private var hasSettings: Bool { phase == .connected || phase == .partial }
+
   public var scene: ConnectedScene { ConnectedScene.make(sessions: sessions, liveEvent: liveEvent) }
   /// Brak Claude Code i Codexa: jedna akcja „Install Claude Code”.
   public var nothingToConnect: Bool { claude == .missing && !codexFound }
@@ -474,6 +485,7 @@ public struct ConnectFlow: Equatable, Sendable {
   public mutating func handle(_ e: ConnectEvent) -> [ConnectEffect] {
     switch e {
     case .start:
+      guard phase == .rows || isFailed else { return [] }
       return requestPreview()
     case let .claude(c):
       let was = claude
@@ -491,15 +503,17 @@ public struct ConnectFlow: Equatable, Sendable {
       sessions = max(0, n)
       return []
     case let .hookEvents(n):
-      if phase == .connected {
+      if hasSettings {
         if let b = eventsBaseline { if n > b { liveEvent = true } } else { eventsBaseline = n }
       }
       return []
     case let .codexDetected(found):
       guard found != codexFound else { return [] }
       codexFound = found
-      codexSelected = found && (codexChoice ?? true)
-      return phase == .rows ? requestPreview() : []
+      // PATH może odpowiedzieć po kliknięciu. Zmienia wykrycie, ale wybór z potwierdzonego planu
+      // obowiązuje do końca zapisu. Dopiero kolejny podgląd bierze pod uwagę nowe narzędzie.
+      guard !linkOnly, phase == .rows || isFailed else { return [] }
+      return requestPreview()
     case let .toggleCodex(on):
       guard codexFound, phase == .rows || isFailed, on != codexSelected else { return [] }
       codexSelected = on
@@ -511,7 +525,7 @@ public struct ConnectFlow: Equatable, Sendable {
       switch r {
       case let .success(d) where d.result == .preview || d.result == .unchanged:
         hooksPart = ConnectPreview.from(d)
-        previewError = nil
+        previewError = d.expect.map(DaemonJSON.isSha256Hex) == true ? nil : ConnectCopy.incompletePreview
       case let .success(d):
         hooksPart = nil
         previewError = ConnectFlow.message(d)
@@ -526,7 +540,7 @@ public struct ConnectFlow: Equatable, Sendable {
         guard phase == .rows || isFailed, !linkPreviewing, !linking else { return [] }
         // Pliki zmieniły się po podglądzie albo coś stoi w miejscu celu: „Try again” to nowy podgląd (bez starej sumy),
         // nie ta sama odmowa jeszcze raz.
-        if linkBlocked != nil || (isFailed && lastLinkErrorCode.map { $0 == "changed-since-preview" || ConnectLinkBlock.codes.contains($0) } == true) {
+        if linkPart?.linkExpect == nil || linkPreviewError != nil || linkBlocked != nil || (isFailed && lastLinkErrorCode.map { $0 == "changed-since-preview" || ConnectLinkBlock.codes.contains($0) } == true) {
           phase = .rows
           lastLinkErrorCode = nil
           linkPart = nil
@@ -537,30 +551,39 @@ public struct ConnectFlow: Equatable, Sendable {
         linking = true
         return [.linkInstall(expect: linkPart?.linkExpect)]
       }
-      // Polecenie i notka nie weszły po hookach: „Try again” zapisuje tylko je (przy przyczynie trwałej — nic).
-      if phase == .connected, problem?.retry == .connect, problem?.permanent == false, !linking {
-        problem = nil
+      if phase == .partial {
+        guard problem?.permanent == false, !linking, !linkPreviewing else { return [] }
+        // Po pierwszym zapisie stan dysku mógł się zmienić. Najpierw nowy podgląd samego polecenia,
+        // potem osobny klik i zapis tylko tego, co pokazaliśmy (nigdy ponownie hooków).
+        guard let sum = linkPart?.linkExpect, linkPreviewError == nil else {
+          linkPreviewing = true
+          return [.linkPreview]
+        }
         linking = true
-        return [.linkInstall(expect: nil)]
+        return [.linkInstall(expect: sum)]
       }
-      guard phase == .rows || isFailed, !previewing else { return [] }
+      guard phase == .rows || isFailed, !checking, claude != .missing || codexSelected else { return [] }
+      guard previewProblem == nil, let sum = preview?.expect, linkBlocked != nil || linkPart?.linkExpect != nil else {
+        phase = .rows
+        return requestPreview()
+      }
       phase = .installing
-      return [.setHooksSkipped(false), .install(expect: preview?.expect, codex: codexSelected)]
+      return [.setHooksSkipped(false), .install(expect: sum, codex: codexSelected)]
     case let .installOutput(r):
-      guard phase == .installing else { return [] }
+      guard phase == .installing, !linking else { return [] }
       switch r {
       case let .success(d) where d.result == .installed || d.result == .unchanged:
-        phase = .connected
         installed = ConnectInstalled(backups: d.backups, codex: codexSelected)
         // Podgląd już powiedział, że polecenia nie będzie (cudzy plik): bez drugiego zapisu, zdanie mówi, co zrobić.
         if let b = linkBlocked {
+          phase = .partial
           problem = ConnectProblem(text: b.sentence + " " + b.whatToDo, retry: .connect, permanent: true)
-          return [.markConnectDone, .recheckHooks]
+          return [.recheckHooks]
         }
-        // Drugi zapis: polecenie i notka (suma z podglądu agent-link; bez podglądu zapis i tak odmawia przy cudzym pliku).
+        // Hooki działają. Ekran sukcesu dopiero po wyniku drugiego zapisu.
         linking = true
         problem = nil
-        return [.markConnectDone, .recheckHooks, .linkInstall(expect: linkPart?.linkExpect)]
+        return [.recheckHooks, .linkInstall(expect: linkPart?.linkExpect)]
       case let .success(d) where d.error?.code == "changed-since-preview" && !retriedStale:
         // Plik zmienił się między podglądem a zapisem: nowy podgląd, użytkownik klika Connect jeszcze raz.
         retriedStale = true
@@ -568,19 +591,20 @@ public struct ConnectFlow: Equatable, Sendable {
         return requestPreview()
       case let .success(d):
         phase = .failed(ConnectFlow.message(d))
-        return []
       case let .failure(f):
         phase = .failed(ConnectCopy.failure(f))
-        return []
       }
+      // Także druga odmowa „changed-since-preview” unieważnia obie sumy. Przy błędzie wywołania
+      // stan dysku jest niepewny. Pokazujemy powód i czekamy na nowy plan przed ponowieniem.
+      return requestPreview()
     case .notNow:
       guard phase != .installing, phase != .undoing else { return [] }
       if linkOnly { closing = true; return [.close] }
       // Hooki świadomie pominięte: widget pokazuje sesje bez stanu na żywo; Setup pozwala wrócić.
       closing = true
-      return phase == .connected ? [.close] : [.setHooksSkipped(true), .markConnectDone, .recheckHooks, .close]
+      return hasSettings ? [.close] : [.setHooksSkipped(true), .markConnectDone, .recheckHooks, .close]
     case .undo:
-      guard phase == .connected, !linking else { return [] }
+      guard hasSettings, !linking, !linkPreviewing else { return [] }
       phase = .undoing
       undoStage = .link
       problem = nil
@@ -614,14 +638,14 @@ public struct ConnectFlow: Equatable, Sendable {
     case .done:
       closing = true
       if linkOnly { return [.close] }
-      return phase == .connected ? [.markConnectDone, .close] : [.close]
+      return hasSettings ? [.markConnectDone, .close] : [.close]
     case .continueSetup:
-      return phase == .connected ? [.markConnectDone, .next] : [.next]
+      return hasSettings ? [.markConnectDone, .next] : [.next]
     case .tour:
       closing = true
-      return (phase == .connected ? [.markConnectDone] : []) + [.close, .showTour]
+      return (hasSettings ? [.markConnectDone] : []) + [.close, .showTour]
     case .meetGuide:
-      return phase == .connected ? [.markConnectDone, .meetGuide] : [.meetGuide]
+      return hasSettings ? [.markConnectDone, .meetGuide] : [.meetGuide]
     case .openSetup:
       // Okno Set Up nie staje nad „Get started”: najpierw zamknięcie (bez decyzji o hookach), potem Set Up.
       closing = true
@@ -635,16 +659,17 @@ public struct ConnectFlow: Equatable, Sendable {
         closing = false
         guard phase != .installing, phase != .undoing, !linking else { return [] }
         linkOnly = false
-        phase = phaseBeforeLink
+        phase = phaseBeforeLink == .partial && linked ? .connected : phaseBeforeLink
         installed = installedBeforeLink
-        problem = nil
+        problem = phase == .partial ? problemBeforeLink : nil
+        if phase == .partial { linkPart = nil }
         rebuildPreview()
         return []
       }
       // Zamknięcie, które zleciło samo okno (Not now, Done, przewodnik, Set Up): decyzja już zapadła albo nie dotyczy hooków.
-      if closing { closing = false; return phase == .connected ? [.markConnectDone] : [] }
+      if closing { closing = false; return hasSettings ? [.markConnectDone] : [] }
       // Krzyżyk po decyzji: jak „Done”.
-      if phase == .connected { return [.markConnectDone] }
+      if hasSettings { return [.markConnectDone] }
       // W trakcie zapisu albo cofania: nic (wynik i tak przyjdzie).
       if phase == .installing || phase == .undoing { return [] }
       // Krzyżyk przed decyzją = „Not now”: widget włącza się z podstawowym stanem, okno nie wraca samo przy starcie.
@@ -656,7 +681,17 @@ public struct ConnectFlow: Equatable, Sendable {
 
   private mutating func requestPreview() -> [ConnectEffect] {
     linkPreviewing = true
-    if linkOnly { return [.linkPreview] }
+    linkPart = nil
+    linkPreviewError = nil
+    preview = nil
+    if linkOnly {
+      // Ten odczyt unieważnia poprzednią parę. Nie czekaj na spóźnione hooki po powrocie do Connect.
+      previewing = false
+      return [.linkPreview]
+    }
+    codexSelected = codexFound && (codexChoice ?? true)
+    hooksPart = nil
+    previewError = nil
     previewing = true
     return [.preview(codex: codexSelected)]
   }
@@ -697,7 +732,11 @@ public struct ConnectFlow: Equatable, Sendable {
     switch e {
     case let .show(gesture):
       guard phase != .installing, phase != .undoing, !linking else { return [] }
-      if !linkOnly { phaseBeforeLink = phase == .connected ? .connected : .rows; installedBeforeLink = installed }
+      if !linkOnly {
+        phaseBeforeLink = hasSettings ? phase : .rows
+        installedBeforeLink = installed
+        problemBeforeLink = problem
+      }
       linkOnly = true
       gestureAtShow = gesture
       phase = .rows
@@ -713,7 +752,7 @@ public struct ConnectFlow: Equatable, Sendable {
       case let .success(d) where d.result == .preview || d.result == .unchanged:
         linkPart = ConnectPreview(files: ConnectPreview.linkFiles(d), expect: nil, linkExpect: d.expect,
                                   diff: ConnectPreview.tildeHeaders(d.files.compactMap(\.diff).filter { !$0.isEmpty }.joined(separator: "\n")))
-        linkPreviewError = nil
+        linkPreviewError = d.expect.map(DaemonJSON.isSha256Hex) == true ? nil : ConnectCopy.incompletePreview
         linkBlocked = nil
         // „Set up…” przy poleceniu i notce już zainstalowanych gestem: od razu ekran z Undo.
         if linkOnly, d.result == .unchanged, gestureAtShow, phase == .rows { phase = .connected; linked = true }
@@ -726,6 +765,10 @@ public struct ConnectFlow: Equatable, Sendable {
         linkPreviewError = ConnectCopy.failure(f)
         linkBlocked = nil
       }
+      if phase == .partial, let message = linkPreviewError {
+        problem = ConnectProblem(text: linkBlocked.map { $0.sentence + " " + $0.whatToDo } ?? message,
+                                 retry: .connect, permanent: linkBlocked != nil)
+      }
       rebuildPreview()
       return []
     case let .installOutput(r):
@@ -735,9 +778,9 @@ public struct ConnectFlow: Equatable, Sendable {
         linked = true
         problem = nil
         lastLinkErrorCode = nil
-        if linkOnly { phase = .connected }
+        phase = .connected
         // Jedyne miejsce, które stawia znacznik gestu: udany zapis po kliknięciu (Connect, Try again, Set up).
-        return [.setLinkedByGesture(true)]
+        return linkOnly ? [.setLinkedByGesture(true)] : [.setLinkedByGesture(true), .markConnectDone]
       }
       var text: String
       var block: ConnectLinkBlock?
@@ -759,7 +802,12 @@ public struct ConnectFlow: Equatable, Sendable {
         return []
       }
       if let b = block { text += " " + (linkOnly ? b.whatToDoHere : b.whatToDo) }
-      if linkOnly { phase = .failed(text) } else { problem = ConnectProblem(text: text, retry: .connect, permanent: block != nil) }
+      if linkOnly { phase = .failed(text) } else {
+        phase = .partial
+        linkPart = nil
+        rebuildPreview()
+        problem = ConnectProblem(text: text, retry: .connect, permanent: block != nil)
+      }
       return []
     case let .undoPreviewOutput(r):
       guard phase == .undoing, undoStage == .link else { return [] }
@@ -955,6 +1003,7 @@ extension ConnectScreen {
                           serviceFailure: String? = ConnectScreen.serviceFailure()) -> ConnectScreen {
     if f.linkOnly { return linkOnly(f) }
     switch f.phase {
+    case .partial: return partial(f)
     case .connected, .undoing: return connected(f)
     case .rows, .installing, .failed:
       let s = rows(f, serviceWaits: serviceWaits, serviceFailure: serviceFailure)
@@ -972,6 +1021,7 @@ extension ConnectScreen {
       s.rows[i].hint = false
       s.rows[i].trailing = .status(HubCopy.needsYou, .waiting, dot: true)
     }
+    if f.previewProblem != nil || f.checking { return s }
     if let c = f.preview?.files.first(where: { $0.target == "claude" }) {
       s.note = HubCopy.hooksOutdatedNote(c.added + c.replaced, path: c.path)
     } else if !f.previewing {
@@ -1001,6 +1051,11 @@ extension ConnectScreen {
 
   private static func rowsScreen(_ f: ConnectFlow, serviceWaits: Bool, serviceFailure: String?) -> ConnectScreen {
     let C = ConnectCopy.self
+    if f.linking {
+      var s = ConnectScreen(title: C.settingsReady, lead: C.addingCommand)
+      s.primary = ConnectButton(C.connecting, enabled: false, .connect)
+      return s
+    }
     if f.nothingToConnect {
       // Wymaganie wprost na początku, instalacja jednym przyciskiem; polecenie pod „Show command” (z „Copy”).
       var s = ConnectScreen(title: C.title, lead: C.leadNothing)
@@ -1057,16 +1112,18 @@ extension ConnectScreen {
       s.primary = ConnectButton(C.connecting, enabled: false, .connect)
     case let .failed(msg):
       s.message = OnbMessage(tone: .bad, bold: C.failedBold, text: msg)
-      // „Try again” to znów zapis hooków: zdanie ostatniego podglądu (pełne ścieżki plików) zostaje przy nim, więc
-      // ponowny zapis nie idzie bez pokazanych ścieżek.
-      s.note = f.previewing ? C.checkingChanges : (f.preview?.sentence ?? f.previewError)
-      s.primary = ConnectButton(C.tryAgain, .connect)
+      // Po odmowie „Try again” czeka na świeży podgląd. Samo odświeżenie nie uruchamia zapisu.
+      let nothingSelected = f.claude == .missing && !f.codexSelected
+      s.note = nothingSelected ? C.turnCodexOn : f.checking ? C.checkingChanges : (f.previewProblem ?? f.preview?.sentence)
+      s.primary = ConnectButton(f.previewProblem == nil ? C.tryAgain : C.refreshPreview,
+                                enabled: !f.checking && !nothingSelected, .connect)
       s.links = [ConnectLink(C.notNow, .notNow)]
     default:
       // Bez Claude Code i z odznaczonym Codexem nie ma czego podłączyć: Connect nieaktywny, notatka mówi, co zrobić.
       let nothingSelected = f.claude == .missing && !f.codexSelected
-      s.note = nothingSelected ? C.turnCodexOn : f.previewing ? C.checkingChanges : (f.preview?.sentence ?? f.previewError)
-      s.primary = ConnectButton(C.connect, enabled: !f.previewing && !nothingSelected, .connect)
+      s.note = nothingSelected ? C.turnCodexOn : f.checking ? C.checkingChanges : (f.previewProblem ?? f.preview?.sentence)
+      s.primary = ConnectButton(f.previewProblem == nil ? C.connect : C.refreshPreview,
+                                enabled: !f.checking && !nothingSelected, .connect)
       if let p = f.preview, !p.diff.isEmpty {
         s.diff = p.diff
         // Przy odmowie polecenia „Show changes” stoi obok cichego zdania: osoba widzi, co Connect jednak zapisze.
@@ -1095,7 +1152,7 @@ extension ConnectScreen {
   static func linkOnly(_ f: ConnectFlow) -> ConnectScreen {
     let C = ConnectCopy.self
     switch f.phase {
-    case .connected, .undoing:
+    case .partial, .connected, .undoing:
       var s = ConnectScreen(title: C.linkDoneTitle, lead: C.linkDoneLead)
       s.small = C.allowSmall
       s.primary = ConnectButton(C.done, .done)
@@ -1122,7 +1179,7 @@ extension ConnectScreen {
       if f.claude != .missing { s.tips.append(ConnectTip(title: C.thingNote, text: C.thingNoteText)) }
       s.small = C.allowSmall
       s.note = f.linkPreviewing ? C.checkingChanges
-        : f.linkBlocked.map { $0.sentence + " " + $0.whatToDoHere } ?? (f.linkPart?.sentence ?? f.linkPreviewError)
+        : f.linkBlocked.map { $0.sentence + " " + $0.whatToDoHere } ?? (f.linkPreviewError ?? f.linkPart?.sentence)
       if let d = f.linkPart?.diff, !d.isEmpty { s.diff = d; s.links.append(ConnectLink(C.showChanges, nil, showsDiff: true)) }
       switch f.phase {
       case .installing: s.primary = ConnectButton(C.connecting, enabled: false, .connect)
@@ -1132,7 +1189,7 @@ extension ConnectScreen {
       default:
         // Coś stoi w miejscu celu: „Try again” sprawdza jeszcze raz (nowy podgląd), zapisu nie próbuje.
         s.primary = f.linkBlocked != nil && !f.linkPreviewing ? ConnectButton(C.tryAgain, .connect)
-          : ConnectButton(C.linkSetUp, enabled: !f.linkPreviewing, .connect)
+          : ConnectButton(f.linkPreviewError == nil ? C.linkSetUp : C.refreshPreview, enabled: !f.linkPreviewing, .connect)
       }
       s.links.append(ConnectLink(AgentCopy.notNow, .notNow))
       return s
@@ -1153,6 +1210,34 @@ extension ConnectScreen {
       return OnbRow(id: "claude", icon: .terminal, title: "Claude Code", subtitle: C.claudeChecking,
                     trailing: .status("Checking", .neutral, dot: false))
     }
+  }
+
+  /// Ustawienia działają, ale nie obiecujemy instalacji polecenia. Zostają dalszy krok oraz Undo.
+  static func partial(_ f: ConnectFlow) -> ConnectScreen {
+    let C = ConnectCopy.self
+    var s = ConnectScreen(title: C.settingsReady, lead: C.partialLead)
+    if f.linking || f.linkPreviewing {
+      s.primary = ConnectButton(f.linking ? C.connecting : C.checkingChanges, enabled: false, .connect)
+      return s
+    }
+    let next = connected(f).primary
+    if let plan = f.linkPart, f.linkPreviewError == nil, f.problem?.permanent == false {
+      s.lead = C.reviewCommand
+      s.note = plan.sentence
+      if !plan.diff.isEmpty {
+        s.diff = plan.diff
+        s.links.append(ConnectLink(C.showChanges, nil, showsDiff: true))
+      }
+      s.primary = ConnectButton(C.linkSetUp, .connect)
+      s.secondary = next
+    } else if let problem = f.problem {
+      s.message = OnbMessage(tone: .bad, bold: C.commandProblem, text: problem.text)
+      s.primary = problem.permanent ? next : ConnectButton(C.tryAgain, .connect)
+      if !problem.permanent { s.secondary = next }
+    }
+    if f.installed?.codex == true { s.small = C.codexApprove }
+    s.links.append(ConnectLink(C.undo, .undo))
+    return s
   }
 
   static func connected(_ f: ConnectFlow) -> ConnectScreen {
@@ -1209,9 +1294,7 @@ extension ConnectScreen {
       // Undo czeka na koniec zapisu polecenia i notki (inaczej oba zapisy biegłyby naraz).
       if !f.linking { s.links.append(ConnectLink(C.undo, .undo)) }
     }
-    // Drugi zapis nie wyszedł (polecenie i notka po hookach albo hooki po Undo polecenia): jedno ciche zdanie
-    // z powodem i cichy „Try again” obok; główny przycisk dalej prowadzi dalej. Przyczyna trwała: zdanie mówi, co
-    // zrobić, bez „Try again”.
+    // Problem z Undo pozostaje przy podłączonych ustawieniach, z możliwością ponowienia.
     if let p = f.problem, f.phase == .connected {
       s.quiet = p.text
       if !p.permanent { s.quietLink = ConnectLink(C.tryAgain, p.retry) }
@@ -1267,6 +1350,13 @@ public enum ConnectCopy {
   public static let notNow = "Not now. The widget shows basic status only"
   public static let installClaude = "Install Claude Code"
   public static let installWaiting = "When Claude Code is installed, sign in once in Terminal. This window moves on by itself."
+  public static let settingsReady = "Agent settings saved"
+  public static let addingCommand = "Setting up the modularos command…"
+  public static let partialLead = "You can start a session now. The command needs a separate check."
+  public static let reviewCommand = "Review the command setup below. Your agent settings will stay as they are."
+  public static let commandProblem = "Command setup incomplete."
+  public static let incompletePreview = "The preview is incomplete. Refresh it before making changes."
+  public static let refreshPreview = "Refresh preview"
   public static let tryAgain = "Try again"
   public static let failedBold = "That didn't work."
   public static let genericFailure = "modularOS could not change the settings file. Nothing was changed."
@@ -1351,14 +1441,14 @@ public enum ConnectCopy {
   public static let linkMoveLink = "Move that link, then choose " + AgentCopy.setUpRow + " in Settings › Agents."
   public static let linkMoveIt = "Move it, then choose " + AgentCopy.setUpRow + " in Settings › Agents."
   public static let linkNoApp = "modularOS could not find its own app folder, so the command for Claude was not added."
-  public static let linkChanged = "The files changed after the preview, so modularOS wrote nothing; try again."
-  public static let linkLocked = "Another modularOS step was writing at the same time, so nothing was written; try again."
-  public static let linkGeneric = "modularOS could not change its command for Claude, and nothing else changed."
+  public static let linkChanged = "The command files changed after the preview. Check the latest changes before trying again."
+  public static let linkLocked = "Another modularOS step was using the command files. Try again."
+  public static let linkGeneric = "modularOS could not confirm the command changes."
 
   /// Awaria wywołania `agent-link` (klasy, bez treści): jedno zdanie.
   public static func linkFailure(_ f: DaemonCLIFailure) -> String {
     switch f {
-    case .timeout: return "The agents service did not answer in time, so the command for Claude was not changed."
+    case .timeout: return "The agents service did not confirm the command setup in time."
     case .launchFailed: return "The agents service is not available yet, so the command for Claude was not changed."
     case .decode, .exitMismatch: return "This app and its agents service do not match, so update modularOS and try again."
     default: return linkGeneric
@@ -1473,9 +1563,11 @@ extension DaemonCLI {
   }
 
   /// Wywołanie blokuje do 15 s — nie z wątku głównego. Wynik: dokument i bajty stdout (stan z `files[].state`).
-  public func agentLinkRaw(_ call: AgentLinkCall) -> Result<(HooksDocument, Data), DaemonCLIFailure> {
+  public func agentLinkRaw(_ call: AgentLinkCall, codexOnly: Bool = false) -> Result<(HooksDocument, Data), DaemonCLIFailure> {
     let args: [String]
-    do { args = try arguments(call) } catch { return .failure(error as? DaemonCLIFailure ?? .badInput("argv")) }
+    if codexOnly, case .uninstall = call { return .failure(.badInput("codex-only")) }
+    do { args = try arguments(call) + (codexOnly ? ["--codex-only"] : []) }
+    catch { return .failure(error as? DaemonCLIFailure ?? .badInput("argv")) }
     let r = runner.run(executable: location.node, arguments: [location.dockd] + args, environment: environment,
                        cwd: cwd, timeoutMs: timeoutMs, maxBytes: maxBytes)
     if let e = r.error { return .failure(.launchFailed(e)) }
@@ -1499,8 +1591,8 @@ extension DaemonCLI {
     return .success((doc, r.stdout))
   }
 
-  public func agentLink(_ call: AgentLinkCall) -> Result<HooksDocument, DaemonCLIFailure> {
-    agentLinkRaw(call).map(\.0)
+  public func agentLink(_ call: AgentLinkCall, codexOnly: Bool = false) -> Result<HooksDocument, DaemonCLIFailure> {
+    agentLinkRaw(call, codexOnly: codexOnly).map(\.0)
   }
 
   /// `dockd agent-link refresh --json --app <abs>`: pierwszy kandydat w naszym skrypcie = ten pakiet (tylko własny
@@ -1527,8 +1619,8 @@ extension DaemonCLI {
     return .success(result)
   }
 
-  public func agentLinkStatus() -> Result<AgentLinkState, DaemonCLIFailure> {
-    agentLinkRaw(.status).flatMap { _, data in
+  public func agentLinkStatus(codexOnly: Bool = false) -> Result<AgentLinkState, DaemonCLIFailure> {
+    agentLinkRaw(.status, codexOnly: codexOnly).flatMap { _, data in
       do { return .success(try AgentLinkState.from(data)) } catch {
         return .failure(.decode(error as? DaemonJSONError ?? .notJSON, exit: 0))
       }

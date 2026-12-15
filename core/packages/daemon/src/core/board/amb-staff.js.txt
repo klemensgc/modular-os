@@ -1,0 +1,442 @@
+(function () {
+  "use strict";
+  var REG = (window.BoardAnims = window.BoardAnims || {});
+  var SIG_D = "M21.77,12.02c-.53-.83-1.09-1.6-1.68-2.33-.01-.02-.03-.03-.04-.05C15.85,4.37,10.21,1.34,4.3.38c-.4-.07-.8-.13-1.2-.18-.08,0-.15-.02-.23-.03C2.27.11,1.67.06,1.07.03.81.02.55,0,.3,0c-.1,0-.2,0-.3,0v1.03c1.07.02,2.15.1,3.23.27.26.05.51.1.77.16,2.87.83,5.58,2.49,7.8,5.1,2.46,2.92,3.66,6.32,3.82,9.69-2.49-2.67-5.69-4.76-9.42-5.92-2.07-.64-4.15-.95-6.19-.99v.96c1.93.08,3.9.42,5.87,1.07,4.02,1.33,7.33,3.86,9.71,7.03-.17,2.02-.69,3.99-1.54,5.81-3.04-4.28-8-7.26-14.03-7.3v1c5.9.18,10.57,3.4,13.22,7.83-2.65,4.43-7.31,7.65-13.22,7.83v1c6.04-.03,10.99-3.02,14.03-7.3.85,1.82,1.38,3.79,1.54,5.81-2.38,3.17-5.69,5.7-9.71,7.03-1.97.65-3.94.99-5.87,1.07v.96c2.04-.04,4.12-.34,6.19-.99,3.74-1.16,6.94-3.25,9.42-5.92-.16,3.37-1.36,6.77-3.82,9.69-2.22,2.62-4.93,4.28-7.8,5.1-.26.06-.51.11-.77.16-1.08.17-2.16.25-3.23.27v1.03c.1,0,.2,0,.3,0,.26,0,.52-.02.77-.03.6-.03,1.2-.07,1.8-.14.08,0,.15-.02.23-.03.4-.05.8-.1,1.2-.17,5.9-.96,11.55-3.99,15.75-9.25.01-.02.03-.03.04-.05.59-.74,1.15-1.51,1.68-2.33,2.76-4.19,4.02-8.97,3.98-13.73.04-4.76-1.23-9.54-3.98-13.73ZM13.74,6.82c.86.86,1.68,1.8,2.43,2.85,2.78,3.91,3.83,8.39,3.48,12.73-.63-1.46-1.43-2.85-2.37-4.14.26-3.88-.8-7.92-3.53-11.44ZM15.02,25.75c.92-1.62,1.58-3.39,1.95-5.22.94,1.64,1.66,3.4,2.12,5.22-.46,1.83-1.18,3.58-2.12,5.22-.37-1.83-1.03-3.6-1.95-5.22ZM13.74,44.67c2.74-3.52,3.8-7.55,3.53-11.44.95-1.29,1.74-2.68,2.37-4.14.35,4.33-.7,8.82-3.48,12.73-.75,1.05-1.57,1.99-2.43,2.85ZM16.4,43.71c.3-.35.6-.7.88-1.08,3.96-5.23,4.88-11.34,3.5-16.89,1.38-5.55.46-11.67-3.5-16.89-.28-.37-.58-.73-.88-1.08,4.87,4.63,7.55,11.29,7.64,17.97-.09,6.68-2.77,13.33-7.64,17.97Z";
+  var SIG_W = 25.75, SIG_H = 51.49;
+  var TAU = Math.PI * 2;
+  var SPAN = 30 * 60000;
+  var MAXL = 12, MINL = 5;
+  var STALE_MS = 20 * 60000, AWAY_MS = 5 * 60000;
+  var RISE = 5000, HOLD = 3000, FADE = 30000, DONE_ALL = RISE + HOLD + FADE;
+  var NEEDS_MS = 24000, PULSE_MS = 5200, CLUSTER_MS = 25000;
+  var CREAM = [255, 232, 217], CU = [235, 103, 15], AMBER = [243, 187, 82], GREY = [139, 133, 126], WARMLINE = [214, 150, 112];
+  var BASE = { working: 0.18, needs: 0.2, stale: 0.12, stuck: 0.1, idle: 0.11, done: 0.18 };
+  var PRIO = { needs: 0, stuck: 1, stale: 1, working: 2, done: 3, idle: 4 };
+
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function sstep(a, b, x) { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); }
+  function hashStr(s) { var h = 2166136261; s = String(s); for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } h ^= h >>> 13; h = Math.imul(h, 1274126177); h ^= h >>> 16; return h >>> 0; }
+  function h01(h, salt) { var n = Math.imul((h ^ Math.imul(salt, 668265263)) | 0, 374761393); n = Math.imul(n ^ (n >>> 13), 1274126177); n ^= n >>> 16; return (n >>> 0) / 4294967296; }
+  function rgba(c, a) { return "rgba(" + c[0] + "," + c[1] + "," + c[2] + "," + a + ")"; }
+  function mix(a, b, k) { return [Math.round(a[0] + (b[0] - a[0]) * k), Math.round(a[1] + (b[1] - a[1]) * k), Math.round(a[2] + (b[2] - a[2]) * k)]; }
+  function ease(cur, target, dt, tau) { return cur + (target - cur) * (1 - Math.exp(-dt / tau)); }
+  function cleanName(s) {
+    s = String(s == null ? "" : s).replace(/\s+/g, " ").trim();
+    if (s.length > 24) s = s.slice(0, 23).replace(/\s+$/, "") + "…";
+    return s;
+  }
+  function classify(a, owner) {
+    var k = a.detail && a.detail.kind;
+    if (k === "stuck" || k === "error") return "stuck";
+    if (a.group === "needs") {
+      var away = owner && isFinite(owner.idleMs) && owner.idleMs >= AWAY_MS;
+      return (!a.pendingCodexAction && a.ageMs > STALE_MS && !away) ? "stale" : "needs";
+    }
+    if (a.group === "working") return "working";
+    if (a.group === "done") return "done";
+    return "idle";
+  }
+
+  function create() {
+    var canvas = null, ctx = null, mode = "band", W = 720, H = 120, ratio = 1, bg = "#1b1a18";
+    var lines = Object.create(null), empties = Object.create(null), dissolved = Object.create(null);
+    var offEpoch = Date.now() - performance.now(), more = 0, owner = null;
+    var lastT = -1, clock = 0, running = false, raf = 0, lastFrame = -1e9, busy = 0;
+    var G = null, spr = null, sigPath = null, grads = null, layoutDirty = true;
+    var NSEG = 40, px = new Float32Array(NSEG + 1), py = new Float32Array(NSEG + 1);
+    var LBL = window.AmbLabels ? window.AmbLabels.create({ knockout: true }) : null, lastDt = 16;
+
+    /* ---------- geometry per mode ---------- */
+    function geometry() {
+      var g;
+      if (mode === "ambient") {
+        var u = Math.min(W, H) / 720;
+        // the stave sits under the ambient clock (cy at 60% of the stage); v11: no names and no clef (signet) — the stage carries the shared watermark and the clock
+        g = { u: u, x0: 30 * u, x1: 604 * u, xEnd: W - 30 * u, cy: H * 0.6, spMax: 56 * u, span: 540 * u,
+          amp: 2 * u, lw: 1, noteR0: 4 * u, noteRk: 2 * u, needsR: 6 * u, glowR: 34 * u, fadeL: 110 * u, labels: false, clef: false, fs: Math.round(12 * u) };
+      } else if (mode === "inline") {
+        var ui = H / 36;
+        g = { u: ui, x0: 6 * ui, x1: W - 22 * ui, xEnd: W - 8 * ui, cy: H / 2, spMax: 0, span: 0,
+          amp: 1 * ui, lw: 1, noteR0: 2.6 * ui, noteRk: 1 * ui, needsR: 4 * ui, glowR: 14 * ui, fadeL: 40 * ui, labels: false, clef: false, fs: 0 };
+      } else {
+        var ub = H / 120;
+        g = { u: ub, x0: 18 * ub, x1: W - 34 * ub, xEnd: W - 14 * ub, cy: H / 2, spMax: 15 * ub, span: 84 * ub,
+          amp: 1 * ub, lw: 1, noteR0: 2.4 * ub, noteRk: 1.2 * ub, needsR: 3.6 * ub, glowR: 16 * ub, fadeL: 70 * ub, labels: false, clef: false, fs: 0 };
+      }
+      g.k = TAU / (W * 1.35);
+      g.pxPerMs = (g.x1 - g.x0) / SPAN;
+      return g;
+    }
+    function sprite(c, hard) {
+      var s = 64, cv = document.createElement("canvas"); cv.width = s; cv.height = s;
+      var x = cv.getContext("2d"), gr = x.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+      if (hard) {
+        gr.addColorStop(0, rgba(c, 1)); gr.addColorStop(0.42, rgba(c, 0.92)); gr.addColorStop(0.7, rgba(c, 0.4)); gr.addColorStop(1, rgba(c, 0));
+      } else {
+        gr.addColorStop(0, rgba(c, 1)); gr.addColorStop(0.25, rgba(c, 0.55)); gr.addColorStop(0.6, rgba(c, 0.14)); gr.addColorStop(1, rgba(c, 0));
+      }
+      x.fillStyle = gr; x.fillRect(0, 0, s, s);
+      return cv;
+    }
+    function rebuild() {
+      G = geometry();
+      if (!spr) spr = { cu: sprite(CU, true), amber: sprite(AMBER, true), grey: sprite(GREY, true), cuGlow: sprite(CU, false), amberGlow: sprite(AMBER, false) };
+      if (!sigPath) sigPath = new Path2D(SIG_D);
+      // the background is the flat stage colour, filled per frame (v15: no warm wash, no vignette — on the module's compressed USB
+      // picture any full-stage gradient breaks into rings)
+      // line gradients: fade in from the left (the past), fade out past the now edge
+      var x0 = G.x0, x1 = G.x1, xe = G.xEnd, f0 = (G.fadeL) / (xe - x0), fn = (x1 - x0) / (xe - x0);
+      function lineGrad(cA, cB) {
+        var g = ctx.createLinearGradient(x0, 0, xe, 0);
+        g.addColorStop(0, rgba(cA, 0)); g.addColorStop(f0, rgba(cA, 1));
+        g.addColorStop(Math.max(f0 + 0.01, fn - 0.18), rgba(cA, 1));
+        g.addColorStop(fn, rgba(cB, 1)); g.addColorStop(1, rgba(cB, 0));
+        return g;
+      }
+      if (ctx) {
+        grads = { cream: lineGrad(CREAM, CREAM), warm: lineGrad(WARMLINE, WARMLINE), needs: lineGrad(CREAM, AMBER) };
+      }
+      layoutDirty = true;
+      for (var id in lines) lines[id].placed = false;
+      for (var e in empties) empties[e].placed = false;
+    }
+
+    /* ---------- lines ---------- */
+    function newLine(id) {
+      var h = hashStr(id);
+      return lines[id] = { id: id, h: h, name: "", label: "", cls: "working", alpha: 0, y: 0, yT: 0, placed: false, gone: false,
+        amp: 0, warm: 0, stale: 0, stuck: 0, period: 26000 + 8000 * h01(h, 1), phase: h01(h, 2) * TAU, phase2: h01(h, 3) * TAU,
+        phase3: h01(h, 4) * TAU, seed: h01(h, 5) * NEEDS_MS, ev: [], lastEv: -Infinity, doneAt: -1 };
+    }
+    function pushEv(L, t, now) {
+      if (!isFinite(t) || t <= now - SPAN || t <= L.lastEv) return;
+      L.ev.push(t); L.lastEv = t;
+      if (L.ev.length > 400) L.ev.splice(0, L.ev.length - 400);
+    }
+    function update(agents, now, extra) {
+      agents = Array.isArray(agents) ? agents : [];
+      if (!isFinite(now)) now = Date.now();
+      offEpoch = now - performance.now();
+      owner = extra && extra.owner ? extra.owner : null;
+      var perf = performance.now(), cand = [], i, a, c, L, id;
+      for (i = 0; i < agents.length; i++) {
+        a = agents[i];
+        if (!a || !a.id || a.empty || a.group === "terminal" || a.kind === "terminal") continue;
+        c = classify(a, owner);
+        if (c !== "done") delete dissolved[a.id];
+        if (c === "done") {
+          if (dissolved[a.id]) continue;
+          L = lines[a.id];
+          if (!L && !(a.ageMs < DONE_ALL)) continue;
+          if (L && L.cls === "done" && L.doneAt >= 0 && perf - L.doneAt > DONE_ALL) continue;
+        }
+        if (c === "idle" && !(a.ageMs < SPAN) && !lines[a.id]) continue;
+        cand.push({ a: a, c: c });
+      }
+      cand.sort(function (x, y) { return PRIO[x.c] - PRIO[y.c] || (x.a.id < y.a.id ? -1 : 1); });
+      var cap = mode === "inline" ? 1 : MAXL;
+      more = Math.max(0, cand.length - cap);
+      var keep = Object.create(null);
+      for (i = 0; i < cand.length && i < cap; i++) {
+        a = cand[i].a; c = cand[i].c; id = a.id; keep[id] = 1;
+        L = lines[id] || newLine(id);
+        L.gone = false;
+        L.name = a.name || ""; L.label = cleanName(L.name);
+        if (c === "done" && L.cls !== "done") {
+          var fresh = L.alpha === 0 && L.ev.length === 0;
+          L.doneAt = fresh && isFinite(a.ageMs) ? perf - a.ageMs : perf;
+        }
+        if (c !== "done") L.doneAt = -1;
+        L.cls = c;
+        if (Array.isArray(a.activity)) { for (var j = 0; j < a.activity.length; j++) pushEv(L, +a.activity[j], now); }
+        else if (isFinite(a.ageMs)) { var last = now - a.ageMs; if (last > L.lastEv + 1500) pushEv(L, last, now); }
+      }
+      for (id in lines) if (!keep[id]) lines[id].gone = true;
+      layoutDirty = true;
+    }
+
+    function relayout() {
+      layoutDirty = false;
+      var arr = [], id, i;
+      for (id in lines) arr.push(lines[id]);
+      arr.sort(function (x, y) { return x.h - y.h || (x.id < y.id ? -1 : 1); });
+      if (mode === "inline") { for (i = 0; i < arr.length; i++) { arr[i].yT = G.cy; if (!arr[i].placed) { arr[i].y = G.cy; arr[i].placed = true; } } return; }
+      var ne = Math.max(0, MINL - arr.length), nb = Math.ceil(ne / 2), nt = ne - nb, slots = [], k;
+      for (k = nt - 1; k >= 0; k--) slots.push("t" + k);
+      for (i = 0; i < arr.length; i++) slots.push(arr[i]);
+      for (k = 0; k < nb; k++) slots.push("b" + k);
+      var N = slots.length, sp = N > 1 ? Math.min(G.spMax, G.span / (N - 1)) : 0;
+      for (var key in empties) empties[key].want = false;
+      for (i = 0; i < N; i++) {
+        var y = G.cy + (i - (N - 1) / 2) * sp, s = slots[i];
+        if (typeof s === "string") {
+          var E = empties[s] || (empties[s] = { key: s, h: hashStr("empty-" + s), alpha: 0, y: y, yT: y, placed: true, want: true });
+          E.want = true; E.yT = y; if (!E.placed) { E.y = y; E.placed = true; }
+        } else { s.yT = y; if (!s.placed) { s.y = y; s.placed = true; } }
+      }
+      G.sp = sp;
+    }
+
+    function targetAlpha(L, t) {
+      if (L.gone) return 0;
+      if (L.cls === "done" && L.doneAt >= 0) {
+        var e = t - L.doneAt;
+        if (e < RISE) return 0.18 + 0.12 * sstep(0, 1, e / RISE);
+        if (e < RISE + HOLD) return 0.3;
+        return 0.3 * (1 - sstep(0, 1, (e - RISE - HOLD) / FADE));
+      }
+      return BASE[L.cls] || 0.15;
+    }
+    function advance(t, dt) {
+      var id, L, removed = false, moving = 0;
+      for (id in lines) {
+        L = lines[id];
+        var ta = targetAlpha(L, t), tauA = L.gone ? 1400 : L.cls === "done" ? 500 : 1800;
+        L.alpha = ease(L.alpha, ta, dt, tauA);
+        L.y = ease(L.y, L.yT, dt, 2200);
+        L.amp = ease(L.amp, L.cls === "stuck" || L.cls === "stale" ? 0 : 1, dt, 4000);
+        L.warm = ease(L.warm, L.cls === "needs" && !L.gone ? 1 : 0, dt, 2600);
+        L.stale = ease(L.stale, L.cls === "stale" && !L.gone ? 1 : 0, dt, 2600);
+        L.stuck = ease(L.stuck, L.cls === "stuck" ? 1 : 0, dt, 3000);
+        if (Math.abs(L.alpha - ta) > 0.004 || Math.abs(L.y - L.yT) > 0.3) moving++;
+        var doneOver = L.cls === "done" && L.doneAt >= 0 && t - L.doneAt > DONE_ALL && L.alpha < 0.004;
+        if ((L.gone && L.alpha < 0.004) || doneOver) { if (doneOver) dissolved[id] = 1; delete lines[id]; removed = true; }
+      }
+      for (id in empties) {
+        var E = empties[id];
+        E.alpha = ease(E.alpha, E.want ? 1 : 0, dt, 1800);
+        E.y = ease(E.y, E.yT, dt, 2200);
+        if (!E.want && E.alpha < 0.01) { delete empties[id]; removed = true; }
+        else if (Math.abs(E.alpha - (E.want ? 1 : 0)) > 0.01 || Math.abs(E.y - E.yT) > 0.3) moving++;
+      }
+      if (removed) layoutDirty = true;
+      return moving;
+    }
+
+    /* ---------- drawing ---------- */
+    function buildPath(yBase, amp, ph, ph2, period, t, off) {
+      var x0 = G.x0, xe = G.xEnd, k = G.k, w = TAU * t / period, w2 = TAU * t / (period * 1.7);
+      for (var i = 0; i <= NSEG; i++) {
+        var x = x0 + (xe - x0) * i / NSEG;
+        px[i] = x;
+        py[i] = yBase + amp * (Math.sin(ph + w + x * k) + 0.35 * Math.sin(ph2 - w2 - x * k * 1.9)) + off;
+      }
+    }
+    function buildRibbon(L, amp, t, sep, q) {
+      var x0 = G.x0, xe = G.xEnd, k = G.k, w = TAU * t / L.period, w2 = TAU * t / (L.period * 1.7), wr = TAU * t / (L.period * 1.45);
+      var tw = L.phase3 + q * 0.35;
+      for (var i = 0; i <= NSEG; i++) {
+        var x = x0 + (xe - x0) * i / NSEG;
+        var pinch = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(tw + wr + x * k * 2.6));
+        px[i] = x;
+        py[i] = L.y + amp * (Math.sin(L.phase + w + x * k) + 0.35 * Math.sin(L.phase2 - w2 - x * k * 1.9)) + sep * pinch;
+      }
+    }
+    function yAt(L, x, t) {
+      var amp = G.amp * L.amp, w = TAU * t / L.period, w2 = TAU * t / (L.period * 1.7);
+      return L.y + amp * (Math.sin(L.phase + w + x * G.k) + 0.35 * Math.sin(L.phase2 - w2 - x * G.k * 1.9));
+    }
+    function strokePath() {
+      ctx.beginPath(); ctx.moveTo(px[0], py[0]);
+      for (var i = 1; i <= NSEG; i++) ctx.lineTo(px[i], py[i]);
+      ctx.stroke();
+    }
+    function drawLine(L, t, epoch) {
+      var A = L.alpha; if (A < 0.003) return 0;
+      var amp = G.amp * L.amp, ribbon = mode === "ambient";
+      // a loose bundle of four warm threads around the line, pinching and opening slowly: the ribbons of the original design
+      if (ribbon && A > 0.02) {
+        var open = (1 - 0.75 * L.stuck) * (1 - 0.5 * L.stale);
+        ctx.strokeStyle = grads.warm; ctx.lineWidth = 1;
+        for (var q = 0; q < 4; q++) {
+          var side = q < 2 ? -1 : 1, lv = (q & 1) + 1;
+          buildRibbon(L, amp, t, side * lv * 1.7 * G.u * open, q);
+          ctx.globalAlpha = A * (lv === 1 ? 0.42 : 0.26);
+          strokePath();
+        }
+      }
+      buildPath(L.y, amp, L.phase, L.phase2, L.period, t, 0);
+      ctx.lineWidth = G.lw;
+      ctx.strokeStyle = grads.cream; ctx.globalAlpha = A; strokePath();
+      if (L.warm > 0.01) { ctx.strokeStyle = grads.needs; ctx.globalAlpha = A * 0.9 * L.warm; strokePath(); }
+
+      // notes: actions placed by time, newest at the now edge, drifting left and fading
+      var ev = L.ev, n = ev.length, noteMul = clamp(A / 0.18, 0, 1.15) * (1 - 0.55 * L.stuck) * (1 - 0.3 * L.stale), pulse = 0;
+      if (n && noteMul > 0.01) {
+        var i = n - 1;
+        while (i >= 0) {
+          var tNew = ev[i], sum = 0, cnt = 0;
+          while (i >= 0 && tNew - ev[i] < CLUSTER_MS) { sum += ev[i]; cnt++; i--; }
+          var tm = sum / cnt, age = epoch - tm;
+          if (age > SPAN) break;
+          if (age < 0) age = 0;
+          var x = G.x1 - age * G.pxPerMs;
+          if (x < G.x0 - 8) break;
+          var r = (G.noteR0 + G.noteRk * Math.min(1, Math.log(cnt) / Math.LN2 / 3)) * (1 - 0.3 * age / SPAN);
+          var fade = Math.pow(1 - age / SPAN, 0.9) * (0.45 + 0.55 * (1 - sstep(0, 0.35, age / SPAN))) * sstep(G.x0 - 6, G.x0 + G.fadeL * 0.6, x);
+          var pAge = epoch - tNew, p = pAge >= 0 && pAge < PULSE_MS ? 1 - pAge / PULSE_MS : 0;
+          p = p * p * (3 - 2 * p);
+          if (p > pulse) pulse = p;
+          var y = yAt(L, x, t), a = (0.4 * fade + 0.16 * p) * noteMul;
+          if (p > 0.01) {
+            var gr = G.noteR0 * 4.2 * (1 + 0.25 * (1 - p));
+            ctx.globalAlpha = 0.16 * p * noteMul;
+            ctx.drawImage(spr.cuGlow, x - gr, y - gr, gr * 2, gr * 2);
+          }
+          if (a > 0.004) {
+            var d = r * 2 / 0.7; // sprite solid core is 70% of its width
+            ctx.globalAlpha = a > 1 ? 1 : a;
+            ctx.drawImage(spr.cu, x - d / 2, y - d / 2, d, d);
+          }
+        }
+      }
+      // needs you: one warm, slowly breathing disc at the now edge
+      var xn = G.x1 + 8 * G.u;
+      if (L.warm > 0.01) {
+        var b = 0.5 - 0.5 * Math.cos(TAU * (t + L.seed) / NEEDS_MS), yn = yAt(L, xn, t);
+        var gR = G.glowR * (0.85 + 0.2 * b);
+        ctx.globalAlpha = (0.09 + 0.06 * b) * L.warm * clamp(A / 0.2, 0, 1);
+        ctx.drawImage(spr.amberGlow, xn - gR, yn - gR, gR * 2, gR * 2);
+        var dR = (G.needsR * (0.9 + 0.2 * b)) * 2 / 0.7;
+        ctx.globalAlpha = (0.25 + 0.11 * b) * L.warm * clamp(A / 0.2, 0, 1);
+        ctx.drawImage(spr.amber, xn - dR / 2, yn - dR / 2, dR, dR);
+      }
+      if (L.stale > 0.01) {
+        var ys = yAt(L, xn, t), sR = G.needsR * 0.8 * 2 / 0.7;
+        ctx.globalAlpha = 0.22 * L.stale * clamp(A / 0.12, 0, 1);
+        ctx.drawImage(spr.grey, xn - sR / 2, ys - sR / 2, sR, sR);
+      }
+      return pulse;
+    }
+    function drawEmpty(E, t) {
+      if (E.alpha < 0.005) return;
+      buildPath(E.y, G.amp * 0.6, h01(E.h, 2) * TAU, h01(E.h, 3) * TAU, 30000 + 4000 * h01(E.h, 1), t, 0);
+      ctx.strokeStyle = grads.cream; ctx.lineWidth = 1; ctx.globalAlpha = (mode === "ambient" ? 0.075 : 0.06) * E.alpha;
+      strokePath();
+    }
+    function drawClef() {
+      var top = Infinity, bot = -Infinity, id;
+      for (id in lines) { top = Math.min(top, lines[id].y); bot = Math.max(bot, lines[id].y); }
+      for (id in empties) { top = Math.min(top, empties[id].y); bot = Math.max(bot, empties[id].y); }
+      if (!isFinite(top)) { top = G.cy - 60 * G.u; bot = G.cy + 60 * G.u; }
+      var hgt = clamp((bot - top) * 0.55, 92 * G.u, 124 * G.u), sc = hgt / SIG_H, cyc = (top + bot) / 2;
+      var x = G.xEnd - SIG_W * sc + 4 * G.u, y = cyc - hgt / 2;
+      // the signet in ambient: a quiet 20% cream outline, no fill, no glow
+      ctx.save();
+      ctx.setTransform(ratio * sc, 0, 0, ratio * sc, ratio * x, ratio * y);
+      ctx.globalAlpha = 0.2; ctx.strokeStyle = rgba(CREAM, 1); ctx.lineWidth = 1 / sc; ctx.lineJoin = "round";
+      ctx.stroke(sigPath);
+      ctx.restore();
+      G.clefBox = [x - 8 * G.u, y - 8 * G.u, x + SIG_W * sc + 8 * G.u, y + hgt + 8 * G.u];
+    }
+    // names ride their own lines (the shared ambient treatment, as ribbons and wing): each on the calm left
+    // stretch of its line, rotated to the line's local slope, a state dot in front; neighbours are staggered
+    // along x and a name that would touch another slides along its own line, never into a column
+    function lineYAt(L) { return L.yAtF || (L.yAtF = function (x) { return yAt(L, x, clock); }); }
+    function drawLabels(arr) {
+      if (!G.labels || !LBL) return;
+      var items = [], i, L, homes = AmbLabels.stagger(arr.filter(function (q) { return q.label && !q.gone; }).map(function (q) { return { id: q.id, y: q.yT }; }), G.x0 + 40 * G.u, 230 * G.u, 64 * G.u);
+      for (i = 0; i < arr.length; i++) {
+        L = arr[i]; if (!L.label) continue;
+        var base = BASE[L.cls] || 0.15, pres = L.cls === "done" ? clamp(L.alpha / 0.18, 0, 1) : clamp(L.alpha / Math.max(0.1, base), 0, 1);
+        items.push({ id: L.id, text: L.label, want: !L.gone && L.alpha > 0.01, yAt: lineYAt(L), home: homes[L.id] != null ? homes[L.id] : G.x0 + 40 * G.u,
+          xLo: G.x0 + 16 * G.u, xHi: G.x1 - 16 * G.u, st: L.cls, lift: L.cls === "needs" ? 1 : 0, dy: L.yT - L.y,
+          alpha: pres * (L.cls === "stuck" ? 0.55 : L.cls === "stale" || L.cls === "idle" ? 0.6 : 1) });
+      }
+      LBL.frame(ctx, items, lastDt / 1000, { bg: bg, obstacles: G.clefBox ? [G.clefBox] : null });
+      if (more > 0) {
+        ctx.font = "400 " + Math.round(13 * G.u) + "px \"JetBrains Mono\", ui-monospace, Menlo, monospace"; ctx.textBaseline = "alphabetic"; ctx.textAlign = "right";
+        ctx.fillStyle = "rgb(139,133,126)"; ctx.globalAlpha = 0.35;
+        ctx.fillText("+" + more + " more", W - 20 * G.u, H - 16 * G.u);
+        ctx.textAlign = "left"; ctx.globalAlpha = 1;
+      }
+    }
+
+    function draw(t) {
+      if (!ctx || !G) return;
+      if (!isFinite(t)) t = performance.now();
+      var dt = lastT < 0 ? 16 : clamp(t - lastT, 0, 1000); lastT = t; clock = t; lastDt = dt;
+      if (layoutDirty) relayout();
+      var moving = advance(t, dt);
+      if (layoutDirty) relayout();
+      var epoch = t + offEpoch;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.lineCap = "round"; ctx.lineJoin = "round";
+      var id, arr = [], pulse = 0;
+      for (id in empties) drawEmpty(empties[id], t);
+      for (id in lines) arr.push(lines[id]);
+      arr.sort(function (p, q) { return p.y - q.y; });
+      for (var i = 0; i < arr.length; i++) pulse = Math.max(pulse, drawLine(arr[i], t, epoch));
+      if (G.clef) drawClef();
+      drawLabels(arr);
+      ctx.globalAlpha = 1;
+      busy = moving > 0 || pulse > 0.01 || (G.labels && LBL && LBL.busy()) ? 1 : 0;
+    }
+
+    function frame(t) {
+      raf = 0;
+      if (!running) return;
+      if (!document.hidden) {
+        var gap = busy ? 33 : 66;
+        if (t - lastFrame >= gap - 2) { lastFrame = t; draw(t); }
+      }
+      raf = requestAnimationFrame(frame);
+    }
+    function onVis() { if (!running) return; if (document.hidden) { if (raf) cancelAnimationFrame(raf); raf = 0; } else if (!raf) { raf = requestAnimationFrame(frame); } }
+
+    function nearest(x, y) {
+      if (!G) return null;
+      var best = null, bd = Math.max(12 * G.u, (G.sp || 20) / 2);
+      if (G.labels && LBL) { var hid = LBL.hit(x, y, 8); if (hid && lines[hid] && !lines[hid].gone) return lines[hid]; }
+      for (var id in lines) {
+        var L = lines[id]; if (L.gone || L.alpha < 0.04) continue;
+        var d = Math.abs(y - L.y); if (d < bd) { bd = d; best = L; }
+      }
+      return best;
+    }
+
+    return {
+      name: "Staff",
+      mount: function (c) {
+        canvas = c; ctx = c.getContext("2d");
+        try { var v = getComputedStyle(c).getPropertyValue("--anim-bg") || getComputedStyle(c).getPropertyValue("--stage"); if (v && v.trim()) bg = v.trim(); } catch (e) {}
+        rebuild();
+      },
+      resize: function (cssW, cssH, r) {
+        W = cssW || W; H = cssH || H; ratio = r || 1;
+        if (canvas) { canvas.width = Math.max(1, Math.round(W * ratio)); canvas.height = Math.max(1, Math.round(H * ratio)); canvas.style.width = W + "px"; canvas.style.height = H + "px"; ctx = canvas.getContext("2d"); }
+        rebuild();
+        if (ctx) draw(clock || performance.now());
+      },
+      update: update,
+      start: function () {
+        if (!canvas) return;
+        ctx = canvas.getContext("2d"); lastT = -1;
+        draw(performance.now());
+        if (running) return;
+        running = true; document.addEventListener("visibilitychange", onVis);
+        raf = requestAnimationFrame(frame);
+      },
+      stop: function () { running = false; if (raf) cancelAnimationFrame(raf); raf = 0; document.removeEventListener("visibilitychange", onVis); },
+      draw: draw,
+      setMode: function (m) { var nm = m === "ambient" || m === "inline" ? m : "band"; if (nm !== mode && LBL) LBL.reset(); mode = nm; if (canvas) rebuild(); },
+      pick: function (x, y) { var L = nearest(x, y); return L ? { id: L.id, name: L.name } : null; },
+      hit: function (x, y) { if (mode === "inline") return null; var L = nearest(x, y); return L ? L.id : null; },
+      // test hook: the name boxes as drawn
+      labels: function () { return LBL ? LBL.boxes() : null; },
+      // the colour preset (rgb arrays): the accent, the cream lines and the warm line follow it; amber and grey stay
+      setTheme: function (cu, cu2, cream) {
+        CU = cu.slice(); CREAM = cream.slice();
+        var w = [cu2[0] + (cream[0] - cu2[0]) * 0.25, cu2[1] + (cream[1] - cu2[1]) * 0.25, cu2[2] + (cream[2] - cu2[2]) * 0.25], mx = Math.max(w[0], w[1], w[2], 1);
+        WARMLINE = [w[0] * 214 / mx, w[1] * 214 / mx, w[2] * 214 / mx];
+        spr = null;
+        if (canvas) rebuild();
+      }
+    };
+  }
+  REG.staff = create();
+  REG.staff.create = create;
+})();

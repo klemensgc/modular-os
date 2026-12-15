@@ -146,16 +146,14 @@ public struct AdvisorsStepInput: Equatable, Sendable {
   public var advisors: [Advisor]
   public var needsClaude: Bool
   public var contextPath: String?
-  public var contextChars: Int
-  public var contextSkipped: Int
   /// Ostatnie „Add folder…”: u ilu doradców ścieżka się zapisała i u ilu miała (0 z 0 = nieznane).
   public var contextAdded: Int
   public var contextOf: Int
   public var unavailable: Bool
-  public init(advisors: [Advisor] = [], needsClaude: Bool = false, contextPath: String? = nil, contextChars: Int = 0,
-              contextSkipped: Int = 0, contextAdded: Int = 0, contextOf: Int = 0, unavailable: Bool = false) {
+  public init(advisors: [Advisor] = [], needsClaude: Bool = false, contextPath: String? = nil,
+              contextAdded: Int = 0, contextOf: Int = 0, unavailable: Bool = false) {
     self.advisors = advisors; self.needsClaude = needsClaude; self.contextPath = contextPath
-    self.contextChars = contextChars; self.contextSkipped = contextSkipped; self.unavailable = unavailable
+    self.unavailable = unavailable
     self.contextAdded = contextAdded; self.contextOf = contextOf
   }
 }
@@ -179,7 +177,7 @@ public enum AdvisorsStep {
     let on = list.filter(\.enabled).count
     var read: HubItem
     if let p = i.contextPath {
-      read = HubItem(HubCopy.somethingToRead, text: HubCopy.readLimit(p, min(i.contextChars, 24_000), added: i.contextAdded, of: i.contextOf),
+      read = HubItem(HubCopy.somethingToRead, text: HubCopy.readPath(p, added: i.contextAdded, of: i.contextOf),
                      button: HubButton(HubCopy.addFolder, .addFolder))
     } else {
       read = HubItem(HubCopy.somethingToRead, text: "Optional. A folder or a file the advisors you turned on may read.",
@@ -187,10 +185,10 @@ public enum AdvisorsStep {
     }
     read.dimmed = on == 0
     var blocks: [HubBlock] = [.items(header: nil, items), .note(HubCopy.advisorsPick), .items(header: nil, [read])]
-    if i.contextSkipped > 0 { blocks.append(.message(HubCopy.tooLarge(i.contextSkipped))) }
-    // Szlif 6: przy „Turn the drum” nieruchoma miniatura bębna i zdanie o dymku; „Skip” znika przy włączonym doradcy.
-    blocks.append(.drum(list.filter(\.enabled), HubItem(HubCopy.drumTitle, text: HubCopy.drumText + " " + HubCopy.drumAnswer,
-                                                         button: HubButton(HubCopy.showMe, .showDrum, enabled: on > 0))))
+    // 2.10.0 (WP-SUPERAGENT-CC §16.2): doradcę pyta się z menu sowy albo z galerii, odpowiedź przychodzi w sesji
+    // Superagenta (bęben usunięty). „Skip” znika przy włączonym doradcy.
+    blocks.append(.items(header: nil, [HubItem(HubCopy.advisorAskTitle, text: HubCopy.advisorAskText + " " + HubCopy.advisorAnswer,
+                                               button: HubButton(HubCopy.showMe, .showDrum, enabled: on > 0))]))
     return HubScreen(title: t, lead: HubCopy.advisorsLead, blocks: blocks,
                      primary: HubButton(HubCopy.continue, .next, enabled: on > 0),
                      secondary: on > 0 ? [] : [HubButton(HubCopy.skip, .skip)],

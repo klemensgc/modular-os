@@ -1,16 +1,18 @@
 // Wątek rozmowy z jedną osobą w powierzchni People pod wcięciem jako dane: odczyt `GET thread/{peerId}` (jeden odczyt
-// na cały wątek, z pełnymi tekstami obu stron), rozkład na dymki, separatory dni i linie stanu, lista własnych sesji
-// dla „Give to my agent”. Czysta logika bez AppKit; rysunek: `RightSurfacePeopleView` (aplikacja), sterowanie:
+// na cały wątek, z pełnymi tekstami obu stron), rozkład na dymki, separatory dni i linie stanu. Czysta logika bez AppKit; rysunek: `RightSurfacePeopleView` (aplikacja), sterowanie:
 // `RightPeopleDriver`, zgoda na wpisy próśb: `RightThreadConsent`.
 //
 // Etap 3 (MULTIPLAYER-OD-NOWA §2.4–2.6): pod moją ostatnią wiadomością jedna linia stanu, która mówi prawdę
 // (`Sent → Delivered → Sam’s agent started → Working 2 min → Answered`; przy czekaniu przyczyna z etapu 1 i że
 // wiadomość czeka); zanim przyjdzie odpowiedź agenta, po ich stronie stoi dymek-zastępca z metką i tą linią (jeden
 // sygnał naraz, linia pod moją wiadomością wtedy nie stoi); odpowiedź to dymek z jedną linią nadawcy („Sam’s agent”,
-// „Your agent · clinic-site”); zakryty fragment to „•••” i „1 item hidden · Show” (oryginał zna tylko pamięć
-// aplikacji nadawcy); prośby przychodzące stoją jako wpisy rozmowy (`.request`: Allow · Always allow · Decline, Start
-// an agent, Send, Reply), praca agenta tutaj jako wpis ze Stop; brak Claude Code po stronie odpowiadającej jest
-// nazwany jedną linią.
+// „Your agent”); zakryty fragment to „•••” i „1 item hidden · Show” (oryginał zna tylko pamięć aplikacji nadawcy);
+// prośby przychodzące stoją jako wpisy rozmowy (`.request`: Let my agent answer · Always for Nora · Decline; szkic:
+// Send · Edit · Don’t send; „nie wiem”: Answer yourself), praca agenta tutaj jako wpis ze Show i Stop; brak Claude Code
+// po stronie odpowiadającej jest nazwany jedną linią.
+// WP-SUPERAGENT-CC: pytanie Superagenta ma nad dymkiem „Your Superagent asked” (`via: "superagent"`), pod odpowiedzią
+// drugiej strony stoi „Continue in Superagent” i „Copy” (dawna lista sesji pod odpowiedzią znika), a osoba ze starszą wersją
+// (`agentAnswers: false`) ma jedno zdanie, że jej agent jeszcze nie odpowie.
 // Etap 4 (`/ask`): prośba agenta tego Maca czekająca na „Send” jest wpisem rozmowy w tym samym stylu (`.askSend`:
 // kto chce wysłać, tekst, Send · Not now); pytanie zadane z sesji ma nad dymkiem linię nadawcy („You asked from
 // Claude · api”), a odpowiedź oddana poleceniu dopisek „returned to Claude” w linii nadawcy odpowiedzi.
@@ -28,9 +30,8 @@
 //   · znaczek „written with their agent” stoi wyłącznie przy odpowiedzi z `answer.viaAgent == true`;
 //   · tekst drugiej strony (pytanie, odpowiedź, linia odmowy, nazwa) to dane: bez znaków sterujących i zmiany kierunku
 //     pisma, pokazany w całości (zawijany), nic z niego nie jest wykonywane;
-//   · „Give to my agent” niczego nie wybiera samo: lista sesji przychodzi z `outbox/sessions`, a tekst trafia do sesji
-//     dopiero po kliknięciu jej wiersza (`POST outbox/{id}/give`, wklejka bez Entera); linia pod dymkiem mówi, że nic
-//     nie wysłano.
+//   · „Continue in Superagent” niczego nie wkleja: klik woła trasę sesji dnia (`from: "answer"`), która wpisuje stałą
+//     linię `[modularOS] …` (treść odpowiedzi wraca tylko przez `ask --wait` w trybie bezpiecznym, §4.4–4.5).
 import Foundation
 
 /// `GET /api/multiplayer/thread/{peerId}`: rozmowa z jedną parą, od najstarszej do najnowszej.
@@ -43,8 +44,13 @@ public struct MPThread: Decodable, Equatable, Sendable {
     public var at: Double?
     /// Odpowiedź wysłano, gdy dla tej wiadomości istniał gotowy szkic agenta (starsza usługa: brak pola).
     public var viaAgent: Bool?
-    public init(text: String, truncated: Bool = false, masked: Int? = 0, at: Double?, viaAgent: Bool? = false) {
+    /// Dokąd odpowiedź wróciła jako wynik `ask --wait` (`superagent` = sesja dnia, `session` = inna sesja Claude Code);
+    /// nil = nie wróciła (czeka w People) albo starsza usługa (§10.4).
+    public var returned: String?
+    public init(text: String, truncated: Bool = false, masked: Int? = 0, at: Double?, viaAgent: Bool? = false,
+                returned: String? = nil) {
       self.text = text; self.truncated = truncated; self.masked = masked; self.at = at; self.viaAgent = viaAgent
+      self.returned = returned
     }
   }
 
@@ -53,6 +59,11 @@ public struct MPThread: Decodable, Equatable, Sendable {
     /// `out` = moja wiadomość, `in` = ich.
     public var dir: String
     public var kind: String
+    /// Moja wiadomość: skąd wyszła (`people` = pole People, `superagent` = sesja dnia, `session` = inna sesja Claude
+    /// Code, `codex`); nil = starsza usługa (§10.4).
+    public var via: String?
+    /// Pytanie Superagenta wysłane do starszej wersji jako zwykła wiadomość z prośbą o aktualizację (§5.2).
+    public var asUpdate: Bool?
     public var quote: String
     /// `out`: utworzenie, `in`: doręczenie (ms).
     public var at: Double
@@ -67,7 +78,7 @@ public struct MPThread: Decodable, Equatable, Sendable {
     public var wait: MultiplayerOutboxRow.Wait?
     public var decideBy: Double?
     public var note: String?
-    /// Etap 2, opcjonalne: odpowiada agent drugiej strony (`queued`/`working`/`needs-person`/`asks-owner`).
+    /// Etap 2, opcjonalne: odpowiada agent drugiej strony (`queued`/`working`/`review`/`needs-owner`).
     /// `stage` jest `null` poza stanem `allowed` (odpowiedź, odmowa, błąd) — wtedy samo `agent` mówi tylko, że
     /// odpowiadał agent; nieopcjonalny `stage` wywracał dekodowanie całego wątku.
     public struct Agent: Decodable, Equatable, Sendable { public var stage: String?; public var since: Double? }
@@ -81,11 +92,14 @@ public struct MPThread: Decodable, Equatable, Sendable {
     public struct Executor: Decodable, Equatable, Sendable {
       public var kind: String
       public var session: String?
-      public var projects: [String]?
-      public init(kind: String, session: String? = nil, projects: [String]? = nil) { self.kind = kind; self.session = session; self.projects = projects }
+      /// Etykieta folderu sesji (`claude-session`, WP-MP6).
+      public var project: String?
+      public init(kind: String, session: String? = nil, project: String? = nil) { self.kind = kind; self.session = session; self.project = project }
     }
     public var executor: Executor?
     public var workingAt: Double?
+    /// WP-MP6, opcjonalne (przychodzące): skąd szkic odpowiedzi.
+    public var source: MPAnswerSource?
     /// Etap 4, opcjonalne: o to zapytał agent sesji tego Maca (`/ask` wpisane przez człowieka albo prośba agenta).
     /// Prośba czekająca na „Send” to osobny wiersz (`state: "needs-send"`, `needs: "send"`, id `mpa_…`) z `masked`
     /// i `confirm`. `masked` (ile fragmentów zakryje maska przy wysyłce) to nie `hidden` (ile zakryła przy wysłanej).
@@ -105,11 +119,14 @@ public struct MPThread: Decodable, Equatable, Sendable {
                 ladder: [MultiplayerOutboxRow.Step]? = nil, declineText: String? = nil, remainingMs: Double? = nil,
                 answer: Answer? = nil, wait: MultiplayerOutboxRow.Wait? = nil, decideBy: Double? = nil, note: String? = nil,
                 agent: Agent? = nil, hidden: Int? = nil, reason: String? = nil, needs: String? = nil, executor: Executor? = nil,
-                workingAt: Double? = nil, ask: Ask? = nil) {
+                workingAt: Double? = nil, ask: Ask? = nil, source: MPAnswerSource? = nil, via: String? = nil,
+                asUpdate: Bool? = nil) {
       self.id = id; self.dir = dir; self.kind = kind; self.quote = quote; self.at = at; self.state = state
+      self.via = via; self.asUpdate = asUpdate
       self.ladder = ladder; self.declineText = declineText; self.remainingMs = remainingMs; self.answer = answer
       self.wait = wait; self.decideBy = decideBy; self.note = note; self.agent = agent; self.hidden = hidden
       self.reason = reason; self.needs = needs; self.executor = executor; self.workingAt = workingAt; self.ask = ask
+      self.source = source
     }
     public var mine: Bool { dir == "out" }
   }
@@ -119,8 +136,8 @@ public struct MPThread: Decodable, Equatable, Sendable {
   public var items: [Item]
   /// Są starsze wymiany niż pokazane.
   public var more: Bool
-  /// Etap 3, opcjonalne: dlaczego agent, który odpowiada, nie może tutaj ruszyć (`no-claude`, `no-projects`,
-  /// `not-in-beta`); usługa podaje to tylko przy „Always allow” albo czekającej decyzji.
+  /// Etap 3, opcjonalne: dlaczego agent, który odpowiada, nie może tutaj ruszyć (`no-claude`, `not-in-beta`); usługa
+  /// podaje to tylko przy „Always allow” albo czekającej decyzji.
   public var agentBar: String?
   public init(peerId: String, displayName: String?, items: [Item], more: Bool = false, agentBar: String? = nil) {
     self.peerId = peerId; self.displayName = displayName; self.items = items; self.more = more; self.agentBar = agentBar
@@ -135,25 +152,39 @@ extension MultiplayerDecode {
 /// `RightThreadConsent` z `GET inbox/{id}`; wiersz mówi tylko, co i dla której prośby.
 public struct RightThreadEntry: Equatable, Sendable {
   public enum Need: String, Equatable, Sendable {
-    /// Karta zgody: Allow · Always allow · Decline.
+    /// Karta zgody: Let my agent answer · Always for Nora · Decline.
     case decide
-    /// Agent mówi, że to wymaga zmian: Start an agent · Decline.
-    case start
-    /// Agent pyta swoją osobę: Reply (karta z polem).
-    case reply
-    /// Odpowiedź trzymana do przejrzenia: Send · Decline.
+    /// Szkic odpowiadającego czeka na człowieka: Send · Edit · Don’t send, a przy „nie wiem” pole Answer yourself
+    /// (który wariant, mówi karta `inbox/{id}`: `superagent.stage`).
     case send
+    /// Prośba o aktualizację od nich (`note: "update"`): zwykła odpowiedź w karcie wiadomości („Reply”). Nie dotyczy
+    /// agenta: pytań odpowiadającego do swojej osoby już nie ma.
+    case reply
+
+    /// Gest z pola `needs` wątku. Dawne `start` (propozycja sesji) i `reply` (pytanie agenta do swojej osoby) zniknęły
+    /// razem ze starym mechanizmem (§7): taki wpis nie ma już przycisku w rozmowie.
+    public static func of(_ raw: String?) -> Need? {
+      switch raw {
+      case "decide"?: return .decide
+      case "send"?, "review"?, "answer"?, "needs-owner"?: return .send
+      default: return nil
+      }
+    }
   }
   public var taskId: String
   public var need: Need
   /// Stare pytanie do osoby (`ask-person`, np. od starszego wydania): dodatkowo „Reply myself”.
   public var person: Bool
-  /// Dlaczego agent tutaj nie może (`no-claude`, `no-projects`, `not-in-beta`); nil = może (albo nieznane).
+  /// Dlaczego agent tutaj nie może (`no-claude`, `not-in-beta`); nil = może (albo nieznane).
   public var bar: String?
   /// „Expires in 23 h” przy otwartej decyzji; nil poza nią.
   public var expires: String?
-  public init(taskId: String, need: Need, person: Bool = false, bar: String? = nil, expires: String? = nil) {
+  /// Odbiorca szkicu z wątku, do porównania z osobno odczytaną kartą.
+  public var draftPeerId: String?
+  public init(taskId: String, need: Need, person: Bool = false, bar: String? = nil, expires: String? = nil,
+              draftPeerId: String? = nil) {
     self.taskId = taskId; self.need = need; self.person = person; self.bar = bar; self.expires = expires
+    self.draftPeerId = draftPeerId
   }
 }
 
@@ -187,10 +218,8 @@ public struct RightThreadRow: Equatable, Sendable {
     case working(mine: Bool, label: String, text: String, stop: String?)
     /// Prośba przychodząca, która czeka na gest tutaj (karta w rozmowie).
     case request(RightThreadEntry)
-    /// Pod odpowiedzią drugiej strony: „Give to my agent” (lista własnych sesji) i „Copy”.
+    /// Pod odpowiedzią drugiej strony: „Continue in Superagent” i „Copy”.
     case tools(taskId: String, answer: String)
-    /// Po wpisaniu odpowiedzi do własnej sesji: jedna linia, że nic nie wysłano.
-    case given(String)
     /// Jeden przycisk naprawy pod linią przyczyny (Reconnect, prośba o aktualizację) albo pod prośbą o aktualizację od
     /// nich (droga aktualizacji tej aplikacji); po stronie dymka.
     case fix(mine: Bool, fix: MPPairFix, button: String)
@@ -210,18 +239,6 @@ public struct RightThreadIdentity: Equatable, Sendable {
   public static let verified = "Verified by Tailscale"
 }
 
-/// Lista „Give to my agent”: sesje tego Maca, które przyjmują prompt (nil = czyta się), wybór w drodze i zdanie po
-/// odmowie usługi.
-public struct RightThreadGive: Equatable, Sendable {
-  public var taskId: String
-  public var sessions: [MPOwnSession]?
-  public var busy: String?
-  public var failed: String?
-  public init(taskId: String, sessions: [MPOwnSession]? = nil, busy: String? = nil, failed: String? = nil) {
-    self.taskId = taskId; self.sessions = sessions; self.busy = busy; self.failed = failed
-  }
-}
-
 /// Wątek do rysunku.
 public struct RightThreadView: Equatable, Sendable {
   public var peerId: String
@@ -236,7 +253,16 @@ public struct RightThreadView: Equatable, Sendable {
   public var more: Bool
   /// Pierwszy odczyt się nie udał.
   public var failed: Bool
-  public var give: RightThreadGive?
+  /// Zdanie pod odpowiedzią po kliku „Continue in Superagent” (`taskId`, zdanie, barwa); nil = nic nie kliknięto.
+  public var continued: RightThreadContinued? = nil
+}
+
+/// Wynik „Continue in Superagent” pod odpowiedzią: jedno zdanie (wysłano do sesji albo dlaczego nie).
+public struct RightThreadContinued: Equatable, Sendable {
+  public var taskId: String
+  public var text: String
+  public var tone: MPTone
+  public init(taskId: String, text: String, tone: MPTone) { self.taskId = taskId; self.text = text; self.tone = tone }
 }
 
 /// Linia stanu pod moją ostatnią wiadomością (§2.4): tekst, barwa, przycisk naprawy i czy stoi jako dymek-zastępca
@@ -252,7 +278,8 @@ public struct RightThreadOutLine: Equatable, Sendable {
 public enum RightThread {
   // MARK: słowa (tylko stany, które przychodzą przez sieć)
 
-  public static let sending = "Sent"
+  /// Stan `queued`: wiadomość jeszcze nie wyszła z tego Maca (§5.1, dawniej „Sent”).
+  public static let sending = "Sending…"
   public static let delivered = "Delivered"
   public static let seen = "Seen"
   public static let working = "Working"
@@ -264,32 +291,40 @@ public enum RightThread {
   public static let canceled = "Canceled"
   public static let canceling = "Canceling…"
   public static let answered = "Answered"
-  public static let give = "Give to my agent"
+  /// Pod odpowiedzią drugiej strony: stała linia do sesji dnia Superagenta (§4.5), nic nie wkleja.
+  public static let continueWord = "Continue in Superagent"
   public static let copy = "Copy"
   public static let earlier = "Earlier messages"
   public static let loading = "Loading the conversation…"
   public static let unreachable = "The conversation didn’t load. It tries again in a moment."
-  public static let noSessions = "No session on this Mac takes a prompt right now."
-  public static let pickSession = "Pick the session that gets the text. Nothing is sent."
-  public static let readingSessions = "Checking your sessions…"
   public static let yourAgent = "Your agent"
   public static let show = "Show"
   public static let hide = "Hide"
   public static let mask = "•••"
   public static let alwaysAllowBroken = "Always allow is on, but your agent can’t run here."
+  /// Pole wiadomości: zwykła wiadomość do osoby (`ask-person`, §5.1), nie do jej agenta.
   public static func placeholder(_ name: String) -> String {
-    name.isEmpty ? "Message their agent…" : MultiplayerPane.fit("Message \(name)’s agent…", "Message their agent…", max: 40)
+    name.isEmpty ? "Message…" : MultiplayerPane.fit("Message \(name)…", "Message…", max: 40)
   }
-  public static func given(_ session: String) -> String { "In \(session)’s prompt · not sent" }
+  /// Linia nadawcy nad pytaniem z sesji dnia Superagenta (`via: "superagent"`).
+  public static let superagentAsked = "Your Superagent asked"
+  /// Osoba ze starszą wersją (`agentAnswers: false`, §5.2): pytanie doszło jako zwykła wiadomość.
+  public static func olderVersion(_ name: String) -> String {
+    name.isEmpty ? "They have an older modularOS · their agent can’t answer yet"
+      : MultiplayerPane.fit("\(name) has an older modularOS · their agent can’t answer yet",
+                            "They have an older modularOS · their agent can’t answer yet", max: 70)
+  }
   public static func hiddenText(_ n: Int) -> String { n == 1 ? "1 item hidden" : "\(max(1, n)) items hidden" }
   public static let askSendButton = "Send"
   public static let askNotNow = "Not now"
-  public static let returned = "returned to Claude"
+  private static func asker(_ a: MPThread.Item.Ask) -> String {
+    a.by == "codex" ? "Codex" : a.by == "claude" ? "Claude" : "your agent"
+  }
 
   /// Etap 4: skąd moja wiadomość, gdy zapytał agent sesji tego Maca (linia nadawcy nad moim dymkiem): „You asked from
   /// Claude · api” (wpisane `/ask`), „Claude asked · api” (prośba agenta wysłana „Send”); sesji już nie ma = bez nazwy.
   public static func askOrigin(_ a: MPThread.Item.Ask) -> String {
-    let agent = a.by == "codex" ? "Codex" : a.by == "claude" ? "Claude" : "your agent"
+    let agent = asker(a)
     let session = a.session.map { MultiplayerPane.clean($0).trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : String($0.prefix(40)) }
     let base = a.typed ? "You asked from \(agent)" : "\(agent) asked"
     return session.map { "\(base) · \($0)" } ?? base
@@ -355,12 +390,12 @@ public enum RightThread {
     name.isEmpty ? "Their agent" : MultiplayerPane.fit("\(name)’s agent", "Their agent", max: 40)
   }
 
-  /// Metka własnego agenta z sesją albo projektami („Your agent · clinic-site”).
+  /// Metka własnego agenta z sesją („Your agent · fix login”); Superagent bez dopisku.
   public static func ownLabel(_ e: MPThread.Item.Executor?) -> String {
     guard let e else { return yourAgent }
     let tag: String?
     switch e.kind {
-    case "superagent": tag = (e.projects ?? []).map { MultiplayerPane.clean($0) }.filter { !$0.isEmpty }.prefix(2).joined(separator: ", ")
+    case "superagent": tag = nil
     case "codex-task": tag = "Codex"
     default: tag = e.session.map { MultiplayerPane.clean($0) }
     }
@@ -393,24 +428,19 @@ public enum RightThread {
       return line(sending)
     case "delivered": return line(delivered)
     case "seen":
-      return line(name.isEmpty ? seen : MultiplayerPane.fit("Seen · waiting for \(name) to allow", seen, max: 60))
-    case "allowed":
-      if let a = it.agent, !name.isEmpty {
-        switch a.stage {
-        case "queued"?:
-          return RightThreadOutLine(text: MultiplayerPane.fit("\(name)’s agent started", "Their agent started", max: 60), tone: .dim,
-                                    fix: nil, working: theirAgent(name))
-        case "working"?:
-          let w = workingWord(since: a.since, now: now)
-          return RightThreadOutLine(text: w == working ? MultiplayerPane.fit("\(name)’s agent started", "Their agent started", max: 60) : w,
-                                    tone: .dim, fix: nil, working: theirAgent(name))
-        case "needs-person"?: return line(MultiplayerPane.fit("\(name)’s agent passed it to \(name)", "Their agent passed it on", max: 60))
-        case "asks-owner"?: return line(MultiplayerPane.fit("\(name)’s agent is checking with \(name)", "Their agent is checking", max: 60))
-        default: break
-        }
+      // Pytanie do agenta czeka na zgodę tamtej osoby; zwykła wiadomość jest po prostu przeczytana.
+      guard it.kind == "ask-agent", !name.isEmpty else { return line(seen) }
+      return line(MultiplayerPane.fit("\(name) sees it · waiting for OK", "They see it · waiting for OK", max: 60))
+    case "allowed", "working":
+      switch it.agent?.stage {
+      case "queued"?, "working"?:
+        return RightThreadOutLine(text: looking(name), tone: .dim, fix: nil, working: theirAgent(name))
+      case "review"?, "needs-owner"?:
+        // Szkic tam czeka na „Send” tamtej osoby.
+        return line(reviewing(name))
+      default: break
       }
-      return line(allowedWord(name, busy: it.wait?.reason != nil))
-    case "working":
+      if it.state == "allowed" { return line(allowedWord(name, busy: it.wait?.reason != nil)) }
       return RightThreadOutLine(text: workingWord(since: it.workingAt, now: now), tone: .dim, fix: nil,
                                 working: it.agent != nil ? theirAgent(name) : (name.isEmpty ? "Their side" : name))
     case "canceling": return line(canceling)
@@ -452,11 +482,10 @@ public enum RightThread {
   // MARK: rozkład
 
   /// Wiersze wątku: separatory dni, dymki obu stron, linie stanu, wpisy próśb i przyciski. `readAt` = chwila odczytu
-  /// (odliczanie otwartych przychodzących), `given` = linie po wpisaniu odpowiedzi do własnej sesji (zadanie → nazwa
-  /// sesji). `peer` = para z `GET peers` (stan pary: rozłączenie, naprawa, aktualizacja; nil = nieznana albo starsza
+  /// (odliczanie otwartych przychodzących). `peer` = para z `GET peers` (stan pary: rozłączenie, naprawa, aktualizacja; nil = nieznana albo starsza
   /// usługa), `name` = imię do zdań (puste = zdania bez imienia). `originals` = oryginały moich wiadomości z zakrytym
   /// fragmentem (tylko pamięć aplikacji), `revealed` = te z nich, które człowiek odsłonił („Show”).
-  public static func rows(_ t: MPThread, now: Double, readAt: Double, zone: TimeZone, given: [String: String] = [:],
+  public static func rows(_ t: MPThread, now: Double, readAt: Double, zone: TimeZone,
                           peer: MultiplayerPeer? = nil, name: String = "", originals: [String: String] = [:],
                           revealed: Set<String> = []) -> [RightThreadRow] {
     var out: [RightThreadRow] = []
@@ -470,6 +499,10 @@ public enum RightThread {
     let lastOut = t.items.last { $0.mine && $0.state != "needs-send" }?.id
     let lastAnswer = t.items.last { $0.mine && $0.state == "answered" && $0.answer != nil }?.id
     var decideOpen = false
+    // Pytanie Superagenta do osoby ze starszą wersją: zdanie stoi nad ostatnim takim pytaniem (§5.2); bez takiego
+    // pytania na końcu rozmowy, gdy usługa zna protokół drugiej strony (`agentAnswers: false`; nil = nic).
+    let older = peer?.agentAnswers == false
+    let olderAt = older ? t.items.last(where: { $0.mine && $0.asUpdate == true })?.id : nil
     for it in t.items {
       day(it.at, it.id)
       let quote = MultiplayerQuestionPane.cleanMultiline(it.quote)
@@ -485,8 +518,16 @@ public enum RightThread {
         let hidden = max(0, it.hidden ?? 0)
         let original = hidden > 0 ? originals[it.id] : nil
         let shown = original != nil && revealed.contains(it.id) ? MultiplayerQuestionPane.cleanMultiline(original!) : masked(quote)
-        // Etap 4: pytał agent sesji tego Maca — linia nadawcy nad moim dymkiem („You asked from Claude · api”).
-        if let a = it.ask { out.append(RightThreadRow(id: "o:\(it.id)", kind: .sender(mine: true, text: askOrigin(a)))) }
+        if it.id == olderAt {
+          out.append(RightThreadRow(id: "u:\(it.id)", kind: .meta(mine: true, text: olderVersion(name), tone: .tx2)))
+        }
+        // Pytanie z sesji dnia Superagenta: „Your Superagent asked”; z innej sesji tego Maca (etap 4): „You asked from
+        // Claude · api”.
+        if it.via == "superagent" {
+          out.append(RightThreadRow(id: "o:\(it.id)", kind: .sender(mine: true, text: superagentAsked)))
+        } else if let a = it.ask {
+          out.append(RightThreadRow(id: "o:\(it.id)", kind: .sender(mine: true, text: askOrigin(a))))
+        }
         out.append(RightThreadRow(id: "q:\(it.id)", kind: .bubble(mine: true, text: shown)))
         if hidden > 0 {
           out.append(RightThreadRow(id: "h:\(it.id)", kind: .hidden(taskId: it.id, text: hiddenText(hidden),
@@ -501,12 +542,15 @@ public enum RightThread {
           var label = agent ? theirAgent(name) : (name.isEmpty ? "" : name)
           if !isLast, let at = a.at { label += label.isEmpty ? clock(at, zone: zone) : " · \(clock(at, zone: zone))" }
           if a.truncated { label += label.isEmpty ? "shortened" : " · shortened" }
-          if it.ask?.returned == true { label += label.isEmpty ? returned : " · \(returned)" }
+          if a.returned == "superagent" {
+            label += (label.isEmpty ? "" : " · ") + "returned to your Superagent"
+          } else if let ask = it.ask, ask.returned || a.returned == "session" {
+            label += (label.isEmpty ? "" : " · ") + "returned to " + asker(ask)
+          }
           if !label.isEmpty { out.append(RightThreadRow(id: "s:\(it.id)", kind: .sender(mine: false, text: label))) }
           out.append(RightThreadRow(id: "a:\(it.id)", kind: .bubble(mine: false, text: MultiplayerPersonPane.answerText(a.text))))
           if it.id == lastAnswer {
             out.append(RightThreadRow(id: "t:\(it.id)", kind: .tools(taskId: it.id, answer: MultiplayerPersonPane.answerText(a.text))))
-            if let s = given[it.id] { out.append(RightThreadRow(id: "g:\(it.id)", kind: .given(Self.given(s)))) }
           }
         } else if it.state == "declined", let line {
           out.append(RightThreadRow(id: "d:\(it.id)", kind: .bubble(mine: false, text: line)))
@@ -530,24 +574,23 @@ public enum RightThread {
         if it.note == "update" {
           out.append(RightThreadRow(id: "x:\(it.id)", kind: .fix(mine: false, fix: .update, button: MPPairFix.update.button(name: name))))
         }
-        let need = it.needs.flatMap(RightThreadEntry.Need.init(rawValue:))
+        let need = RightThreadEntry.Need.of(it.needs)
           ?? (openIn.contains(it.state) && it.note != "update" ? .decide : nil)
         if let need {
           if need == .decide { decideOpen = true }
           let left = max(0, (it.remainingMs ?? 0) - max(0, now - readAt))
           out.append(RightThreadRow(id: "r:\(it.id)", kind: .request(RightThreadEntry(
             taskId: it.id, need: need, person: it.kind == "ask-person", bar: need == .decide ? t.agentBar : nil,
-            expires: need == .decide && it.remainingMs != nil ? expires(left) : nil))))
+            expires: need == .decide && it.remainingMs != nil ? expires(left) : nil,
+            draftPeerId: need == .send ? t.peerId : nil))))
         } else if openIn.contains(it.state) {
           // Prośba o aktualizację od nich: zwykła odpowiedź w karcie wiadomości.
           out.append(RightThreadRow(id: "r:\(it.id)", kind: .request(RightThreadEntry(taskId: it.id, need: .reply, person: true,
                                                                                         expires: it.remainingMs.map { expires(max(0, $0 - max(0, now - readAt))) }))))
         } else if it.state == "allowed" || it.state == "working" {
-          let w = it.state == "working" ? workingWord(since: it.workingAt, now: now)
-            : (it.agent?.stage == "working" ? workingWord(since: it.agent?.since, now: now) : "Starting…")
-          let reading = (it.executor?.projects ?? []).isEmpty ? w : (w == working || w == "Starting…"
-            ? MultiplayerPane.fit("Reading \((it.executor?.projects ?? []).joined(separator: ", "))", "Reading…", max: 48) : w)
-          out.append(RightThreadRow(id: "w:\(it.id)", kind: .working(mine: true, label: ownLabel(it.executor), text: reading,
+          let since = it.state == "working" ? it.workingAt : it.agent?.since
+          let w = it.agent?.stage == "queued" && it.state == "allowed" ? lookingSoon : lookingWord(since: since, now: now)
+          out.append(RightThreadRow(id: "w:\(it.id)", kind: .working(mine: true, label: ownLabel(it.executor), text: w,
                                                                      stop: it.executor?.kind == "superagent" ? it.id : nil)))
         } else if it.state == "answered", let a = it.answer {
           if let at = a.at { day(at, "a:\(it.id)") }
@@ -570,6 +613,9 @@ public enum RightThread {
     if t.agentBar != nil, !decideOpen {
       out.append(RightThreadRow(id: "bar:m", kind: .meta(mine: true, text: alwaysAllowBroken, tone: .tx2)))
     }
+    if older, olderAt == nil {
+      out.append(RightThreadRow(id: "older:m", kind: .meta(mine: true, text: olderVersion(name), tone: .tx2)))
+    }
     // Stan pary, który nie minie sam (rozłączenie, aktualizacja) albo naprawa w toku: na końcu rozmowy jedna linia
     // i jeden przycisk, także gdy nic nie czeka.
     if let c = MPWaitCause.ofPeer(peer), c != told {
@@ -585,8 +631,7 @@ public enum RightThread {
   public static func inReason(_ reason: String?, bar: String?) -> String? {
     switch reason {
     case "no-agent"?:
-      return bar == "no-projects" ? "Your agent couldn’t start · no project is ticked for it"
-        : "Your agent couldn’t start · Claude Code isn’t on this Mac"
+      return barLine(bar) ?? MPSuperagentText.failed(reason)
     case "secret-blocked"?, "timeout"?, "too-much-output"?: return MPSuperagentText.failed(reason)
     default: return nil
     }
@@ -595,9 +640,9 @@ public enum RightThread {
   /// Zdanie karty prośby, gdy agent tutaj nie może jej wziąć.
   public static func barLine(_ bar: String?) -> String? {
     switch bar {
-    case "no-claude"?: return "Your agent can’t answer: Claude Code isn’t on this Mac."
-    case "no-projects"?: return "Your agent can’t answer: no project is ticked for it."
+    case "no-claude"?, "no-agent"?: return MPSuperagentText.unavailable(bar)
     case "not-in-beta"?: return "Your agent can’t answer in this beta."
+    case "no-scope"?: return MPSuperagentText.unavailable("no-scope")
     default: return nil
     }
   }
@@ -632,16 +677,92 @@ public enum RightThread {
     return f.string(from: a)
   }
 
-  /// Zdanie po odmowie `outbox/{id}/give` (nic nie wpisano).
-  public static func giveRefusal(_ code: String?) -> String {
+  // MARK: WP-MP6: szkic, trasa, nauka
+
+  public static let sourceUnnamed = "Source not named"
+  public static let editWord = "Edit"
+  public static let showSteps = "Show steps"
+  public static let hideSteps = "Hide steps"
+
+  /// „Draft for Nora” nad szkicem odpowiedzi.
+  public static func draftFor(_ name: String) -> String {
+    name.isEmpty ? "Draft" : MultiplayerPane.fit("Draft for \(name)", "Draft", max: 40)
+  }
+
+  /// „Sam is checking the answer” po stronie pytającego (szkic tam czeka: `agent.stage` `review` / `needs-owner`).
+  public static func reviewing(_ name: String) -> String {
+    name.isEmpty ? "They are checking the answer" : MultiplayerPane.fit("\(name) is checking the answer", "They are checking the answer", max: 60)
+  }
+
+  /// „Sam’s agent is looking” po stronie pytającego (odpowiadający tam czyta).
+  public static func looking(_ name: String) -> String {
+    name.isEmpty ? "Their agent is looking" : MultiplayerPane.fit("\(name)’s agent is looking", "Their agent is looking", max: 60)
+  }
+
+  /// Dymek roboczy mojego agenta: „Your agent is looking”, od pełnej minuty „Your agent is looking · 2 min”.
+  public static let lookingSoon = "Your agent will look in a moment"
+  public static func lookingWord(since: Double?, now: Double) -> String {
+    guard let since else { return "Your agent is looking" }
+    let m = Int(max(0, now - since) / 60_000)
+    return m >= 1 ? "Your agent is looking · \(m) min" : "Your agent is looking"
+  }
+
+  /// „Answer for Nora · from: api · 13.12” nad szkicem odpowiadającego (metka źródła od usługi, §1.3 pkt 3).
+  public static func answerFor(_ name: String, label: String?) -> String {
+    let head = name.isEmpty ? "Answer" : MultiplayerPane.fit("Answer for \(name)", "Answer", max: 40)
+    let src = label.map { String(MultiplayerPane.clean($0).trimmingCharacters(in: .whitespaces).prefix(40)) }.flatMap { $0.isEmpty ? nil : $0 }
+    return src.map { "\(head) · from: \($0)" } ?? head
+  }
+
+  /// Karta „nie wiem” (§1.3 pkt 4).
+  public static let doesntKnow = "Your agent doesn’t know."
+  public static let answerYourself = "Answer yourself…"
+  public static let dontSend = "Don’t send"
+
+  /// Metka źródła szkicu: „From shop-site · “pricing v2” · yesterday”, „From “fix login” in clinic-site”,
+  /// „From clinic-site · files”, „From your notes”; brak źródła = „Source not named” w bursztynie.
+  public static func sourceLine(_ s: MPAnswerSource?, now: Double, zone: TimeZone = .current) -> (text: String, tone: MPTone) {
+    guard let s else { return (sourceUnnamed, .amber) }
+    let part = { (x: String?) -> String? in
+      x.map { String(MultiplayerPane.clean($0).trimmingCharacters(in: .whitespaces).prefix(40)) }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+    let project = part(s.project), session = part(s.session)
+    let quoted = session.map { "“\($0)”" }
+    switch s.kind {
+    case "notes": return ("From your notes", .dim)
+    case "session":
+      guard let q = quoted else { return project.map { ("From \($0)", .dim) } ?? (sourceUnnamed, .amber) }
+      return (project.map { "From \(q) in \($0)" } ?? "From \(q)", .dim)
+    case "files":
+      guard let p = project else { return (sourceUnnamed, .amber) }
+      return ("From \(p) · files", .dim)
+    default:
+      let parts = [project, quoted, s.at.map { daysAgo($0, now: now, zone: zone) }].compactMap { $0 }
+      return parts.isEmpty ? (sourceUnnamed, .amber) : ("From " + parts.joined(separator: " · "), .dim)
+    }
+  }
+
+  /// „today”, „yesterday”, „3 days ago”.
+  public static func daysAgo(_ at: Double, now: Double, zone: TimeZone) -> String {
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = zone
+    let a = cal.startOfDay(for: Date(timeIntervalSince1970: at / 1000)), n = cal.startOfDay(for: Date(timeIntervalSince1970: now / 1000))
+    let d = cal.dateComponents([.day], from: a, to: n).day ?? 0
+    return d <= 0 ? "today" : d == 1 ? "yesterday" : "\(d) days ago"
+  }
+
+  /// Zdanie pod odpowiedzią po „Continue in Superagent” (wynik trasy sesji dnia, §10.1).
+  public static func continued(_ code: String?) -> (String, MPTone) {
     switch code {
-    case "busy": return "That session is busy. Pick another one."
-    case "terminal-app": return "That session’s terminal can’t take text from here."
-    case "codex": return "A Codex session can’t take text from here."
-    case "not-own-session": return "That session works for someone else."
-    case "unknown-session": return "That session is gone. Pick another one."
-    case "no-answer": return "There is no answer to give yet."
-    default: return "That didn’t go through. Nothing was typed."
+    case nil: return ("Sent to your Superagent", .dim)
+    case "answer-unknown"?: return ("That answer can’t go to your Superagent", .tx2)
+    case "busy"?: return ("Your Superagent is busy · try again when it’s done", .tx2)
+    case "needs-you"?: return ("Your Superagent waits for you in Terminal", .tx2)
+    case "unsafe-mode"?, "mode-unknown"?: return ("Your Superagent isn’t in a mode that asks first · read the answer here", .tx2)
+    case "no-claude"?: return ("Claude Code isn’t on this Mac", .tx2)
+    case "host-error"?: return ("Terminal didn’t open · allow modularOS to control Terminal", .tx2)
+    case "rate-limit"?: return ("Too many in a row · try again in a minute", .tx2)
+    default: return ("That didn’t go through. Try again.", .tx2)
     }
   }
 }

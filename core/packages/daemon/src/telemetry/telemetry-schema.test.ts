@@ -73,7 +73,7 @@ test("tabela TELEMETRY.md generowana ze schematu: każde zdarzenie, bez zdarzeń
   const a = run(), b = run();
   assert.equal(a.status, 0, a.stderr);
   assert.equal(a.stdout, b.stdout);
-  for (const e of SCHEMA.events) assert.ok(a.stdout.includes(`| \`${e.name}\` |`), e.name);
+  for (const e of SCHEMA.events) assert.equal(a.stdout.includes(`| \`${e.name}\` |`), !e.deprecated, e.name);
   assert.ok(!/ph[cx]_/.test(a.stdout));
 });
 

@@ -151,6 +151,6 @@ private func tmpPlik() -> String {
       == .button(OnbButton(ClaudePane.failedButton, style: .secondary, action: .settings(.openStatus))))    // WP-ONBOARDING2
     #expect(ClaudePane.hooksRow(nil, skipped: false).subtitle == "Checking…")
     #expect(SettingsSection.allCases.map(\.title)
-            == ["General", "Glauka", "Models", "Customize", "Notifications", "Voice", "Superagent", "Claude Code", "Remote access", "Multiplayer", "Mode & device", "Plugins", "About"])     // WP-ONBOARDING2 §4.2, FOLLOW §5, WP-REMOTE §11, F4-APP
+            == ["General", "Glauka", "Models", "Customize", "Notifications", "Voice", "Claude Code", "Remote access", "Multiplayer", "Mode & device", "Plugins", "About"])     // WP-ONBOARDING2 §4.2, FOLLOW §5, WP-REMOTE §11, F4-APP; Superagent bez strony od 2.10.0 (WP-SUPERAGENT-CC §16.3)
   }
 }

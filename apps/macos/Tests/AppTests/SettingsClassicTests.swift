@@ -50,8 +50,10 @@ private func button(_ it: SettingsItem, _ word: String, _ a: SettingsActions = S
 
   @Test func sidebarPagesInOrder() {
     #expect(SettingsPage.sidebar == [.notch, .agents, .plugins, .general, .about])
-    // Superagent and Notifications stay pages with their code, but the sidebar does not reach them.
-    #expect(SettingsPage.allCases.contains(.superagent) && !SettingsPage.sidebar.contains(.superagent))
+    // Notifications stays a page with its code, but the sidebar does not reach it. The Superagent page (autopilot
+    // modes, chronicle) is gone in 2.10.0 (WP-SUPERAGENT-CC §16.4).
+    #expect(SettingsPage.allCases.contains(.notifications) && !SettingsPage.sidebar.contains(.notifications))
+    #expect(!SettingsPage.allCases.map(\.rawValue).contains("superagent"))
   }
 
   /// The classic windows take every color from the tokens: no hex, no system white, no fixed RGB in their code.

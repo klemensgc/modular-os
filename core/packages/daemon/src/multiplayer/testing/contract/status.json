@@ -9,7 +9,7 @@
     "keyId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
     "words": "leaf · clay · 12",
     "acceptRequests": true,
-    "reviewAnswers": false,
+    "reviewAnswers": true,
     "ownControl": false,
     "selfLogin": "owner@example.test",
     "protocol": 2,
@@ -21,7 +21,7 @@
     },
     "agent": {
       "alwaysAllow": 1,
-      "projects": 2,
+      "unreviewed": 1,
       "answersDay": 3
     }
   },

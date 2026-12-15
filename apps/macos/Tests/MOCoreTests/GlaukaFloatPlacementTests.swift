@@ -108,16 +108,14 @@ struct GlaukaFloatPlacementTests {
     // Z4a/e: Look tylko przy usłudze ze szkicem (`draft = 1`); stara usługa bez Look.
     #expect(GlaukaFloatFlags.pill(look: false).map(\.title) == ["Write", "Speak"], "runda 3: tylko pisz i mów")
     #expect(GlaukaFloatFlags.pill(look: true).map(\.title) == ["Write", "Speak"])
-    // Z4b: skrót z ustawień, przy Off samo „Look”; skrót osobno (przygaszony mono).
-    #expect(GlaukaFloatPillItem.look.title(lookKey: "⌃⌥G") == "Look ⌃⌥G")
-    #expect(GlaukaFloatPillItem.look.title(lookKey: nil) == "Look")
-    #expect(GlaukaFloatPillItem.look.key(lookKey: "⌥V") == "⌥V" && GlaukaFloatPillItem.talk.key(lookKey: "⌥V") == nil)
+    // WP-SUPERAGENT-CC §16.4: Look bez skrótu — samo słowo.
+    #expect(GlaukaFloatPillItem.look.title == "Look")
+    #expect(GlaukaFloatFlags.menu(muted: false, look: false).map(\.title) == ["Talk", "Agent Gallery…", "Mute voice", "Hide Glauka"])
+    // WP-SUPERAGENT-CC §16.2: „Look at my screen” po Talk, domyślnie zawsze; skrót nigdy w tytule (Look bez ⌥V).
     let menu = GlaukaFloatFlags.menu(muted: false)
-    #expect(menu.map(\.title) == ["Talk", "Agent Gallery…", "Mute voice", "Hide Glauka"])
-    // Z4d: Look po Talk na tych samych warunkach co w pigułce.
-    #expect(GlaukaFloatFlags.menu(muted: false, look: true, lookKey: "⌥V").map(\.title)
-      == ["Talk", "Look ⌥V", "Agent Gallery…", "Mute voice", "Hide Glauka"])
-    #expect(GlaukaFloatFlags.menu(muted: true, look: true, lookKey: nil).map(\.title)[1] == "Look")
+    #expect(menu.map(\.title) == ["Talk", "Look at my screen", "Agent Gallery…", "Mute voice", "Hide Glauka"])
+    #expect(GlaukaFloatFlags.menu(muted: false, look: true).map(\.title)
+      == ["Talk", "Look at my screen", "Agent Gallery…", "Mute voice", "Hide Glauka"])
     let allOn = menu.allSatisfy { $0.enabled }
     #expect(allOn, "F4-APP: Agent Gallery… otwiera okno Agent Gallery")
   }

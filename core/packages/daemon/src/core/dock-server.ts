@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { DOCK_PAGE_HTML } from "./dock-page";
 import type { WorkflowRun } from "./workflows";
 import { askKey, BridgeError, ControlBridge, type DockRequest, type SettledListener } from "./control-bridge";
-import { CommanderError, defaultCommanderCapabilities, type Commander, type CommanderAction } from "./commander";
+import { CommanderError, defaultCommanderCapabilities, retiredPlanField, type Commander, type CommanderAction } from "./commander";
 import { CLOSE_ID_RE, CLOSE_MAX_IDS, FocusError, type FocusClosing, type FocusState } from "./focus";
 import { ATTENTION_MIN_TURN_MAX_MS, ATTENTION_MIN_TURN_MS, sanitizeAttentionMinTurnMs } from "./attention";
 import { COMMANDER_AUDIO_BODY_LIMIT, CommanderVoiceError } from "./commander-voice";
@@ -519,6 +519,15 @@ export type DockRoutines = RoutineIntakeHooks & Partial<DockRoutineOps> & { impo
 
 export interface DockServerHooks {
   listAgents(): DockAgent[];
+  /** WP-SUPERAGENT-CC §10.1 (P3 implements, this file dispatches): `GET|POST /api/superagent/session`, only for a sure
+   *  person of this Mac (not remote). Absent = 501 `superagent-session-unavailable`. */
+  superagentSession?: (req: { method: "GET" | "POST"; body: unknown; peer: PeerInfo | null }) => Promise<{ status: number; body: unknown }>;
+  /** WP-SUPERAGENT-CC §10.3: the field `superagentSession` of `GET /api/agents` (the shape of `GET
+   *  /api/superagent/session` without `ok`; null = no session today). Absent = no field (an older service). */
+  superagentSnapshot?: () => Record<string, unknown> | null;
+  /** WP-SUPERAGENT-CC §16.2 Prepare: `Stop` of the profile `superagent` (http hook) with `last_assistant_message`. The
+   *  text lives only in this call (never stored, logged or written). Absent = the route answers `{}` and does nothing. */
+  superagentStop?: (sid: string, text: unknown) => void;
   /** „Hide” przy wcięciu: wyciszenie sesji ukrytego agenta (`POST /api/agents/mute`; DockCore: `r3.mutes`). */
   r3?: { readonly mutes: SessionMutes };
   /** Hide this row until its group changes. False when the row is unknown. */
@@ -655,7 +664,7 @@ export interface DockServerHooks {
   clearFollow?: FollowRouteHooks["clearFollow"];
   /** POST /api/focus-group. */
   focusGroup?: FollowRouteHooks["focusGroup"];
-  // ── WP-GLAUKA-ROZMOWA (§2, §5). Brak = bez dziennika, `POST /api/glauka/did` → 501, brak `glauka` w GET /api/settings. ──
+  // ── WP-GLAUKA-ROZMOWA (§2, §5). Brak = bez dziennika i bez `glauka` w GET /api/settings (`/api/glauka/did` usunięte w 2.10.0, §16.3). ──
   glaukaJournal?: GlaukaJournalHooks | null;
 }
 
@@ -716,6 +725,12 @@ const MAX_BODY = 512 * 1024;
 /** Limit ciała tras /hook/* (PostToolUse niesie całe tool_response). */
 const HOOK_MAX_BODY = 4 * 1024 * 1024;
 const HOOK_ROUTES = new Set(["/hook/observe", "/hook/observe-lite", "/hook/decide"]);
+/** WP-SUPERAGENT-CC §10.1: the session route of the Superagent (P3 answers through `superagentSession`). */
+export const SUPERAGENT_SESSION_ROUTE = "/api/superagent/session";
+/** WP-SUPERAGENT-CC §4.5: `UserPromptSubmit` of the profile `superagent` (http). */
+export const SUPERAGENT_PROMPT_HOOK = "/hook/superagent-prompt";
+/** WP-SUPERAGENT-CC §16.2: `Stop` of the profile `superagent` (http), the answer to a Prepare request. */
+export const SUPERAGENT_STOP_HOOK = "/hook/superagent-stop";
 /** Etap 4: the `PreSkillShellCommand` hook that `modularos /ask` installs (never a hook of the hooks installer). */
 export const ASK_TYPED_ROUTE = "/ask/typed";
 
@@ -894,6 +909,8 @@ export function startDockServer(port: number, hooks: DockServerHooks, options: D
     const turns = options.agent?.turns ?? AGENT_TURNS;
     const intake = new HookIntake(bridge, hooks.sessions ?? null, Date.now,
       { turns, viewerActive: () => { viewer.prune(); return viewer.active(); }, windowEvidenceMs: options.windowEvidenceMs, codexHoldMs: options.codexHoldMs,
+        // WP-SUPERAGENT-CC §4.2: the Multiplayer bridge watches Bash requests for questions to other people.
+        askApprovals: () => options.agent?.askBridge?.() ?? null,
         codexGraceMs: options.codexGraceMs,
         // Zgoda Codexa: wystarczy podłączona aplikacja (widget czyta listę co 1–2 s), bez rozłożonej karty — karta
         // pojawia się dopiero, gdy usługa trzyma decyzję. Widz nie zmienia przy tym banerów ani decyzji Claude Code.
@@ -1050,28 +1067,26 @@ function agentsBody(hooks: DockServerHooks, ctx: DockContext, monitorOnly: boole
     ...(followed?.groups ? { groups: followed.groups } : {}),
     ...(followed?.filter ? { filter: followed.filter } : {}),
     // Widoczny szkic Glauki (identyfikator i wersja): karta na Macu widzi Send, Discard i nowy szkic z telefonu.
-    ...glaukaDraftField(hooks),
     // Etap 2 (Multiplayer): rows of the agent that answers other people; absent = an older service or no flow.
     ...mpRunsField(ctx),
+    // WP-SUPERAGENT-CC §10.3: the Superagent's session of the day (P3's hook); absent = no hook.
+    ...superagentSessionField(hooks),
     monitorOnly, serverInstanceId: ctx.serverInstanceId };
 }
 
-/** `mpRuns` w GET /api/agents: wiersze agenta odpowiadającego innym (imię, etap, od kiedy; bez treści). */
-function mpRunsField(ctx: DockContext): { mpRuns?: { taskId: string; name: string; state: string; since: number; peerId?: string }[] } {
-  let runs: { taskId: string; name: string; state: string; since: number; peerId?: string }[] | null | undefined;
+/** `mpRuns` w GET /api/agents: wiersze agenta odpowiadającego innym (imię, etap, od kiedy; etap 6: `review` i `now` — ostatni krok; bez treści). */
+function mpRunsField(ctx: DockContext): { mpRuns?: { taskId: string; name: string; state: string; since: number; peerId?: string; now?: string }[] } {
+  let runs: { taskId: string; name: string; state: string; since: number; peerId?: string; now?: string }[] | null | undefined;
   try { runs = ctx.options.multiplayer?.runs?.(); } catch { runs = null; }
   return runs ? { mpRuns: runs } : {};
 }
 
-/** `glaukaDraft` w GET /api/agents: tylko przy usłudze ze szkicami (null = brak szkicu; brak klucza = stara usługa). */
-function glaukaDraftField(hooks: DockServerHooks): { glaukaDraft?: { id: string; rev: number } | null } {
-  try {
-    const c = hooks.commander?.();
-    if (!c || typeof c.phoneDraftMark !== "function" || !c.capabilities().glauka?.draft) return {};
-    const m = c.phoneDraftMark();
-    return { glaukaDraft: m ? { id: m.id, rev: m.rev } : null };
-  } catch { return {}; }
+/** `superagentSession` w GET /api/agents (§10.3): migawka z haka P3; błąd haka = null. */
+function superagentSessionField(hooks: DockServerHooks): { superagentSession?: Record<string, unknown> | null } {
+  if (!hooks.superagentSnapshot) return {};
+  try { return { superagentSession: hooks.superagentSnapshot() ?? null }; } catch { return { superagentSession: null }; }
 }
+
 
 /** WP-REMOTE: `DockServerHandle.local` — te same funkcje co trasy, w procesie. */
 function localApi(hooks: DockServerHooks, ctx: DockContext): DockServerLocal {
@@ -1307,6 +1322,66 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
     if (!check.allow) return sendJson(res, 403, { ok: false, error: check.error });
     return sendJson(res, 200, await hooks.getConfig());
   }
+  if (url.pathname === SUPERAGENT_SESSION_ROUTE && (req.method === "GET" || req.method === "POST")) {
+    // WP-SUPERAGENT-CC §10.1: dispatch only; P3 answers. Guard: X-MC-Dock, JSON (POST), a sure person here, not remote.
+    // §16.3: the board page's owl writes here too, so its own origin passes (any other origin was refused above, before routing).
+    if (!hooks.superagentSession) return sendJson(res, 501, { ok: false, error: "superagent-session-unavailable" });
+    if ((origin !== undefined && origin !== `http://${host}`) || req.headers["x-mc-dock"] !== "1"
+      || (req.method === "POST" && !/^application\/json(?:\s*;|$)/i.test(String(req.headers["content-type"] ?? "")))) {
+      return sendJson(res, 403, { ok: false, error: "peer-unknown" });
+    }
+    const peerP = ctx.guard.identify(req);
+    peerP.catch(() => undefined);
+    let body: unknown = null;
+    if (req.method === "POST") {
+      const raw = await readBody(req, MAX_BODY);
+      try { body = JSON.parse(raw); } catch { return sendJson(res, 400, { ok: false, error: "bad-request", field: "body" }); }
+      if (!body || typeof body !== "object" || Array.isArray(body)) return sendJson(res, 400, { ok: false, error: "bad-request", field: "body" });
+    }
+    const peer = await peerP.catch((): PeerInfo | null => null);
+    if (req.socket.destroyed) return;
+    if (!peer || peer.kind !== "human" || peer.remote) return sendJson(res, 403, { ok: false, error: "peer-unknown" });
+    const r = await hooks.superagentSession({ method: req.method, body, peer });
+    return sendJson(res, r.status, r.body);
+  }
+  if (req.method === "POST" && url.pathname === SUPERAGENT_PROMPT_HOOK) {
+    // WP-SUPERAGENT-CC §4.5 (S1 pkt 7 fallback, both mechanisms): `UserPromptSubmit` (http hook of the profile
+    // `superagent`, P3). A sent question of this session whose answer came and was not handed back yet gets one fixed
+    // line in `additionalContext` (a safe name and a code, never the answer). Anything else answers `{}`.
+    if (origin !== undefined || req.headers["x-mc-dock"] !== "1"
+      || !/^application\/json(?:\s*;|$)/i.test(String(req.headers["content-type"] ?? ""))) {
+      send(res, 403, "text/plain; charset=utf-8", "Forbidden");
+      return;
+    }
+    const raw = await readHookBody(req, HOOK_MAX_BODY);
+    let o: Record<string, unknown> | null = null;
+    try { o = raw === null ? null : JSON.parse(raw) as Record<string, unknown>; } catch { o = null; }
+    let line: string | null = null;
+    if (o && typeof o === "object" && o.hook_event_name === "UserPromptSubmit" && typeof o.session_id === "string") {
+      const b = (() => { try { return ctx.agent.askBridge?.() ?? null; } catch { return null; } })();
+      line = b?.promptNote ? await b.promptNote(o.session_id).catch(() => null) : null;
+    }
+    sendJson(res, 200, line ? { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: line } } : {});
+    return;
+  }
+  if (req.method === "POST" && url.pathname === SUPERAGENT_STOP_HOOK) {
+    // WP-SUPERAGENT-CC §16.2 Prepare: `Stop` of the day session. The same guard as `/hook/superagent-prompt`; always
+    // `200 {}` (never `decision`). The service never opens `transcript_path`: only `last_assistant_message` is read,
+    // and only by the session (its own sid, a waiting Prepare request).
+    if (origin !== undefined || req.headers["x-mc-dock"] !== "1"
+      || !/^application\/json(?:\s*;|$)/i.test(String(req.headers["content-type"] ?? ""))) {
+      send(res, 403, "text/plain; charset=utf-8", "Forbidden");
+      return;
+    }
+    const raw = await readHookBody(req, HOOK_MAX_BODY);
+    let o: Record<string, unknown> | null = null;
+    try { o = raw === null ? null : JSON.parse(raw) as Record<string, unknown>; } catch { o = null; }
+    if (o && typeof o === "object" && !Array.isArray(o) && o.hook_event_name === "Stop" && typeof o.session_id === "string" && hooks.superagentStop) {
+      try { hooks.superagentStop(o.session_id, o.last_assistant_message); } catch { /* Prepare is an extra */ }
+    }
+    sendJson(res, 200, {});
+    return;
+  }
   if (req.method === "GET" && url.pathname === "/api/sessions") {
     // Bez efektów ubocznych (nie dotyka lease). Rekord sesji nie niesie treści — idzie cały.
     const state = hooks.sessions?.state;
@@ -1412,6 +1487,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
       return false;
     };
     if (["/api/commander/plan", "/api/commander/send", "/api/commander/transcribe"].includes(url.pathname)) {
+      // WP-SUPERAGENT-CC §16.3: rozmowa z personą i „+” z kontekstem przeszły do sesji dnia Superagenta (bez modelu, bez straży).
+      const retired = url.pathname === "/api/commander/plan" ? retiredPlanField(o) : null;
+      if (retired) return sendJson(res, 410, { ok: false, error: "retired", field: retired });
       const commander = hooks.commander?.();
       if (!commander) throw new CommanderError(503, "The assistant is not available in this session.");
       if (url.pathname.endsWith("/transcribe")) {
@@ -1423,21 +1501,14 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
         finally { res.off("close", cancel); }
       }
       if (url.pathname.endsWith("/plan")) {
-        // Glauka niesie skrót dnia z promptami wszystkich sesji (§5.4): agent nie czyta go przez curl.
-        if (o.persona === "glauka" && !(await guard("/api/commander/plan", null))) return;
-        // „+” we wcięciu (`spawnFor`): prompt nowego agenta niesie streszczenie pracy innych sesji — ta sama straż co plan
-        // z akcjami (agent-klient z innej sesji = 403), zanim zapytamy model.
-        if (o.spawnFor !== undefined && !(await guard("/api/commander/plan", "commander"))) return;
-        // Glauka widzi pytania agentów (decyzje mostka) tak jak widget. Klient, który rozłączył się przed odpowiedzią,
-        // przerywa wywołanie modelu (wynik nie trafi do wątku, którego nikt nie zobaczy).
+        // Planer widzi pytania agentów (decyzje mostka) tak jak widget. Klient, który rozłączył się przed odpowiedzią,
+        // przerywa wywołanie modelu.
         const left = new AbortController();
         const gone = () => { if (!res.writableEnded) left.abort(); };
         res.once("close", gone);
         if (res.destroyed) left.abort();
         let plan: Awaited<ReturnType<typeof commander.plan>>;
-        // Pliki z wiadomości Glauka czyta tylko dla pewnego człowieka na tym Macu (guard wyżej ustalił klienta).
-        const human = o.persona === "glauka" && (peer as PeerInfo | null)?.kind === "human" && !(peer as PeerInfo | null)?.remote;
-        try { plan = await commander.plan(o, { decorate: (rows) => bridge.decorate(rows), signal: left.signal, human }); }
+        try { plan = await commander.plan(o, { decorate: (rows) => bridge.decorate(rows), signal: left.signal }); }
         finally { res.off("close", gone); }
         const actions: CommanderAction[] = Array.isArray((plan as { actions?: unknown })?.actions) ? (plan as { actions: CommanderAction[] }).actions : [];
         if (!actions.length) return sendJson(res, 200, { ok: true, plan });
@@ -1451,17 +1522,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
       if (!(await guard("/api/commander/send", "commander"))) return;
       return sendJson(res, 200, await commander.send(o, { peer }));
     }
-    if (url.pathname === "/api/glauka/did") {
-      // WP-GLAUKA-ROZMOWA §5.3: klient wykonał akcję z rozmowy → wpis `glauka` w dzienniku i notka w wątku.
-      const commander = hooks.commander?.();
-      if (!commander || !hooks.commander?.()?.capabilities().glauka) return sendJson(res, 501, { ok: false, error: "glauka-unavailable" });
-      if (!(await guard("/api/glauka/did", null))) return;
-      // Odbiór 2 #13: jak reszta tras Glauki (Z5) — tylko pewny człowiek; nieustalony klient przy lsof-error/timeout = 403.
-      if ((peer as PeerInfo | null)?.kind !== "human") return sendJson(res, 403, { ok: false, error: "peer-unknown" });
-      return sendJson(res, 200, commander.did(o));
-    }
-    if (url.pathname === "/api/glauka/advisors" || url.pathname === "/api/glauka/advisors/context" || url.pathname === "/api/glauka/advisor/ask") {
-      // Agent Gallery 1B (kontrakt §2): doradcy, kontekst, opinia — logika w glauka-routes.ts (przez Commander); tylko pewny człowiek.
+    if (url.pathname === "/api/glauka/advisors") {
+      // Agent Gallery 1B (kontrakt §2): doradcy — logika w glauka-routes.ts (przez Commander); tylko pewny człowiek.
+      // §16.3: `/advisors/context` i `/advisor/ask` = 404 (doradca idzie do sesji dnia: `POST /api/superagent/session`).
       const commander = hooks.commander?.();
       if (!commander?.glaukaFiles()) return sendJson(res, 501, { ok: false, error: "glauka-gallery-unavailable" });
       if (!(await guard(url.pathname as GuardedRoute, null))) return;
@@ -1486,21 +1549,6 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
       const r = await hooks.glaukaModels(o);
       return sendJson(res, r.status, r.body);
     }
-    if (url.pathname === "/api/glauka/read") {
-      // Zgoda na odczyt pliku spoza projektów i notatek (karta „Read …?”): tylko pewny człowiek na tym Macu.
-      const commander = hooks.commander?.();
-      if (!commander?.glaukaFiles()) return sendJson(res, 501, { ok: false, error: "glauka-read-unavailable" });
-      if (!(await guard("/api/glauka/read", null))) return;
-      const p = peer as PeerInfo | null;
-      if (p?.kind !== "human" || p.remote) return sendJson(res, 403, { ok: false, error: "peer-unknown" });
-      const left = new AbortController();
-      const gone = () => { if (!res.writableEnded) left.abort(); };
-      res.once("close", gone);
-      try {
-        const r = await commander.glaukaRead(o, { decorate: (rows) => bridge.decorate(rows), signal: left.signal });
-        return sendJson(res, r.status, r.body);
-      } finally { res.off("close", gone); }
-    }
     if (url.pathname === "/api/glauka/card") {
       // Karta agenta: co Glauka wie o sesji (streszczenie transkryptu, maska przed zapisem); tylko pewny człowiek.
       if (!hooks.agentCard) return sendJson(res, 501, { ok: false, error: "cards-unavailable" });
@@ -1518,16 +1566,6 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
       if (!(await guard("/api/onboarding", null))) return;
       if ((peer as PeerInfo | null)?.kind !== "human") return sendJson(res, 403, { ok: false, error: "peer-unknown" });
       const r = await commander.onboardingRoute(o);
-      return sendJson(res, r.status, r.body);
-    }
-    if (url.pathname === "/api/glauka/prompt" || url.pathname === "/api/glauka/sent" || url.pathname.startsWith("/api/glauka/draft")) {
-      // GLAUKA-AUTOPILOT §13: prompt w plikach, szkic, wysyłka i dziennik wysłanych — cała logika w glauka-routes.ts (przez Commander).
-      const commander = hooks.commander?.();
-      if (!commander?.glaukaFiles()) return sendJson(res, 501, { ok: false, error: url.pathname === "/api/glauka/prompt" ? "glauka-prompt-unavailable" : "glauka-draft-unavailable" });
-      if (!GUARDED_ROUTES.has(url.pathname)) return sendJson(res, 404, { ok: false, error: "not-found" });
-      if (!(await guard(url.pathname as GuardedRoute, null))) return;
-      if ((peer as PeerInfo | null)?.kind !== "human") return sendJson(res, 403, { ok: false, error: "peer-unknown" }); // Z5: tylko pewny człowiek
-      const r = url.pathname === "/api/glauka/prompt" ? await commander.glaukaPrompt(o) : await commander.glaukaRoute(url.pathname, o);
       return sendJson(res, r.status, r.body);
     }
     if (url.pathname === "/api/hooks/request") {

@@ -1,4 +1,9 @@
-/** Multiplayer, recipient side: hand an approved request to the session the person chose and collect the answer.
+/** Multiplayer, recipient side: hand a prompt from another Mac of ours (`own-prompt`) to the session the person chose
+ *  and collect the answer.
+ *
+ *  WP-SUPERAGENT-CC §4.5, §7.4 (2.10): nothing of another person is typed into a session any more. A request of a
+ *  person still waiting here for its hand-off (approved by an older build for a session) fails `recipient-restarted`
+ *  without any send; one already handed off ends as before (Stop of that session, or a stop).
  *
  *  - One prompt, built by code from a template, sent through InputService as caller `peer` with a one-time grant.
  *    The grant is minted only while the task is `allowed` and nothing was handed off yet; a send whose text may
@@ -17,7 +22,7 @@
  *    prompt in the transcript = typed (WORKING; a turn that already ended is finished at once), otherwise FAILED
  *    `not-confirmed` (it may be in the terminal). Three truths for the sender: typed, nothing typed, not confirmed.
  *  - Working ends on Stop of that session: answer = assistant text after the marked prompt (masked, ≤ 16 000
- *    characters) → `answered` (or `answer-ready` when the person reviews answers first). StopFailure → FAILED.
+ *    characters) → `answered` (or `answer-ready` when the person reviews answers to that pair first, etap 6: the default). StopFailure → FAILED.
  *  - Restart: a `working` task is finished from the transcript when the session is idle again, waits for Stop when
  *    it is not, and fails with `recipient-restarted` when the marked prompt is missing or the session is gone. A
  *    session not on the board yet (the board has not read its sessions) is waited for, up to EXEC_WAIT_MS.
@@ -29,7 +34,7 @@ import { maskForPeer } from "./mask";
 import type { GrantBook } from "./grants";
 import { BUSY_REASONS, type FlowHost } from "./host";
 import type { MpJournal } from "./journal";
-import { newMarker, ownPrompt, recipientPrompt } from "./prompt-templates";
+import { newMarker, ownPrompt } from "./prompt-templates";
 import { StoreError, type MultiplayerStore } from "./store";
 import { PersistError } from "./fsx";
 import { safeFileName, type TaskFiles } from "./task-files";
@@ -54,7 +59,8 @@ export interface ExecutorDeps {
   host: FlowHost;
   files: TaskFiles;
   now: () => number;
-  reviewAnswers: () => boolean;
+  /** Etap 6: the answer to this pair waits for the person here's Send (per pair; the default). */
+  review: (peerId: string) => boolean;
   log?: LogFn;
   /** Live view: the task started working (also after a restart) / is about to finish (last read of the tap). */
   onWorking?: (t: InboundTask) => void;
@@ -171,6 +177,8 @@ export class Executor {
   private async run(taskId: string): Promise<void> {
     let t = this.d.store.getInbound(taskId);
     if (!t || t.state !== "allowed" || !t.agentSid || t.executor?.kind === "codex-task") return;
+    // §7.4: another person's request is never typed into a session (only a prompt from another Mac of ours is).
+    if (t.kind !== "own-prompt") { if (!t.handedOffAt) this.fail(t, "recipient-restarted", "allowed"); return; }
     let sid = t.agentSid;
     const session = this.d.host.sessions().find((s) => s.sid === sid);
     if (!session) { this.fail(t, "agent-unavailable", "allowed"); return; }
@@ -201,12 +209,8 @@ export class Executor {
       // `ownControl` off has none of its own and ends as `agent-unavailable` (nothing was typed).
       if (this.d.permitted && !this.d.permitted(t)) { this.fail(t, this.unpermittedReason(t), "allowed"); return; }
       // Stage 1c: a prompt from another Mac of ours goes as the owner's instruction, as caller `own`.
-      const own = t.kind === "own-prompt";
-      const text = own
-        ? ownPrompt({ marker, fromName: name, text: quote, requestFile, terminalApp: s.terminalApp })
-        : recipientPrompt({ taskId: t.id, marker, fromName: name, fromLogin: t.owner, kind: t.kind, quote, requestFile,
-          attachment: att, terminalApp: s.terminalApp });
-      const caller = own ? "own" as const : "peer" as const;
+      const text = ownPrompt({ marker, fromName: name, text: quote, requestFile, terminalApp: s.terminalApp });
+      const caller = "own" as const;
       const grant = this.d.grants.issue(caller, sid, text, t.id);
       const sending = this.d.host.send({ sid, text, caller, grant });
       this.sending.set(taskId, sending);
@@ -276,8 +280,8 @@ export class Executor {
     if (!cur || cur.state !== "working") return; // canceled meanwhile: the answer is dropped
     if (!read.found) { this.fail(cur, "error", "working"); return; }
     const answer = buildAnswer(read.text);
-    // "Review answers" is about replies to other people; a prompt from another Mac of ours answers straight away.
-    const review = cur.kind !== "own-prompt" && this.d.reviewAnswers();
+    // Review is about replies to other people; a prompt from another Mac of ours answers straight away.
+    const review = cur.kind !== "own-prompt" && this.d.review(cur.peerId);
     const now = this.d.now();
     // The other side reads the answer only once it is on disk. A failed write keeps the task working; the same turn is
     // read again a little later (a few times) and after a restart (`recover`).

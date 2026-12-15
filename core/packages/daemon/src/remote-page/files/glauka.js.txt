@@ -1,46 +1,39 @@
-/* modularOS remote — Glauka na telefonie (W11, paczka II-6 w części „brief i rozmowa”). Osobny klasyczny skrypt obok app.js,
+/* modularOS remote — sowa na telefonie (WP-SUPERAGENT-CC §16.2, 2.10.0: jeden mózg). Osobny klasyczny skrypt obok app.js,
    te same zasady CSP: bez eval i bez wstawiania HTML; treść z usługi WYŁĄCZNIE przez textContent.
-   app.js woła window.moGlauka(host) raz przed startem i dostaje wąskie wejścia: brief nad listą agentów, wątek z Glauką,
-   karta szkicu z Send i Discard, adresat „Glauka” w pigułce i w arkuszu „Talk to”, karta agenta w widoku sesji.
-   Send odsyła identyfikator szkicu, numer wersji i odcisk z karty na ekranie, nigdy treść promptu. */
+   app.js woła window.moGlauka(host) raz przed startem i dostaje wąskie wejścia: brief nad listą agentów, wątek z sową,
+   adresat „Glauka” w pigułce i w arkuszu „Talk to”, karta agenta w widoku sesji.
+   Pytanie idzie do sesji dnia Superagenta na Macu (`glauka.ask {text}`); odpowiedź sesji wraca w `state.get`
+   (`glauka.session.lastReply`, po masce) i pokazuje się pod pytaniem, gdy `lastReplyAt` jest późniejsze niż chwila wysłania.
+   Szkiców, Send i Discard już nie ma. */
 (function () {
   "use strict";
-  var ARM_MS = 600;            // jak zgoda zwykłym przyciskiem: Send i Discard budzą się 600 ms po pokazaniu tej wersji
-  var THREAD_MS = 20 * 60000;  // wątek rozmowy żyje tyle, co wątek Glauki w usłudze
   var BRIEF_AWAY_MS = 10 * 60000;
+  var REPLY_WAIT_MS = 5 * 60000; // po tylu minutach bez odpowiedzi sesji pytanie zostaje jako wysłane, bez czekania
 
   window.moGlauka = function (h) {
     if (window.moGlauka.done) return null;
     window.moGlauka.done = true;
     var S = h.S, el = h.el, add = h.add, button = h.button;
-    var TEXTS = {
-      "glauka-off": "Glauka needs Claude Code or Codex on your Mac.",
-      "glauka-busy": "Glauka is still answering. Try again in a moment.",
-      "glauka-error": "Glauka couldn’t answer. Try again.",
-      "model-timeout": "Glauka took too long to answer. Try again.",
-      "calls-limit": "Glauka has used her model calls for now. Try again later.",
-      "draft-gone": "This draft isn’t there anymore.",
-      "draft-changed": "The draft changed. Check it and send again.",
-      "reach": "The agent can’t take this draft now. Nothing was sent."
+    /* Odmowy sesji dnia (409) mają własne zdania: kod „no-session” z innym statusem niż 401 nie znaczy wylogowania. */
+    var ASK_TEXTS = {
+      "no-session": "Your Superagent isn’t open on your Mac. Open it there first.",
+      "needs-you": "Your Superagent is waiting for you on your Mac.",
+      "busy": "Your Superagent is busy. Try again in a moment.",
+      "unsafe-mode": "Your Superagent runs in a mode that can’t take messages from your phone.",
+      "mode-unknown": "Your Mac can’t tell your Superagent’s mode yet. Try again in a moment.",
+      "bad-text": "This message can’t be sent. Use plain text.",
+      "unavailable": "Your Mac can’t take this message now."
     };
-    for (var k in TEXTS) h.errors[k] = TEXTS[k];
-    var G = { cid: null, at: 0, ex: [], thinking: false, draft: null, mark: "", note: null, busy: false, brief: null, away: 0 };
+    function askText(e) {
+      var code = e && e.code;
+      if (code && ASK_TEXTS[code] && e.status !== 401) return ASK_TEXTS[code];
+      return h.errorText(code, e && e.extra);
+    }
+    var G = { ex: [], brief: null, away: 0 };
 
     function on() { return !!(S.state && S.state.glauka && S.state.glauka.talk); }
     function who() { return { id: "glauka", name: "Glauka", group: "idle", glauka: true }; }
     function petMark() { return S.pet ? h.glauka("sm") : null; }
-    function cid() {
-      var b = crypto.getRandomValues(new Uint8Array(6)), s = "c_";
-      for (var i = 0; i < b.length; i++) s += (b[i] < 16 ? "0" : "") + b[i].toString(16);
-      return s;
-    }
-    function markOf(d) { return d ? d.id + "|" + d.rev + "|" + d.sig : ""; }
-    /** Nowy szkic albo nowa wersja: zdanie „draft changed” zostaje tylko, gdy przyszło z odmowy. */
-    function setDraft(d, keepNote) {
-      if (markOf(d) !== markOf(G.draft) && !keepNote) G.note = null;
-      G.draft = d || null;
-      G.mark = markOf(G.draft);
-    }
 
     /* ── brief: po zimnym starcie i po powrocie po co najmniej 10 min w tle ── */
     /** „Od ostatniego otwarcia” = ostatnia udana odpowiedź Maca przed tym otwarciem (`lastOkAt`; odpytywanie nadpisze je dopiero
@@ -57,34 +50,44 @@
       hero.appendChild(add(el("div", "briefw"), p, sig));
     }
 
-    /* ── rozmowa ── */
+    /* ── rozmowa: pytanie do sesji dnia, odpowiedź z `state.get` ── */
     function ask(input, send) {
       var text = input.value.trim();
-      if (!text || G.thinking || !h.online()) return;
-      if (!G.cid || Date.now() - G.at > THREAD_MS) G.cid = cid();
-      G.at = Date.now();
-      var x = { you: text, state: "thinking" }, forId = input.__for;
+      if (!text || pendingAsk() || !h.online()) return;
+      var x = { you: text, state: "sending", sentAt: 0 }, forId = input.__for;
       G.ex.push(x); if (G.ex.length > 12) G.ex.shift();
-      G.thinking = true; S.toBottom = true;
+      S.toBottom = true;
       input.value = ""; h.grow(input); send.disabled = true;
       h.refreshNow();
-      h.call("glauka.ask", { text: text, conversationId: G.cid }).then(function (b) {
-        G.thinking = false;
-        var r = b.reply || {};
-        if (typeof r.conversationId === "string") G.cid = r.conversationId;
-        x.state = "ok"; x.say = r.say || ""; x.points = r.points || [];
-        setDraft(b.draft);
-        S.toBottom = true; h.refreshNow();
+      h.call("glauka.ask", { text: text }).then(function (b) {
+        x.state = "sent"; x.sentAt = typeof b.sentAt === "number" ? b.sentAt : Date.now();
+        x.say = b.reply && typeof b.reply.say === "string" ? b.reply.say : "Sent to your Superagent.";
+        take(b.session);
+        S.toBottom = true; h.pollNow(); h.refreshNow();
       }, function (e) {
-        G.thinking = false;
         var code = e && e.code;
-        // Pytanie wraca do pola tylko, gdy pole jest puste i nadal należy do Glauki; inaczej zostaje w rozmowie jako nieudane.
-        if ((code === "network" || code === "offline" || code === "aborted" || code === "no-session") && !input.value.trim() && input.__for === forId) {
+        // Pytanie wraca do pola tylko, gdy pole jest puste i nadal należy do sowy; inaczej zostaje w rozmowie jako nieudane.
+        if ((code === "network" || code === "offline" || code === "aborted") && !input.value.trim() && input.__for === forId) {
           G.ex.splice(G.ex.indexOf(x), 1); input.value = text; h.grow(input); h.toast(h.errorText(code)); h.refreshNow(); return;
         }
-        x.state = "failed"; x.err = h.errorText(code, e && e.extra);
+        x.state = "failed"; x.err = askText(e);
         h.refreshNow();
       });
+    }
+    function pendingAsk() { return G.ex.some(function (x) { return x.state === "sending"; }); }
+    /** Odpowiedź sesji późniejsza niż wysłanie ostatniego czekającego pytania trafia pod nie; po 5 min czekanie gaśnie. */
+    function take(sess) {
+      var t = Date.now();
+      for (var i = G.ex.length - 1; i >= 0; i--) {
+        var x = G.ex[i];
+        if (x.state !== "sent") continue;
+        if (sess && typeof sess.lastReply === "string" && sess.lastReply && typeof sess.lastReplyAt === "number" && sess.lastReplyAt > x.sentAt) {
+          x.state = "ok"; x.reply = sess.lastReply; return true;
+        }
+        if (t - x.sentAt > REPLY_WAIT_MS) { x.state = "waited"; return true; }
+        return false;
+      }
+      return false;
     }
 
     function thread(th) { var t = build(); if (t) th.appendChild(t); }
@@ -94,81 +97,27 @@
       if (old && fresh) host.replaceChild(fresh, old); else if (old) host.removeChild(old); else if (fresh) host.appendChild(fresh);
     }
     function build() {
-      if (!G.ex.length && !G.draft) return null;
+      if (!G.ex.length) return null;
       var box = el("div", "gth"); box.id = "gthread";
       G.ex.forEach(function (x) {
-        if (x.state === "note") {
-          var n = el("div", "did" + (x.ok ? "" : " no")); n.setAttribute("data-gnote", "1");
-          add(n, h.icon(x.ok ? "check" : "x"), el("b", null, "Glauka"), el("span", null, x.text));
-          box.appendChild(n); return;
-        }
         box.appendChild(add(el("div", "me"), el("span", "to", "to Glauka"), el("p", null, x.you)));
         var g = el("div", "gl" + (x.state === "failed" ? " bad" : "")); g.setAttribute("data-g", x.state);
-        if (x.state === "thinking") g.appendChild(el("p", "gst", "Thinking…"));
+        if (x.state === "sending") g.appendChild(el("p", "gst", "Sending…"));
         else if (x.state === "failed") g.appendChild(el("p", null, x.err));
+        else if (x.state === "ok") g.appendChild(el("p", null, x.reply));
         else {
           g.appendChild(el("p", null, x.say));
-          if (x.points.length) { var ul = el("ul"); x.points.forEach(function (p) { ul.appendChild(el("li", null, p)); }); g.appendChild(ul); }
+          if (x.state === "sent") g.appendChild(el("p", "gst", "Waiting for the answer…"));
         }
         box.appendChild(g);
       });
-      if (G.draft) box.appendChild(draftCard(G.draft));
       return box;
     }
 
-    /* ── karta szkicu: cała treść, adresat, Send i Discard dla tej jednej wersji ── */
-    function draftCard(d) {
-      var key = "gd|" + markOf(d);
-      var c = el("section", "card gd"); c.id = "gdraft"; c.setAttribute("data-draft", d.id);
-      var head = el("header");
-      add(head, petMark(), el("b", null, d.to ? "Draft for " + d.to.name : "Draft"), el("span", "m", (d.rev > 1 ? "v" + d.rev + " · " : "") + (d.waiting ? "+" + d.waiting + " waiting" : "from Glauka")));
-      c.appendChild(head);
-      var p = el("p", "gp", d.prompt); p.id = "gdraft-prompt"; c.appendChild(p);
-      var shown = { draftId: d.id, rev: d.rev, sig: d.sig };
-      var send = button("btn pri", "Send", function () { act("glauka.send", shown, key); });
-      var drop = button("btn", "Discard", function () { act("glauka.discard", shown, key); });
-      send.id = "gdraft-send"; drop.id = "gdraft-discard";
-      send.setAttribute("data-arm", key); drop.setAttribute("data-arm", key);
-      if (!d.canSend) send.setAttribute("data-blocked", d.masked ? "masked" : "reach");
-      send.disabled = !d.canSend || G.busy || !h.online() || !h.armed(key);
-      drop.disabled = G.busy || !h.online() || !h.armed(key);
-      if (G.busy) send.textContent = "Sending…";
-      c.appendChild(add(el("div", "acts"), send, drop));
-      if (G.note) { var n = el("p", "note warn", G.note); n.id = "gdraft-changed"; n.setAttribute("role", "status"); c.appendChild(n); }
-      if (d.note) { var w = el("p", "note", d.note); w.id = "gdraft-note"; c.appendChild(w); }
-      h.arm(c, key);
-      return c;
-    }
-    function act(kind, shown, key) {
-      if (G.busy || S.busy || !h.online() || !h.armed(key)) return;
-      G.busy = S.busy = true; h.refreshNow();
-      h.call(kind, shown).then(function (b) {
-        G.busy = S.busy = false;
-        var name = G.draft && G.draft.to ? G.draft.to.name : "the agent";
-        if (kind === "glauka.send") G.ex.push({ state: "note", ok: b.outcome === "sent", text: b.text || (b.outcome === "sent" ? "Sent to " + name + "." : "Not sent.") });
-        else G.ex.push({ state: "note", ok: false, text: "Discarded the draft for " + name + "." });
-        setDraft(b.draft);
-        S.toBottom = true; h.pollNow(); h.refreshNow();
-      }, function (e) {
-        G.busy = S.busy = false;
-        var code = e && e.code, j = e && e.extra;
-        if (code === "draft-changed" || code === "draft-gone" || code === "masked" || code === "reach") {
-          // Odmowa: karta pokazuje wersję, którą usługa trzyma teraz, i zdanie dlaczego. Nic nie wyszło.
-          setDraft(j && "draft" in j ? j.draft : G.draft, true);
-          G.note = h.errorText(code);
-        } else h.toast(h.errorText(code, j));
-        h.refreshNow();
-      });
-    }
-
-    /* ── stan: odcisk widocznego szkicu z `state.get` → dociągnięcie szkicu, gdy zmienił się gdzie indziej ── */
+    /* ── stan: ostatnia odpowiedź sesji dnia z `state.get` ── */
     function state(st) {
-      var m = st && st.glauka ? st.glauka.draft : null;
-      var mk = m ? m.id + "|" + m.rev + "|" + m.sig : "";
-      if (mk === G.mark || G.busy) return;
-      if (!m) { setDraft(null); return; }
-      G.mark = mk;
-      h.call("glauka.draft", {}).then(function (b) { if (!G.busy) { setDraft(b.draft); h.refreshNow(); } }, function () { G.mark = ""; });
+      var sess = st && st.glauka ? st.glauka.session : null;
+      if (take(sess)) h.refreshNow();
     }
 
     /* ── adresat „Glauka” w arkuszu „Talk to” ── */

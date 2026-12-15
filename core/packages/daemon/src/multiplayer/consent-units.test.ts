@@ -1,6 +1,6 @@
-/** Multiplayer consent, pure conditions without a rig, a network or a Codex process: an approval is bound to the
- *  executor the person saw (another session's hash = 409 `content-changed`, nothing written), and an answer with a
- *  strong secret never leaves (409 `strong-secret`, nothing written). A fast check, so a regression here is never
+/** Multiplayer consent, pure conditions without a rig, a network or a Codex process: a retired executor is refused
+ *  (409 `executor-retired`, nothing written), and an answer with a strong secret never leaves (409 `strong-secret`,
+ *  nothing written). A fast check, so a regression here is never
  *  mistaken for a slow or busy machine. */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -10,6 +10,7 @@ import type { Executor } from "./executor";
 import { GrantBook } from "./grants";
 import type { FlowHost, FlowSession } from "./host";
 import { OutboundError } from "./outbound";
+import { SchemaError } from "./schema";
 import type { InboundTask, PeerRecord } from "./types";
 
 const NOW = 1_700_000_000_000;
@@ -48,19 +49,24 @@ function consentOf(t: InboundTask): { c: Consent; writes: string[] } {
 
 const refused = (status: number, code: string) => (e: unknown) => e instanceof OutboundError && e.status === status && e.code === code;
 
-test("allow: the hash of one session's card never approves another session (409 content-changed, nothing written)", async () => {
+test("allow (WP-SUPERAGENT-CC §10.2): a session or a Codex task is never the executor of a person's request any more (409 executor-retired, nothing written); a plain message answers answer-instead", async () => {
   const t = task("ask-agent");
   const { c, writes } = consentOf(t);
-  const rows = (await c.agents(t.id) as { agents: { sid: string; contentHash: string }[] }).agents;
-  const h1 = rows.find((r) => r.sid === S1.sid)!.contentHash, h2 = rows.find((r) => r.sid === S2.sid)!.contentHash;
-  assert.ok(h1 && h2 && h1 !== h2, "each session has its own hash");
-  await assert.rejects(c.allow(t.id, { contentHash: h1, executor: { kind: "claude-session", sid: S2.sid } }), refused(409, "content-changed"));
-  await assert.rejects(c.allow(t.id, { contentHash: t.contentHash, executor: { kind: "claude-session", sid: S1.sid } }), refused(409, "content-changed"),
-    "the bare content hash is not the approval of any executor");
-  assert.deepEqual(writes, []);
-  // Control: the hash of the session picked passes the check and is written.
-  await c.allow(t.id, { contentHash: h2, executor: { kind: "claude-session", sid: S2.sid } });
-  assert.deepEqual(writes, ["commitInbound", "exec.start"]);
+  await assert.rejects(c.allow(t.id, { contentHash: "A".repeat(43), executor: { kind: "claude-session", sid: S1.sid } }), refused(409, "executor-retired"));
+  await assert.rejects(c.allow(t.id, { contentHash: "A".repeat(43), executor: { kind: "codex-task", project: "prj_" + "a".repeat(22) } }), refused(409, "executor-retired"));
+  await assert.rejects(c.allow(t.id, { contentHash: "A".repeat(43), agent: S2.sid }), (e: unknown) => e instanceof SchemaError, "the older body is malformed (400)");
+  const m = task("ask-person");
+  const mc = consentOf(m);
+  await assert.rejects(mc.c.allow(m.id, { contentHash: "A".repeat(43), executor: { kind: "claude-session", sid: S1.sid } }), refused(409, "answer-instead"));
+  assert.deepEqual([...writes, ...mc.writes], []);
+});
+
+test("superagentKind (§6.1): only a request to the agent; a plain message, a request to update, a chain or a file never go to the agent", () => {
+  const t = task("ask-agent");
+  assert.equal(Consent.superagentKind(t), true);
+  assert.equal(Consent.superagentKind(task("ask-person")), false);
+  assert.equal(Consent.superagentKind({ ...t, note: "update" }), false);
+  assert.equal(Consent.superagentKind({ ...t, depth: 1 }), false);
 });
 
 test("answer: a strong secret never leaves (409 strong-secret, nothing sealed or written), also with confirm", async () => {

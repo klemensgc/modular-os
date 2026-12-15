@@ -178,7 +178,7 @@ survey set up and does not send them.
 ## Events and properties
 
 <!-- telemetry-table:start (generated from schema.json, do not edit) -->
-Schema version 8. Events can also carry: `schema_version` (whole number 1–9999), `app_version` (version), `build` (whole number 0–999999), `service_version` (version), `commit` (short_sha), `channel` (one of stable, candidate, dev, other), `os_version` (version), `arch` (one of arm64, x86_64), `component` (one of app, service, board, installer, updater, site), `sample_rate` (number 0–1), `$process_person_profile` (always false), `$geoip_disable` (always true).
+Schema version 9. Events can also carry: `schema_version` (whole number 1–9999), `app_version` (version), `build` (whole number 0–999999), `service_version` (version), `commit` (short_sha), `channel` (one of stable, candidate, dev, other), `os_version` (version), `arch` (one of arm64, x86_64), `component` (one of app, service, board, installer, updater, site), `sample_rate` (number 0–1), `$process_person_profile` (always false), `$geoip_disable` (always true).
 
 | Event | Kind | Sent by | What it says | Properties |
 |---|---|---|---|---|
@@ -206,10 +206,7 @@ Schema version 8. Events can also carry: `schema_version` (whole number 1–9999
 | `agent_started` | automatic | service | An agent was started. | `provider`: one of claude, codex; `source`: one of widget, glauka, phone, gallery, plugin; `result`: one of ok, failed; `error_class`: error_class |
 | `agent_question_answered` | automatic | service | An agent question was answered. | `kind`: one of permission, input, decision; `source`: one of widget, board, phone, voice, plugin; `answer_time`: time range (lt_100ms, lt_1s, lt_5s, lt_30s, lt_2m, lt_10m, gte_10m) |
 | `glauka_message_sent` | automatic | app | A message to Glauka was sent (no content). | `input`: one of text, voice; `drafts_open`: whole number 1–2; `with_look`: yes/no |
-| `glauka_plan_finished` | automatic | service | Glauka finished planning. | `result`: one of ok, error; `error_class`: error_class; `deliveries`: whole number 0–9; `actions`: whole number 0–9; `spawn`: yes/no; `latency`: time range (lt_100ms, lt_1s, lt_5s, lt_30s, lt_2m, lt_10m, gte_10m); `engine`: one of claude, codex |
-| `glauka_send_finished` | automatic | app | Glauka deliveries were sent. | `ok`: whole number 0–9; `failed`: whole number 0–9; `undone`: yes/no |
 | `look_used` | automatic | service | Look was used. | `mode`: one of image, text; `masked_hits`: count range (0, 1, 2_5, 6_20, 21_100, gt_100); `duration`: time range (lt_100ms, lt_1s, lt_5s, lt_30s, lt_2m, lt_10m, gte_10m) |
-| `advisor_asked` | automatic | service | An advisor was asked. | `advisor_kind`: one of builtin, custom; `files`: whole number 0–9; `size`: count range (0, 1, 2_5, 6_20, 21_100, gt_100); `result`: one of ok, failed; `error_class`: error_class; `duration`: time range (lt_100ms, lt_1s, lt_5s, lt_30s, lt_2m, lt_10m, gte_10m) |
 | `gallery_agent_enabled` | automatic | app | A gallery agent was turned on or off. | `agent_kind`: one of builtin, custom; `on`: yes/no |
 | `voice_used` | automatic | app | Voice input was used. | `engine`: one of local, cloud; `result`: one of ok, error, limit; `error_class`: error_class |
 | `routine_detection_finished` | automatic | service | Routine detection ended. | `result`: one of ok, failed; `detected`: whole number 0–20 |
@@ -243,3 +240,6 @@ Schema version 8. Events can also carry: `schema_version` (whole number 1–9999
 - Version 5: reports you write (`feedback_submitted`), the notice event, and the list above.
 - Version 6: reports sent by the guide or another local agent (`entry` guide or agent, kind `setup_note`), and the
   setup-flow events `agent_op_finished` and `guide_step_marked`.
+- Version 9 (2.10.0): Glauka no longer has a model of her own, so `glauka_plan_finished`, `glauka_send_finished` and
+  `advisor_asked` are deprecated. The daily count `glauka_messages` now counts messages sent to your Superagent
+  session from the owl, Look, an advisor, the phone or the + field (before 2.10.0 it counted sent Glauka drafts).

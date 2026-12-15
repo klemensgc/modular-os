@@ -16,6 +16,8 @@ private final class Service: DaemonPoster, @unchecked Sendable {
     advisor("offer", "The Closer", state: "ready", paths: []),
   ]
   var ops: [[String: Any]] = []
+  /// Every path the Hub posted to (2.10.0: never `/api/glauka/advisors/context`, the route is gone).
+  var posted: [String] = []
   var failFor: Set<String> = []
   var failure = (status: 500, code: "write-failed")
 
@@ -26,6 +28,7 @@ private final class Service: DaemonPoster, @unchecked Sendable {
 
   func postJSON(path: String, body: Data, timeoutMs: Int, completion: @escaping @Sendable (LocalHTTPResult) -> Void) {
     let b = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+    posted.append(path)
     var status = 200
     var out: [String: Any] = ["ok": true]
     if path == GalleryClient.advisorsPath {
@@ -42,8 +45,6 @@ private final class Service: DaemonPoster, @unchecked Sendable {
         out["advisor"] = advisors[i]
       default: status = 400; out = ["ok": false, "error": "bad-op"]
       }
-    } else if path == GalleryClient.contextPath {
-      out["report"] = ["files": [], "skipped": [], "chars": 10, "max": 24_000]
     } else {
       status = 404
     }
@@ -129,8 +130,9 @@ private func press(_ host: HubWindowHost, _ code: UInt16, _ chars: String) {
     #expect(service.ops("add-path").allSatisfy { $0["path"] as? String == "/tmp/hub-test/B" })
     #expect(service.ops("save").isEmpty && service.ops("confirm").isEmpty, "the Hub never saves the whole advisor or confirms all paths")
     #expect(await MainActor.run { controller.model.problem } == nil)
-    #expect(await until { readRow(controller)?.hasPrefix("/tmp/hub-test/B · ") == true })
+    #expect(await until { readRow(controller) == "/tmp/hub-test/B" }, "2.10.0: the path alone, no character count")
     #expect(await MainActor.run { readRow(controller)?.contains("added for") } == false, "added for every advisor: no count")
+    #expect(!service.posted.contains { $0.hasSuffix("/advisors/context") }, "the removed context route is never called")
 
     await MainActor.run { addFolder() }
     #expect(await until { paths("first-principles") == ["/tmp/hub-test/B", "/tmp/hub-test/C"] }, "after the second folder both show")
@@ -142,7 +144,7 @@ private func press(_ host: HubWindowHost, _ code: UInt16, _ chars: String) {
     #expect(await until { controller.model.problem == sentence }, "a failed write stays visible")
     #expect(await MainActor.run { paths("offer") } == ["/tmp/hub-test/B", "/tmp/hub-test/C"])
     #expect(await MainActor.run { paths("first-principles").last } == "/tmp/hub-test/D")
-    #expect(await until { readRow(controller)?.hasPrefix("/tmp/hub-test/D · added for 2 of 3 · ") == true },
+    #expect(await until { readRow(controller) == "/tmp/hub-test/D · added for 2 of 3" },
             "a partial add says for how many advisors the path was added")
 
     // A refusal that trying again cannot fix gets its own sentence, not „Try again”.

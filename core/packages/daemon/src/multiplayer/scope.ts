@@ -1,12 +1,12 @@
 /** Multiplayer: the scope lines of an approval card, computed by code from the request (never by a model). */
-import { PLAN_NOTE, PLAN_NOTE_CODEX } from "./constants";
+import { AGENT_CONTEXT_DAYS, PLAN_NOTE, PLAN_NOTE_CODEX } from "./constants";
 import type { InboundTask } from "./types";
 
 export function computeScope(t: Pick<InboundTask, "kind" | "attachment" | "depth">, opts: { reviewAnswers: boolean; fromName: string; liveView?: string | null }): string[] {
   const out: string[] = [];
   if (t.kind === "ask-person") {
-    // The agent of this Mac may write a draft here (locally, without tools); nothing leaves before the person sends.
-    out.push("You reply yourself, or your agent drafts a reply for you.", "The reply leaves only when you send it.");
+    // WP-SUPERAGENT-CC §16.3 (2.10.0): no draft by the agent of this Mac any more; nothing leaves before the person sends.
+    out.push("You reply yourself.", "The reply leaves only when you send it.");
   } else {
     out.push("One prompt goes to the Claude Code session you choose.");
     out.push("The agent works with its usual permissions and asks you as usual.");
@@ -29,14 +29,18 @@ export type ScopeExecutor = { kind: "claude-session"; session: string; project: 
  *  session whose permission mode is not known is never promised to ask: its line says it may not. */
 export const PERMISSIONS_UNKNOWN_LINE = "This session's permission mode isn't known: it may run commands without asking.";
 
-export function executorScope(e: ScopeExecutor, fromName: string): string[] {
+/** Etap 6: the line about the reply, as the pair's review says (`hold`: the person reads it first, the default). */
+export const replyLine = (fromName: string, hold: boolean): string =>
+  hold ? `You read its reply before it goes to ${fromName}.` : `Its reply goes back to ${fromName} automatically. You don't read it first.`;
+
+export function executorScope(e: ScopeExecutor, fromName: string, hold = false): string[] {
   if (e.kind === "codex-task") {
     return [
       `A new Codex task in ${e.project} answers this.`,
       e.mode === "workspace-write"
         ? `Codex can change files in ${e.project} and read every file your account can read. No network.`
         : `Codex can read every file your account can read, not only ${e.project}. It can't change files or use the network.`,
-      `Its reply goes back to ${fromName} automatically. You don't read it first.`,
+      replyLine(fromName, hold),
       "What it reads can be in its reply. Masking hides known secret shapes only.",
       `${PLAN_NOTE_CODEX} · stops after ${e.minutes} min.`,
     ];
@@ -44,29 +48,29 @@ export function executorScope(e: ScopeExecutor, fromName: string): string[] {
   return [
     e.project ? `One prompt goes to ${e.session} in ${e.project}.` : `One prompt goes to ${e.session}.`,
     e.permissions === "asks" ? "The agent works with that session's permissions and asks you as usual." : PERMISSIONS_UNKNOWN_LINE,
-    `Its reply in that turn goes back to ${fromName} automatically. You don't read it first.`,
+    hold ? replyLine(fromName, true) : `Its reply in that turn goes back to ${fromName} automatically. You don't read it first.`,
     "What it reads can be in its reply. Masking hides known secret shapes only.",
     `${PLAN_NOTE}.`,
   ];
 }
 
 /** Scope lines of an agent request before the person picked who answers (the beta card). */
-export function agentRequestScope(fromName: string): string[] {
+export function agentRequestScope(fromName: string, hold = false): string[] {
   return [
     "A Claude Code session or a new Codex task you choose answers this.",
-    `Its reply goes back to ${fromName} automatically. You don't read it first.`,
+    replyLine(fromName, hold),
     "What it reads can be in its reply. Masking hides known secret shapes only.",
   ];
 }
 
-/** Etap 2: scope lines of the agent that answers (Superagent): the projects it reads (folder names), that it only
- *  reads, where its answer goes, and the plan and time limit. The same lines go into the hash of the approval. */
-export function superagentScope(e: { projects: string[]; hold: boolean; minutes: number }, fromName: string): string[] {
+/** WP-SUPERAGENT-CC §10.2: the three scope lines of the agent that answers: what it reads (past sessions only after
+ *  the Learn consent), that it only reads, and where its answer goes (always the person's own review, or straight
+ *  back for a pair with "Send without asking"). The same lines go into the hash of the approval (they do not name
+ *  folders, so a session opened meanwhile does not change the card's hash). */
+export function superagentScope(e: { hold: boolean }, fromName: string): string[] {
   return [
-    `Reads: ${e.projects.join(", ")}.`,
-    "Only reads: no commands, no changes, no files with keys. Includes what you wrote to agents there.",
-    e.hold ? `You read the answer before it goes to ${fromName}.` : `The answer goes back to ${fromName} automatically. You don't read it first.`,
-    "What it reads can be in its answer. Masking hides known secret shapes only.",
-    `${PLAN_NOTE} · stops after ${e.minutes} min.`,
+    `Reads your project folders and up to ${AGENT_CONTEXT_DAYS} days of Claude Code and Codex sessions after you allowed Learn.`,
+    "Only reads: no commands, no changes, no files with keys.",
+    e.hold ? `You read the answer before it goes to ${fromName}.` : `The answer goes back to ${fromName} without your review.`,
   ];
 }

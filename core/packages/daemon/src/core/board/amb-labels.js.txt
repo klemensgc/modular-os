@@ -1,0 +1,195 @@
+/* Shared ambient name treatment: the one ribbons and wing draw, for every engine that names its agents.
+   A name rides ON its own element (line, pool, band), rotated to the element's chord under the text (max 12 deg),
+   led by a small state dot; dim cream over a dark halo; in over 1.5 s, out over 2 s. Placement runs in arrival
+   order: an earlier name keeps its spot, a later one that would touch it slides along x on its own element until
+   clear (never into a column); when nothing is clear it holds course and a last-resort guard hides it until the
+   way is free. Homes come from stagger(): neighbours in y order sit >= 64 px apart in x. */
+(function () {
+  "use strict";
+  var MAXANG = 12 * Math.PI / 180, TAU = Math.PI * 2;
+  var CREAM = [255, 232, 217];
+  var DOT = { needs: [243, 187, 82], working: [235, 103, 15], stuck: [176, 98, 78], stale: [150, 138, 126] };
+  var FONT = "400 13px \"JetBrains Mono\", ui-monospace, Menlo, monospace";
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function sstep(a, b, x) { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); }
+  function rgba(c, a) { return "rgba(" + (c[0] | 0) + "," + (c[1] | 0) + "," + (c[2] | 0) + "," + clamp(a, 0, 1).toFixed(3) + ")"; }
+  function hash01(s) { var h = 2166136261; s = String(s); for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } h ^= h >>> 13; h = Math.imul(h, 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967296; }
+  function parseColor(s, fb) {
+    if (Array.isArray(s)) return s;
+    s = String(s || "").trim(); var m = /^#([0-9a-f]{6})$/i.exec(s);
+    if (m) { var n = parseInt(m[1], 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+    m = /rgba?\(\s*(\d+)[ ,]+(\d+)[ ,]+(\d+)/.exec(s);
+    return m ? [+m[1], +m[2], +m[3]] : fb;
+  }
+  function perfNow() { return window.performance ? performance.now() : Date.now(); }
+
+  // list: [{ id, y }] -> { id: home x }; the y-order neighbour of a name never shares its x (>= gap apart)
+  function stagger(list, lo, span, gap) {
+    var arr = list.slice().sort(function (a, b) { return a.y - b.y; }), out = {}, prev = -1e9;
+    gap = gap || 64; span = Math.max(1, span);
+    for (var i = 0; i < arr.length; i++) {
+      var f = hash01(arr[i].id + "@home") * span;
+      for (var t = 0; t < 8 && Math.abs(lo + f - prev) < gap; t++) f = (f + 97) % span;
+      out[arr[i].id] = lo + f; prev = lo + f;
+    }
+    return out;
+  }
+
+  function create(opt) {
+    opt = opt || {};
+    var font = opt.font || FONT, LEAD = 10, HH = 10, PADX = 12, PADY = 6, MAXC = opt.maxChars || 24, MAXW = opt.maxW || 200;
+    // knockout: the name cuts a soft gap in a hairline it rides on (a halo alone lets the line show between words)
+    var KNOCK = !!opt.knockout;
+    var S = Object.create(null), seq = 0, placed = [], QC = new Float64Array(10), hideEvents = 0, ctx = null, bg = [20, 19, 18];
+
+    function labelOf(s) {
+      if (s.label !== null && s.labelFor === s.text) return;
+      var t = String(s.text).replace(/\s+/g, " ").trim();
+      if (t.length > MAXC) { var cut = t.slice(0, MAXC), sp = cut.lastIndexOf(" "); t = (sp >= 12 ? cut.slice(0, sp) : cut.slice(0, MAXC - 1)).replace(/[\s,.:;·-]+$/, "") + "…"; }
+      if (ctx.measureText(t).width > MAXW) { while (t.length > 2 && ctx.measureText(t + "…").width > MAXW) t = t.slice(0, -1); t = t.replace(/\s+$/, "") + "…"; }
+      s.label = t; s.labelFor = s.text; s.ltw = ctx.measureText(t).width;
+    }
+    // oriented box of a name whose dot sits at x on its element: out[0..7] corners, out[8] angle, out[9] anchor y
+    function box(s, x, out, padX, padY) {
+      var tw = LEAD + s.ltw, y0 = s.yAt(x), y1 = s.yAt(x + tw), ang = clamp(Math.atan2(y1 - y0, tw), -MAXANG, MAXANG);
+      var c = Math.cos(ang), sn = Math.sin(ang), a0 = -7 - padX, a1 = tw + 3 + padX, hh = HH + padY;
+      out[0] = x + c * a0 + sn * hh; out[1] = y0 + sn * a0 - c * hh;
+      out[2] = x + c * a1 + sn * hh; out[3] = y0 + sn * a1 - c * hh;
+      out[4] = x + c * a1 - sn * hh; out[5] = y0 + sn * a1 + c * hh;
+      out[6] = x + c * a0 - sn * hh; out[7] = y0 + sn * a0 + c * hh;
+      out[8] = ang; out[9] = y0;
+      return out;
+    }
+    function sepAxis(P, Q, k) {
+      var nx = P[2 * k + 1] - P[2 * k + 3], ny = P[2 * k + 2] - P[2 * k], pa = 1e9, pb = -1e9, qa = 1e9, qb = -1e9;
+      for (var j = 0; j < 4; j++) {
+        var p = P[2 * j] * nx + P[2 * j + 1] * ny, q = Q[2 * j] * nx + Q[2 * j + 1] * ny;
+        if (p < pa) pa = p; if (p > pb) pb = p; if (q < qa) qa = q; if (q > qb) qb = q;
+      }
+      return pb < qa || qb < pa;
+    }
+    function quadsOverlap(P, Q) { return !(sepAxis(P, Q, 0) || sepAxis(P, Q, 1) || sepAxis(Q, P, 0) || sepAxis(Q, P, 1)); }
+    function xMin(q) { return Math.min(q[0], q[2], q[4], q[6]); }
+    function xMax(q) { return Math.max(q[0], q[2], q[4], q[6]); }
+    // clear of every earlier name now AND on the way: two elements easing to their targets move monotonically,
+    // so a sign change of the gap between them means they will cross
+    function clearOf(s, q) {
+      var x0 = xMin(q), x1 = xMax(q), yc = (q[1] + q[3] + q[5] + q[7]) / 4;
+      for (var j = 0; j < placed.length; j++) {
+        var o = placed[j];
+        if (quadsOverlap(q, o.q)) return false;
+        if (x1 < o.x0 || x0 > o.x1) continue;
+        var d0 = yc - o.yc, d1 = d0 + s.dy - o.dy;
+        if ((d0 > 0) !== (d1 > 0) || Math.abs(d1) < 2 * HH + PADY) return false;
+      }
+      return true;
+    }
+
+    // items: [{ id, text, want, yAt(x), home | homeC, xLo (dot min), xHi (text end max), dotHi? (dot max), st,
+    //          lift (0..1), alpha (0..1), boost (0..1), dy (how far the element still has to travel in y) }]
+    function frame(c, items, dt, o) {
+      ctx = c; o = o || {};
+      if (o.bg) bg = parseColor(o.bg, bg);
+      if (!(dt >= 0)) dt = 0.033;
+      dt = Math.min(dt, 0.25);
+      var i, j, s, it, id, now = perfNow();
+      ctx.save();
+      ctx.font = font; ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+      ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over"; ctx.shadowBlur = 0; ctx.shadowColor = "rgba(0,0,0,0)";
+      for (id in S) S[id].want = false;
+      for (i = 0; i < items.length; i++) {
+        it = items[i]; if (!it || !it.id || !it.text || typeof it.yAt !== "function") continue;
+        s = S[it.id] || (S[it.id] = { id: it.id, seq: seq++, la: 0, x: null, xT: null, hx: null, lcf: 1, lhold: 0, lq: null, lA: 0, label: null, labelFor: "", ltw: 0, lift: 0 });
+        s.want = it.want !== false; s.text = it.text; s.yAt = it.yAt; s.xLo = it.xLo; s.xHi = it.xHi; s.dotHi = it.dotHi == null ? null : it.dotHi;
+        s.home = it.home; s.homeC = it.homeC; s.st = it.st || null; s.liftT = it.lift || 0;
+        s.mul = it.alpha == null ? 1 : clamp(it.alpha, 0, 1); s.boost = it.boost || 0; s.dy = it.dy || 0;
+      }
+      var list = [];
+      for (id in S) list.push(S[id]);
+      // names that stay go first (in arrival order); a name on its way out never pushes anyone aside
+      list.sort(function (a, b) { return (b.want ? 1 : 0) - (a.want ? 1 : 0) || a.seq - b.seq; });
+      placed.length = 0;
+      var obs = o.obstacles || [];
+      for (i = 0; i < obs.length; i++) { var r = obs[i], q = [r[0], r[1], r[2], r[1], r[2], r[3], r[0], r[3]]; placed.push({ q: q, x0: r[0], x1: r[2], yc: (r[1] + r[3]) / 2, dy: 0, a: 1 }); }
+      var eH = 1 - Math.exp(-dt / 0.8), eL = 1 - Math.exp(-dt / 1), eX = 1 - Math.exp(-dt / 0.35);
+      for (i = 0; i < list.length; i++) {
+        s = list[i];
+        var fresh = s.la <= 0;
+        s.la = s.want ? Math.min(1, s.la + dt / 1.5) : Math.max(0, s.la - dt / 2);
+        if (s.la <= 0) { s.lA = 0; if (!s.want) delete S[s.id]; else { s.x = s.xT = s.hx = null; s.lcf = 1; } continue; }
+        labelOf(s);
+        var tw = LEAD + s.ltw + 3, lo = s.xLo, hiX = s.xHi - tw;
+        if (s.dotHi !== null) hiX = Math.min(hiX, s.dotHi);
+        if (hiX < lo) lo = hiX = Math.max(8, Math.min(lo, s.xHi - tw));   // element shorter than its name: keep the name on screen
+        var homeT = clamp(s.homeC != null ? s.homeC - tw / 2 : s.home, lo, hiX);
+        if (fresh || s.hx === null) s.hx = homeT; else s.hx += (homeT - s.hx) * eH;
+        s.lift += (s.liftT - s.lift) * eL;
+        var tgt = null;
+        if (s.want) {
+          for (var k = 0; k <= 120; k++) {
+            var m = Math.ceil(k / 2) * 8, x = s.hx + (k & 1 ? m : -m);
+            if (s.hx + m > hiX + 0.01 && s.hx - m < lo - 0.01) break;
+            if (x < lo - 0.01 || x > hiX + 0.01) continue;
+            box(s, x, QC, PADX, PADY);
+            if (clearOf(s, QC)) { tgt = x; break; }
+          }
+        }
+        if (tgt === null) tgt = s.xT === null ? s.hx : s.xT;   // nowhere clear: hold course, the guard below hides it
+        s.xT = tgt;
+        if (fresh || s.x === null) s.x = tgt;   // a name not on screen yet starts at its clear spot
+        s.x += (tgt - s.x) * eX;
+        if (!s.lq) s.lq = new Float64Array(10);
+        box(s, s.x, s.lq, 0, 0);
+        var hit = false;
+        for (j = 0; j < placed.length; j++) if (placed[j].a > 0.004 && quadsOverlap(s.lq, placed[j].q)) { hit = true; break; }
+        // last resort: never draw two names over each other; a hidden name waits 0.6 s clear before it returns
+        if (hit) { if (s.lcf > 0) hideEvents++; s.lcf = 0; s.lhold = now + 600; }
+        else if (!(now < s.lhold)) s.lcf += (1 - s.lcf) * (1 - Math.exp(-dt / 0.4));
+        var a = (0.4 + 0.2 * s.lift + 0.25 * s.boost) * sstep(0, 1, s.la) * s.lcf * s.mul;
+        s.lA = a;
+        placed.push({ q: s.lq, x0: xMin(s.lq), x1: xMax(s.lq), yc: (s.lq[1] + s.lq[3] + s.lq[5] + s.lq[7]) / 4, dy: s.dy, a: sstep(0, 1, s.la) * (s.mul > 0.02 ? 1 : 0) });
+        if (a < 0.004) continue;
+        ctx.save();
+        ctx.translate(s.x, s.lq[9]); ctx.rotate(s.lq[8]);
+        if (KNOCK) {
+          var kx0 = -8, kx1 = LEAD + s.ltw + 5, kr = HH - 2;
+          ctx.fillStyle = rgba(bg, 0.85 * sstep(0, 1, s.la) * s.lcf * Math.min(1, s.mul * 3));
+          ctx.beginPath(); ctx.moveTo(kx0 + kr, -kr); ctx.lineTo(kx1 - kr, -kr); ctx.arc(kx1 - kr, 0, kr, -Math.PI / 2, Math.PI / 2); ctx.lineTo(kx0 + kr, kr); ctx.arc(kx0 + kr, 0, kr, Math.PI / 2, Math.PI * 1.5); ctx.closePath(); ctx.fill();
+        }
+        var dc = DOT[s.st];
+        if (dc) {
+          ctx.fillStyle = rgba(bg, 0.85 * Math.min(1, a * 2.4)); ctx.beginPath(); ctx.arc(0, 0.5, 5.5, 0, TAU); ctx.fill();
+          ctx.fillStyle = rgba(dc, 0.95 * Math.min(1, a * 1.9)); ctx.beginPath(); ctx.arc(0, 0.5, 2.6, 0, TAU); ctx.fill();
+        }
+        ctx.lineWidth = 6; ctx.strokeStyle = rgba(bg, 0.9 * Math.min(1, a * 2.4));
+        ctx.strokeText(s.label, LEAD, 0.5);
+        ctx.fillStyle = rgba(CREAM, a);
+        ctx.fillText(s.label, LEAD, 0.5);
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+    function inBox(s, x, y, pad) {
+      if (!s.lq || s.lA < 0.05) return false;
+      var c = Math.cos(s.lq[8]), sn = Math.sin(s.lq[8]), dx = x - s.x, dy = y - s.lq[9];
+      var al = dx * c + dy * sn, pp = -dx * sn + dy * c;
+      return al >= -7 - pad && al <= LEAD + s.ltw + 3 + pad && Math.abs(pp) <= HH + pad;
+    }
+    return {
+      frame: frame,
+      // the name under (x, y) (box + pad), or null
+      hit: function (x, y, pad) { for (var id in S) if (S[id].want && inBox(S[id], x, y, pad == null ? 8 : pad)) return id; return null; },
+      // test hook: the name boxes as drawn (corners in canvas css px)
+      boxes: function () {
+        var out = [];
+        for (var id in S) { var s = S[id]; if (s.lq && s.lA > 0.004) out.push({ id: id, text: s.label, alpha: +s.lA.toFixed(3), angle: +(s.lq[8] * 180 / Math.PI).toFixed(2), x: +s.x.toFixed(1), q: Array.prototype.slice.call(s.lq, 0, 8).map(function (v) { return +v.toFixed(1); }) }); }
+        return { labels: out, hideEvents: hideEvents };
+      },
+      busy: function () { for (var id in S) { var s = S[id]; if ((s.la > 0 && s.la < 1) || (s.x !== null && Math.abs(s.x - s.xT) > 0.5) || (s.lcf > 0 && s.lcf < 0.99)) return true; } return false; },
+      reset: function () { S = Object.create(null); }
+    };
+  }
+  // the colour preset: names in the theme's cream, the working dot in its accent
+  function setTheme(cu, cu2, cream) { CREAM = cream.slice(); DOT.working = cu.slice(); }
+  window.AmbLabels = { create: create, stagger: stagger, FONT: FONT, setTheme: setTheme };
+})();

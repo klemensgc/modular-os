@@ -1,111 +1,25 @@
 // Prośba do Twojego agenta (Settings › Multiplayer › <imię>, stan `asks your agent`) jako dane: kto prosi, czym
-// potwierdzono nadawcę, treść jako cytat, lista „who answers” (sesje Claude Code tego Maca i nowe zadanie Codexa
-// w projekcie z listy usługi), linie zakresu wybranego wiersza, kroki `project?`, `access?` i `decline?`, a po
-// decyzji praca, zatrzymanie i wynik. Rysuje ten sam `MultiplayerSettingsView` co sekcję; tu nie ma AppKit.
+// potwierdzono nadawcę, treść jako cytat, odpowiadający (WP-SUPERAGENT-CC §6) z linią zakresu i zgodą, krok
+// `decline?`, a po decyzji praca, szkic do przejrzenia (`review`: Send · Edit · Don’t send), „nie wiem” (`needs-owner`:
+// Answer yourself · Don’t send), zatrzymanie i wynik. Rysuje ten sam `MultiplayerSettingsView` co sekcję; tu nie ma
+// AppKit. Wybór sesji Claude Code albo zadania Codexa jako wykonawcy prośby osoby zniknął razem z tymi wykonawcami
+// (§7.1); karty starych zadań z takim wykonawcą nadal się czyta.
 //
-// Zasady, które ten plik pilnuje (testy w `MultiplayerAgentRequestTests`):
-//   · zgoda (`allow`) stoi w linii klawiszy tylko jako `⌘↵` albo klik i tylko dla wiersza, dla którego usługa podała
-//     linie zakresu i skrót zgody; sam Enter i spacja nigdy jej nie dają;
-//   · zakres nad linią klawiszy to linie usługi dla wiersza z fokusem (ta sama treść wchodzi do skrótu zgody), więc
-//     nie ma chwili, w której zgoda dotyczy innego wiersza niż pokazany zakres;
-//   · zadanie Codexa ma projekt tylko z listy usługi dla tej karty i tryb tylko do odczytu, dopóki człowiek nie wybierze
-//     zapisu w kroku `access?` (`⌘↵` albo klik); prośba nie wskazuje ani katalogu, ani sesji, ani trybu;
+// Zasady, które ten plik pilnuje (testy w `MultiplayerAgentRequestTests`, `ConsentKeysTests`):
+//   · zgoda, wysyłka i odmowa stoją w linii klawiszy wyłącznie jako przyciski (`MPStroke.click`): Enter, spacja, ⌘↵
+//     i ⌘G nigdy ich nie dają (§7.2, D10); „Let my agent answer” liczy się dopiero `armMs` po pokazaniu karty;
+//   · zakres nad linią klawiszy to linie usługi (ta sama treść wchodzi do skrótu zgody);
 //   · `decline` jest wypisane i klikalne w każdym stanie przed decyzją; pierwszy gest otwiera krok powodu;
+//   · „nie wiem” nie ma „Send” szkicu: wychodzi tylko tekst człowieka (`inbox/{id}/answer`);
 //   · „stopped” pochodzi wyłącznie z karty usługi (`stop: confirmed`); po geście stan to „stopping”, a zatrzymanie
 //     niepotwierdzone mówi to wprost; hamulec to mała ikona w wierszu tytułu;
-//   · odpowiedź agenta i każdy tekst od osoby są danymi: bez znaków sterujących i znaków zmiany kierunku pisma;
-//   · kropka agenta, który skończył, zostaje zielona;
-//   · sesja na liście „who answers” to krótki tytuł zadania (usługa: `sessionTitle` w dock-model.ts) i obok, osobną
-//     przygaszoną kolumną, projekt; nazwa projektu nie stoi przed tytułem.
+//   · odpowiedź agenta i każdy tekst od osoby są danymi: bez znaków sterujących i znaków zmiany kierunku pisma.
 import Foundation
-
-// MARK: odpowiedzi usługi
-
-/// `GET /api/multiplayer/inbox/{id}/agents`: kto może odpowiedzieć na tę kartę. Każdy wybór niesie linie zakresu
-/// i skrót, którego wymaga zgoda dokładnie na ten wybór (liczy je usługa; aplikacja ich nie składa).
-public struct MultiplayerAnswerers: Decodable, Equatable, Sendable {
-  public struct Session: Decodable, Equatable, Sendable {
-    public var sid: String
-    public var name: String
-    public var project: String?
-    public var agent: String
-    public var idle: Bool?
-    public var supported: Bool
-    public var why: String?
-    public var permissions: String?
-    public var scope: [String]?
-    public var contentHash: String?
-  }
-  public struct Mode: Decodable, Equatable, Sendable {
-    public var mode: String
-    public var scope: [String]
-    public var contentHash: String
-  }
-  public struct Project: Decodable, Equatable, Sendable {
-    public var id: String
-    /// Nazwa folderu.
-    public var name: String
-    /// Ścieżka do pokazania (katalog domowy jako `~`, nigdy pełna ścieżka katalogu domowego); nil = starsza usługa.
-    public var path: String?
-    /// Jak karta nazywa projekt (nazwa folderu albo, gdy dwa projekty ją dzielą, koniec ścieżki, który je rozróżnia);
-    /// tej samej nazwy używają linie zakresu usługi.
-    public var label: String?
-    public var modes: [Mode]
-
-    public init(id: String, name: String, path: String? = nil, label: String? = nil, modes: [Mode]) {
-      self.id = id; self.name = name; self.path = path; self.label = label; self.modes = modes
-    }
-
-    /// Nazwa projektu na karcie.
-    public var shown: String { label ?? name }
-    /// Klucz pamięci wyboru: ścieżka pokazana odbiorcy (różna dla różnych katalogów), bez niej nazwa.
-    public var memoryKey: String { path ?? name }
-  }
-  public struct Codex: Decodable, Equatable, Sendable {
-    public var installed: Bool
-    public var projects: [Project]
-  }
-  public var agents: [Session]
-  public var suggested: String?
-  /// nil = starsza usługa (bez nowego zadania Codexa).
-  public var codex: Codex?
-
-  /// Sesje, które mogą odpowiedzieć: Claude Code, dopuszczone przez usługę, w kolejności usługi.
-  public var sessions: [Session] { agents.filter { $0.supported && $0.agent == "claude" } }
-  public var codexInstalled: Bool { codex?.installed == true }
-}
-
-extension MultiplayerDecode {
-  private struct AnswerersBody: Decodable {
-    var ok: Bool
-    var agents: [MultiplayerAnswerers.Session]
-    var suggested: String?
-    var codex: MultiplayerAnswerers.Codex?
-  }
-
-  public static func answerers(_ d: Data) throws -> MultiplayerAnswerers {
-    let b = try JSONDecoder().decode(AnswerersBody.self, from: d)
-    return MultiplayerAnswerers(agents: b.agents, suggested: b.suggested, codex: b.codex)
-  }
-}
 
 // MARK: klient
 
 extension MultiplayerClient {
-  public func answerers(id: String, _ done: @escaping (Result<MultiplayerAnswerers, MultiplayerCallError>) -> Void) {
-    read("inbox/\(id)/agents", MultiplayerDecode.answerers, done)
-  }
-
-  /// Zgoda na prośbę do agenta z wyborem wykonawcy i skrótem pokazanej karty (tylko z procesu aplikacji).
-  public func allowAgent(id: String, pick: MPAgentPick, _ done: @escaping (MultiplayerCallResult) -> Void) {
-    var ex: [String: Any] = ["kind": pick.kind]
-    if let sid = pick.sid { ex["sid"] = sid }
-    if let p = pick.project { ex["project"] = p }
-    if let m = pick.mode { ex["mode"] = m }
-    call("POST", "inbox/\(id)/allow", ["contentHash": pick.contentHash, "executor": ex], done)
-  }
-
-  /// Zatrzymanie pracy agenta nad prośbą (obniżenie: sesja dostaje Esc, zadanie Codexa kończy całe drzewo procesów).
+  /// Zatrzymanie pracy agenta nad prośbą (obniżenie: odpowiadający kończy całe drzewo procesów).
   public func stopAgent(id: String, _ done: @escaping (MultiplayerCallResult) -> Void) {
     call("POST", "inbox/\(id)/stop", [:], done)
   }
@@ -113,55 +27,24 @@ extension MultiplayerClient {
 
 // MARK: stan ekranu
 
-/// Wybór, który zatwierdza `allow`: rodzaj wykonawcy, sesja albo projekt i tryb (identyfikatory z listy usługi),
-/// linie zakresu i skrót zgody. `key` zmienia się z każdą zmianą wyboru albo jego treści (uzbraja zgodę od nowa).
-public struct MPAgentPick: Equatable, Sendable {
-  public var kind: String
-  public var sid: String?
-  public var project: String?
-  public var mode: String?
-  public var scope: [String]
-  public var contentHash: String
-  public var key: String { [kind, sid ?? "", project ?? "", mode ?? "", contentHash].joined(separator: "|") }
-}
-
-/// Ekran prośby do agenta: karta z usługi, lista „who answers” i to, co człowiek wybrał albo wpisał. Wynik
-/// (`allowed`, `working`, `answered`, `declined`, `failed`, `expired`, `canceled`) bierze się wyłącznie z karty.
+/// Ekran prośby do agenta: karta z usługi i to, co człowiek wpisał. Wynik (`allowed`, `working`, `answered`,
+/// `declined`, `failed`, `expired`, `canceled`) bierze się wyłącznie z karty.
 public struct MPAgentRequestState: Equatable, Sendable {
   public enum Step: Equatable, Sendable {
     case card
     /// Po `decline`: pole powodu.
     case reason
-    /// Wybór projektu nowego zadania Codexa.
-    case project
-    /// Wybór trybu nowego zadania Codexa.
-    case access
-    /// Etap 2: odpowiedź osoby tutaj na pytanie agenta (pole w `reason`).
-    case ownerReply
-  }
-  /// Wiersz z fokusem na karcie.
-  public enum Focus: Hashable, Sendable {
-    case session(String)
-    case codex
-    /// Wiersze z wartością pod wierszem Codexa.
-    case project, access
+    /// Edycja szkicu odpowiadającego przed „Send” (tekst w `reason`).
+    case editHeld
+    /// „Answer yourself” przy „nie wiem” (`needs-owner`): własny tekst w `reason`.
+    case answerSelf
   }
 
   public var id: String
   public var card: MultiplayerInboxCard?
   /// Chwila odczytu karty (ms), od niej liczy się `remainingMs`.
   public var cardAt: Double = 0
-  /// nil = lista jeszcze nie odczytana.
-  public var answerers: MultiplayerAnswerers?
   public var step: Step = .card
-  public var focus: Focus?
-  /// Projekt nowego zadania Codexa wskazany na tej karcie (identyfikator z listy usługi dla tej karty).
-  public var project: String?
-  /// Zapis wybrany na tej karcie; każda karta zaczyna od trybu tylko do odczytu.
-  public var write = false
-  /// Wiersz z fokusem w kroku `project?` (identyfikator) i w kroku `access?` (true = zapis).
-  public var pickFocus: String?
-  public var accessWrite = false
   public var reason = ""
   /// Wywołanie w drodze (`saving…`).
   public var saving = false
@@ -173,83 +56,31 @@ public struct MPAgentRequestState: Equatable, Sendable {
   public var sentence: String?
   public var sentenceTone: MPTone = .amber
   public var retry = false
-  /// Wybór widoczny na ekranie (`MPAgentPick.key`) i chwila, od której `allow` może go zatwierdzić.
-  public var armKey = ""
-  public var armedAt: Double = 0
-  /// Etap 2: chwila, gdy „let my agent answer” stanęło na ekranie (zgoda dopiero po `armMs`, jak przy sesji).
+  /// Chwila, gdy „let my agent answer” stanęło na ekranie (zgoda dopiero po `armMs`).
   public var agentArmedAt: Double?
-  /// Chwila, od której wiersz `can change files` stoi pod fokusem w kroku `access?` (zapis liczy się po `armMs`).
-  public var writeArmedAt: Double = 0
 
   public init(id: String) { self.id = id }
 }
 
 public enum MultiplayerAgentRequestPane {
-  /// `allow` liczy się dopiero po tej przerwie od pokazania wyboru (karta, zmiana wykonawcy, projektu albo trybu).
+  /// Zgoda liczy się dopiero po tej przerwie od pokazania karty.
   public static let armMs: Double = MultiplayerQuestionPane.reconfirmPauseMs
-  /// Najwięcej widocznych wierszy sesji; okno idzie za fokusem.
-  static let sessionsShown = 4
-  static let projectsShown = 6
   /// Szerokość wiersza treści w znakach (kolumna 360 pt, krój 12 pt).
   public static let width = 44
   public static let readOnly = "read-only"
   public static let workspaceWrite = "workspace-write"
+  public static let draftUnavailable = "Couldn’t load the draft."
 
-  // MARK: wybór
-
-  /// Wybór pod fokusem, który da się zatwierdzić (nil = nie ma czego: lista nieodczytana, wiersz nieczynny, projekt
-  /// niewybrany albo usługa nie podała zakresu i skrótu).
-  public static func pick(_ r: MPAgentRequestState) -> MPAgentPick? {
-    guard let a = r.answerers, let f = r.focus else { return nil }
-    switch f {
-    case let .session(sid):
-      guard let s = a.sessions.first(where: { $0.sid == sid }), let scope = s.scope, !scope.isEmpty, let h = s.contentHash
-      else { return nil }
-      return MPAgentPick(kind: "claude-session", sid: sid, project: nil, mode: nil, scope: scope, contentHash: h)
-    case .codex, .project, .access:
-      guard a.codexInstalled, let pid = r.project, let p = a.codex?.projects.first(where: { $0.id == pid }) else { return nil }
-      let mode = r.write ? workspaceWrite : readOnly
-      guard let m = p.modes.first(where: { $0.mode == mode }), !m.scope.isEmpty else { return nil }
-      return MPAgentPick(kind: "codex-task", sid: nil, project: pid, mode: mode, scope: m.scope, contentHash: m.contentHash)
-    }
+  /// Odpowiadający może wziąć prośbę: karta przed decyzją, `available`, skrót zgody.
+  static func offersAgent(_ r: MPAgentRequestState) -> Bool {
+    r.step == .card && r.card?.isOpen == true && r.card?.superagent?.available == true && r.card?.superagent?.contentHash != nil
   }
 
-  /// Zgoda na wybór pod fokusem liczy się w chwili `now` (wybór był na ekranie co najmniej `armMs`).
-  public static func armed(_ r: MPAgentRequestState, now: Double) -> Bool {
-    guard let p = pick(r) else { return false }
-    return p.key == r.armKey && now - r.armedAt >= armMs
-  }
-
-  /// Etap 2: „Allow”/„Always allow” dla agenta, który odpowiada, liczy się po `armMs` od pokazania tej propozycji.
+  /// „Let my agent answer” / „Always for” liczy się po `armMs` od pokazania karty.
   public static func agentArmed(_ r: MPAgentRequestState, now: Double) -> Bool {
-    guard r.card?.superagent?.available == true, let at = r.agentArmedAt else { return false }
+    guard offersAgent(r), let at = r.agentArmedAt else { return false }
     return now - at >= armMs
   }
-
-  /// Zapis plików w kroku `access?` liczy się w chwili `now`: wiersz zapisu był pod fokusem co najmniej `armMs`.
-  public static func writeArmed(_ r: MPAgentRequestState, now: Double) -> Bool {
-    r.step == .access && r.accessWrite && now - r.writeArmedAt >= armMs
-  }
-
-  /// Kolejność fokusu na karcie: sesje, wiersz Codexa, pod nim `project` i `access` (gdy fokus stoi na Codexie).
-  public static func order(_ r: MPAgentRequestState) -> [MPAgentRequestState.Focus] {
-    guard let a = r.answerers else { return [] }
-    var out: [MPAgentRequestState.Focus] = a.sessions.map { .session($0.sid) } + [.codex]
-    if a.codexInstalled, let f = r.focus, f == .codex || f == .project || f == .access { out += [.project, .access] }
-    return out
-  }
-
-  static func mpFocus(_ f: MPAgentRequestState.Focus) -> MPFocus {
-    switch f {
-    case let .session(sid): return .answerer(sid)
-    case .codex: return .answerer(codexRow)
-    case .project: return .codexProject
-    case .access: return .codexAccess
-    }
-  }
-
-  /// Identyfikator wiersza Codexa w `MPFocus.answerer` (sesje mają `sid` usługi, który nigdy nie ma tej postaci).
-  public static let codexRow = "+codex"
 
   // MARK: tekst
 
@@ -294,14 +125,11 @@ public enum MultiplayerAgentRequestPane {
     return rows.map { $0.hasPrefix("· ") ? String($0.dropFirst(2)) : $0 }
   }
 
-  /// Nazwa (sesji, projektu) w zdaniu: w jednej linii, ucięta wielokropkiem.
-  /// Szerokość kolumn wiersza „who answers” w znakach: tytuł sesji i projekt obok niego.
-  public static let titleChars = 18
-  public static let projectChars = 16
+  /// Identyfikator wiersza Codexa w `MPFocus.answerer` (Ustawienia klasyczne rozpoznają go przy starych ekranach).
+  public static let codexRow = "+codex"
 
-  /// Tytuł sesji bez nazwy projektu z przodu. Regułę trzyma usługa (`sessionTitle`); tu tylko zabezpieczenie na starszą
-  /// usługę, która jeszcze podaje „<projekt> · <tytuł>”: przedrostek równy projektowi (bez względu na wielkość liter)
-  /// znika, każda inna nazwa zostaje.
+  /// Tytuł sesji bez nazwy projektu z przodu (lista sesji powrotu na ekranie pytania do agenta osoby). Regułę trzyma
+  /// usługa (`sessionTitle`); tu tylko zabezpieczenie na starszą usługę, która podaje „<projekt> · <tytuł>”.
   public static func sessionTitle(_ name: String, project: String?) -> String {
     let n = MultiplayerPane.clean(name).trimmingCharacters(in: .whitespaces)
     guard let p = project.map({ MultiplayerPane.clean($0).trimmingCharacters(in: .whitespaces) }), !p.isEmpty else { return n }
@@ -319,14 +147,6 @@ public enum MultiplayerAgentRequestPane {
   static func shortLeft(_ s: String, _ max: Int) -> String {
     let n = MultiplayerPane.clean(s)
     return n.count <= max ? n : "…" + String(n.suffix(max - 1))
-  }
-
-  /// Projekt zapamiętany dla osoby (`MultiplayerAnswerers.Project.memoryKey`) na liście tej karty. Nic, gdy nie ma go
-  /// na liście albo gdy jego nazwa folderu stoi na liście więcej niż raz (wtedy projekt wybiera odbiorca od nowa).
-  public static func remembered(_ key: String, in projects: [MultiplayerAnswerers.Project]) -> String? {
-    let hits = projects.filter { $0.memoryKey == key }
-    guard hits.count == 1, let p = hits.first, projects.filter({ $0.name == p.name }).count == 1 else { return nil }
-    return p.id
   }
 
   static func modeWord(_ write: Bool) -> String { write ? "can change files" : "read only" }
@@ -385,45 +205,32 @@ public enum MultiplayerAgentRequestPane {
     let project = c.executor?.project.map { short($0) }
     let unreviewed = MultiplayerPane.fit("its answer goes back to \(who) unreviewed", "its answer goes back to them unreviewed", max: 44)
 
+    // Szkic odpowiadającego czeka na Ciebie (`review`, `needs-owner`, starsze `answer-ready`).
+    if c.awaitsOwner, !r.stopping {
+      held(&m, r, c, who: who, quote: quote, now: now, back: back)
+      if let s = r.sentence {
+        m.sentence = (s, r.sentenceTone)
+        if r.retry { m.keys.insert(MPKey(.cmdR, "⌘R", "retry", .retry, keeps: true), at: 0) }
+      }
+      return m
+    }
+
     switch outcome(r, now: now) {
     case nil:
       pending(&m, r, c, who: who, quote: quote, now: now)
-    case "answer-ready"?:
-      // Etap 2: odpowiedź agenta czeka na Ciebie („Hold answers for review”); wychodzi dopiero po kliknięciu.
-      m.state = "your agent’s answer"; m.stateTone = .tx2
-      m.lines = [.quote(quote, done: true), .gap]
-      if let a = c.answer { m.lines.append(.signed("✓", MultiplayerQuestionPane.cleanMultiline(a.text), sign: .tx2, tone: .tx)) }
-      m.lines.append(.text(MultiplayerPane.fit("\(who) gets it when you send it", "they get it when you send it", max: 44), .dim))
-      m.keys = [MPKey(.cmdEnter, "⌘↵", "send", .sendHeldAnswer), back]
-    case "allowed"? where c.executor?.kind == "superagent" && !r.stopping:
-      // Etap 2: agent, który odpowiada innym. Propozycja pracy i pytanie do Ciebie czekają na Twój ruch.
+    case "allowed"? where c.executor?.kind == "superagent" && !r.stopping,
+         "working"? where c.executor?.kind == "superagent" && !r.stopping:
+      // Odpowiadający czyta; nic tu nie czeka na Ciebie poza hamulcem.
       let sa = c.superagent
-      m.lines = [.quote(quote, done: true), .gap]
-      m.state = MPSuperagentText.stage(sa).lowercased(); m.stateTone = .tx2; m.stateDot = sa?.stage == "working" || sa?.stage == "queued"
+      m.lines = [.quote(quote, done: true), .gap, .text("only reads", .dim)]
+      m.state = MPSuperagentText.stage(sa).lowercased(); m.stateTone = .tx2
+      m.stateDot = sa?.stage == "working" || sa?.stage == "queued" || sa?.stage == nil
       m.brake = MPBrake(enabled: true, help: "Stop ⌘.", action: .stopWork)
       m.keys = [back]
-      switch sa?.stage {
-      case "needs-person"?:
-        if let p = sa?.proposal { m.lines.append(.signed("→", MultiplayerPane.clean(p.summary), sign: .tx2, tone: .tx)) }
-        if c.startHash != nil { m.keys = [MPKey(.cmdEnter, "⌘↵", "start an agent", .startAgent), back] }
-      case "asks-owner"?:
-        if let q = sa?.ownerAsk { m.lines.append(.signed("?", MultiplayerPane.clean(q.text), sign: .tx2, tone: .tx)) }
-        if r.step == .ownerReply {
-          m.lines.append(.answerField(r.reason, placeholder: "your reply", focused: true))
-          m.keys = [MPKey(.enter, "↵", "send", .sendOwnerReply), MPKey(.esc, "esc", "back", .back)]
-        } else if sa?.ownerAsk?.replied != true {
-          m.keys = [MPKey(.enter, "↵", "reply", .armOwnerReply), back]
-        }
-      default:
-        m.lines.append(.text(sa?.projects.isEmpty == false ? "reads \(sa!.projects.joined(separator: ", ")) · only reads" : "only reads", .dim))
-      }
     case "allowed"?, "working"?:
+      // Stare zadanie z wykonawcą sprzed 2.10 (sesja albo Codex): tylko stan, hamulec i wyjście.
       let working = c.state == "working"
       m.lines = [.quote(quote, done: true), .gap] + executorRows(c, codex: codex, session: session, project: project)
-      if !working, !codex, c.wait != nil, c.startHash != nil, !r.stopping {
-        // Sesja zajęta: zamiast czekać, nowa sesja w tym samym projekcie.
-        m.keys = [MPKey(.cmdEnter, "⌘↵", "start a new agent instead", .startAgent)]
-      }
       if r.stopping {
         m.state = "stopping"; m.stateTone = .amber
         m.lines += [.text(codex ? "asked Codex to stop · waiting for it to end"
@@ -432,7 +239,6 @@ public enum MultiplayerAgentRequestPane {
       } else {
         m.state = working ? "working" : "allowed"; m.stateTone = .tx2; m.stateDot = true
         if !working, !codex, let w = c.wait {
-          // Zgoda jest, prompt nie wpisany: która blokada sesji go trzyma i jak długo usługa próbuje.
           m.lines += [.text("waiting for \(session ?? "the session") · \(MPExecWait.why(w.reason))", .tx2),
                       .text("it tries for 10 min", .dim)]
         } else if !working {
@@ -441,14 +247,16 @@ public enum MultiplayerAgentRequestPane {
           m.lines += [.text(codex ? "Codex works on it in \(project ?? "the project")"
                                   : "one prompt was typed into \(session ?? "the session")", .tx2)]
         }
-        m.lines.append(.text(unreviewed, .dim))
+        if c.executor?.kind != "superagent" { m.lines.append(.text(unreviewed, .dim)) }
         m.brake = MPBrake(enabled: true, help: working ? "Stop ⌘." : "Cancel ⌘.", action: .stopWork)
       }
-      m.keys += [back]
+      m.keys = [back]
     case "answered"?:
       m.state = tail("answered"); m.stateTone = .tx2
+      let by = c.executor?.kind == "superagent" || c.executor == nil ? "your agent"
+        : (codex ? "Codex task" : (session ?? "Claude Code"))
       m.lines = [.quote(quote, done: true), .gap,
-                 .answerer(MPAnswererRow(id: "done", sign: .dot(.done), name: codex ? "Codex task" : (session ?? "Claude Code"),
+                 .answerer(MPAnswererRow(id: "done", sign: .dot(.done), name: by,
                                          detail: codex ? (project ?? "") : "", state: "done", stateTone: .tx2, focused: false,
                                          dimmed: false))]
       if let a = c.answer {
@@ -457,14 +265,15 @@ public enum MultiplayerAgentRequestPane {
         if a.masked > 1 { m.lines.append(.text("\(a.masked) values were masked before they left", .tx2)) }
         if a.truncated { m.lines.append(.text("cut at 16,000 characters", .tx2)) }
       }
-      let to = codex ? "Codex in \(project ?? "the project")" : (session ?? "the session")
       // „went back” dopiero, gdy usługa zapisała, że druga osoba odpowiedź odebrała; wstrzymana nie wychodzi wcale.
       if c.withheld != nil {
         m.lines.append(.text(MultiplayerPane.fit("withheld · \(who) won’t get it", "withheld · they won’t get it", max: 44), .amber))
-      } else if c.answerReadAt != nil {
-        m.lines.append(.text(MultiplayerPane.fit("went back to \(who) · \(to)", "went back to them · \(to)", max: 44), .dim))
       } else {
-        m.lines.append(.text(MultiplayerPane.fit("ready for \(who) · \(to)", "ready for them · \(to)", max: 44), .dim))
+        // Stare zadanie (sesja albo Codex sprzed 2.10) mówi jeszcze, kto odpowiedział; odpowiadający nie ma dopisku.
+        let to = c.executor?.kind == "superagent" || c.executor == nil ? ""
+          : " · " + (codex ? "Codex in \(project ?? "the project")" : (session ?? "the session"))
+        let head = c.answerReadAt != nil ? "went back to" : "ready for"
+        m.lines.append(.text(MultiplayerPane.fit("\(head) \(who)\(to)", "\(head) them\(to)", max: 44), .dim))
       }
       m.keys = (c.answer == nil ? [] : [MPKey(.cmdC, "⌘C", "copy answer", .copyAnswer, side: false)]) + [back]
     case "declined"? where c.reason == "stopped" || c.reason == "stop-unconfirmed" || c.stop != nil:
@@ -484,7 +293,7 @@ public enum MultiplayerAgentRequestPane {
     case "failed"?:
       m.state = tail("failed"); m.stateTone = .red
       m.lines = [.quote(quote, done: true), .gap] + executorRows(c, codex: codex, session: session, project: project)
-      m.lines += [.text(failedText(c.reason, session: session), .tx2),
+      m.lines += [.text(MPSuperagentText.failed(c.reason)?.lowercased() ?? failedText(c.reason, session: session), .tx2),
                   peerSees(c, who: who, saved: ("nothing went back · \(who) sees failed", "nothing went back · they see failed"))]
       m.keys = [back]
     case "canceled"?:
@@ -492,8 +301,8 @@ public enum MultiplayerAgentRequestPane {
       m.lines = [.quote(quote, done: true), .text(MultiplayerPane.fit("\(who) took the request back", "they took the request back", max: 44), .tx2)]
       switch c.stop {
       case "confirmed"?: m.lines.append(.text(codex ? "the Codex task was ended" : "nothing more runs for it here", .dim))
-      case "failed"?: m.lines.append(.text(codex ? "a Codex process may still run here" : "\(session ?? "the session") may still be working", .amber))
-      case "requested"?: m.lines.append(.text(codex ? "asked Codex to stop · waiting for it" : "waiting for the session to stop", .dim))
+      case "failed"?: m.lines.append(.text(codex ? "a Codex process may still run here" : "\(session ?? "your agent") may still be working", .amber))
+      case "requested"?: m.lines.append(.text(codex ? "asked Codex to stop · waiting for it" : "waiting for it to stop", .dim))
       default: break
       }
       m.keys = [back]
@@ -510,6 +319,49 @@ public enum MultiplayerAgentRequestPane {
       if r.retry { m.keys.insert(MPKey(.cmdR, "⌘R", "retry", .retry, keeps: true), at: 0) }
     }
     return m
+  }
+
+  /// Szkic czeka na Ciebie: `review` (Send · Edit · Don’t send) albo „nie wiem” (Answer yourself · Don’t send).
+  /// Wysyłka i odmowa tylko kliknięciem.
+  private static func held(_ m: inout MultiplayerPaneModel, _ r: MPAgentRequestState, _ c: MultiplayerInboxCard, who: String,
+                           quote: String, now: Double, back: MPKey) {
+    let dontSend = MPKey.click("don’t send", .dontSend, keeps: true)
+    m.lines = [.quote(quote, done: true), .gap]
+    if c.needsOwner {
+      m.state = "your agent doesn’t know"; m.stateTone = .amber
+      if let t = c.superagent?.answer?.text.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
+        m.lines.append(.signed("?", MultiplayerQuestionPane.cleanMultiline(t), sign: .tx2, tone: .tx2))
+      }
+      if r.step == .answerSelf {
+        m.lines.append(.answerField(r.reason, placeholder: "answer yourself", focused: true))
+        let ok = !r.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        m.keys = (ok ? [MPKey.click("send", .sendSelfAnswer)] : []) + [MPKey(.esc, "esc", "back", .back)]
+      } else {
+        m.lines.append(.text(MultiplayerPane.fit("\(who) gets only what you write", "they get only what you write", max: 44), .dim))
+        m.keys = [MPKey.click("answer yourself", .armSelfAnswer), dontSend, back]
+      }
+      return
+    }
+    m.state = "your agent’s answer"; m.stateTone = .tx2
+    guard let draft = c.heldDraft(for: r.id) else {
+      m.lines.append(.text(draftUnavailable, .amber))
+      m.keys = [MPKey(.cmdR, "⌘R", "retry", .retry, keeps: true), back]
+      return
+    }
+    if r.step == .editHeld {
+      m.lines.append(.answerField(r.reason, placeholder: "your answer", focused: true))
+      m.keys = [MPKey.click("send", .sendHeldAnswer), MPKey(.esc, "esc", "back", .back)]
+      return
+    }
+    m.lines.append(.signed("✓", draft, sign: .tx2, tone: .tx))
+    if let label = c.superagent?.answer?.source?.label.map({ MultiplayerPane.clean($0) }), !label.isEmpty {
+      m.lines.append(.text("from: \(label)", .dim))
+    } else {
+      let src = RightThread.sourceLine(c.source, now: now)
+      m.lines.append(.text(src.text, src.tone))
+    }
+    m.lines.append(.text(MultiplayerPane.fit("\(who) gets it when you send it", "they get it when you send it", max: 44), .dim))
+    m.keys = [MPKey.click("send", .sendHeldAnswer), MPKey(.cmdE, "⌘E", "edit", .editHeldAnswer), dontSend, back]
   }
 
   /// Wiersze klucz–wartość wykonawcy po zgodzie: kto odpowiada, projekt i tryb (zadanie Codexa).
@@ -564,18 +416,25 @@ public enum MultiplayerAgentRequestPane {
     }
   }
 
-  /// Karta przed decyzją: kto prosi, prośba, lista „who answers”, zakres wybranego wiersza i linia klawiszy, albo krok
-  /// powodu, projektu lub trybu.
+  /// Karta przed decyzją: kto prosi, prośba, odpowiadający z zakresem i zgodą (przyciski), albo krok powodu.
   private static func pending(_ m: inout MultiplayerPaneModel, _ r: MPAgentRequestState, _ c: MultiplayerInboxCard, who: String,
                               quote: String, now: Double) {
     let left = remaining(r, now: now)
     m.side = MPSide(text: "expires \(MultiplayerPersonPane.left(left))", tone: (left / 1000).rounded(.up) < 120 ? .amber : .dim)
     let decline = MPKey(.cmdDelete, "⌘⌫", "decline", .armDecline, keeps: true)
     let later = MPKey(.esc, "esc", "later", .later)
-    let projects = r.answerers?.codex?.projects ?? []
     switch r.step {
-    case .ownerReply:
-      // Krok pytania agenta stoi tylko po zgodzie; przed decyzją nie ma czego odpowiadać.
+    case .answerSelf:
+      // WP-SUPERAGENT-CC §16.2 (A-N4): „Answer yourself” przed zgodą — pole, wychodzi tylko tekst człowieka.
+      m.state = "answer yourself"; m.stateTone = .tx
+      m.lines = [.quote(quote, done: true), .gap,
+                 .answerField(r.reason, placeholder: "answer yourself", focused: true),
+                 .text(MultiplayerPane.fit("\(who) gets only what you write", "they get only what you write", max: 44), .dim)]
+      let ok = !r.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      m.keys = (ok ? [MPKey.click("send", .sendSelfAnswer)] : []) + [MPKey(.esc, "esc", "back", .back)]
+      if r.saving { m.sentence = ("saving…", .dim) }
+    case .editHeld:
+      // Szkic stoi tylko po zgodzie; przed decyzją nie ma czego wysyłać.
       m.lines = [.quote(quote, done: true)]
       m.keys = [later]
     case .reason:
@@ -583,143 +442,41 @@ public enum MultiplayerAgentRequestPane {
       m.lines = [.quote(quote, done: true), .gap,
                  .answerField(r.reason, placeholder: MultiplayerPane.fit("reason for \(who) · optional", "reason · optional", max: 42), focused: true),
                  .text(MultiplayerPane.fit("\(who) sees this line · 80 characters at most", "they see this line · 80 characters at most", max: 44), .dim)]
-      m.keys = [MPKey(.enter, "↵", "decline", .sendDecline, keeps: true), MPKey(.esc, "esc", "back", .back)]
-    case .project:
-      m.state = "project?"; m.stateTone = .amber
-      m.lines = [.quote(quote, done: true), .gap]
-      let shown = window(projects.map(\.id), focus: r.pickFocus, size: projectsShown)
-      for p in projects where shown.contains(p.id) {
-        // Po prawej ścieżka: dwa projekty o tej samej nazwie folderu różnią się tu katalogiem.
-        m.lines.append(.choice(MPChoiceRow(id: p.id, label: nil, name: short(p.name, 20), value: shortLeft(p.path ?? "", 22),
-                                           tone: .tx2, focused: r.pickFocus == p.id)))
-      }
-      m.focusOrder = projects.map { .choice($0.id) }
-      if projects.isEmpty {
-        m.lines.append(.text("no projects yet · add one in customize", .dim))
-        m.keys = [MPKey(.esc, "esc", "back", .back)]
-      } else {
-        m.lines.append(.text(r.write ? "Codex starts in this folder" : "Codex starts in this folder · read only", .dim))
-        m.keys = [MPKey(.enter, "↵", "choose", .chooseProject(r.pickFocus ?? projects[0].id)), MPKey(.esc, "esc", "back", .back)]
-      }
-      if let f = r.pickFocus { m.focus = .choice(f) }
-    case .access:
-      m.state = "access?"; m.stateTone = .amber
-      let p = projects.first { $0.id == r.project }.map { short($0.shown) } ?? "the project"
-      m.lines = [.quote(quote, done: true), .gap,
-                 .choice(MPChoiceRow(id: "read", label: nil, name: "read only", value: "default", tone: .tx2, focused: !r.accessWrite)),
-                 .choice(MPChoiceRow(id: "write", label: nil, name: "can change files", value: "", tone: r.accessWrite ? .amber : .tx2,
-                                     focused: r.accessWrite))]
-      m.focusOrder = [.choice("read"), .choice("write")]
-      m.focus = .choice(r.accessWrite ? "write" : "read")
-      if r.accessWrite {
-        m.lines += [.text("Codex may edit files inside \(p)", .amber), .text(MultiplayerPane.fit("what it changes follows \(who)’s request",
-                                                                                               "what it changes follows their request", max: 44), .amber)]
-        m.keys = [MPKey(.cmdEnter, "⌘↵", "let it edit files", .allowChanges), MPKey(.esc, "esc", "back", .back)]
-      } else {
-        m.lines += [.text("Codex reads files in \(p)", .tx2), .text("it can’t change, create or delete anything", .dim)]
-        m.keys = [MPKey(.enter, "↵", r.write ? "read only" : "keep read only", .keepReadOnly), MPKey(.esc, "esc", "back", .back)]
-      }
+      m.keys = [MPKey.click("decline", .sendDecline, keeps: true), MPKey(.esc, "esc", "back", .back)]
     case .card:
       m.state = r.count > 1 ? "asks your agent · \(r.position) of \(r.count)" : "asks your agent"; m.stateTone = .tx
       var lines: [MPLine] = [.shield("verified by Tailscale · \(MultiplayerPane.clean(c.from.login))"),
                              .kv(key: "code", value: c.from.keyWords ?? "—", strong: false), .gap,
                              .quote(quote, done: false),
-                             .title("who answers", right: "", tone: .tx2, focus: nil)]
-      guard let a = r.answerers else {
-        lines.append(.text("checking who can answer…", .dim))
-        m.lines = lines
-        m.keys = [decline, later]
-        if r.saving { m.sentence = ("saving…", .dim) }
-        return
-      }
-      let sessions = a.sessions
-      let shown = window(sessions.map(\.sid), focus: { if case let .session(s)? = r.focus { return s } else { return nil } }(),
-                         size: sessionsShown)
-      let firstShown = sessions.firstIndex { shown.contains($0.sid) } ?? 0
-      if firstShown > 0 {
-        lines.append(.text(firstShown == 1 ? "1 more session · ↑ to see it" : "\(firstShown) more sessions · ↑ to see them", .dim))
-      }
-      for s in sessions where shown.contains(s.sid) {
-        // Stan nieznany (usługa go nie podała) nie jest „idle”: kropka jak przy pracy i słowo `unknown`.
-        let idle = s.idle == true
-        // Tytuł sesji i projekt jako dwie kolumny (projekt przygaszony, nigdy przed tytułem).
-        lines.append(.answerer(MPAnswererRow(id: s.sid, sign: .dot(idle ? .idle : .working),
-                                             name: short(sessionTitle(s.name, project: s.project), titleChars),
-                                             detail: s.project.map { short($0, projectChars) } ?? "",
-                                             state: idle ? "idle" : (s.idle == false ? "working" : "unknown"),
-                                             stateTone: s.idle == nil ? .dim : .tx2, focused: r.focus == .session(s.sid), dimmed: false)))
-      }
-      let lastShown = sessions.lastIndex { shown.contains($0.sid) } ?? (sessions.count - 1)
-      let below = sessions.count - 1 - lastShown
-      if below > 0 { lines.append(.text(below == 1 ? "1 more session · ↓ to see it" : "\(below) more sessions · ↓ to see them", .dim)) }
-      let onCodex = r.focus == .codex || r.focus == .project || r.focus == .access
-      let chosen = projects.first { $0.id == r.project }
-      if a.codexInstalled {
-        lines.append(.answerer(MPAnswererRow(id: codexRow, sign: .plus, name: "new Codex task",
-                                             detail: chosen.map { short($0.shown, 16) } ?? "no project yet", state: modeWord(r.write),
-                                             stateTone: r.write ? .amber : .tx2, focused: r.focus == .codex, dimmed: false)))
-        if onCodex {
-          lines.append(.choice(MPChoiceRow(id: "project", label: "project", name: "", value: chosen.map { short($0.shown, 26) } ?? "none yet",
-                                           tone: .tx2, focused: r.focus == .project)))
-          lines.append(.choice(MPChoiceRow(id: "access", label: "access", name: "", value: modeWord(r.write),
-                                           tone: r.write ? .amber : .tx2, focused: r.focus == .access)))
+                             .title("your agent", right: "", tone: .tx2, focus: nil)]
+      var agentKeys: [MPKey] = []
+      if offersAgent(r), let sa = c.superagent {
+        if sa.holdAnswers != nil {
+          lines.append(.text(RightThreadConsentView.reviewLine(holdAnswers: sa.holdAnswers), sa.holdAnswers == false ? .amber : .tx2))
         }
-      } else {
-        lines.append(.answerer(MPAnswererRow(id: codexRow, sign: .plus, name: "new Codex task", detail: "", state: "not installed",
-                                             stateTone: .dim, focused: r.focus == .codex, dimmed: true)))
-      }
-      lines.append(.gap)
-      let p = pick(r)
-      if sessions.isEmpty && !a.codexInstalled {
-        lines += [.text("no Claude Code session is open here", .tx2), .text("Codex isn’t installed on this Mac", .tx2),
-                  .text("open a session, then choose it here", .dim)]
-      } else if onCodex && !a.codexInstalled {
-        lines.append(.text("Codex isn’t installed on this Mac", .tx2))
-      } else if onCodex && chosen == nil {
-        lines.append(.text("pick the project Codex may read", .dim))
-      } else if let p {
-        for (i, s) in p.scope.enumerated() {
-          let tone: MPTone = i == 1 && r.write ? .amber : (i < 2 ? .tx : .tx2)
-          let rows = scopeRows(s)
-          // Wiersze jednego zdania usługi łamane na szerokość kolumny: okno klasyczne skleja je z powrotem.
+        for (i, s) in (sa.scope ?? []).enumerated() {
+          // Okno klasyczne skleja wiersze kolumny w oryginalne zdanie usługi.
           m.whole[lines.count] = scopeText(s)
-          for (k, row) in rows.enumerated() {
+          for (k, row) in scopeRows(s).enumerated() {
             if k > 0 { m.joins.insert(lines.count) }
-            lines.append(.text(row, tone))
+            lines.append(.text(row, i < 2 ? .tx : .tx2))
           }
         }
+        let shortWho = MultiplayerQuestionPane.shortName(c.from.displayName)
+        agentKeys = [MPKey.click("let my agent answer", .allowSuperagent)]
+        if !sa.alwaysAllow {
+          agentKeys.append(MPKey.click(shortWho.isEmpty ? "always for this person" : "always for \(shortWho)", .alwaysAllowSuperagent))
+        }
       } else {
-        lines.append(.text("this choice can’t be approved here", .dim))
+        lines.append(.text(c.superagent.map { MPSuperagentText.unavailable($0.why).lowercased() } ?? "your agent can’t answer this here", .tx2))
       }
       m.lines = lines
-      m.focusOrder = order(r).map(mpFocus)
-      if let f = r.focus { m.focus = mpFocus(f) }
-      switch r.focus {
-      case .project?: m.keys = [MPKey(.enter, "↵", "change", .openProject), decline, later]
-      case .access?: m.keys = [MPKey(.enter, "↵", "change", .openAccess), decline, later]
-      case .codex? where a.codexInstalled && chosen == nil:
-        // `↵ choose` (nie `project`): z czasem po prawej linia mieści `decline` w całości.
-        m.keys = [MPKey(.enter, "↵", "choose", .openProject), decline, later]
-      default:
-        // Etap 2: gdy agent, który odpowiada, może wziąć prośbę, „Allow” to on (`⌘↵`), „Always allow” to `⌘G`,
-        // a wybrana sesja zostaje pod `⌘R` (karta pokazuje ją pod „More”).
-        if let sa = c.superagent, sa.available, sa.contentHash != nil {
-          m.keys = [MPKey(.cmdEnter, "⌘↵", "let my agent answer", .allowSuperagent), MPKey(.cmdG, "⌘G", "always allow", .alwaysAllowSuperagent)]
-            + (p == nil ? [] : [MPKey(.cmdR, "⌘R", "this session", .allowAgent, side: true)]) + [decline, later]
-        } else {
-          m.keys = (p == nil ? [] : [MPKey(.cmdEnter, "⌘↵", "allow", .allowAgent)]) + [decline, later]
-        }
-      }
+      // §16.2 (A-N4): „answer yourself” stoi przed zgodą (bez agenta, tylko kursor) — przy usłudze z odpowiadającym
+      // (pole `superagent`); starsza usługa przyjmuje `answer` tylko po „nie wiem”.
+      let selfKey: [MPKey] = c.superagent == nil ? [] : [MPKey.click("answer yourself", .armSelfAnswer)]
+      m.keys = agentKeys + selfKey + [decline, later]
       if r.saving { m.sentence = ("saving…", .dim) }
     }
-  }
-
-  /// Okno `size` kolejnych identyfikatorów, które zawiera fokus (bez fokusu: od początku).
-  static func window(_ ids: [String], focus: String?, size: Int) -> Set<String> {
-    guard ids.count > size else { return Set(ids) }
-    let i = focus.flatMap { ids.firstIndex(of: $0) } ?? 0
-    let start = min(max(0, i - size + 1), ids.count - size)
-    return Set(ids[start..<(start + size)])
   }
 
   /// Odmowa usługi na karcie prośby do agenta → jedna linia (nil = bez interfejsu, tylko dziennik).
@@ -728,8 +485,11 @@ public enum MultiplayerAgentRequestPane {
     switch code {
     case "not-saved": return ("not saved · nothing ran", .red)
     case "content-changed": return ("the request changed · read it again", .amber)
-    case "no-codex": return ("Codex isn’t installed on this Mac", .amber)
-    case "unknown-session", "codex-session", "bypass-session": return ("that session is gone · choose again", .amber)
+    // §10.2: `send` przy „nie wiem” (tylko `answer {text}`) i zgoda na wykonawcę sprzed 2.10.
+    case "needs-text": return ("your agent doesn’t know · answer yourself", .amber)
+    case "executor-retired": return ("update modularOS to answer this · nothing ran", .amber)
+    case "expired": return ("expired · nothing was sent", .dim)
+    case "state-changed": return ("the request changed · read it again", .amber)
     case "bad-project": return ("that project is gone · choose again", .amber)
     case "busy": return ("a Codex task already runs · try later", .amber)
     case "secret-in-reason": return ("reason looks like a secret · remove it", .red)

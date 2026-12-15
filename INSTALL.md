@@ -18,9 +18,10 @@ branch; none of them needs a GitHub account.
   modularOS works the same; the widget sits at the top center of the screen instead of next to the notch.
 - An administrator account on that Mac. You type your Mac password yourself, in Terminal.
 - A paid Claude plan (Pro or Max) with Claude Code. The installer installs Claude Code and asks you to sign in.
-  If Codex is already on your Mac, Claude Code is optional: the installer leaves it out unless you choose it. Glauka
-  and advisors then think with Codex (`codex exec`, read-only, on your Codex sign-in); writing your notes in Learn how
-  you work still needs Claude Code.
+  If Codex is already on your Mac, Claude Code is optional: the installer leaves it out unless you choose it. The
+  notes in Agent Gallery and the end-of-turn cards then think with Codex (`codex exec`, read-only, on your Codex
+  sign-in). The owl, Look, the advisors and **Prepare** talk to your Superagent, which is a Claude Code session, and
+  writing your notes in Learn how you work also needs Claude Code.
 - An internet connection for the first build (Homebrew packages, npm dependencies, and about 44 MB of app
   components: the Node runtime embedded in the app and the Sparkle framework).
 - At least 20 GB of free disk space. With less, the installer stops before changing anything.

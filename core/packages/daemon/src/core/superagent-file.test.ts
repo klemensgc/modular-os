@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { FILE_MAX_BYTES, LEARNED_END, LEARNED_START, SEND_MAX_BYTES, TEMPLATE_INSTRUCTION, cutAtLine, hasNotes, readSuperagentFile, superagentFilePath } from "./superagent-file";
+import { FILE_MAX_BYTES, LEARNED_END, LEARNED_START, ROUTING_END, ROUTING_HEADING, ROUTING_START, SEND_MAX_BYTES, TEMPLATE_INSTRUCTION, cutAtLine, hasNotes, readSuperagentFile, superagentFilePath } from "./superagent-file";
 import { maskAll } from "./pii-mask";
 
 const TMP = existsSync("/private/tmp") ? "/private/tmp" : "/tmp";
@@ -33,6 +33,21 @@ test("superagent-file: brak pliku i pusty szablon nie niosą treści", async () 
   } finally { t.done(); }
 });
 
+test("superagent-file: same linie bloku routing to nie notatki (przewodnik dalej proponuje ścieżkę), ale idą do modelu", async () => {
+  const t = home();
+  try {
+    const routed = `${TEMPLATE}\n${ROUTING_HEADING}\n${ROUTING_START}\n- pricing questions → shop-site · past sessions\n${ROUTING_END}\n`;
+    assert.equal(hasNotes(routed), false, "a learned route alone is not the person's notes");
+    assert.equal(hasNotes(routed, { routing: true }), true);
+    assert.equal(hasNotes(routed.replace("## About me\n", "## About me\n\nI am Sam.\n")), true);
+    assert.equal(hasNotes(`${ROUTING_START}\n- x → y · files\n`), true, "a broken block (no end marker) is not cut");
+    writeFileSync(t.file, routed);
+    const r = await readSuperagentFile(t.file);
+    assert.equal(r.state, "notes");
+    assert.match(r.text!, /pricing questions → shop-site · past sessions/);
+  } finally { t.done(); }
+});
+
 test("superagent-file: notatki człowieka i część nauki idą bez komentarzy, sekrety i dane osobowe zamaskowane", async () => {
   const t = home();
   try {
@@ -47,6 +62,25 @@ test("superagent-file: notatki człowieka i część nauki idą bez komentarzy, 
     assert.doesNotMatch(r.text!, /<!--/, "komentarze i znaczniki nie idą do modelu");
     assert.ok(!r.text!.includes(key) && !r.text!.includes("nora@example.com"), r.text);
     assert.equal(r.text, maskAll(r.text!), "ten sam czyściciel co prompty");
+  } finally { t.done(); }
+});
+
+test("superagent-file: routingFirst — blok „Where questions go” z końca dłuższego pliku przenoszony przed przycięciem do 8 KB", async () => {
+  const t = home();
+  try {
+    const lines = Array.from({ length: 400 }, (_, i) => `- line ${String(i).padStart(3, "0")} about how I work with agents`);
+    const route = "- pricing questions → shop-site · past sessions";
+    writeFileSync(t.file, `# What your superagent knows\n\n${lines.join("\n")}\n\n${ROUTING_HEADING}\n${ROUTING_START}\n${route}\n${ROUTING_END}\n`);
+    const plain = await readSuperagentFile(t.file);
+    assert.equal(plain.cut, true);
+    assert.ok(!plain.text!.includes(route), "bez opcji blok z końca odpada przy cięciu (commander, plan „+”)");
+    const r = await readSuperagentFile(t.file, { routingFirst: true });
+    assert.equal(r.state, "notes");
+    assert.equal(r.cut, true);
+    assert.ok(Buffer.byteLength(r.text!) <= SEND_MAX_BYTES);
+    assert.ok(r.text!.startsWith(ROUTING_HEADING), r.text!.slice(0, 200));
+    assert.ok(r.text!.indexOf(route) < r.text!.indexOf("- line 000"), "wyuczona linia przed notatkami");
+    assert.match(r.text!, /- line 000 about how I work with agents/, "reszta notatek po bloku");
   } finally { t.done(); }
 });
 

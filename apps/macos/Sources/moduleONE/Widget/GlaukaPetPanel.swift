@@ -11,19 +11,14 @@ import SwiftUI
 
 final class GlaukaPetHostingView: NSHostingView<GlaukaPetRootHost> {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  /// Galeria 2A (projekt §5): przewinięcie nad sową obraca bęben perspektyw (bez skrótu globalnego).
-  var onScroll: ((NSEvent) -> Bool)?
-  override func scrollWheel(with event: NSEvent) {
-    if onScroll?(event) == true { return }
-    super.scrollWheel(with: event)
-  }
 }
 
 struct GlaukaPetRootHost: View {
   @ObservedObject var store: GlaukaPetStore
   var actions: GlaukaPetActions
+  var lookActions = GlaukaLookActions()
   var body: some View {
-    GlaukaPetRoot(store: store, actions: actions).coordinateSpace(name: "petRoot")
+    GlaukaPetRoot(store: store, actions: actions, lookActions: lookActions).coordinateSpace(name: "petRoot")
   }
 }
 

@@ -1,7 +1,7 @@
 # modularOS for agents
 
 modularOS is a Mac app that shows your agents as dots next to the camera, in the notch.
-The superagent is the + next to the dots: with "Add context from my other agents" ticked (modularos set plus.add-context=on), it adds what the other agents work on and the file "What your superagent knows" (~/modularOS-guide/superagent.md, in the guide's folder; the person opens it with Open in Settings, under Agents, and modularos get agents.superagent-file says only its state, never its text) to the new agent's prompt, and only then sends that file to the model.
+The superagent is the + next to the dots and the Superagent session: the + prepares a new agent with "Add context from my other agents" (modularos set plus.add-context=on), and the Superagent is a normal Claude Code session in ~/modularOS-guide, one per work day in Terminal.app, opened only when the person clicks (Open Superagent… in the menu bar, the owl, Ask my agent in People), that reads the file "What your superagent knows" (~/modularOS-guide/superagent.md; modularos get agents.superagent-file says only its state, never its text) at the start of each day, asks other people with the ask skill only after Claude Code shows the person the question, and keeps the part Where questions go in that file up to date itself.
 The modularos command reads and changes modularOS settings; the app makes every change itself.
 Run modularos status first: it says whether the app answers and whether agents may change it.
 Use modularos list to see the keys of one page and modularos get KEY to read a value.
@@ -10,14 +10,14 @@ After a change the command prints an undo line; run it if the person wants the o
 Some changes open modularOS to other people or devices; for those the app asks the person at the top of the screen.
 Such a change goes alone in its own set command, and the command waits up to 120 seconds for the click; if the person clicks Not now, do not ask again for the same change in this conversation.
 Some settings only the person can change; modularos show SCREEN opens the right place for them.
-In the modularOS guide's own session ordinary changes may run without an Allow card, but changes that open the Mac still ask the person at the top of the screen.
+In the Superagent's session Claude Code asks the person before every change, and changes that open the Mac also ask the person at the top of the screen.
 Keys, passwords, invite links and tokens are never printed; the command only says whether they are set.
 The person's name is personal: only modularos get owner.name prints it, and you never ask for it.
 modularos log lists the recent changes made by agents on this Mac.
 session.* keys act only on the session that runs the command: pin it, show it again, or read where it is on the list and why; list.clear-finished and list.show-hidden act on the whole list.
 modularos list this-mac says which apps from a fixed list are on this Mac and how many sessions run where, never the paths or names of folders, projects or sessions.
 After the person says they are done with Tailscale, run modularos get multiplayer.tailscale; if it has not changed, run it once more.
-The person sees their paired Macs and people in Settings, under Plugins > Multiplayer, where a request to pair waits until they compare the code; with Other Macs on (plugins.other-macs), their paired Macs also show as signs next to the dots, and a click on one opens the list of its agents; modularos list multiplayer gives you only counts and states, never names, logins, addresses or codes.
+The person sees their paired Macs and people in Settings, under Plugins > Multiplayer, where a request to pair waits until they compare the code; with the widget hidden, Open People… and Open Session are in the menu bar, and Your agent in Multiplayer offers Answers and drafts and Install /ask for Codex ($ask) or Claude Code (/ask); with Other Macs on (plugins.other-macs), their paired Macs also show as signs next to the dots, and a click on one opens the list of its agents; modularos list multiplayer gives you only counts and states, never names, logins, addresses or codes.
 The command never starts modularOS, its service or any agent; if modularOS is not running, ask the person to open it from Applications.
 If agents may not change modularOS, tell the person where to turn it on and stop.
 Prompts from a phone, another Mac or another person cannot use this command, and it never sends prompts to the person's other Macs: the person writes those in the app, where Ask for context next to an agent of the other Mac fills in a ready prompt that leaves only when they click Send.
@@ -72,13 +72,13 @@ modularos guide: this text.
 - agents.may-change (set): on | off. "Let agents change modularOS". Whether agents may change modularOS with this command. An agent may only set off.
 - agents.setup (read only): installed | not installed. "Set up…". Whether the modularos command and its note for Claude are installed. Only the person installs them. Only the person changes it: modularos show agents. The row is shown when the modularos command is not set up yet.
 - agents.past-prompts (read only): allowed | not allowed. "Your prompts". Whether modularOS may read past prompts. Only the person allows it, in the modularOS window. Only the person changes it: modularos show past-prompts.
-- agents.superagent-file (read only): missing | empty | has notes | skipped. "What your superagent knows". The file of notes about the person that the superagent sends to the model with the prompt it prepares (only with Add context from my other agents ticked). Only its state: missing, empty (the template), has notes, or skipped (a link, too large or not plain text). Never its text. The person opens the file from its row on the Agents page; in the guide's folder, read superagent.md directly. Only the person changes it: modularos show agents.
+- agents.superagent-file (read only): missing | empty | has notes | skipped. "What your superagent knows". The file of notes about the person that the superagent sends to the model with the prompt it prepares (only with Add context from my other agents ticked), and that the agent answering people in Multiplayer reads; after each answer the person sends, the service adds one line about where such questions go. Only its state: missing, empty (the template), has notes, or skipped (a link, too large or not plain text). Never its text. The person opens the file from its row on the Agents page; in the guide's folder, read superagent.md directly. Only the person changes it: modularos show agents.
 - agents.superagent-file-kb (read only): number from 0. "What your superagent knows". The size of the file What your superagent knows in KB, rounded up; 0 when it is missing.
 - agents.superagent-file-days (read only): number from 0. "What your superagent knows". How many days ago the file What your superagent knows last changed; 0 is today. No value when it is missing.
 - agents.hooks (read only): connected | outdated | not installed. "Hooks". Whether the hooks that report sessions to the widget are installed. Only the person changes it: modularos show connect.
 - agents.terminal-app (set): on | off. "Type into Terminal.app windows". modularOS can add prompts to sessions that already run in Terminal.app windows, for example from the superagent or from your other Mac. The app asks the person first when set to on.
-- models.conversation-model (set): haiku | sonnet | opus. "conversation model". The Claude model Glauka uses for conversation. All three run on your Claude account, so nothing goes to anyone new. The row is shown when the Glauka plugin is on.
-- models.conversation-effort (set): low | medium | high. "conversation effort". How hard the conversation model thinks. The row is shown when the Glauka plugin is on.
+- models.conversation-model (set): haiku | sonnet | opus. "conversation model". The Claude model of the agent that answers other people's questions in Multiplayer. All three run on your Claude account, so nothing goes to anyone new. The row is shown when the Glauka plugin is on.
+- models.conversation-effort (set): low | medium | high. "conversation effort". How hard the agent that answers other people thinks. The row is shown when the Glauka plugin is on.
 - models.reading-model (set): haiku | sonnet | opus. "reading model". The Claude model Glauka uses for reading. All three run on your Claude account, so nothing goes to anyone new. The row is shown when the Glauka plugin is on.
 - models.reading-effort (set): low | medium | high. "reading effort". How hard the reading model thinks. The row is shown when the Glauka plugin is on.
 - models.calls-today (read only): number. "calls today". Model calls the superagent made since 05:00, of the daily budget. The row is shown when the Glauka plugin is on.
@@ -115,15 +115,13 @@ modularos guide: this text.
 - plugins.gallery (set): on | off. "Agent Gallery". Shows Agent Gallery in the menu. Turning it on changes nothing else.
 - plugins.obsidian (set): on | off. "Obsidian". Shows the Obsidian step in Repair modularOS. Turning it on installs nothing.
 - plugins.secrets (set): on | off. "Secrets". Starts the helper that lets agents use your keys without seeing them. The keys stay in the keychain. The app asks the person first when set to on.
-- plugins.glauka (set): on | off. "Glauka". An owl that speaks for the superagent. Once past prompts are allowed, she sends the last 50 to her model. The app asks the person first when set to on.
+- plugins.glauka (set): on | off. "Glauka". An owl that speaks for the superagent. What you write to her goes to your Superagent session of the day, on your Claude account. The app asks the person first when set to on.
 
 ## Settings… > Plugins > Glauka (page glauka; shown when the Glauka plugin is on)
 
-- glauka.look-shortcut (set): default | off. "Look shortcut". The look shortcut: the default keys or off.
 - glauka.show-shortcut (set): default | off. "Show and hide shortcut". The show and hide shortcut: the default keys or off.
 - glauka.write-shortcut (set): default | off. "Write shortcut". The write shortcut: the default keys or off.
-- glauka.never-send-images (set): on | off. "never send images". Look sends only the text read on this Mac. Off sends a picture of the screen to the model. The app asks the person first when set to off.
-- glauka.drum (set): on | off. "turn the drum with Tab". In Glauka's field, Tab picks the next advisor. Not in the Settings window. Tab turns the drum without a setting; only an agent changes it, with modularos set glauka.drum.
+- glauka.never-send-images (set): on | off. "never send images". Look gives your Superagent session only the text read on this Mac. Off also gives it a picture of the screen. The app asks the person first when set to off.
 - glauka.hide-from-sharing (set): on | off. "hide from screen sharing". Glauka stays out of screen sharing and recordings. The app asks the person first when set to off.
 - glauka.comments (set): on | off. "comments after events". A few words when your watched agent finishes, fails or needs you.
 
@@ -171,11 +169,10 @@ modularos guide: this text.
 - multiplayer.people.compare-code (read only): number from 0. "People". How many people that wait for the person here to compare their code. Only a number: never names, logins, addresses or codes.
 - multiplayer.people.waiting-for-them (read only): number from 0. "People". How many people this Mac invited that have not accepted yet. Only a number: never names, logins, addresses or codes.
 - multiplayer.people.paused (read only): number from 0. "People". How many people paused here. Only a number: never names, logins, addresses or codes.
-- multiplayer.agent-projects (read only): number from 0. "What my agent may read for others". How many projects the agent that answers people may read on this Mac (it also reads what the person wrote to agents there). Only a number. Only the person ticks projects: modularos show multiplayer. Only the person changes it: modularos show multiplayer.
-- multiplayer.people.always-allow (read only): number from 0. "Always allow". How many people have Always allow: their questions go to the agent that answers here, and its answers leave without a click. Only a number: never names. Only the person turns it on, on a request card.
-- multiplayer.agent-answers.day (read only): number from 0. "Answered today". How many answers the agent that answers people sent without a click (Always allow) in the last 24 hours. Only a number.
-- multiplayer.always-allow.revoke-all (do): action. "Turn off Always allow for everyone". Turns off Always allow for every person: their next questions wait on a card again, and the agent's answers to them that are still running stop. Not in the Settings window. Turn off Always allow for everyone in the … menu of What my agent may read for others in Settings… > Plugins > Multiplayer (one person: Turn off Always allow in their ⋯ menu under the notch), or modularos do multiplayer.always-allow.revoke-all.
-- multiplayer.hold-answers.all-on (do): action. "Hold answers for review for everyone". The agent's answers to every person wait for the person here to send them. Only the person turns it off, per person in Settings… > Plugins > Multiplayer. Not in the Settings window. Hold answers for review for everyone in the … menu of What my agent may read for others in Settings… > Plugins > Multiplayer (one person: Hold answers for review in their ⋯ menu under the notch), or modularos do multiplayer.hold-answers.all-on.
+- multiplayer.people.always-allow (read only): number from 0. "Always allow". How many people have Always allow: their questions go to the agent that answers here without an Allow click. Its answers wait for Send here, unless the person turned on Send without asking for that person. Only a number: never names. Only the person turns it on, on a request card.
+- multiplayer.agent-answers.day (read only): number from 0. "Answered today". How many answers the agent that answers people sent in the last 24 hours to people with Always allow. Answers wait for Send here, unless the person turned on Send without asking for that person. Only a number.
+- multiplayer.always-allow.revoke-all (do): action. "Turn off Always allow for everyone". Turns off Always allow for every person: their next questions wait on a card again, and the agent's answers to them that are still running stop. Not in the Settings window. Turn off Always allow in each person's ⋯ menu under the notch, or modularos do multiplayer.always-allow.revoke-all.
+- multiplayer.hold-answers.all-on (do): action. "Review answers for everyone". The agent's answers to every person wait for the person here to click Send again: Send without asking goes off for everyone. Only the person turns review off, for one person at a time: Send without asking in their ⋯ menu under the notch, only in the app.
 - multiplayer.join (do): action. "Have a link? Paste it here". Joins with an invite link the person copied. modularOS reads the clipboard only after the person clicks Paste link, shows the name and Mac from the link, and connects after the person clicks Connect; it also turns on Multiplayer if it is off. The command never shows the name, the Mac or the link. A modularos:// link opened on this Mac shows the same card. The app asks the person first.
 - multiplayer.pair (read only): waiting | none. "Invite someone". Whether an invite this Mac sent waits for the other Mac or person to accept. Only the person types an address or sends a link. Only the person changes it: modularos show multiplayer.
 - multiplayer.confirm (read only): waiting | none. "code". Whether a request to pair or a code waits for the person to compare the code and decide. Only the person compares it. Only the person changes it: modularos show multiplayer.
@@ -185,9 +182,9 @@ modularos guide: this text.
 - multiplayer.trust-new-key (read only): waiting | none. "Trust new key". Trust new key on the Multiplayer page. Only the person clicks it, once per Mac set up again; with Tailscale identity on, Tailscale confirms the account first. Only the person changes it: modularos show multiplayer.
 - multiplayer.tailscale-identity (set): on | off. "Confirm with Tailscale". Trust new key and pairing use the account Tailscale confirms for that Mac instead of reading codes aloud. The person still clicks each one. The app asks the person first when set to on. Not in the Settings window. Only an agent changes it, with modularos set multiplayer.tailscale-identity; the person sees its effect on Trust new key and on pairing.
 - multiplayer.setup (read only): get tailscale | sign in | turn on | starting | invite | done. "Multiplayer". The step of the guided first start under the notch: get Tailscale, sign in, turn on, starting, invite someone, or done.
-- ask.install (do): action. "Install /ask". Installs /ask for Claude Code on this Mac (a skill, plus a hook where Claude Code supports it) and turns on questions from agents here. A question the person types with /ask goes out without a click; one an agent starts itself waits for Send in modularOS. Undo: modularos do ask.uninstall. The app asks the person first.
-- ask.uninstall (do): action. "Remove /ask". Removes the /ask skill and hook from Claude Code on this Mac and turns off questions from agents here. Claude Code's settings file goes back to how it was, unless something else changed it since.
-- ask.command (read only): installed | partial | not installed. "/ask in Claude". Whether /ask is installed for Claude Code on this Mac. partial means a part is missing or was changed by hand; modularos do ask.install puts it back, unless a file there is not from modularOS.
+- ask.install (do): action. "Install /ask". Installs /ask for the agents set up on this Mac and turns on questions from agents. In Codex, use $ask NAME question and click Send in People. A verified question typed with /ask in Claude Code, or one the person allowed in Claude Code's own window, can go out without a click. Undo with modularos do ask.uninstall. The app asks the person first.
+- ask.uninstall (do): action. "Remove /ask". Removes /ask from Claude Code and Codex on this Mac (both skills and the hook) and turns off questions from agents here. Claude Code's settings file goes back to how it was, unless something else changed it since.
+- ask.command (read only): installed | partial | not installed. "/ask". Installation status of /ask on this Mac. For a read-only check inside the asking session, use modularos ask --check. With the widget hidden, open People from the menu bar and manage /ask in Settings under Multiplayer.
 
 ## Settings… > General (page general)
 
@@ -201,12 +198,6 @@ modularos guide: this text.
 - device.driver (read only): installed | not installed. "Display driver". Whether the display driver is installed. It needs the Mac password. Only the person changes it: modularos show general. The row is shown when modularOS runs with the moduleONE device.
 - device.input-monitoring (read only): allowed | not allowed. "Input Monitoring". Whether macOS allows Input Monitoring. Only the person allows it. Only the person changes it: modularos show general. The row is shown when modularOS runs with the moduleONE device.
 - device.disconnect (do): action. "disconnect moduleONE". Stops using the moduleONE device. The row is shown when modularOS runs with the moduleONE device and moduleONE is connected.
-
-## Superagent (page superagent; not in the Settings sidebar, modularos show superagent opens it)
-
-- superagent.mode (read only): prepare | countdown | autopilot. "mode". How the superagent sends prompts. Only the person picks autopilot. Only the person changes it: modularos show superagent.
-- superagent.chronicle (set): on | off. "chronicle". Glauka keeps your prompts, turn summaries and results as text files on this Mac.
-- superagent.chronicle-folder (read only): default | chosen. "folder". Whether the chronicle uses its own folder. Only the person picks it. Only the person changes it: modularos show superagent.
 
 ## Settings… > About (page about)
 
@@ -236,7 +227,7 @@ modularos guide: this text.
 - phone: Opens Settings… > Plugins > Phone. When Phone is off, it opens Settings… > Plugins instead.
 - multiplayer: Opens Settings… > Plugins > Multiplayer. When Multiplayer is off, it opens Settings… > Plugins instead.
 - general: Opens Settings… > General.
-- superagent: Opens the superagent settings: chronicle and its folder. They are not in the Settings sidebar.
+- superagent: Opens Settings… > Agents, where the file What your superagent knows is. The superagent has no settings page of its own.
 - about: Opens Settings… > About.
 - sources: Opens Repair modularOS on the page with the data source switches.
 - past-prompts: Opens the window where the person may allow reading past prompts.

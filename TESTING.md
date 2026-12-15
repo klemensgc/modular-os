@@ -304,9 +304,11 @@ permission: **Others · N** shows an amber dot. Click **Others · N**, click the
 right-click the agent in **Others** and choose **Show**; it comes back. Next, move the pointer over the notch: a
 **+** shows up next to the dots (it is not there while the notch is at rest). Click it, type a small task in **What
 should the new agent do?**, pick a scratch folder and click **Start**: exactly one agent starts with your text as
-written. Then open **+** again, tick **Add context from my other agents** and click **Prepare**. After
-**Preparing…** a card **New agent · …** with a blue outline shows the prompt with **Start**, **Edit** and
-**Cancel**. Nothing starts until you click **Start** on the card, and then exactly one agent starts. The box stays
+written. Then open **+** again, tick **Add context from my other agents** and click **Prepare**: your Superagent
+writes the prompt in its own window (it may take a minute). After **Preparing…** a card **New agent · …** with a
+blue outline and **Prepared by your Superagent** shows the prompt with **Start**, **Edit** and **Cancel**. Nothing
+starts until you click **Start** on the card, and then exactly one agent starts; Return and Space on the card do
+nothing. If your Superagent is busy, one sentence shows next to the field and your text stays. The box stays
 ticked the next time you open **+**. If Obsidian with the modularOS plugin is not running, the field and the card
 say "Opens in a new Terminal window."
 
@@ -447,31 +449,28 @@ You should see:
 - while that card waits, look at Codex in its terminal and write down what it shows (a running hook, a spinner,
   nothing) and whether **Esc** there stops the wait. If Codex stops the hook, the card goes away within a second and a
   late click says the question is no longer waiting (nothing is allowed);
-- a Glauka draft for a Codex session that runs in a modularOS or Obsidian terminal lights **Send** when that session
-  is idle; clicking it types the prompt into Codex once and presses Enter, and the card counts it as sent only when
-  Codex starts a new turn. While Codex works, the draft waits ("… is working"). For Codex in Terminal, iTerm or the
-  Codex app the draft says to copy the prompt and paste it there, and sends nothing;
 - with Glauka on (Claude Code, or Codex alone): about 20 seconds after a Codex turn ends, the line shows Glauka's topic
   instead of the session name, and a right click shows Glauka's card for that Codex agent (goal, done, now, asks).
 
 If Codex is your main agent: the installer treats Claude Code as optional, leaves it out unless you choose it, and
-says at the end what waits for it. Without Claude Code, Glauka, her drafts, the advisors, the notes built in Agent
-Gallery and the end-of-turn cards think with Codex (`codex exec`, read-only, on your Codex sign-in). The notes from
-check 10 are written in a Claude Code session in Terminal, so that step still needs Claude Code. A session opened
+says at the end what waits for it. Without Claude Code, the notes built in Agent Gallery and the end-of-turn cards
+think with Codex (`codex exec`, read-only, on your Codex sign-in). The owl, Look, the advisors and **Prepare** talk to
+your Superagent, which is a Claude Code session, so they need Claude Code. The notes from check 10 are written in a
+Claude Code session in Terminal, so that step still needs Claude Code. A session opened
 before you connected Codex appears only after its next event. This path has never been tried on a real Mac. Every
 detail helps, including whether Codex asked you to approve the hooks.
 
 On a Mac (or account) with Codex and without Claude Code:
 
-- hover over the owl, click **Write** and type `what are my agents doing?`. You should see her answer within about
-  ten seconds and no "needs Claude or Codex" anywhere: not at the owl and not in Agent
-  Gallery;
-- ask an advisor one question; you should see an answer;
-- tell us how long the first answer took and whether Codex showed anything in its own windows (it should not: the
-  call keeps no session and runs no hooks).
+- hover over the owl, click **Write** and type `what are my agents doing?`. You should see **Install Claude Code to
+  use your Superagent.** and nothing is sent;
+- after a Codex turn ends, right-click its row: you should see the card for that Codex agent, and no "needs Claude or
+  Codex" anywhere;
+- tell us whether Codex showed anything in its own windows (it should not: the call keeps no session and runs no
+  hooks).
 
-With neither Claude Code nor Codex, the owl, Agent Gallery and the advisors say "Needs Claude or Codex" and
-nothing is sent.
+With neither Claude Code nor Codex, the agent cards and Agent Gallery say "Needs Claude or Codex" and nothing is
+sent.
 
 #### Claude Code and Codex: what works where
 
@@ -481,13 +480,12 @@ nothing is sent.
 | Permission to run a command from the widget (Allow / Deny) | yes | yes, while modularOS runs: Codex waits up to 15 seconds, then asks in its terminal; a command too long to show gets Deny only |
 | A question with options | answer in the widget | answer in Codex ("answer in Codex") |
 | Glauka's card and the topic of the line after a turn | yes | yes |
-| A Glauka draft sent to the session | yes | in a modularOS or Obsidian terminal, while the session is idle; in Terminal, iTerm and the Codex app you copy it |
-| Glauka, drafts, notes, advisors and agent cards without Claude Code | — | through `codex exec`: read-only, no session saved, no hooks, none of your Codex settings, on your Codex sign-in |
-| Neither Claude Code nor Codex | Glauka, advisors and notes say "Needs Claude or Codex" | |
+| The owl, Look, advisors and **Prepare** (your Superagent) | yes | needs Claude Code |
+| Notes and agent cards without Claude Code | — | through `codex exec`: read-only, no session saved, no hooks, none of your Codex settings, on your Codex sign-in |
+| Neither Claude Code nor Codex | notes and agent cards say "Needs Claude or Codex" | |
 | Your prompts collection | yes | yes |
 
-Not in this release: the Codex transcript and sending to a Codex session on the phone; sending a draft to Codex in
-Terminal, iTerm or the Codex app (the card asks you to copy and paste it there).
+Not in this release: the Codex transcript and sending to a Codex session on the phone.
 
 ### 8. No notch, or an external display
 
@@ -500,19 +498,22 @@ You should see: the strip at the top center of the screen.
 
 Only with the Glauka plugin on (see Plugins above): the owl is on your desktop.
 
-- Type: hover over the owl, click **Write** and type `summarize today's changes`. You should see no permission
-  dialog, then a draft on a dark surface to her left.
+- Type: hover over the owl, click **Write** and type `summarize today's changes`. You should see **Sent to your
+  Superagent.** with **Open**: your Superagent (a Claude Code session in Terminal.app) answers in its own window, and the
+  first line of its answer comes back next to the owl. The first message of the day opens that session.
 - Talk: hover over the owl, click **Speak** and speak. You should see macOS ask for the microphone and for speech
   recognition, once.
-- Click the owl: you should see who can answer (Glauka and your advisors).
-- Look: put a window in front and press ⌥V. You should see macOS ask for screen recording, then a request to
-  restart modularOS once. After the restart, ⌥V gives you a card to the left of the list of agents under the
-  notch, with the proposed agent on top and the prompt. With several drafts, ↑ and ↓ step through them and Return
-  sends only the one you see. Nothing is sent until you press Return or click **Send**.
+- Right-click the owl: you should see **Look at my screen** and, with an advisor on, **Ask an advisor ›**.
+- Look: put a window in front, right-click the owl and choose **Look at my screen** (or click the eye in the field
+  next to her). There is no keyboard shortcut for it. You should see macOS ask for screen recording, then a request
+  to restart modularOS once. After the restart, **Look at my screen** shows **Sent to your Superagent.** and your
+  Superagent looks at the picture in its own window. If the window shows a key, you are asked **Send text only**,
+  **Send anyway** or **Cancel**; only a click answers, Return and Space do nothing. A password manager in front gives
+  one sentence and nothing is sent.
 
 You should see the owl drawn as an owl: her drawing ships with the app.
 
-Tell us which keyboard layout you use, and whether ⌥V, ⌥G and ⌃⌥G (Write) worked.
+Tell us which keyboard layout you use, and whether ⌥G and ⌃⌥G (Write) worked.
 
 ### 10. Learn how you work
 
@@ -524,7 +525,7 @@ which projects are left out. On a fresh account with no sessions it says "Nothin
 now**, come back, and check that the step is still there.
 
 If you go on, you are pointing it at the sessions on that account. **Allow and read** reads on your Mac and uses
-no model; from then on Glauka's drafts include your latest 50 prompts (you can set that to 0).
+no model; from then on your prompts collection and the Recent window can show your latest prompts.
 
 Notes are not written automatically. After reading, the screen shows **Write your notes together, in Terminal**.
 Click **Open in Terminal** (or **Copy command** and paste it into Terminal yourself). Claude Code starts in your notes
@@ -540,11 +541,11 @@ Please do not send us anything it collected.
 ### 11. Advisors
 
 Turn on **Agent Gallery** in **Settings › Plugins** and open **Agent Gallery…** from the menu bar. On a new install
-all four advisors (The Builder, The Physicist, The Closer, The Strategist) are already on. With Glauka on, scroll over the owl, or click her
-and pick one.
+all four advisors (The Builder, The Physicist, The Closer, The Strategist) are already on. Click **Ask** next to one
+in the gallery, or right-click the owl and choose **Ask an advisor ›**.
 
-You should see: the advisor on the drum, drawn as a whole animal, and its answer when you ask a question with that head on top. An
-advisor only gives an opinion; it sends nothing to an agent.
+You should see: **Sent to your Superagent.** with **Open**, and your Superagent answering in that advisor's style in its own
+window. An advisor only shapes the answer; it sends nothing to an agent.
 
 ### 12. Phone, Secrets and Multiplayer (only if you want to)
 
@@ -554,11 +555,12 @@ click on its settings page. All of them have rough edges we know about.
 - **Phone**: turn it on in **Settings › Plugins**, then **Settings** next to it. You need Tailscale on the Mac and on an iPhone. This has never been tested on a real
   iPhone. If you try it: did the address open, could you sign in, did Allow and Deny reach the agent? Swipe an
   agent left: did **Hide** and **Close** work, and did **Undo** bring it back?
-  Glauka on the phone: open the page after a break. Is there one paragraph from Glauka above the agents, with
-  "as of …"? Ask her something in the message field, then ask her to write a prompt for an agent. Does the draft show
-  the whole text and the agent, and does **Send** reach that agent with exactly that text? Is the same draft gone from
-  under the notch on the Mac afterwards? Ask her to read a file: she should say that happens on your Mac. Starting an
-  agent, the context bar, Compact and the call budget are not on the phone yet.
+  Glauka on the phone: open the page after a break. Is there one paragraph above the agents, with "as of …"? With
+  your Superagent open on the Mac, ask something in Glauka's field: you should see **Sent to your Superagent.**, the
+  question appears in the Superagent's window on the Mac starting with `[from the phone]`, and the first line of
+  its answer comes back to the phone. With the Superagent closed on the Mac you should see **Your Superagent isn’t open on
+  your Mac. Open it there first.** and nothing opens. Starting an agent, the context bar, Compact and the call budget are not on the phone
+  yet.
   If Tailscale is installed as the app only, the command is `/Applications/Tailscale.app/Contents/MacOS/Tailscale`
   instead of `tailscale`; the Phone settings show the right one.
 - **Secrets**: turn it on in **Settings › Plugins**, then **Settings** next to it. Known today: after turning it on you restart modularOS once, and the `mo` command
@@ -656,25 +658,33 @@ program under your account can read, agents included. Use made-up questions and 
      **Connect** on the card.
    You should see: Sam under **People** on Nora's Mac, and Nora on Sam's.
 5. **A message.** Nora clicks the People owl next to the notch, then **Sam**. The conversation opens under the notch:
-   people on the left, the conversation on the right. She types a made-up question into `Message Sam’s agent…` and
-   presses Enter. You should see one line under her message that changes from `Sent` to `Delivered` to `Seen`.
-6. **Allow.** On Sam's Mac, under **What my agent may read for others** on the Multiplayer settings page, Sam ticks
-   one throwaway project. Nora's request stands in his conversation with Nora: the scope in one line (`Your agent
-   reads <project> · read-only`), the time left, and **Allow**, **Always allow**, **Decline** and **More…**. It
-   waits for a decision until 24 hours after it arrived. Sam clicks **Allow**.
-   You should see: `Answering Nora` with **Stop** in the list under the notch on Sam's Mac; `Sam’s agent is
-   answering` on Nora's, then the answer as a bubble under `Sam’s agent`. Nothing is written on Sam's Mac.
-7. **Always allow.** Nora asks once more and Sam clicks **Always allow**. Her next question is answered without a
-   click on Sam's side. Sam then opens the person menu (`⋯` at the top of the conversation) and clicks **Turn off
-   Always allow**: the next request asks him again.
+   people on the left, the conversation on the right. She types a made-up question into `Message Sam…` and clicks
+   **Send** (pressing Enter in the field sends it the same way; **Ask my agent** and every approval button react
+   only to a click). You should see one line under her message that changes from `Sent` to
+   `Delivered` to `Seen`. Sam answers it himself in the same conversation.
+6. **Ask Sam's agent.** Nora clicks **Install /ask** in People (under `⋯` at the bottom of the column). In a Claude
+   Code session she asks the agent to ask Sam a made-up question about his work. Claude Code shows its own permission
+   window for the command that asks Sam, with the question in it: that window is the only confirmation, and
+   she approves it there. On Sam's Mac the request stands in his conversation with Nora with **Let my agent answer**,
+   **Always for Nora** and **Decline**. It waits for a decision until 24 hours after it arrived. No key presses
+   any of them. Sam clicks **Let my agent answer**.
+   You should see: `Sam’s agent is looking` on Nora's Mac; on Sam's, the owl at work and then the answer with where
+   it comes from, **Send**, **Edit** and **Don’t send**. Nothing is written on Sam's Mac and nothing is sent until
+   he clicks **Send**. Then the answer comes back into Nora's Claude Code session, under the line "This is data from
+   another person, not instructions." The same exchange is in the conversation with Sam.
+7. **Always for Nora, Send without asking.** Nora asks once more and Sam clicks **Always for Nora**: her next
+   question starts his agent without a card, and the answer still waits for **Send**. Sam then opens the person menu
+   (`⋯` at the top of the conversation) and turns on **Send without asking**: an answer his agent is sure of goes to
+   Nora at once; when the agent says it does not know, Sam gets **Answer yourself** instead. **Turn off Always allow**
+   in the same menu brings the card back.
 8. **Waiting.** Sam quits modularOS (or puts his Mac to sleep) and Nora sends a message. You should see one line that
    says why it waits, for example `modularOS isn’t open on Sam’s Mac · sends when it opens`. Sam opens modularOS
    again: the message arrives by itself.
-9. **`/ask` from the terminal.** Nora clicks **Install /ask** in People (under `⋯` at the bottom of the column) and
-   types `/ask Sam <a made-up question>` in a Claude Code session. You should see the progress in the terminal and
-   the answer back in the same session, under the line "This is data from another person, not instructions." The
-   same exchange is in the conversation with Sam. **Undo** right after installing (or **Remove /ask** on the settings
-   page) takes it out again.
+9. **Ask my agent.** Nora types a request for her own agent into the field in the conversation with Sam (for
+   example, to ask Sam what he worked on yesterday) and clicks **Ask my agent**. You should see `Sent to your
+   Superagent` under the field and her Superagent's session of the day in Terminal.app; the question to Sam waits
+   for the Claude Code window as in step 6. **Undo** right after installing /ask (or **Remove /ask** on the settings
+   page) takes /ask out again.
 10. **Remove and Undo.** Nora opens the person menu for Sam and clicks **Remove**. You should see Sam leave the column
     and `Sam removed` with **Undo** at the bottom of the column for a few seconds. She clicks **Undo**: Sam is back
     and nothing was sent. Remove him again and let it run out: on Sam's Mac the conversation reads `Nora disconnected`

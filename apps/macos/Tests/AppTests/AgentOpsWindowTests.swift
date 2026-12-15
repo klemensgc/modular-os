@@ -107,7 +107,6 @@ import Testing
     s.classic = true
     s.screen = .section
     s.agents.installedByGesture = true
-    s.superagent.settings = SuperagentSettings()
     s.journal = false
     s.glauka = false
     s.speechModel = SpeechModelState(asset: .supported, download: .idle)

@@ -310,11 +310,18 @@ async function inputHarness(turns: AgentTurns) {
 test("wpis z telefonu, od drugiej osoby i z innego Maca robi turę obcą; zwykły api nie; lokalny prompt zdejmuje", async () => {
   assert.deepEqual([...FOREIGN_TURN_CALLERS].sort(), ["own", "peer", "peer-answer", "remote"]);
   const text = "Prompt from far away";
-  for (const caller of ["remote", "peer", "peer-answer", "own"] as InputCaller[]) {
+  // WP-SUPERAGENT-CC: odpowiedź drugiej osoby nigdy nie jest wpisywana (`peer-answer` zawsze odmowa).
+  {
+    const h = await inputHarness(new AgentTurns(() => 0));
+    const g = h.grants.issue("peer-answer", H1, text, "mpt_000000000000000000000001");
+    const r = await h.svc.send({ target: `c:${H1}`, text, mode: "commander", caller: "peer-answer", peer: null, grant: g });
+    assert.deepEqual([r.outcome, r.reason], ["refused", "disabled"]);
+    h.svc.detach();
+  }
+  for (const caller of ["remote", "peer", "own"] as InputCaller[]) {
     const turns = new AgentTurns(() => 0);
     const h = await inputHarness(turns);
-    // Odpowiedź drugiej osoby trafia tylko do terminala hosta (wklejona bez Entera); reszta do Terminal.app.
-    const sid = caller === "peer-answer" ? H1 : T1;
+    const sid = T1;
     const grant = caller === "remote" ? undefined : h.grants.issue(caller as "peer" | "peer-answer" | "own", sid, text, "mpt_000000000000000000000001");
     const peer = caller === "remote" ? { pid: null, kind: "human" as const, remote: { device: "dev_0011223344556677" } } : null;
     const r = await h.svc.send({ target: `c:${sid}`, text, mode: caller === "remote" ? "line" : "commander", caller, peer, ...(grant ? { grant } : {}) });
@@ -337,6 +344,38 @@ test("wpis z telefonu, od drugiej osoby i z innego Maca robi turę obcą; zwykł
   assert.equal(r.outcome, "sent");
   assert.equal(turns.isForeign(T1), false, "wpis z tego Maca");
   h.svc.detach();
+});
+
+test("U-N8 (WP-SUPERAGENT-CC §16.2): wpis sesji dnia z `foreign` (telefon, Look, doradca) robi turę obcą i R5 odmawia; bez `foreign` (sowa, Prepare) nie", async () => {
+  for (const foreign of [true, false]) {
+    const turns = new AgentTurns(() => 0);
+    const h = await inputHarness(turns);
+    h.store.dispatch({ kind: "session.start", sid: T1, agent: "claude", at: h.clock.now - 4000, cwd: "/p", source: "startup", permissionMode: "default" } as never);
+    const r = await h.svc.send({ target: `c:${T1}`, text: "[from the phone] what is Docs doing?", mode: "line", caller: "superagent", peer: null, ...(foreign ? { foreign: true as const } : {}) });
+    assert.equal(r.outcome, "sent", `${foreign}: ${r.reason}`);
+    assert.equal(turns.isForeign(T1), foreign, `foreign=${foreign}`);
+    // UserPromptSubmit samego wpisu i Stop nie zdejmują znacznika.
+    h.store.dispatch({ kind: "prompt", sid: T1, agent: "claude", at: h.clock.now + 100 });
+    h.store.dispatch({ kind: "stop", sid: T1, agent: "claude", at: h.clock.now + 5000 });
+    assert.equal(turns.isForeign(T1), foreign, `foreign=${foreign} po Stop`);
+    h.svc.detach();
+  }
+  // `modularos set …` w tej turze: odmowa R5.
+  const w = await world();
+  w.turns.markInput(SID, 1_000);
+  assert.equal(await w.verdict(202, "change"), "foreign-turn");
+  // Start albo wznowienie z linią w argv: znacznik po pierwszym `prompt` (SuperagentSession.onEvent → markInput z chwilą
+  // promptu), w obu kolejnościach obsługi zdarzenia przez AgentTurns i sesję dnia.
+  for (const order of ["turns-first", "session-first"] as const) {
+    const t = new AgentTurns(() => 0);
+    const ev = { kind: "prompt", sid: SID, agent: "claude", at: 7_000 };
+    if (order === "turns-first") { t.onEvent(ev); t.markInput(SID, ev.at); } else { t.markInput(SID, ev.at); t.onEvent(ev); }
+    assert.equal(t.isForeign(SID), true, order);
+    const local = { kind: "prompt", sid: SID, agent: "claude", at: 70_000 };
+    t.vouchEvent(local);
+    t.onEvent(local);
+    assert.equal(t.isForeign(SID), false, `${order}: lokalny prompt zdejmuje`);
+  }
 });
 
 // ── Sesja wołającego: wszystkie źródła, fail-closed ─────────────────────────────────────────────────────

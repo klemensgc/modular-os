@@ -23,14 +23,15 @@
 //   [Visible in the notch ▸]              co z prawego skrzydła widać przy wcięciu (sowa People, Twoje Maki); tylko
 //                                         przy co najmniej jednej parze (`NotchMenu.make`)
 //   ───
-//   [Secrets…] · Settings… ⌘, · [Talk to the modularOS guide…] · Get started… · How modularOS works · [Check for Updates…]   (Onboarding 2, kadr 7.1:
+//   [Secrets…] · Settings… ⌘, · [Open Superagent…] · Get started… · How modularOS works · [Check for Updates…]   (Onboarding 2, kadr 7.1:
 //                                         bez „Help ▸”, „Set Up This Mac…” i „Health Check…” — wszystko w jednym oknie
 //                                         „Get started”; „How modularOS works” = pokaz w tym oknie)
 //   ───
 //   Quit modularOS ⌘Q
 //
-// „Talk to the modularOS guide…” stoi tylko przy włączonym przełączniku sterowania (`AgentSwitch.enabled`) i obecnym
-// Claude Code; otwiera pole przewodnika przy wcięciu z przygotowanym tekstem, a agent rusza dopiero po „Start”.
+// „Open Superagent…” (WP-SUPERAGENT-CC §2.2) stoi przy obecnym Claude Code, niezależnie od przełącznika sterowania
+// (`AgentSwitch.enabled` rządzi poleceniami `modularos`, które zmieniają aplikację, nie samą rozmową); klik otwiera
+// albo wysuwa sesję dnia Superagenta w Terminal.app (`POST /api/superagent/session {from:"menu"}`).
 // Separator nigdy pierwszy, ostatni ani dwa razy z rzędu. Teksty po angielsku (K0-87), tu, bo są testowane.
 //
 // Liczba obok ikony (`badge`): czekające prośby Multiplayera (`waitingCount`), bo „Hide” sowy People chowa ją zawsze
@@ -155,8 +156,6 @@ public enum StatusMenuEntry: Equatable, Sendable {
   case quit
   /// Galeria 1A (projekt §2): „Help ▸” — pomoc i serwis w jednym podmenu (Guide, Set Up, Health Check, aktualizacje).
   case help(items: [StatusMenuEntry])
-  /// Galeria 1A: „Perspective: <kto> ▸” — włączeni doradcy z ✓ (tylko gdy jest choć jeden doradca).
-  case perspective(active: String, names: [String], advisorsNeedClaude: Bool = false)
   /// Sejf (2A, 18.11): „Secrets…” albo „Secrets — N active”; otwiera okno Secrets na karcie Access.
   case secrets(active: Int)
   /// Onboarding 2: „Set Up…” — jedno okno zamiast Guide / Set Up This Mac / Health Check.
@@ -165,12 +164,16 @@ public enum StatusMenuEntry: Equatable, Sendable {
   case learning(percent: Int)
   /// Onboarding 2: „Your notes are ready · See what Glauka learned” (klik = Set Up na kroku Learn).
   case notesReady
-  /// „Talk to the modularOS guide…”: pole przewodnika przy wcięciu z przygotowanym tekstem (bez uruchamiania).
+  /// „Open Superagent…”: sesja dnia Superagenta (otwarcie, wznowienie albo wysunięcie okna). Nazwa przypadku zostaje
+  /// dla zgodności selektora menu.
   case askClaude
   /// „Visible in the notch ▸”: sowa People i Twoje Maki z ✓ (znacznik = widać przy wcięciu), klik przełącza.
   case notch(NotchMenu)
   /// „1 request is waiting for you” / „N requests are waiting for you” (Multiplayer, z kropką): klik otwiera prośbę.
   case peopleWaiting(Int)
+  /// Drogi niezależne od widoczności widgetu i sowy.
+  case openPeople
+  case sessions([MenuSession])
 
   /// Pozycja z akcją (klikalna). Wiersze stanu i separatory — nie.
   public var isAction: Bool {
@@ -179,7 +182,7 @@ public enum StatusMenuEntry: Equatable, Sendable {
     case let .module(m): return m == .noDriver
     case .restartService, .hooks, .installUpdate, .updateApp, .restartToUpdate, .prepareFailed, .waiting, .sounds, .focus,
          .following, .restartForMode, .showGuide, .setupMac, .healthCheck, .settings, .checkUpdates, .quit, .glauka,
-         .glaukaDesk, .help, .perspective, .secrets, .setUp, .notesReady, .askClaude, .notch, .peopleWaiting:
+         .glaukaDesk, .help, .secrets, .setUp, .notesReady, .askClaude, .notch, .peopleWaiting, .openPeople, .sessions:
       return true
     }
   }
@@ -207,12 +210,13 @@ public enum StatusMenuEntry: Equatable, Sendable {
     case .glauka: return "bird"
     case .glaukaDesk: return "rectangle.stack.person.crop"
     case .help: return "questionmark.circle"
-    case .perspective: return "person.2"
     case .secrets: return "key"
     case .setUp: return "checklist"
     case .notesReady: return "sparkles"
     case .askClaude: return "bubble.left"
     case .notch: return "eye"
+    case .openPeople: return "person.2"
+    case .sessions: return "rectangle.on.rectangle"
     }
   }
 
@@ -247,31 +251,30 @@ public struct StatusMenuInput: Equatable, Sendable {
   public var version: String?
   /// WP-REMOTE §11: urządzenie czeka na zgodę na Macu, a Ustawienia są zamknięte — jedna linia „A device wants to sign in”.
   public var remoteSignIn: Bool = false
-  /// Galeria 1A: włączeni doradcy (nazwy); puste = brak pozycji „Perspective”. Zasila pakiet 2A.
-  public var advisors: [String] = []
-  /// Aktywna perspektywa (nazwa), domyślnie Glauka.
-  public var perspective: String = "Glauka"
-  /// Bez Claude Code pozycje doradców w „Perspective ▸” są wyszarzone (bez dopisku); „Glauka” zostaje.
-  public var advisorsNeedClaude: Bool = false
   /// Sejf (2A): liczba aktywnych dzierżaw; nil = bez pozycji „Secrets…”.
   public var secretsActive: Int? = nil
   /// Onboarding 2: budowa notatek albo odczyt w toku (procent) — szary wiersz u góry; nil = bez wiersza.
   public var learnProgress: Int? = nil
   /// Onboarding 2: notatki gotowe i nieobejrzane — „Your notes are ready · See what Glauka learned”.
   public var notesReady: Bool = false
-  /// Dodatek Glauka włączony: pozycje „Glauka” i „Perspective ▸”.
+  /// Dodatek Glauka włączony: pozycja „Glauka” (perspektywy usunięte w 2.10.0 — doradcę pyta się z menu sowy i z
+  /// galerii, WP-SUPERAGENT-CC §16.2).
   public var glauka: Bool = false
   /// Dodatek Agent Gallery włączony: pozycja biurka superagenta.
   public var gallery: Bool = false
   /// Przełącznik sterowania przez agenta włączony (`AgentSwitch.enabled`).
   public var agentSwitch: Bool = false
-  /// Claude Code na tym Macu (pozycja „Talk to the modularOS guide…” tylko razem z przełącznikiem).
+  /// Claude Code na tym Macu (pozycja „Open Superagent…” tylko z nim).
   public var claudeCode: Bool = false
   /// Podmenu „Visible in the notch” (nil = żadnej pary, pozycji nie ma).
   public var notch: NotchMenu? = nil
   /// Prośby Multiplayera czekające na Ciebie (`NotchVisibility.waitingCount`; 0 bez Multiplayera): wiersz u góry menu
   /// i liczba obok ikony, także przy ukrytej sowie People.
   public var waitingCount: Int = 0
+  /// Sam dodatek wystarczy do otwarcia pierwszego kroku People. Akcje nadal wymagają osobnych zgód.
+  public var multiplayer = false
+  public var widgetShown = true
+  public var focusNotice: String?
   /// Zaległe przypomnienia rutyn (`/api/health` → `routines.due`); przy ikonie tylko przy `showsRoutineCount`.
   public var routinesDue: Int = 0
 
@@ -320,6 +323,8 @@ public enum StatusMenuLayout {
     if running {
       for w in i.agents.waiting { out.append(.waiting(w)) }
       if i.agents.moreWaiting > 0 { out.append(.moreWaiting(i.agents.moreWaiting)) }
+      if let line = i.focusNotice { out.append(.hint(line)) }
+      if !i.widgetShown, !i.agents.sessions.isEmpty { out.append(.sessions(i.agents.sessions)) }
       if i.pending > 0, i.agents.waiting.isEmpty { out.append(.pendingRequests(i.pending)) }
     }
     if i.remoteSignIn { out.append(.hint(remoteSignIn)) }
@@ -328,12 +333,7 @@ public enum StatusMenuLayout {
     // Galeria 1A (projekt §2): cztery grupy MECE — Now · Glauka · Agents · App. „Sounds” jest w Settings › Notifications.
     // Wyłączony dodatek nie zostawia pozycji w menu.
     out.append(.separator)
-    if i.glauka {
-      out.append(.glauka)
-      if !i.advisors.isEmpty {
-        out.append(.perspective(active: i.perspective, names: ["Glauka"] + i.advisors, advisorsNeedClaude: i.advisorsNeedClaude))
-      }
-    }
+    if i.glauka { out.append(.glauka) }
     if i.gallery { out.append(.glaukaDesk) }
     out.append(.separator)
     let a = i.agents
@@ -342,12 +342,13 @@ public enum StatusMenuLayout {
     } else if running, (a.pluginConnected && !a.tabs.isEmpty) || !a.focusNames.isEmpty {
       out.append(.focus(title: focusTitle(a.focusNames), tabs: a.tabs))
     }
+    if i.multiplayer { out.append(.openPeople) }
     if let n = i.notch { out.append(.notch(n)) }
     out.append(.separator)
     // Sejf (2A) w grupie App, nad Settings (scalenie onboarding-2).
     if let n = i.secretsActive { out.append(.secrets(active: n)) }
     out.append(.settings)
-    if i.agentSwitch, i.claudeCode { out.append(.askClaude) }
+    if i.claudeCode { out.append(.askClaude) }
     // Onboarding 2 (kadr 7.1): „Set Up…” zamiast podmenu „Help ▸”; „Check for Updates…” wraca do grupy App.
     out.append(.setUp)
     // Pokaz „How modularOS works” (dawny selektor „Show Guide”): zawsze, niczego nie uruchamia.
@@ -433,7 +434,7 @@ public enum StatusMenuLayout {
 
   /// Podpowiedź pod nagłówkiem: działają tylko agenci spoza listy (pierwszy widok testera: Notch only, bez wtyczki).
   public static func hint(_ i: StatusMenuInput) -> String? {
-    i.daemon == .running && i.agents.mine == 0 && i.agents.others >= 1 ? pinHint : nil
+    i.widgetShown && i.daemon == .running && i.agents.mine == 0 && i.agents.others >= 1 ? pinHint : nil
   }
 
   public static let pinHint = WidgetFollowCopy.hint
@@ -458,12 +459,13 @@ public enum StatusMenuLayout {
   public static let setUp = HubCopy.menuItem
   public static func learning(_ p: Int) -> String { HubCopy.menuLearning(p) }
   public static let notesReady = HubCopy.menuNotesReady
-  public static let askClaude = "Talk to the modularOS guide…"
-  /// Tekst pola przewodnika z tej pozycji (edytowalny; Enter przy nim nic nie robi, rusza tylko „Start”). Skill
-  /// przewodnika rozpoznaje po nim rozmowę z menu: jedno pytanie, bez pierwszej konfiguracji.
+  public static let askClaude = SuperagentSessionCopy.menuItem
+  public static let openPeople = "Open People…"
+  public static let openSession = "Open Session"
+  /// Dawny tekst pola przewodnika z menu (do 2.9). Skill przewodnika nadal rozpoznaje po nim rozmowę z menu: jedno
+  /// pytanie, bez pierwszej konfiguracji (sesja ze starszej wersji albo wpisany ręcznie).
   public static let askClaudePrompt = "/" + AgentGuideSkill.name + " I want to talk to the modularOS guide."
   public static let glaukaDesk = "Agent Gallery…"
-  public static func perspectiveTitle(_ active: String) -> String { "Perspective: \(active)" }
   /// „Hide Glauka ⌥G” — skrót pokaż/schowaj w tytule (nil = skrót wyłączony).
   public static func glaukaTitle(hidden: Bool, key: String?) -> String {
     let base = hidden ? "Show Glauka" : "Hide Glauka"
@@ -500,6 +502,7 @@ public enum StatusMenuLayout {
     case .permission: return "Asks for permission"
     case .question: return "Asks a question"
     case .waiting: return "Waiting for you"
+    case .codex: return "Answer in Codex"
     }
   }
 

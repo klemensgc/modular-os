@@ -1,23 +1,17 @@
-// Przewodnik jako pierwszy agent: pole „+” przewodnika i to, co dzieje się dopiero po kliknięciu „Start” w tym polu.
-//   · `field(for:)` — sam odczyt (czy folder `~/modularOS-guide` istnieje, czy ma cudze ustawienia Claude Code); nic nie
-//     zakłada i nie zapisuje. Cudze ustawienia = zdanie pod polem bez względu na zgodę: „Start” w takim folderze
-//     niczego nie zakłada i nie uruchamia (sprawdzane jeszcze raz w chwili „Start”),
-//   · `run` — po „Start”: folder, skill przewodnika (`AgentGuideSkill.install` z regułami odczytów polecenia
-//     `modularos` dla katalogu domowego prośby; wariant ze skillem notatek tylko wtedy,
-//     gdy człowiek zgodził się na odczyt dawnych promptów i odczyt się powiódł) i `POST /api/projects/add {cwd}`.
-//     Reguły folderu dostają hook strażnika na port usługi (`hookPort`, z lokalnego połączenia z usługą). O trybie
-//     uprawnień sesji (`--permission-mode auto` albo tryb zwykły) rozstrzyga usługa przy `POST /api/spawn`: wersja
-//     Claude Code, którą zna, ten folder i hook strażnika w jego regułach. Aplikacja nie wysyła trybu.
-//     Wynik to folder z listy projektów albo prawdziwe zdanie o porażce. Ponowienie jest bezpieczne: instalacja jest
-//     idempotentna, a trasa projektów zwraca ten sam wpis dla tego samego folderu.
-// Agenta uruchamia dopiero `.spawn` z automatu pola (`WidgetPlus.guideReady`), drogą bezpośrednią, z nazwą „Guide”.
+// Pole przewodnika (+) i to, co dzieje się dopiero po kliknięciu „Start” w tym polu (WP-SUPERAGENT-CC §2.2).
+//   · `field(for:)` — sam odczyt (czy folder `~/modularOS-guide` istnieje); nic nie zakłada i nie zapisuje;
+//   · `run` — po „Start”: folder i skill (`AgentGuideSkill.install`; wariant ze skillem notatek tylko wtedy, gdy człowiek
+//     zgodził się na odczyt dawnych promptów i odczyt się powiódł), potem `POST /api/superagent/session {from:"start"}`
+//     z promptem pola, gdy to jeden z promptów zamkniętej listy trasy (inaczej bez promptu: sesja się otwiera, a człowiek
+//     pisze w niej sam). Sesję dnia otwiera usługa: Terminal.app, `--permission-mode manual`, profil `superagent`.
+//     Aplikacja nie wysyła trybu ani polecenia. Wynik to odpowiedź trasy albo prawdziwe zdanie o porażce.
 // Log tylko klasami, bez ścieżek.
 import AppKit
 import MOCore
 
 /// Prośba o otwarcie pola przewodnika: katalog domowy, ścieżki notatek (tylko po zgodzie i udanym odczycie) i tekst
 /// pola (nil = `AgentGuideSkill.prompt`). Tekst prośby stoi w polu jak prompt przewodnika: Enter przy nim nic nie robi,
-/// agent rusza dopiero po „Start”.
+/// sesja rusza dopiero po „Start”.
 struct GuideLaunchRequest: Equatable {
   var home: String
   var notes: NotesPaths?
@@ -37,25 +31,20 @@ enum GuideLaunch {
     return nil
   }
 
-  /// Port usługi dla hooka strażnika w regułach folderu (lokalne połączenie z usługą); nil = inny transport (bez
-  /// hooka, a usługa nie da wtedy trybu auto). Testy podmieniają.
-  static var hookPort: (DaemonPoster) -> Int? = { poster in (poster as? LocalDaemonPoster)?.port }
-
   /// Pole przewodnika dla prośby: napis folderu i zdania pod polem (sam odczyt dysku).
   static func field(for r: GuideLaunchRequest, fm: FileManager = .default) -> WidgetPlusGuide {
     let folder = AgentGuideSkill.folder(home: r.home)
     var dir: ObjCBool = false
     let exists = fm.fileExists(atPath: folder, isDirectory: &dir) && dir.boolValue
-    let foreign = exists && AgentGuideSkill.foreignSettings(folder: folder, home: r.home, fm: fm)
     return WidgetPlusGuide(prompt: r.prompt ?? AgentGuideSkill.prompt,
                            folderLabel: exists ? AgentGuideCopy.folderExisting : AgentGuideCopy.folderNew,
                            note: exists ? AgentGuideCopy.noteExisting : AgentGuideCopy.noteNew,
-                           warning: foreign ? AgentGuideCopy.foreignSettings : nil)
+                           warning: nil)
   }
 
   /// Folder i skill w folderze przewodnika (synchronicznie). Błąd = zdanie do pokazania pod polem.
-  static func install(_ r: GuideLaunchRequest, hookPort: Int? = nil,
-                      fm: FileManager = .default) -> Result<AgentGuideInstall, WidgetPlusGuideFailure> {
+  /// Od 2.10.0 bez hooka strażnika w folderze: hook stoi w profilu sesji dnia w usłudze (`superagent-session.ts`).
+  static func install(_ r: GuideLaunchRequest, fm: FileManager = .default) -> Result<AgentGuideInstall, WidgetPlusGuideFailure> {
     guard let src = skillSource() else { log("guide.launch no-source"); return .failure(.init(AgentGuideCopy.noSkill)) }
     var notes: AgentGuideNotes?
     if let p = r.notes, let ns = NotesTerminal.skillSource() {
@@ -63,8 +52,8 @@ enum GuideLaunch {
     }
     do {
       let i = try AgentGuideSkill.install(source: src, folder: AgentGuideSkill.folder(home: r.home), notes: notes,
-                                            home: r.home, hookPort: hookPort, fm: fm)
-      log("guide.launch installed notes=\(i.notesSkillDir == nil ? 0 : 1) guard=\(hookPort == nil ? 0 : 1)")
+                                            home: r.home, fm: fm)
+      log("guide.launch installed notes=\(i.notesSkillDir == nil ? 0 : 1)")
       return .success(i)
     } catch AgentGuideError.foreignSettings {
       log("guide.launch foreign-settings")
@@ -81,24 +70,25 @@ enum GuideLaunch {
     }
   }
 
-  /// Po „Start”: instalacja, potem `POST /api/projects/add`. `done` z wynikiem (wątek dowolny; sterownik oddaje go
-  /// na wątek główny).
-  static func run(_ r: GuideLaunchRequest, poster: DaemonPoster,
-                  done: @escaping @Sendable (Result<WidgetPlusFolder, WidgetPlusGuideFailure>) -> Void) {
-    let installed: AgentGuideInstall
-    switch install(r, hookPort: hookPort(poster)) {
-    case let .success(i): installed = i
+  /// Po „Start”: instalacja, potem `POST /api/superagent/session {from:"start"}`. `prompt` = tekst pola (do trasy tylko
+  /// z zamkniętej listy). `done` z wynikiem (wątek dowolny; sterownik oddaje go na wątek główny).
+  static func run(_ r: GuideLaunchRequest, prompt: String? = nil, poster: DaemonPoster,
+                  done: @escaping @Sendable (Result<SuperagentSessionReply, WidgetPlusGuideFailure>) -> Void) {
+    switch install(r) {
+    case .success: break
     case let .failure(e): return done(.failure(e))
     }
-    let folder = installed.folder
-    guard let body = try? VaultBuilderPlan.projectsAddBody(vault: folder) else { return done(.failure(.init(AgentGuideCopy.addFailed))) }
-    poster.postJSON(path: "/api/projects/add", body: body, timeoutMs: 10_000) { res in
-      guard let f = PlusAgentDriver.addedFolder(res, path: folder) else {
-        log("guide.launch add-failed")
-        return done(.failure(.init(AgentGuideCopy.addFailed)))
+    let p = prompt ?? r.prompt ?? AgentGuideSkill.prompt
+    let req = SuperagentSessionRequest(from: .start, prompt: SuperagentSessionClient.prompts.contains(p) ? p : nil)
+    SuperagentSessionClient.open(req, poster: poster) { res in
+      switch res {
+      case let .success(reply):
+        log("guide.launch session=\(reply.result.rawValue)")
+        done(.success(reply))
+      case let .failure(f):
+        log("guide.launch session-failed")
+        done(.failure(.init(SuperagentSessionClient.sentence(f))))
       }
-      log("guide.launch added")
-      done(.success(WidgetPlusFolder(id: f.id, label: AgentGuideSkill.folderName)))
     }
   }
 }

@@ -594,7 +594,7 @@ private let exposesOps = AgentOpKey.allCases.map(AgentOperations.spec).filter { 
   // MARK: klasa i wartości
 
   @MainActor @Test func sekretTylkoCzlowiekIStatusOdrzucone() {
-    for k in ["voice.key", "remote.password", "sources.files", "agents.past-prompts", "superagent.mode", "multiplayer.invite-link"] {
+    for k in ["voice.key", "remote.password", "sources.files", "agents.past-prompts", "agents.hooks", "multiplayer.invite-link"] {
       let r = Rig()
       let spec = AgentOperations.spec(AgentOpKey(rawValue: k)!)
       let out = r.do([(k, spec.values.first ?? "set")])
@@ -885,13 +885,12 @@ private let exposesOps = AgentOpKey.allCases.map(AgentOperations.spec).filter { 
     s.models = ModelsSnapshot(conversation: ModelsChoice(model: "sonnet", effort: "medium"),
                               reading: ModelsChoice(model: "haiku", effort: "low"),
                               calls: ModelsCalls(hour: 1, limit: 60, day: 7, dayLimit: 800, categories: [:]))
-    s.superagent = SuperagentSettings()
     s.neverSendImages = true; s.loginItem = false; s.agentRow = true; s.installedByGesture = true
     s.pastPromptsAllowed = false; s.hooks = .current; s.voiceKey = true; s.voiceKeySuperagent = false
     s.remote = RemoteSnapshot()
     s.multiplayerOn = false
     s.multiplayer = MultiplayerStatus(enabled: true, listening: true, gate: "listening")
-    s.multiplayer?.agent = .init(alwaysAllow: 1, projects: 2, answersDay: 3)
+    s.multiplayer?.agent = .init(alwaysAllow: 1, unreviewed: 0, answersDay: 3)
     s.reach = false; s.inviteMade = false; s.confirmWaiting = false; s.pairWaiting = false
     s.pairs = MultiplayerRead.Pairs(macs: [.paired: 1], people: [.waitingForYou: 2])
     s.newKeyWaiting = false; s.nearby = 2

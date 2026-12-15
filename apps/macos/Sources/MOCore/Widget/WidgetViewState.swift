@@ -686,7 +686,7 @@ public extension WidgetViewState {
     // R3 S2: lewe skrzydło składa się z końca workflowu, skupienia, biegnącego workflowu i przypiętego.
     let focus = link == .up ? r3.focus : nil
     let lw = WidgetLeftWing.compose(model: link == .up ? m : WidgetModel.empty, pinnedItems: pinned, focus: focus,
-                                    pulse: pulse, petActive: r3.petActive, autoRings: r3.autoRings, hidden: r3.hidden)
+                                    pulse: pulse, petActive: r3.petActive, hidden: r3.hidden)
     s.leftKind = lw.kind
     s.focus = focus
     s.sides = r3.sides
@@ -733,8 +733,7 @@ public extension WidgetViewState {
     s.sides = r3.sides
     // GLAUKA-AUTOPILOT F2: głowa schowanej Glauki zależy od lokalnej postaci, nie od komentarzy po zdarzeniach (`m.glauka`).
     let sleeping: WidgetBandItem? = (r3.petActive || !r3.glaukaCharacter) ? nil : .motif(.sleeping)
-    let fw = WidgetFollowWing.compose(model: m, follow: follow, sleeping: sleeping, autoRings: r3.autoRings,
-                                      hidden: r3.hidden)
+    let fw = WidgetFollowWing.compose(model: m, follow: follow, sleeping: sleeping, hidden: r3.hidden)
     let dots: [WidgetBandItem]
     if let g = m.groups {
       dots = WidgetGroupDots.items(g, follow: follow, dragging: i.draggingTab)
@@ -792,8 +791,6 @@ public struct WidgetR3Context: Equatable, Sendable {
   public var petActive = false
   /// Postać Glauki włączona lokalnie (ustawienie `glaukaCharacter`); false = bez głowy w pasie.
   public var glaukaCharacter = true
-  /// Taby z niebieską obwódką auto (W2).
-  public var autoRings: Set<String> = []
   /// FOLLOW: widoczny stan Follow (demon + nadpisania); nil = stary demon.
   public var follow: WidgetFollowState?
   /// FOLLOW §5: strony pasa (`widget-settings.json` → `sides`).
@@ -806,9 +803,6 @@ public struct WidgetR3Context: Equatable, Sendable {
   // MARK: kierunek A
   /// Wysokość pasa (sufit treści = 240 − pas).
   public var bandHeight: CGFloat = 38
-  /// Superagent z mostka W2 (nil = stary demon albo brak pola) i notka jego linii (4 s).
-  public var superagent: SuperagentView?
-  public var superNote: String?
   /// Etap 3: wiersze agenta, który odpowiada innym (`mpRuns` z `/api/agents`); puste = brak albo starsza usługa.
   public var mpRuns: [MPRunLine] = []
   /// Linia samoczynna na ekranie (tryb `auto`).
@@ -848,9 +842,8 @@ public struct WidgetR3Context: Equatable, Sendable {
   /// Wiersze ukryte przy wcięciu („Hide”): tylko w „Others”, nigdy na górze listy ani jako karta w liście.
   public var hiddenAgents: Set<String> = []
 
-  public init(focus: WidgetFocusModeState? = nil, petActive: Bool = false, autoRings: Set<String> = []) {
+  public init(focus: WidgetFocusModeState? = nil, petActive: Bool = false) {
     self.focus = focus
     self.petActive = petActive
-    self.autoRings = autoRings
   }
 }

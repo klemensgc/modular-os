@@ -94,9 +94,9 @@ struct AgentCardSurfaceTests {
     #expect(lines[1].text == "as of 17:46 · 2 turns behind" && lines[1].sign == .middot)
     #expect(lines[2].text == "reading 2 new turns…" && lines[2].sign == .dot)
     #expect(lines[3].text == "Nothing read yet. Glauka reads Scraper when its first turn ends.")
-    #expect(lines[4].text == "Glauka used this hour’s calls. Reading resumes at 18:46." && lines[4].sign == .question && lines[4].tone == .text)
+    #expect(lines[4].text == "Glauka paused reading agents for this hour. Reading resumes at 18:46." && lines[4].sign == .question && lines[4].tone == .text)
     let day = try #require(AgentCardData.decode(json(state: "limit", card: fullCard, resumesAt: 1_900_044_000_000, limit: "day")))
-    #expect(AgentCardSurface.timeLine(day, agent: "Scraper", agentDone: false, nowMs: now, calendar: utc).text.hasPrefix("Glauka used today’s calls."))
+    #expect(AgentCardSurface.timeLine(day, agent: "Scraper", agentDone: false, nowMs: now, calendar: utc).text.hasPrefix("Glauka paused reading agents for today."))
     let codex = try #require(AgentCardData.decode(json(state: "codex")))
     #expect(AgentCardSurface.timeLine(codex, agent: "Docs", agentDone: false, nowMs: now, calendar: utc).text == "Glauka does not read Codex sessions yet.")
     // Codex bez Claude Code: stan z usługi, bez czytania na żądanie i bez zapowiedzi „Nothing read yet”.
@@ -167,9 +167,9 @@ struct AgentCardSurfaceTests {
     #expect(!AgentCardSurface.yields(from: old, to: mark()), "sam szkic tekstu w polu")
     _ = c.submit(now: 2_000)
     #expect(AgentCardSurface.yields(from: old, to: mark()), "nowe pytanie")
-    // Karta otwarta w czasie myślenia Glauki: odpowiedź zamyka kartę.
+    // Karta otwarta w czasie myślenia Glauki: odpowiedź (wiadomość przyjęta przez sesję dnia) zamyka kartę.
     old = mark()
-    _ = c.planned(GlaukaDemo.q4, name: { _ in nil }, now: 3_000)
+    _ = c.superagentSent(.init(result: .sent), now: 3_000)
     #expect(AgentCardSurface.yields(from: old, to: mark()), "nowa odpowiedź")
     // Szkic albo Look, schowanie albo wyłączenie Glauki; pokazanie Glauki karty nie zamyka.
     old = mark()

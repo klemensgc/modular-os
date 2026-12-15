@@ -18,7 +18,7 @@ import {
 import FACTS from "../../../shared/agent/facts.md";
 import { send, ServiceDown, type Reply } from "./client";
 import { discover } from "./discover";
-import { cmdAsk, cmdPeople, type AskIo } from "./ask";
+import { askRefusal, cmdAsk, cmdPeople, type AskIo } from "./ask";
 import { AFTER_APPLIED, AFTER_DONE, AFTER_SHOWN, AFTER_WAITING, M, PROBLEM_OTHER, PROBLEMS, said, type Say } from "./messages";
 
 /** Limit zmiany: pytanie aplikacji trwa 120 s, kanał do aplikacji 135 s, polecenie czeka 140 s. */
@@ -443,7 +443,10 @@ function askIo(io: Io): AskIo {
   return {
     out: io.out, err: io.err, stdin: io.stdin ?? readProcessStdin,
     call: (method, path, body, timeoutMs) => call(io, method, path, body, timeoutMs, {
-      onTimeout: () => stop(AGENT_EXIT.noAnswer, { sentence: "modularOS did not answer in time.", next: "run modularos ask --wait again." }),
+      refusal: (r) => r === "unknown-caller" || r === "no-session" ? askRefusal(r) : null,
+      onTimeout: () => stop(AGENT_EXIT.noAnswer, { sentence: "modularOS did not answer in time.", next: method === "POST"
+        ? "check People before resending. To resume, run modularos ask --wait."
+        : "retry the same command." }),
     }),
     stop, ...(io.now ? { now: io.now } : {}), ...(io.onSignal ? { onSignal: io.onSignal } : {}),
     ...(io.askWaitMs !== undefined ? { waitTotalMs: io.askWaitMs } : {}),

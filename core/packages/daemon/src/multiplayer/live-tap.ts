@@ -4,9 +4,11 @@
  *  record `readTurnFromTranscript` finds) and turns records into four kinds of events, with the parser of the phone
  *  view (`recordEvents`, `toolLabel`):
  *
- *  - `say`: assistant text after `maskForPeer`, cut to 2000 characters (not sent at all with "Review answers");
+ *  - `say`: assistant text after `maskForPeer`, cut to 2000 characters;
  *  - `tool`: the step label of the phone view (tool name and a short masked argument, a file name, never a path);
  *  - `tool-end`: only `ok` or `error`, never the result;
+ *  `say`, `tool` and `tool-end` are not sent at all while the answer waits for review (etap 6: a step label names a
+ *  file, which is as much the answer's content as its text);
  *  - `state`: working, sharing-stopped, limit, ended.
  *
  *  Never: tool results, thinking, images, sub-agents, injected instructions, the owner's prompts, anything before the
@@ -48,6 +50,7 @@ export class LiveWindow {
           const text = (cut ? m.text.slice(0, LIVE_SAY_MAX) : m.text).trim();
           if (text) out.push({ kind: "say", text, ...(cut ? { cut: true } : {}) });
         } else if (ev.t === "tool") {
+          if (!this.opts.say) continue;
           this.tools.add(ev.tid);
           out.push({ kind: "tool", text: maskForPeer(ev.label).text });
         } else if (ev.t === "result") {

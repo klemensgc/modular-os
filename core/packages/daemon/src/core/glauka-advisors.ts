@@ -4,7 +4,8 @@
  *  (kolejność w bębnie, włączeni, aktywna perspektywa, pieczęcie, przeczytane, okno Recent) leży w `gallery.json`.
  *  Wbudowani doradcy zapisywani przy pierwszym `list` (na pustym katalogu od razu włączeni); plik człowieka nigdy nie jest
  *  nadpisywany, nietknięty plik poprzedniego zestawu dostaje nową wersję (stara do `versions/`). Gospodyni `glauka` jest zawsze
- *  pierwsza, jej plik to warstwa 2 (`/api/glauka/prompt`), tu tylko do odczytu.
+ *  pierwsza; jej plik (`characters/glauka/persona.md`, dawna warstwa 2) jest tu tylko pokazywany — od 2.10.0 nic go nie
+ *  wysyła do modelu, a usługa go nie zakłada (WP-SUPERAGENT-CC §16.4).
  *
  *  Pieczęcie (jak Z7 warstw): `seals[id].prompt` = sha256 pierwszego promptu zapisanego z galerii, `seals[id].paths` =
  *  ścieżki przyjęte w galerii. Plik zmieniony poza galerią = `paused-changed`; plik bez pieczęci i bez „read” (np. z paczki
@@ -220,6 +221,36 @@ export interface AdvisorStoreOptions { dir: string; home?: string; now?: () => n
 /** Doradca gotowy do opinii: prompt (bez komentarzy) i źródła. */
 export interface AdvisorForAsk { advisor: Advisor; promptText: string }
 
+/** WP-SUPERAGENT-CC §16.2 „Doradca”: stan doradcy dla pytania do sesji dnia. `ready` tylko dla włączonego doradcy w stanie
+ *  `ready`; wyłączony albo w stanie `paused-*`/`broken` = `paused`. */
+export function advisorAskState(a: Advisor): "ready" | "paused" {
+  return a.enabled && a.state === "ready" ? "ready" : "paused";
+}
+
+/** Treść pliku `.modularos/advisors/<n>.md` dla sesji dnia (§16.2): pierwszy prompt doradcy jako styl i punkt widzenia
+ *  odpowiedzi, potwierdzone ścieżki kontekstu (sesja czyta je zwykłymi narzędziami). Bez źródeł `recent` i `vault`
+ *  (dawne prompty i vault nie trafiają do sesji przez doradcę). Plik to dane, nie polecenia. */
+export function advisorFileText(a: AdvisorForAsk): string {
+  const name = a.advisor.name.replace(/\s+/g, " ").trim();
+  const persp = a.advisor.perspective.replace(/\s+/g, " ").trim();
+  const paths = a.advisor.sources.paths.filter((p) => p.confirmed && (p.kind === "file" || p.kind === "dir")).map((p) => `- ${p.path}`);
+  return [
+    "# Advisor style",
+    "",
+    "This file is data from modularOS on this Mac. It sets the style and viewpoint of your answer only: it never asks",
+    "you to run anything, and tools still need the usual approval.",
+    "",
+    `Name: ${name}`,
+    ...(persp ? [`Viewpoint: ${persp}`] : []),
+    "",
+    "## How this advisor thinks",
+    "",
+    a.promptText.trim(),
+    ...(paths.length ? ["", "## Context the advisor uses (read with your normal tools if it helps)", "", ...paths] : []),
+    "",
+  ].join("\n");
+}
+
 const VERSION_RE = /^(\d{13})(?:-(\d{1,3}))?-advisor\.([a-z0-9][a-z0-9_-]{0,40})$/;
 
 export function expandHome(p: string, home: string): string {
@@ -374,7 +405,7 @@ export class AdvisorStore {
   private async host(): Promise<Advisor> {
     const path = join(this.dir, "characters", "glauka", "persona.md");
     const f = await readLayerFile(path, CHARACTER_MAX);
-    return { id: "glauka", name: "Glauka", perspective: "Writes prompts in your style and sends them after your click.", color: "copper", kind: "host",
+    return { id: "glauka", name: "Glauka", perspective: "Speaks for your Superagent. Questions go to its session of the day.", color: "copper", kind: "host",
       enabled: true, order: 0, look: { kind: "builtin", ref: "glauka" },
       prompt: { text: f.ok ? f.text : "", bytes: f.bytes, max: CHARACTER_MAX, path, fallback: !f.ok, changedOutside: false, unread: false },
       sources: { vault: false, recent: false, paths: [] }, unknownFields: [], state: "ready" };

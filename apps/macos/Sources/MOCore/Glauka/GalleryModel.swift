@@ -13,7 +13,6 @@ public struct GalleryModel: Equatable, Sendable {
   public var edit: AdvisorEdit?
   public var editProblem: String?
   public var saving = false
-  public var reports: [String: ContextReport] = [:]
   public var notice: String?
   /// Brak Claude Code: nad listą jedno zdanie, kafle doradców z dopiskiem „needs Claude”; pliki dalej da się edytować.
   public var needsClaude = false
@@ -24,16 +23,22 @@ public struct GalleryModel: Equatable, Sendable {
 
   public init() {}
 
-  /// Glauka zawsze pierwsza, potem włączeni po `order`, potem wyłączeni po nazwie.
+  /// Glauka zawsze pierwsza, potem doradcy (`advisorRows`). Siatka okna warstw (`GalleryAgentsView`); okno Agent
+  /// Gallery bierze same `advisorRows` (WP-SUPERAGENT-CC §16.2: bez karty Glauki).
   public var rows: [Advisor] {
+    let host = list.advisors.first(where: \.isHost) ?? Advisor.host
+    return [host] + advisorRows
+  }
+
+  /// Doradcy bez Glauki: włączeni po `order`, potem wyłączeni po nazwie.
+  public var advisorRows: [Advisor] {
     var a = list.advisors.filter { !$0.isHost }
     a.sort { l, r in
       if l.enabled != r.enabled { return l.enabled }
       if l.enabled { return (l.order ?? 99) < (r.order ?? 99) }
       return l.name.localizedCaseInsensitiveCompare(r.name) == .orderedAscending
     }
-    let host = list.advisors.first(where: \.isHost) ?? Advisor.host
-    return [host] + a
+    return a
   }
 
   public var current: Advisor? { rows.first { $0.id == selected } }
@@ -119,11 +124,6 @@ public struct GalleryModel: Equatable, Sendable {
   public static func subtitle(_ a: Advisor) -> String { a.state.badge ?? a.perspective }
 
   /// Ostrzeżenie o obcięciu kontekstu, gdy raport mówi, że coś nie weszło.
-  public func clipWarning(_ id: String) -> String? {
-    guard let r = reports[id], r.clipped else { return nil }
-    return "Some context is cut off at \(GlaukaDeskText.grouped(r.max)) characters. Remove a folder or pick smaller files."
-  }
-
   /// Ścieżki czekające na potwierdzenie (dopisane poza oknem).
   public static func waiting(_ a: Advisor) -> [AdvisorPath] { a.paths.filter { !$0.confirmed } }
 }

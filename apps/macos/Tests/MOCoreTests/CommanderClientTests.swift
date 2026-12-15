@@ -1,8 +1,9 @@
-// Klient komendanta (WP-DESKTOP DT-9; K0-58, K0-62, K0-84, R2): odpowiedzi wzorcowe (kształty z `commander.ts`,
-// `dock-server.ts:833-1078`, `fixtures/api-spawn.json`) → modele; nagłówki i ciała żądań; 403 peer guarda → `noPermission`
+// Klient tras usługi dla widgetu (WP-DESKTOP DT-9; K0-58, K0-62, K0-84, R2): odpowiedzi wzorcowe (kształty z
+// `dock-server.ts`, `fixtures/api-spawn.json`) → modele; nagłówki i ciała żądań; 403 peer guarda → `noPermission`
 // bez ponawiania, 403 zwykłym tekstem → `forbidden`; 409/410/429/503; limit długości z `capabilities.maxMessageChars`;
-// spawn zawsze z `confirm:true`. T-INT-DT9 (tylko `MO_IT=1` + `MO_DOCKD` + `MO_NODE`): plan na piaskownicy demona
-// (port ≠ 47823, atrapa plannera `claude` w katalogu tymczasowym).
+// spawn zawsze z `confirm:true`. WP-SUPERAGENT-CC §16.3: planu z personą Glauki nie ma (żadna trasa
+// `/api/commander/plan`, żadne `persona`/`spawnFor` w ciele). T-INT-DT9 (tylko `MO_IT=1` + `MO_DOCKD` + `MO_NODE`):
+// zapis strzeżony na piaskownicy demona (port ≠ 47823).
 import Foundation
 import Testing
 @testable import MOCore
@@ -33,82 +34,21 @@ private func run<T>(_ f: (@escaping @Sendable (T) -> Void) -> Void) -> T? {
   return box.v
 }
 
-private let planPlain = #"""
-{"ok":true,"plan":{"id":"3f1c0a52-8b1e-4b8e-9a4c-6f2d1e0b7a91","source":"model","reply":"Two agents are done. Want me to close them?","deliveries":[],"actions":[],"spawn":null,"expiresAt":1763130000000}}
-"""#
-
-private let planSend = #"""
-{"ok":true,"plan":{"id":"7a5e","source":"model","reply":"I'll ask Quarterly deck to fix slide 7.","deliveries":[{"agentId":"p:0:3","agentName":"Quarterly deck","prompt":"Fix slide 7: the chart axis is wrong."}],"actions":[],"spawn":null,"expiresAt":1763130000000,"future":"ignored"}}
-"""#
-
-private let planActions = #"""
-{"ok":true,"plan":{"id":"9b2d","source":"model","reply":"Closed Quarterly deck.","deliveries":[],"actions":[{"kind":"close","ids":["p:0:3","p:0:4"]},{"kind":"watch","id":"p:0:5","on":true},{"kind":"teleport","id":"x"}],"spawn":null,"expiresAt":1763130000000},
- "undo":{"closeId":"c_5d1e2f3a","ids":["p:0:3"],"at":1763129705000},
- "actionResults":[{"kind":"watch","id":"p:0:5","ok":true},{"kind":"close","id":"p:0:3","ok":true},{"kind":"close","id":"p:0:4","ok":false,"error":"needs-confirm"}],
- "watched":["p:0:5"]}
-"""#
-
-private let planSpawn = #"""
-{"ok":true,"plan":{"id":"c4e8","source":"model","reply":"I can start an agent in landing.","deliveries":[],"actions":[],"spawn":{"project":"p_1a2b3c4d","projectLabel":"landing","prompt":"Fix the README links","provider":"claude"},"expiresAt":1763130000000}}
-"""#
-
 struct CommanderClientTests {
-  @Test func planBezAkcji() throws {
-    let p = FakePoster([json(200, planPlain)])
+  /// §16.3: klient nie zna planu Glauki — żadna trasa nie prowadzi do `/api/commander/plan`, a żadne ciało nie niesie
+  /// `persona` ani `spawnFor` (tę drogę usługa odrzuca 410 `retired`).
+  @Test func bezPlanuIPersony() throws {
+    #expect(!CommanderRoute.allCases.map(\.rawValue).contains("/api/commander/plan"))
+    #expect(CommanderRoute.allCases.allSatisfy { $0.timeoutMs == 10_000 })
+    let ok = #"{"ok":true,"spawnId":"s_1","provider":"claude","sessionId":null,"target":"terminal","id":null,"project":{"id":"p_1","label":"repo"}}"#
+    let p = FakePoster([json(200, ok), json(200, #"{"ok":true}"#), json(200, #"{"ok":true,"watched":[]}"#)])
     let c = CommanderClient(poster: p)
-    let r = try #require(run { c.plan("  Which agents are done?\r\n", completion: $0) })
-    let reply = try r.get()
-    #expect(reply.plan.reply == "Two agents are done. Want me to close them?")
-    #expect(reply.plan.deliveries.isEmpty && reply.plan.actions.isEmpty && reply.plan.spawn == nil)
-    #expect(reply.undo == nil && reply.actionResults.isEmpty && reply.watched == nil)
-    #expect(reply.plan.expiresAt == 1_763_130_000_000)
-    #expect(p.calls.count == 1)
-    #expect(p.calls[0].path == "/api/commander/plan")
-    #expect(p.calls[0].body["message"] as? String == "Which agents are done?")
-    #expect(p.calls[0].body["mode"] as? String == "model")
-    #expect(p.calls[0].body["agentIds"] == nil)
-    #expect(p.calls[0].timeoutMs == 110_000)
-  }
-
-  @Test func planZWysylka() throws {
-    let c = CommanderClient(poster: FakePoster([json(200, planSend)]))
-    let r = try #require(run { c.plan("Fix slide 7", completion: $0) }).get()
-    #expect(r.plan.deliveries == [CommanderDelivery(agentId: "p:0:3", agentName: "Quarterly deck", prompt: "Fix slide 7: the chart axis is wrong.")])
-  }
-
-  @Test func planZAkcjamiUndoIWynikami() throws {
-    let c = CommanderClient(poster: FakePoster([json(200, planActions)]))
-    let r = try #require(run { c.plan("Close the quarterly deck agent", completion: $0) }).get()
-    #expect(r.plan.actions == [.close(ids: ["p:0:3", "p:0:4"]), .watch(id: "p:0:5", on: true)])   // nieznany rodzaj pominięty
-    #expect(r.undo == CloseHandle(closeId: "c_5d1e2f3a", ids: ["p:0:3"], at: 1_763_129_705_000))
-    #expect(r.actionResults.count == 3)
-    #expect(r.actionResults[2] == CommanderActionResult(kind: "close", ids: ["p:0:4"], ok: false, error: "needs-confirm"))
-    #expect(r.watched == ["p:0:5"])
-  }
-
-  @Test func idZamknieciaPoPrzecinkuToLista() throws {
-    let s = #"{"ok":true,"plan":{"id":"x","reply":"ok","actions":[{"kind":"close","ids":["a1","b2"]}]},"undo":null,"actionResults":[{"kind":"close","id":"a1,b2","ok":false,"error":"unavailable"}]}"#
-    let r = try #require(run { CommanderClient(poster: FakePoster([json(200, s)])).plan("x", completion: $0) }).get()
-    #expect(r.actionResults[0].ids == ["a1", "b2"])
-    #expect(r.undo == nil)
-  }
-
-  @Test func planZeSpawnem() throws {
-    let c = CommanderClient(poster: FakePoster([json(200, planSpawn)]))
-    let r = try #require(run { c.plan("Start an agent in landing", completion: $0) }).get()
-    #expect(r.plan.spawn == CommanderSpawn(project: "p_1a2b3c4d", projectLabel: "landing", prompt: "Fix the README links", provider: "claude"))
-  }
-
-  @Test func spawnNigdyRazemZWysylka() {
-    let p = CommanderPlan(id: "x", reply: "r", deliveries: [CommanderDelivery(agentId: "a", agentName: "A", prompt: "p")],
-                          spawn: CommanderSpawn(project: "p_00000000", projectLabel: "l", prompt: "", provider: "claude"))
-    #expect(p.spawn == nil)
-  }
-
-  @Test func zlaOdpowiedz200ToBadResponse() {
-    for body in ["not json", #"{"ok":true}"#, #"{"ok":true,"plan":{"id":"x"}}"#, #"{"ok":false,"plan":{"id":"x","reply":"r"}}"#] {
-      let r = run { CommanderClient(poster: FakePoster([json(200, body)])).plan("hi", completion: $0) }
-      #expect(r.map { if case .failure(.badResponse) = $0 { return true }; return false } == true, "\(body)")
+    _ = run { c.spawn(CommanderSpawn(project: "p_1", projectLabel: "repo", prompt: "Hi", provider: "claude"), completion: $0) }
+    _ = run { c.ackAlarm(id: "p:0:1", completion: $0) }
+    _ = run { c.watch(id: "p:0:1", on: false, completion: $0) }
+    #expect(p.calls.map(\.path) == ["/api/spawn", "/api/alarm/ack", "/api/watch"])
+    for call in p.calls {
+      #expect(call.body["persona"] == nil && call.body["spawnFor"] == nil && call.body["glauka"] == nil, "\(call.path)")
     }
   }
 
@@ -116,7 +56,7 @@ struct CommanderClientTests {
 
   @Test func peerGuard403BezPonawiania() {
     for code in ["agent-caller", "peer-unknown"] {
-      let p = FakePoster([json(403, #"{"ok":false,"error":"\#(code)"}"#), json(200, planPlain)])
+      let p = FakePoster([json(403, #"{"ok":false,"error":"\#(code)"}"#), json(200, #"{"ok":true}"#)])
       let c = CommanderClient(poster: p)
       let r = run { c.ackAlarm(id: "c:00000000-0000-4000-8000-000000000000", completion: $0) }
       #expect(r.map { if case .failure(.noPermission(code)) = $0 { return true }; return false } == true)
@@ -130,25 +70,24 @@ struct CommanderClientTests {
     func fail(_ route: CommanderRoute, _ status: Int, _ body: String) -> CommanderFailure {
       CommanderClient.failure(status: status, json: (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any], route: route)
     }
-    #expect(fail(.plan, 409, #"{"ok":false,"error":"A reply is already being prepared."}"#) == .busy)
     #expect(fail(.send, 409, #"{"ok":false,"error":"Plan wygasł albo został już wysłany."}"#) == .expired)
     #expect(fail(.spawn, 409, #"{"ok":false,"error":"no-host"}"#) == .conflict("no-host"))
     #expect(fail(.watch, 409, #"{"ok":false,"error":"limit"}"#) == .conflict("limit"))
     #expect(fail(.undo, 410, #"{"ok":false,"error":"too-late"}"#) == .tooLate)
     #expect(fail(.spawn, 429, #"{"ok":false,"error":"rate-limit","retryAfterMs":41000}"#) == .rateLimited(retryAfterMs: 41000))
-    #expect(fail(.plan, 503, #"{"ok":false,"error":"The assistant model is not available."}"#) == .unavailable)
+    #expect(fail(.send, 503, #"{"ok":false,"error":"The assistant model is not available."}"#) == .unavailable)
     #expect(fail(.spawn, 501, #"{"ok":false,"error":"spawn-unavailable"}"#) == .unavailable)
     #expect(fail(.spawn, 400, #"{"ok":false,"error":"bad-request","field":"prompt"}"#) == .badRequest("bad-request:prompt"))
-    #expect(fail(.plan, 400, #"{"ok":false,"error":"Type a message for the assistant."}"#) == .badRequest(nil))   // tekst nie jest kodem
+    #expect(fail(.send, 400, #"{"ok":false,"error":"Type a message for the assistant."}"#) == .badRequest(nil))   // tekst nie jest kodem
     #expect(fail(.spawn, 404, #"{"ok":false,"error":"unknown-project"}"#) == .notFound("unknown-project"))
     #expect(fail(.spawn, 502, #"{"ok":false,"error":"host-error"}"#) == .badResponse)
-    #expect(fail(.plan, 500, #"{"ok":false,"error":"Internal error"}"#) == .status(500))
+    #expect(fail(.spawn, 500, #"{"ok":false,"error":"Internal error"}"#) == .status(500))
   }
 
   @Test func siecIZegar() {
-    let a = run { CommanderClient(poster: FakePoster([.failed(timeout: true)])).plan("hi", completion: $0) }
+    let a = run { CommanderClient(poster: FakePoster([.failed(timeout: true)])).ackAlarm(id: "p:0:1", completion: $0) }
     #expect(a.map { if case .failure(.timeout) = $0 { return true }; return false } == true)
-    let b = run { CommanderClient(poster: FakePoster([.failed(timeout: false)])).plan("hi", completion: $0) }
+    let b = run { CommanderClient(poster: FakePoster([.failed(timeout: false)])).ackAlarm(id: "p:0:1", completion: $0) }
     #expect(b.map { if case .failure(.unreachable) = $0 { return true }; return false } == true)
   }
 
@@ -158,12 +97,11 @@ struct CommanderClientTests {
     let caps = Data(#"{"ok":true,"commander":{"name":"Glauka","plannerAvailable":true,"maxMessageChars":12,"maxTargets":8}}"#.utf8)
     #expect(CommanderClient.maxMessageChars(fromCapabilities: caps) == 12)
     #expect(CommanderClient.maxMessageChars(fromCapabilities: Data(#"{"ok":true}"#.utf8)) == nil)
-    let p = FakePoster([json(200, planPlain)])
+    let p = FakePoster([])
     let c = CommanderClient(poster: p)
     #expect(c.maxMessageChars == CommanderClient.defaultMaxMessageChars)
     c.maxMessageChars = 12
-    let r = run { c.plan("thirteen chars", completion: $0) }
-    #expect(r.map { if case .failure(.tooLong(max: 12)) = $0 { return true }; return false } == true)
+    #expect(c.normalize("thirteen chars") == .failure(.tooLong(max: 12)))
     #expect(p.calls.isEmpty)                                       // nic nie wyszło
     c.maxMessageChars = 0                                          // spoza zakresu: pominięte
     #expect(c.maxMessageChars == 12)
@@ -266,21 +204,10 @@ struct CommanderClientTests {
   // MARK: T-INT-DT9 (prawdziwy demon; tylko MO_IT=1 + MO_DOCKD + MO_NODE)
 
   @Test(.enabled(if: DaemonProcessTests.itEnabled), .tags(.integration))
-  func tIntPlanNaPiaskownicyDemona() throws {
+  func tIntZapisStrzezonyNaPiaskownicyDemona() throws {
     let loc = try #require(DaemonLocation.development(env: ProcessInfo.processInfo.environment))
     let dir = try makeTempDir("tdt9")
     defer { try? FileManager.default.removeItem(at: dir) }
-    // Atrapa plannera: `claude -p … --json-schema …` → structured_output z odpowiedzią; inne wywołania → błąd.
-    let fake = dir.appendingPathComponent("fake-claude")
-    try Data("""
-      #!/bin/sh
-      case "$*" in
-        *-p*) cat >/dev/null; printf '%s' '{"structured_output":{"reply":"Sandbox planner says hi.","deliveries":[],"actions":[]}}' ;;
-        *) exit 1 ;;
-      esac
-      """.utf8).write(to: fake)
-    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
-    try Data(#"{"bins":{"claude":"\#(fake.path)"}}"#.utf8).write(to: dir.appendingPathComponent("settings.json"))
     let port = try freePort()
     #expect(port != DOCK_PORT_DEFAULT)
     let sup = try DaemonSupervisor(
@@ -299,14 +226,6 @@ struct CommanderClientTests {
     #expect(up != nil, "running ≤ 10 s; stan: \(sup.state)")
 
     let client = CommanderClient(poster: LocalDaemonPoster(port: port))
-    let sem = DispatchSemaphore(value: 0)
-    let box = Box<Result<CommanderPlanReply, CommanderFailure>>()
-    client.plan("Which agents are done?") { box.v = $0; sem.signal() }
-    #expect(sem.wait(timeout: .now() + .seconds(30)) == .success)
-    let reply = try #require(box.v).get()
-    #expect(reply.plan.reply == "Sandbox planner says hi.")
-    #expect(reply.plan.deliveries.isEmpty && reply.undo == nil)
-
     // Zapis strzeżony z procesu testu: człowiek (200) albo — gdy testy biegną z powłoki agenta — 403 agent-caller.
     // Nigdy `forbidden` (to znaczyłoby zepsute nagłówki aplikacji).
     let ack = Box<Result<Void, CommanderFailure>>()

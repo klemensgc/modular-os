@@ -563,7 +563,7 @@ test("Z-31: żaden rodzaj koperty telefonu nie sięga Multiplayera; strona i fur
   const push = installPush({ gate: r.gate, authority: r.authority, view: () => null, idleMs: () => null, tickMs: 60_000, people: () => r.people });
   t.after(() => push.close());
   assert.deepEqual(r.gate.kindNames, ["agent.get", "answer", "brief.get", "close", "close.done", "close.undo", "device.me",
-    "glauka.ask", "glauka.discard", "glauka.draft", "glauka.send", "hide", "history.get", "interrupt", "passkey.register.begin",
+    "glauka.ask", "hide", "history.get", "interrupt", "passkey.register.begin",
     "passkey.register.finish", "permission", "pet.get", "prompt", "push.subscribe", "push.test", "push.unsubscribe", "queue.cancel", "session.signout", "state.get",
     "transcript.get", "transcript.item", "transcript.tool", "unhide"], "nowy rodzaj koperty = przegląd zaufania (czy nie sięga Multiplayera)");
   for (const kind of ["inbox.allow", "inbox.decline", "inbox.answer", "outbox.send", "people.answer", "allow", "decline"]) {

@@ -1,7 +1,10 @@
 /** Plik „What your superagent knows” (`<dom>/modularOS-guide/superagent.md`): zwykły plik Markdown człowieka, który
- *  superagent czyta przy „+” z zaznaczonym „Add context from my other agents” (`planSpawnFor` w `commander.ts`).
+ *  Superagent (sesja dnia, WP-SUPERAGENT-CC) dostaje codziennie w CLAUDE.md, a ukryty odpowiadający jako `notes.md`
+ *  briefu `peer` (`superagent-brief.ts`); „+” czyta go z zaznaczonym „Add context from my other agents”.
  *  Szablon zakłada aplikacja (`SuperagentFile` w `AgentGuideSkill.swift`), część między znacznikami `learned` dopisuje
- *  pomocnik skilla notatek po każdej zatwierdzonej notatce (`notes.mjs`); tu wyłącznie odczyt.
+ *  pomocnik skilla notatek po każdej zatwierdzonej notatce (`notes.mjs`); tu wyłącznie odczyt. Blok `modularos:routing`
+ *  („Where questions go”) prowadzi od WP-SUPERAGENT-CC sam Superagent (D7, instrukcja w CLAUDE.md z
+ *  `superagent-brief.ts`); usługa już go nie pisze. Jego linie trafiają do modelu jak reszta notatek.
  *
  *  Zasady odczytu:
  *   · katalog przewodnika i sam plik nie mogą być dowiązaniami (lstat katalogu, `O_NOFOLLOW` pliku), plik musi być
@@ -28,8 +31,16 @@ export const FILE_MAX_BYTES = 256 * 1024;
 /** Znaczniki części, którą dopisuje pomocnik notatek (te same w szablonie aplikacji i w `notes.mjs`). */
 export const LEARNED_START = "<!-- modularos:learned:start -->";
 export const LEARNED_END = "<!-- modularos:learned:end -->";
-/** Zdanie instrukcji szablonu (to samo w aplikacji i w `notes.mjs`); samo nie liczy się jako treść. */
-export const TEMPLATE_INSTRUCTION = "Write here what your superagent should know about you and your work. The superagent in + sends this file to the model only when you tick “Add context from my other agents” and click Prepare; your guide in Claude Code reads it only when you ask it to open or edit the file. Never put passwords or keys here.";
+/** Znaczniki bloku heurystyk „Where questions go” (wprowadzone w etapie 6, WP-MP6 §3.11). Od WP-SUPERAGENT-CC (D7)
+ *  blok prowadzi sam Superagent, usługa go nie pisze; `notes.mjs` go nie rusza. */
+export const ROUTING_HEADING = "## Where questions go";
+export const ROUTING_START = "<!-- modularos:routing:start -->";
+export const ROUTING_END = "<!-- modularos:routing:end -->";
+/** Zdanie instrukcji szablonu (to samo w aplikacji i w `notes.mjs`); samo nie liczy się jako treść. WP-SUPERAGENT-CC
+ *  §2.5: od sesji dnia Superagent czyta plik codziennie (wklejony do CLAUDE.md przy starcie dnia). */
+export const TEMPLATE_INSTRUCTION = "Your Superagent reads this file every day. Write here what it should know about you and your work. Never put passwords or keys here.";
+/** Zdanie szablonu do 2.9 (pliki założone wcześniej): też nie liczy się jako treść. */
+export const TEMPLATE_INSTRUCTION_OLD = "Write here what your superagent should know about you and your work. The superagent in + sends this file to the model only when you tick “Add context from my other agents” and click Prepare; your guide in Claude Code reads it only when you ask it to open or edit the file. Never put passwords or keys here.";
 
 export type SuperagentFileState = "missing" | "empty" | "notes" | "skipped";
 export interface SuperagentFileRead {
@@ -51,11 +62,21 @@ export function stripComments(text: string): string {
     .replace(/\n{3,}/g, "\n\n").trim();
 }
 
-/** Czy po komentarzach zostaje coś poza nagłówkami i zdaniem instrukcji szablonu. */
-export function hasNotes(text: string): boolean {
-  return stripComments(text).split("\n").some((l) => {
+/** Tekst bez bloku `modularos:routing` (razem ze znacznikami); blok z popsutymi znacznikami zostaje. */
+export function withoutRouting(text: string): string {
+  return text.split(ROUTING_START).map((part, i) => {
+    if (i === 0) return part;
+    const end = part.indexOf(ROUTING_END);
+    return end < 0 ? ROUTING_START + part : part.slice(end + ROUTING_END.length);
+  }).join("");
+}
+
+/** Czy po komentarzach zostaje coś poza nagłówkami i zdaniem instrukcji szablonu. Linie bloku `modularos:routing`
+ *  (dopisuje je usługa po kliknięciu) to nie notatki człowieka: liczą się tylko z `routing: true` (odczyt do modelu). */
+export function hasNotes(text: string, o: { routing?: boolean } = {}): boolean {
+  return stripComments(o.routing ? text : withoutRouting(text)).split("\n").some((l) => {
     const t = l.trim();
-    return t !== "" && !/^#{1,6}(\s|$)/.test(t) && t !== TEMPLATE_INSTRUCTION;
+    return t !== "" && !/^#{1,6}(\s|$)/.test(t) && t !== TEMPLATE_INSTRUCTION && t !== TEMPLATE_INSTRUCTION_OLD;
   });
 }
 
@@ -75,8 +96,20 @@ export function cutAtLine(text: string, max: number = SEND_MAX_BYTES): { text: s
   return { text: out.trimEnd(), cut: true };
 }
 
-/** Odczyt pliku według zasad z nagłówka. Nigdy nie odrzuca. `file` = pełna ścieżka (katalog = rodzic). */
-export async function readSuperagentFile(file: string): Promise<SuperagentFileRead> {
+/** Etap 6: część „Where questions go” na początek tekstu (już bez komentarzy), reszta po niej w dawnej kolejności. */
+export function routingFirst(text: string): string {
+  const at = text.indexOf(ROUTING_HEADING);
+  if (at < 0) return text;
+  const next = text.indexOf("\n## ", at + ROUTING_HEADING.length);
+  const part = text.slice(at, next < 0 ? text.length : next).trim();
+  const rest = `${text.slice(0, at)}${next < 0 ? "" : text.slice(next)}`.replace(/\n{3,}/g, "\n\n").trim();
+  return rest ? `${part}\n\n${rest}` : part;
+}
+
+/** Odczyt pliku według zasad z nagłówka. Nigdy nie odrzuca. `file` = pełna ścieżka (katalog = rodzic).
+ *  `routingFirst: true` (Multiplayer) przenosi część „Where questions go” na początek PRZED przycięciem do
+ *  `SEND_MAX_BYTES`, więc dłuższy plik nie gubi wyuczonych linii, które usługa dopisuje na końcu. */
+export async function readSuperagentFile(file: string, o: { routingFirst?: boolean } = {}): Promise<SuperagentFileRead> {
   const dir = file.slice(0, file.lastIndexOf("/")) || "/";
   try {
     const d = await lstat(dir);
@@ -95,8 +128,9 @@ export async function readSuperagentFile(file: string): Promise<SuperagentFileRe
     if (bytes.includes(0)) return { state: "skipped" };
     let raw: string;
     try { raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return { state: "skipped" }; }
-    if (!hasNotes(raw)) return { state: "empty" };
-    const c = cutAtLine(maskAll(stripComments(raw)));
+    if (!hasNotes(raw, { routing: true })) return { state: "empty" };
+    const clean = maskAll(stripComments(raw));
+    const c = cutAtLine(o.routingFirst ? routingFirst(clean) : clean);
     return c.text ? { state: "notes", text: c.text, ...(c.cut ? { cut: true } : {}) } : { state: "empty" };
   } catch { return { state: "skipped" }; } finally { await fh.close().catch(() => { /* już zamknięty */ }); }
 }

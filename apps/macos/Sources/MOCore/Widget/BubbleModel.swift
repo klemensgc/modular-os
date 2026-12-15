@@ -158,6 +158,8 @@ public struct BubbleModel: Equatable, Sendable {
 
   public private(set) var state: BubbleState?
   private var hideAt: Double?
+  /// Chwila wysłania głosu do sesji dnia (ms epoch, zegar usługi); nil = nic nie czeka na `lastReply`.
+  public private(set) var superagentSentAt: Double?
 
   public init() {}
 
@@ -168,30 +170,6 @@ public struct BubbleModel: Equatable, Sendable {
     state = BubbleState(text: "", tone: .reply, note: nil, thinking: true, undo: nil, card: nil)
     state?.asked = text
     hideAt = nil
-  }
-
-  /// Odpowiedź planu.
-  public mutating func planned(_ r: CommanderPlanReply, now: Double) -> [BubbleEffect] {
-    let p = r.plan
-    let outcome = BubbleModel.closeOutcome(r)
-    var card: ConfirmCard?
-    if let s = p.spawn {
-      card = .start(s, phase: .ready)
-    } else if !p.deliveries.isEmpty {
-      card = .send(planId: p.id, deliveries: p.deliveries, phase: .ready)
-    }
-    var undo: UndoOffer?
-    if let h = r.undo, !h.ids.isEmpty {
-      undo = UndoOffer(closeId: h.closeId, count: h.ids.count, asked: max(outcome.asked, h.ids.count),
-                       deadline: now + BubbleModel.undoWindowMs)
-    }
-    let asked = state?.asked
-    state = BubbleState(text: p.reply, tone: .reply, note: outcome.note, thinking: false, undo: undo, card: card)
-    state?.asked = asked
-    hideAt = card == nil && undo == nil ? now + BubbleModel.replyHoldMs : nil
-    var out: [BubbleEffect] = [.speak(p.reply)]
-    out.append(.log("glauka.plan deliveries=\(p.deliveries.count) actions=\(p.actions.count) spawn=\(p.spawn == nil ? 0 : 1) undo=\(undo == nil ? 0 : 1)"))
-    return out
   }
 
   /// Klik w postać, Write, Speak albo Look bez Claude Code: nic nie wychodzi do usługi i zrzut nie powstaje.
@@ -212,6 +190,37 @@ public struct BubbleModel: Equatable, Sendable {
     }
     show(BubbleModel.planText(f), tone: .error, now: now)
     return [.log("glauka.plan error=\(BubbleModel.code(f))")]
+  }
+
+  /// WP-SUPERAGENT-CC §16.2 (A-T5): mikrofon widżetu pisze do sesji dnia Superagenta (`from:"owl", voice:true`) —
+  /// dymek „Sent to your Superagent.”, bez kart i bez planu. `at` (ms epoch) = od kiedy czekać na `lastReply`; nil = nie
+  /// czekać.
+  public mutating func superagentSent(now: Double, at: Double? = nil) -> [BubbleEffect] {
+    show(SuperagentSessionCopy.sent + ".", tone: .info, now: now)
+    superagentSentAt = at
+    return [.log("glauka.session sent")]
+  }
+
+  /// A-T5: pierwsza odpowiedź sesji dnia po wysłaniu głosu (`lastReplyAt` późniejsze niż wysłanie) — dymek z jej
+  /// pierwszą linią i przeczytanie na głos (wypowiedź była głosowa). Raz na wysłanie; starsza odpowiedź nic nie robi.
+  public mutating func superagentReply(_ v: SuperagentSessionView?, now: Double) -> [BubbleEffect] {
+    guard let sent = superagentSentAt, let v, let at = v.lastReplyAt, at > sent,
+          let line = v.lastReply?.trimmingCharacters(in: .whitespacesAndNewlines), !line.isEmpty else { return [] }
+    superagentSentAt = nil
+    let text = GlaukaConversation.clip(line)
+    show(text, tone: .reply, now: now)
+    return [.speak(text), .log("glauka.session reply")]
+  }
+
+  /// Odmowa trasy sesji: jedno zdanie (bez Claude Code: ten sam spokojny stan co przy kliknięciu postaci).
+  public mutating func superagentFailed(_ f: SuperagentSessionFailure, now: Double) -> [BubbleEffect] {
+    if f == .noClaude {
+      needsClaude(now: now)
+      state?.text = NeedsClaude.glaukaNothingSent
+    } else {
+      show(SuperagentSessionClient.sentence(f), tone: .error, now: now)
+    }
+    return [.log("glauka.session refused")]
   }
 
   // MARK: karty
@@ -369,27 +378,6 @@ public struct BubbleModel: Equatable, Sendable {
   }
 
   static let tooLate = "Too late. Resume brings it back."
-
-  /// Co demon zrobił z zamknięciami planu (uczciwa druga linia, jak `actionSay` strony).
-  static func closeOutcome(_ r: CommanderPlanReply) -> (asked: Int, note: String?) {
-    var asked: [String] = []
-    for case let .close(ids) in r.plan.actions { for id in ids where !asked.contains(id) { asked.append(id) } }
-    let closed = Set(r.undo?.ids ?? [])
-    var errors: [String: String] = [:]
-    for a in r.actionResults where a.kind == "close" && !a.ok { for id in a.ids { errors[id] = a.error ?? "" } }
-    let left = asked.filter { !closed.contains($0) }
-    let working = left.filter { errors[$0] == "needs-confirm" }.count
-    let noProc = left.filter { errors[$0] == "no-process" }.count
-    let other = left.count - working - noProc
-    var parts: [String] = []
-    if working > 0 { parts.append(working == 1 ? "One agent is still working. Close it on the board." : "\(working) agents are still working. Close them on the board.") }
-    if noProc > 0 { parts.append(noProc == 1 ? "No process to close for one agent." : "No process to close for \(noProc) agents.") }
-    if other > 0 { parts.append("Could not close \(other).") }
-    var watchFail = 0
-    for a in r.actionResults where a.kind == "watch" && !a.ok { watchFail += 1 }
-    if watchFail > 0 { parts.append(r.actionResults.contains { $0.kind == "watch" && $0.error == "limit" } ? "Already watching 5." : "Watch failed.") }
-    return (asked.count, parts.isEmpty ? nil : parts.joined(separator: " "))
-  }
 
   static func list(_ names: [String]) -> String {
     let n = names.map { $0.isEmpty ? "agent" : $0 }

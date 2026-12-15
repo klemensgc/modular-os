@@ -21,7 +21,7 @@ async function setup(guard: PeerGuard = PeerGuard.fixed("human"), withGlauka = t
   const g = generate(root);
   const commander = new Commander({ bin: null, listAgents: () => [], deliver: async () => ({ ok: false, message: "never" }),
     planner: async () => ({ reply: "x", deliveries: [] }), galleryHome: g.home, promptSources: { claudeDir: g.claude, codexDir: g.codex }, glaukaVaultModel: "dummy",
-    ...(withGlauka ? { glauka: { readDay: async () => ({ entries: [], state: "empty" as const }), agentLog: async () => [], journalOn: () => true, journalDir: join(root, "journal") } } : {}) } as never);
+    ...(withGlauka ? { glauka: { readDay: async () => ({ entries: [], state: "empty" as const }), journalOn: () => true, journalDir: join(root, "journal") } } : {}) } as never);
   const hooks: DockServerHooks = { listAgents: () => [], focusAgent: () => "gone", master: () => ({ judge: false, nudges: false }),
     setMaster: async () => ({ judge: false, nudges: false }), nudgeAction: () => false, commander: () => commander };
   const server = await startDockServer(0, hooks, { peerGuard: guard });

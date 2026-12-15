@@ -1,5 +1,5 @@
 // `session.place` z modelu listy przy wcięciu (`WidgetSessionPlaces.place`): odpowiedź zgadza się z tym, co rysuje
-// `WidgetLines.body` — limit 5 wierszy (4 z linią superagenta), „Hide”, Terminal.app i sesje w tle, cisza, zamrożona
+// `WidgetLines.body` — limit 5 wierszy, „Hide”, Terminal.app i sesje w tle, cisza, zamrożona
 // rozwinięta lista, filtr projektu, zamknięte gestem. Do tego wybór wierszy w trybie kart: agent w śledzonej grupie
 // (przypięty tab albo projekt) liczy się jak śledzony wprost. Ramka `app.*` niesie pełną sesję tylko w `from.sid`.
 import CoreGraphics
@@ -53,15 +53,6 @@ struct SesjaMiejsceTests {
     #expect(drawn(s) == ["a", "b", "c", "d", "g"])
     for id in ["a", "b", "c", "d", "g"] { #expect(place(id, s) == .onList, "\(id)") }
     for id in ["e", "f"] { #expect(place(id, s) == .listFull, "\(id)") }
-  }
-
-  @Test func liniaSuperagentaZostawiaCzteryMiejsca() {
-    var r3 = WidgetR3Context.twoMacs
-    r3.superagent = SuperagentView(agents: [SuperagentAgent(id: "w0", name: "W0", state: .watching)])
-    let s = snapshot(seven)
-    let shown = drawn(s, r3: r3)
-    #expect(shown.count == 4, "\(shown)")
-    for (id, _) in seven { #expect(place(id, s, r3: r3) == (shown.contains(id) ? .onList : .listFull), "\(id)") }
   }
 
   @Test func hideToHiddenNawetGdyMiejscaStarcza() {

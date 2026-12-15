@@ -355,6 +355,20 @@ test("failed z przyczyną: jedno zdanie na przyczynę, krok z istniejącą drog�
   assert.doesNotMatch(log.out, /didn.t work/);
 });
 
+test("after a service restart ask and people explain how to re-establish the same session without resubmitting", async () => {
+  for (const error of ["unknown-caller", "no-session"]) {
+    for (const argv of [["ask", "--check"], ["ask", "--wait"], ["people"]]) {
+      const r = await withService(() => ({ status: 403, body: { ok: false, error, sentence: "do not show", next: "wrong" } }), argv);
+      assert.equal(r.code, 3);
+      assert.equal(r.out, "");
+      assert.match(r.err, /same conversation/);
+      assert.match(r.err, /modularos ask --check/);
+      assert.doesNotMatch(r.err, /Terminal app|do not show|wrong/);
+      assert.equal(agentCalls(r.seen).length, 1, "no automatic second request");
+    }
+  }
+});
+
 test("unknown-caller: zdanie i krok polecenia", async () => {
   const r = await withService(() => ({ status: 403, body: { ok: false, error: "unknown-caller", sentence: "", next: "" } }), ["get", "notch.sound"]);
   assert.equal(r.code, 3);

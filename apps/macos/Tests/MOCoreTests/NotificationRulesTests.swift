@@ -105,12 +105,12 @@ private func json(_ d: Data) -> [String: Any]? { (try? JSONSerialization.jsonObj
     #expect(NotificationsPaneState().shown == .defaults)
   }
 
-  /// D12 + §4.2 + FOLLOW §5: boczna lista General, Customize, Notifications, Voice, [Superagent], Claude Code, moduleONE, About.
+  /// D12 + §4.2 + FOLLOW §5: boczna lista General, Customize, Notifications, Voice, Claude Code, moduleONE, About
+  /// (sekcja „Superagent” — tryby autopilota i kronika — usunięta w 2.10.0, WP-SUPERAGENT-CC §16.4).
   @Test func listaSekcjiUstawien() {
-    #expect(SettingsSection.visible(superagent: false).map(\.title)
+    #expect(SettingsSection.visible().map(\.title)
             == ["General", "Glauka", "Models", "Customize", "Notifications", "Voice", "Claude Code", "Mode & device", "Plugins", "About"])
-    #expect(SettingsSection.visible(superagent: true).map(\.title)
-            == ["General", "Glauka", "Models", "Customize", "Notifications", "Voice", "Superagent", "Claude Code", "Mode & device", "Plugins", "About"])
+    #expect(SettingsSection(rawValue: "superagent") == nil)
     #expect(SettingsSection(rawValue: "notifications") == .notifications)
     #expect(ClaudePane.hooksRow(nil, skipped: false).subtitle == "Checking…")
   }

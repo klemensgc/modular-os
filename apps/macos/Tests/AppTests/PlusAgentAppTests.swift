@@ -6,7 +6,8 @@
 //   · klik w „+” otwiera pole z folderem domyślnym (projekt najświeższego własnego agenta);
 //   · domyślnie (pole wyboru odznaczone) „Start” i Enter uruchamiają od razu dosłowny tekst, bez modelu, raz;
 //   · pole wyboru „Add context from my other agents” jest pamiętane w ustawieniach (także po „restarcie”);
-//   · zaznaczone: „Prepare” (i Enter) prosi superagenta planem z `spawnFor`, bez persony — i NIE uruchamia;
+//   · zaznaczone: „Prepare” (i Enter) pisze do sesji dnia Superagenta (`from:"plus"`, §16.2), wynik z pola `plus`
+//     w `GET` trasy (odczyt co 2 s na ręcznym zegarze testu) — i NIE uruchamia;
 //     zamknięcie i Cancel nie uruchamiają; agent startuje dopiero z „Start”, a podwójne „Start” daje jedno żądanie;
 //   · porażka modelu = karta z tekstem człowieka; błąd startu jednym zdaniem; pusta lista folderów ma „Choose folder…”.
 import AppKit
@@ -25,17 +26,39 @@ struct PlusAgentAppTests {
     auxiliaryTopRight: CGRect(x: 848.5, y: 950, width: 663.5, height: 32))
 
   /// Transport usługi: zapisuje żądania; odpowiedź z `reply` (nil = żądanie wisi, `release` odpowiada później).
-  private final class Service: DaemonPoster, @unchecked Sendable {
+  private final class Service: DaemonPoster, DaemonReader, @unchecked Sendable {
     var calls: [(path: String, body: [String: Any])] = []
     var reply: (String, [String: Any]) -> LocalHTTPResult? = { _, _ in nil }
     var held: [@Sendable (LocalHTTPResult) -> Void] = []
+    /// Pole `plus` w `GET /api/superagent/session` (nil = brak prośby).
+    var plus: [String: Any]?
+    var gets = 0
+    /// Odczekania sterownika przed odczytem `plus` (ręczny zegar testu).
+    var timers: [() -> Void] = []
     func postJSON(path: String, body: Data, timeoutMs: Int, completion: @escaping @Sendable (LocalHTTPResult) -> Void) {
       let b = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
       calls.append((path, b))
       if let r = reply(path, b) { completion(r) } else { held.append(completion) }
     }
+    func getJSON(path: String, timeoutMs: Int, completion: @escaping @Sendable (LocalHTTPResult) -> Void) {
+      gets += 1
+      var o: [String: Any] = ["ok": true, "day": "2026-12-14", "state": "idle", "live": true]
+      o["plus"] = plus ?? NSNull()
+      completion(.response(status: 200, body: try! JSONSerialization.data(withJSONObject: o)))
+    }
+    /// Jeden krok zegara: wszystkie czekające odczekania.
+    func tick() { let t = timers; timers = []; t.forEach { $0() } }
     var spawns: [[String: Any]] { calls.filter { $0.path == "/api/spawn" }.map(\.body) }
-    var plans: [[String: Any]] { calls.filter { $0.path == "/api/commander/plan" }.map(\.body) }
+    var plans: [[String: Any]] { calls.filter { $0.path == "/api/superagent/session" && $0.body["from"] as? String == "plus" }.map(\.body) }
+  }
+
+  private static let plusId = "pl_3f9a0c1d2e4b"
+  /// Odpowiedź trasy na „Prepare”: wpis przyjęty, `plusId`.
+  private static let sent = json(200, #"{"ok":true,"result":"sent","viaFile":true,"plusId":"pl_3f9a0c1d2e4b"}"#)
+  private static func plus(_ state: String, text: String? = nil, reason: String? = nil, id: String = plusId) -> [String: Any] {
+    var o: [String: Any] = ["id": id, "project": "p_0123abcd", "state": state, "reason": reason ?? NSNull()]
+    if let text { o["text"] = text }
+    return o
   }
 
   private static func json(_ status: Int, _ s: String) -> LocalHTTPResult { .response(status: status, body: Data(s.utf8)) }
@@ -55,6 +78,8 @@ struct PlusAgentAppTests {
     c.commands = WidgetCommandClient { _, _, done in done(200, Data("{\"ok\":true}".utf8)) }
     let svc = Service()
     c.plus.poster = { svc }
+    c.plus.reader = { svc }
+    c.plus.after = { _, f in svc.timers.append(f) }
     c.plus.deliver = { $0() }
     c.plus.codexOn = { false }
     c.plus.pickFolder = { _ in Issue.record("systemowy wybór folderu bez prośby") }
@@ -198,24 +223,30 @@ struct PlusAgentAppTests {
 
   @Test func agentStartujeWylacznieZeStartIRazPrzyPodwojnymKliknieciu() throws {
     let (c, svc, _) = try controller()
-    svc.reply = { path, _ in
-      path == "/api/commander/plan"
-        ? Self.json(200, #"{"ok":true,"plan":{"id":"x","source":"model","reply":"Changelog","deliveries":[],"actions":[],"spawn":{"project":"p_0123abcd","projectLabel":"site","prompt":"\#(Self.prepared)","provider":"claude"},"expiresAt":1}}"#)
-        : nil
-    }
+    svc.reply = { path, _ in path == "/api/superagent/session" ? Self.sent : nil }
     let a = c.makeActions()
     a.plus()
     a.plusType("Write the changelog entry for the new pricing")
     // Pole wyboru „Add context from my other agents”: zaznaczenie niczego nie wysyła, główny przycisk = Prepare.
     a.plusAssist()
     #expect(c.plus.state.primary == .prepare && svc.calls.isEmpty)
-    // Enter przy zaznaczonym polu wyboru = Prepare: plan z spawnFor, bez persony — i żadnego startu.
+    // Enter przy zaznaczonym polu wyboru = Prepare: wpis do sesji dnia (`from:"plus"`) — i żadnego startu.
     a.plusSubmit()
     #expect(svc.plans.count == 1)
-    #expect(svc.plans[0]["persona"] == nil && svc.plans[0]["spawnFor"] as? String == "p_0123abcd")
+    #expect(svc.plans[0] as NSDictionary == ["from": "plus", "text": "Write the changelog entry for the new pricing",
+                                             "project": "p_0123abcd"] as NSDictionary)
+    #expect(!svc.calls.contains { $0.path == "/api/commander/plan" }, "bez planu komendanta")
+    #expect(c.plus.state.phase == .preparing && svc.gets == 0)
+    // Sesja jeszcze pisze: odczyt `plus` co 2 s, karta czeka.
+    svc.plus = Self.plus("waiting")
+    svc.tick()
+    #expect(svc.gets == 1 && c.plus.state.phase == .preparing && svc.timers.count == 1)
+    svc.plus = Self.plus("ready", text: Self.prepared)
+    svc.tick()
     #expect(svc.spawns.isEmpty)
     let card = try #require(c.plus.state.card)
     #expect(card.bySuperagent && card.prompt == Self.prepared && card.heading == "New agent · Changelog")
+    #expect(card.note == WidgetPlusCopy.preparedBy && svc.timers.isEmpty)
     #expect(c.machine.presentation == .expanded)
     // Ponowne „Prepare”/Enter na karcie i „Show more” niczego nie uruchamiają.
     a.plusPrepare()
@@ -246,13 +277,17 @@ struct PlusAgentAppTests {
     a.plusPrepare()
     #expect(c.plus.state.phase == .preparing)
     a.plusCancel()
-    svc.held.removeFirst()(Self.json(200, #"{"ok":true,"plan":{"id":"x","source":"model","reply":"Login","deliveries":[],"actions":[],"spawn":{"project":"p_0123abcd","prompt":"late"},"expiresAt":1}}"#))
-    #expect(!c.plus.state.open && svc.spawns.isEmpty)
-    // Model zawiódł (503): karta z tekstem człowieka bez zmian, zwykła obwódka, jedno zdanie.
-    svc.reply = { path, _ in path == "/api/commander/plan" ? Self.json(503, #"{"ok":false,"error":"The model did not answer."}"#) : nil }
+    svc.held.removeFirst()(Self.sent)
+    svc.plus = Self.plus("ready", text: "late")
+    svc.tick()
+    #expect(!c.plus.state.open && svc.spawns.isEmpty && svc.gets == 0, "po Cancel spóźniony wpis nie czyta wyniku")
+    // Sesja nie dała bloku znaczników: karta z tekstem człowieka bez zmian, zwykła obwódka, jedno zdanie.
+    svc.reply = { path, _ in path == "/api/superagent/session" ? Self.sent : nil }
+    svc.plus = Self.plus("failed", reason: "no-block")
     a.plus()
     a.plusType("Fix the flaky login test\nkeep the API as is")
     a.plusPrepare()
+    svc.tick()
     let card = try #require(c.plus.state.card)
     #expect(!card.bySuperagent && card.prompt == "Fix the flaky login test keep the API as is")
     #expect(card.note == WidgetPlusCopy.asWritten)
@@ -288,7 +323,7 @@ struct PlusAgentAppTests {
       case "/api/projects/add":
         return body["cwd"] as? String == "/Users/test/site"
           ? Self.json(200, #"{"ok":true,"existed":false,"project":{"id":"p_0123abcd","name":null,"label":"site","cwd":"/Users/test/site"}}"#) : nil
-      case "/api/commander/plan": return Self.json(409, #"{"ok":false,"error":"The superagent is busy. Try again in a moment."}"#)
+      case "/api/superagent/session": return Self.json(409, #"{"ok":false,"error":"busy"}"#)
       default: return nil
       }
     }
@@ -298,9 +333,47 @@ struct PlusAgentAppTests {
     (menu.items.first?.target as? WidgetMenuTarget)?.fire()
     #expect(c.plus.state.folder?.id == "p_0123abcd")
     a.plusPrepare()
-    // Zajęta usługa: jedno zdanie przy polu, tekst zostaje, nic nie startuje.
-    #expect(c.plus.state.phase == .compose && c.plus.state.notice == WidgetPlusCopy.busy)
+    // Zajęta sesja dnia: jedno zdanie przy polu, tekst zostaje, nic nie startuje.
+    #expect(c.plus.state.phase == .compose && c.plus.state.notice == SuperagentSessionCopy.busy)
     #expect(c.plus.state.draft == "Start here" && svc.spawns.isEmpty)
+  }
+
+  /// §16.2: odczyt `plus` czeka najwyżej 5 min; inna prośba (`expired`, inne id) i koniec czasu = tekst człowieka.
+  /// Agent nie rusza w żadnym z tych przypadków.
+  @Test func prepareCzekaNajwyzejPiecMinutIInnaProsbaToTekstCzlowieka() throws {
+    #expect(PlusAgentDriver.outcome(nil, plusId: Self.plusId) == nil)
+    #expect(PlusAgentDriver.outcome(SuperagentPlus.parse(Self.plus("waiting")), plusId: Self.plusId) == nil)
+    #expect(PlusAgentDriver.outcome(SuperagentPlus.parse(Self.plus("ready", text: "Go")), plusId: Self.plusId) == .ready("Go"))
+    #expect(PlusAgentDriver.outcome(SuperagentPlus.parse(Self.plus("failed", reason: "secret")), plusId: Self.plusId) == .failed(.secret))
+    #expect(PlusAgentDriver.outcome(SuperagentPlus.parse(Self.plus("expired", reason: "replaced")), plusId: Self.plusId) == .failed(.replaced))
+    #expect(PlusAgentDriver.outcome(SuperagentPlus.parse(Self.plus("ready", text: "x", id: "pl_000000000000")), plusId: Self.plusId)
+            == .failed(.replaced), "cudza prośba nie daje karty")
+
+    let (c, svc, _) = try controller()
+    var clock = Date(timeIntervalSince1970: 1_000)
+    c.plus.now = { clock }
+    svc.reply = { path, _ in path == "/api/superagent/session" ? Self.sent : nil }
+    svc.plus = Self.plus("waiting")
+    let a = c.makeActions()
+    a.plus()
+    a.plusType("Fix the flaky login test")
+    a.plusAssist()
+    a.plusPrepare()
+    for _ in 0..<3 { svc.tick() }
+    #expect(c.plus.state.phase == .preparing && svc.gets == 3)
+    clock = clock.addingTimeInterval(PlusAgentDriver.pollFor + 1)
+    svc.tick()
+    let card = try #require(c.plus.state.card)
+    #expect(!card.bySuperagent && card.prompt == "Fix the flaky login test" && card.note == WidgetPlusCopy.asWritten)
+    #expect(svc.timers.isEmpty && svc.spawns.isEmpty)
+    // Stara usługa bez `plusId`: od razu tekst człowieka, bez odczytów.
+    a.plusCancel()
+    svc.reply = { path, _ in path == "/api/superagent/session" ? Self.json(200, #"{"ok":true,"result":"sent"}"#) : nil }
+    let before = svc.gets
+    a.plus()
+    a.plusType("Fix it")
+    a.plusPrepare()
+    #expect(c.plus.state.card?.bySuperagent == false && svc.gets == before && svc.timers.isEmpty)
   }
 
   // MARK: własny prompt i pamięć pola wyboru
@@ -322,6 +395,58 @@ struct PlusAgentAppTests {
     #expect(svc.calls.isEmpty && d.spawnCalls == 0 && d.prepareCalls == 0, "bez gestu Start nic nie rusza")
     d.start()
     #expect(svc.spawns.count == 1 && svc.spawns[0]["prompt"] as? String == HubCopy.firstAgentExample)
+  }
+
+  /// Droga z „Show me” na Macu bez Claude: prawdziwe menu i zserializowane żądanie, także po wyborze folderu.
+  @Test func showMeZSamymCodexem() throws {
+    for existing in [false, true] {
+      let (c, svc, _) = try controller(projects: existing)
+      c.plus.codexOn = { true }
+      var s = snapshot(projects: existing)
+      s.spawnProviders = ["codex"]
+      c.received(s)
+      c.plus.openExample(HubCopy.firstAgentExample)
+      #expect(c.plus.state.provider == .codex && !c.plus.state.showsProviderMenu)
+      #expect(c.plusMenu(folders: false).items.map(\.title) == ["Codex"])
+      c.plus.pickProvider(.claude)
+      if !existing {
+        c.plus.pickFolder = { done in done("/Users/test/site") }
+        svc.reply = { path, _ in
+          path == "/api/projects/add" ? Self.json(200, #"{"project":{"id":"p_0123abcd","label":"site"}}"#) : nil
+        }
+        c.plus.chooseFolder()
+      }
+      c.plus.submit()
+      #expect(svc.spawns.isEmpty && svc.plans.isEmpty)
+      c.plus.start()
+      c.plus.start()
+      #expect(svc.spawns.count == 1)
+      let body = try #require(svc.spawns.first)
+      #expect(body["provider"] as? String == "codex" && body["project"] as? String == "p_0123abcd")
+      #expect(body["prompt"] as? String == HubCopy.firstAgentExample && body["confirm"] as? Bool == true)
+    }
+  }
+
+  @Test func listaNarzedziRespektujeFlageBrakIStaraUsluge() throws {
+    let (c, svc, _) = try controller()
+    var s = snapshot(projects: true)
+    s.spawnProviders = ["codex"]
+    c.received(s)
+    #expect(!c.plusShown && c.plus.state.providers.isEmpty, "dodatek wyłączony")
+    c.plus.codexOn = { true }
+    s.spawnProviders = []
+    c.received(s)
+    c.plus.openExample(HubCopy.firstAgentExample)
+    c.plus.start()
+    #expect(!c.plusShown && svc.spawns.isEmpty)
+    c.plus.cancel()
+    s.spawnProviders = ["codex", "claude"]
+    c.received(s)
+    #expect(c.plus.state.providers == [.claude, .codex] && c.plus.state.provider == .claude)
+    c.plus.codexOn = { false }
+    s.spawnProviders = nil
+    c.received(s)
+    #expect(c.plusShown && c.plus.state.providers == [.claude])
   }
 
   @Test func wlasnyPromptStartujeOdRazuRazIBezModelu() throws {
@@ -391,17 +516,15 @@ struct PlusAgentAppTests {
   @Test func addContextZPoleceniaNieZmieniaEnterWOtwartymPolu() throws {
     let settings = Settings()
     let (c, svc, _) = try controller(settings: settings)
-    svc.reply = { path, _ in
-      path == "/api/commander/plan"
-        ? Self.json(200, #"{"ok":true,"plan":{"id":"x","source":"model","reply":"Changelog","deliveries":[],"actions":[],"spawn":{"project":"p_0123abcd","projectLabel":"site","prompt":"\#(Self.prepared)","provider":"claude"},"expiresAt":1}}"#)
-        : nil
-    }
+    svc.reply = { path, _ in path == "/api/superagent/session" ? Self.sent : nil }
+    svc.plus = Self.plus("ready", text: Self.prepared)
     let a = c.makeActions()
     // (1) Karta superagenta → Edit: Enter nic nie robi; polecenie „off” tego nie zmienia.
     a.plus()
     a.plusType("Write the changelog entry for the new pricing")
     a.plusAssist()
     a.plusPrepare()
+    svc.tick()
     #expect(c.plus.state.card?.bySuperagent == true && svc.plans.count == 1)
     a.plusEdit()
     #expect(c.plus.state.editing && c.plus.state.assist)
@@ -451,10 +574,7 @@ struct PlusAgentAppTests {
       #expect(p.phase == .starting)
     case .edit:
       guard case let .prepare(token, _, _)? = p.prepare().last else { throw TestFail() }
-      let reply = CommanderPlanReply(plan: CommanderPlan(id: "x", reply: "Changelog", spawn: CommanderSpawn(
-        project: f.id, projectLabel: label, prompt: "Write the changelog entry", provider: "claude")),
-                                     undo: nil, actionResults: [], watched: nil)
-      _ = p.prepared(token: token, .success(reply))
+      _ = p.prepared(token: token, .ready("Write the changelog entry"))
       p.edit()
       #expect(p.editing && p.phase == .compose)
     }

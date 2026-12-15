@@ -78,7 +78,7 @@ final class PanelHarness {
     panel.perform(.turnOn)
   }
   var m: MultiplayerPaneModel { panel.model }
-  var keyWords: [String] { m.keys.map { "\($0.label) \($0.word)" } }
+  var keyWords: [String] { m.keys.map { [$0.label, $0.word].filter { !$0.isEmpty }.joined(separator: " ") } }
 }
 
 @Suite struct MultiplayerPaneTests {
@@ -89,7 +89,7 @@ final class PanelHarness {
     p.panel.opened()
     #expect(p.m.state == "experimental · off")
     #expect(p.m.lines.contains(.command("tailscale serve --bg --https=8443 http://127.0.0.1:47825")))
-    #expect(p.keyWords == ["space turn on", "⌘C copy command"])
+    #expect(p.keyWords == ["turn on", "⌘C copy command"])
     p.panel.press(.cmdC)
     #expect(p.copied == ["tailscale serve --bg --https=8443 http://127.0.0.1:47825"])
     // Otwarcie panelu tylko czyta: nic nie powstaje w pęku i nie ma zapytań do usługi.
@@ -198,7 +198,7 @@ final class PanelHarness {
     #expect(!p.t.posts.contains("peers/invite"))
     p.panel.type(".ts.net")
     #expect(p.m.sentence == nil)
-    p.panel.press(.enter)
+    p.panel.tap(.enter)
     let call = p.t.calls.last { $0.path == "peers/invite" }
     #expect(call?.body["address"] as? String == "https://mini.example.ts.net:8443")
     #expect(call?.body["displayName"] as? String == "mini")
@@ -231,11 +231,11 @@ final class PanelHarness {
     p.t.replies["POST peers/accept"] = p.t.json(["ok": true])
     p.on()
     p.panel.focus(.mac(peerId))
-    #expect(p.keyWords == ["⌘↵ connect", "⌘⌫ decline"])
+    #expect(p.keyWords == ["connect", "⌘⌫ decline"])
     #expect(!p.m.lines.contains { if case let .sub(t, _, _, _) = $0 { return t.contains("must") || t.contains("differs") } else { return false } })
     p.panel.press(.enter)
     #expect(!p.t.posts.contains("peers/accept"))
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     #expect(p.t.calls.last { $0.path == "peers/accept" }?.body["keyId"] as? String == keyB)
   }
 
@@ -245,12 +245,12 @@ final class PanelHarness {
     p.t.replies["POST peers/decline"] = p.t.json(["ok": true])
     p.on()
     p.panel.focus(.mac(peerId))
-    #expect(p.keyWords == ["⌘↵ code matches · pair", "⌘⌫ decline"])
+    #expect(p.keyWords == ["code matches · pair", "⌘⌫ decline"])
     #expect(p.m.keys.first { $0.word == "decline" }?.keeps == true)
     #expect(p.m.lines.contains(.sub("gecko · bundle · 34", right: nil, tone: .tx, strong: true)))
     p.panel.press(.enter)                                          // sam Enter nie paruje
     #expect(!p.t.posts.contains("peers/accept"))
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     let acc = p.t.calls.last { $0.path == "peers/accept" }
     #expect(acc?.body["keyId"] as? String == keyB)
     p.panel.perform(.decline(peerId))
@@ -265,7 +265,7 @@ final class PanelHarness {
     p.panel.focus(.mac(peerId))
     #expect(p.panel.input.focus == .title)
     p.panel.focus(.person(peerId))
-    #expect(p.keyWords == ["⌘↵ codes match · pair", "⌘⌫ decline"])
+    #expect(p.keyWords == ["codes match · pair", "⌘⌫ decline"])
     #expect(!p.m.lines.contains(.sub("people aren’t available in this version", right: nil, tone: .dim, strong: false)))
     p.panel.press(.enter)
     p.panel.press(.space)
@@ -286,12 +286,12 @@ final class PanelHarness {
     p.panel.press(.space)
     #expect(!p.t.posts.contains("peers/own"))
     #expect(p.panel.input.roleArmed == peerId)
-    #expect(p.keyWords == ["⌘↵ allow mini", "esc cancel"])
+    #expect(p.keyWords == ["allow mini", "esc cancel"])
     #expect(p.m.lines.contains(.sub("check this whole code on mini first", right: nil, tone: .tx2, strong: false)))
     p.panel.press(.enter)
     p.panel.press(.space)
     #expect(!p.t.posts.contains("peers/own"))                      // Enter i spacja niczego nie nadają
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     let own = p.t.calls.last { $0.path == "peers/own" }
     #expect(own?.body["on"] as? Bool == true)
     #expect(own?.body["keyId"] as? String == keyB)
@@ -409,7 +409,7 @@ final class PanelHarness {
     p.panel.press(.space)
     // Spacja tylko pokazuje skutek; włącza dopiero `⌘↵`.
     #expect(!p.t.posts.contains("settings"))
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     #expect(p.t.calls.last { $0.path == "settings" }?.body["ownControl"] as? Bool == true)
   }
 
@@ -430,8 +430,8 @@ final class PanelHarness {
     #expect(settings() == 0, "Enter and a held ⌘↵ do nothing before the effect is shown")
     p.panel.key(space)
     #expect(settings() == 0, "space only shows the effect")
-    #expect(p.m.keys.first?.stroke == .cmdEnter)
-    #expect(p.m.lines.contains(.action("turn on prompts from your Macs", key: "⌘↵", action: .ownControl(true))))
+    #expect(p.m.keys.first?.stroke == .click)
+    #expect(p.m.lines.contains(.action("turn on prompts from your Macs", key: "", action: .ownControl(true))))
     #expect(p.m.lines.contains(.text("terminals here · no one is asked", .tx2)))
     p.panel.key(MPKeyEvent.from(key: " ", characters: " ", isRepeat: true))
     p.panel.key(enter)
@@ -439,7 +439,7 @@ final class PanelHarness {
     p.panel.key(MPKeyEvent.from(key: "\r", characters: "\r", command: true, isRepeat: true))
     #expect(settings() == 0, "space, Enter and a repeated key never turn it on")
     #expect(p.m.rowTapAction == nil, "a second click on the row does not turn it on")
-    p.panel.key(cmdEnter)
+    p.panel.tap(.cmdEnter)
     #expect(settings() == 1)
     #expect(p.t.calls.last { $0.path == "settings" }?.body["ownControl"] as? Bool == true)
     // An event of the action without the effect shown first does nothing (a held key, a stale button).
@@ -481,7 +481,7 @@ final class PanelHarness {
       p.on()
       p.panel.focus(.mac(peerId))
       #expect(p.m.lines.contains(.sub(line, right: nil, tone: .tx, strong: false)), "\(why)")
-      #expect(p.m.keys.first?.stroke == .cmdEnter)
+      #expect(p.m.keys.first?.stroke == .click)
       #expect(p.m.lines.contains(.sub("then allow its prompts here again", right: nil, tone: .tx2, strong: false)) == (why == "update"))
       // The whole address with its port, wrapped into rows that fit, never cut with an ellipsis.
       // A Mac of this login and another person's pair alike.
@@ -519,7 +519,7 @@ final class PanelHarness {
     p.on()
     p.panel.focus(.mac(peerId))
     p.panel.press(.space)
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     #expect(p.m.sentence?.text == "this Mac’s key is not in the Keychain yet")
     #expect(p.m.sentence?.tone == .amber)
     p.panel.press(.esc)
@@ -532,7 +532,7 @@ final class PanelHarness {
     p.on()
     p.panel.focus(.mac(peerId))
     p.panel.press(.space)
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     #expect(p.m.sentence == nil)
   }
 
@@ -543,14 +543,14 @@ final class PanelHarness {
     p.t.replies["POST peers/confirm"] = p.t.json(["ok": true])
     p.on()
     p.panel.focus(.person(peerId))
-    #expect(p.keyWords == ["⌘↵ codes match · pair", "⌘⌫ remove"])
+    #expect(p.keyWords == ["codes match · pair", "⌘⌫ remove"])
     #expect(p.m.lines.contains(.warning("another person · someone@example.test")))
     #expect(p.m.lines.contains(.labeled("their code", "gecko · bundle · 34", right: nil, tone: .tx, strong: true)))
     #expect(p.m.keys.first { $0.word == "remove" }?.keeps == true)
     p.panel.press(.enter)                                          // sam Enter nie podnosi zaufania
     p.panel.press(.space)
     #expect(!p.t.posts.contains("peers/confirm"))
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     #expect(p.t.calls.last { $0.path == "peers/confirm" }?.body["keyId"] as? String == keyB)
   }
 
@@ -564,7 +564,7 @@ final class PanelHarness {
     #expect(p.keyWords == ["↵ ask", "⇥ ask agent", "space pause", "⌘⌫ remove"])
     #expect(!p.m.lines.contains { if case let .sub(t, _, _, _) = $0 { return t.contains("takes prompts") } else { return false } })
     p.panel.press(.space)
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     p.panel.press(.cmdG)
     #expect(!p.t.posts.contains("peers/own"))
     #expect(!p.t.posts.contains { $0.hasPrefix("own/") })
@@ -575,12 +575,12 @@ final class PanelHarness {
     p.t.replies["POST peers/confirm-key"] = p.t.json(["ok": true])
     p.on()
     p.panel.focus(.mac(peerId))
-    #expect(p.keyWords == ["⌘↵ confirm new key", "⌘⌫ remove"])
+    #expect(p.keyWords == ["confirm new key", "⌘⌫ remove"])
     #expect(p.m.lines.contains(.sub("new  otter · maple · 07", right: "compare this", tone: .tx, strong: true)))
     #expect(p.m.lines.contains(.sub("old  gecko · bundle · 34", right: "don’t compare", tone: .dim, strong: false)))
     p.panel.press(.enter)
     #expect(!p.t.posts.contains("peers/confirm-key"))
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     #expect(p.t.calls.last { $0.path == "peers/confirm-key" }?.body["keyId"] as? String == keyC)
   }
 
@@ -673,8 +673,8 @@ final class PanelHarness {
   }
 
   @Test func sekcjaTylkoZFlagaZarazPoRemoteAccess() {
-    #expect(!SettingsSection.visible(superagent: true, remote: true).contains(.multiplayer))
-    let all = SettingsSection.visible(superagent: true, remote: true, multiplayer: true)
+    #expect(!SettingsSection.visible(remote: true).contains(.multiplayer))
+    let all = SettingsSection.visible(remote: true, multiplayer: true)
     #expect(all.firstIndex(of: .multiplayer) == all.firstIndex(of: .remote)! + 1)
     #expect(SettingsSection.multiplayer.title == "Multiplayer")
   }
@@ -699,7 +699,7 @@ final class PanelHarness {
     p.panel.press(.esc)
     #expect(p.m.state == "on · listening")
     p.panel.press(.cmdDelete)
-    p.panel.press(.cmdEnter)
+    p.panel.tap(.cmdEnter)
     #expect(p.h.generated == before + 1)
   }
 

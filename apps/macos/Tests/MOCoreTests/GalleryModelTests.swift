@@ -62,17 +62,6 @@ import Testing
     #expect(m.copyLabel("/a", now: 2300) == "Copy path")
   }
 
-  @Test func contextSummaryAndClipWarning() {
-    let r = ContextReport(files: [.init(path: "/a", chars: 18_000, clipped: false), .init(path: "/b", chars: 240, clipped: true)],
-                          skipped: [.init(path: "/c", why: "too-large"), .init(path: "/d", why: "not-text")], chars: 18_240)
-    #expect(r.summary == "2 files · 18,240 of 24,000 characters · 2 skipped (not text, too large)")
-    var m = GalleryModel()
-    m.reports["x"] = r
-    #expect(m.clipWarning("x") != nil)
-    m.reports["x"] = ContextReport(files: [.init(path: "/a", chars: 10, clipped: false)], chars: 10)
-    #expect(m.clipWarning("x") == nil)
-  }
-
   @Test func newAgentValidation() {
     var e = AdvisorEdit()
     #expect(e.problem == "Give the agent a name.")

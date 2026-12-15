@@ -390,7 +390,6 @@ private let screen16 = NotchScreenInfo(displayID: 1, isBuiltin: true, frame: CGR
 @Suite struct R2StraznicyTests {
   @Test func bezPelnychPomaranczowychPrzyciskowIBezInnejOdpowiedzi() throws {
     let lista = try zrodlo("Sources/moduleONE/Widget/OpenLineView.swift") + zrodlo("Sources/moduleONE/Widget/LineListView.swift")
-      + zrodlo("Sources/moduleONE/Widget/SuperagentLineView.swift")
     #expect(!lista.contains("Other answer") && !lista.contains("Inna odpowiedź"))
     #expect(!lista.contains(".moButton(.primary, size: .regular"))
     #expect(!lista.contains("Circle().fill(WidgetUI.cu)") && !lista.contains("Capsule().fill(WidgetUI.cu).frame(height"))

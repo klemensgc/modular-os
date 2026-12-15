@@ -389,9 +389,9 @@ test("most głosu: rec.native, start/stop/cancel z rid przez jeden handler, __mo
   assert.match(mv, /if \(text\) voiceText\(me\.which, me\.ask, text\); else if \(!me\.auto\) note\(tr\("voice\.err\.nothing-heard"\)\);/);
   assert.match(mv, /if \(text && e\.error === "too-long"\) toast\(voiceErr\("too-long"\)\);/);
   assert.match(mv, /if \(e\.state === "error" \|\| e\.state === "idle"\) \{\n        voiceEnd\(me\); micIdle\(\);/);
-  // "rec" changes nothing; "partial" only feeds the words of Glauka's conversation (GLAUKA-ROZMOWA §8: live words above the medallion)
+  // "rec" and "partial" change nothing (WP-SUPERAGENT-CC §16.3: the conversation screen with its live words is gone)
   assert.ok(!/"rec"\)/.test(mv.replace(/\/\/[^\n]*/g, "")), "rec bez skutków");
-  assert.match(mv, /if \(e\.state === "partial"\) \{ if \(me\.which === "pet" && convOn\(\) && typeof e\.text === "string"\) \{ CONV\.words = [^\n]*renderConv\(\); \} return; \}/, "partial tylko do rozmowy");
+  assert.match(mv, /if \(e\.state === "partial"\) return;/, "partial bez skutków");
   // wspólna droga wyniku: whisper w demonie (bez hosta) i host
   assert.match(main, /if \(st === 200 && j && typeof j\.text === "string" && j\.text\.trim\(\)\) voiceText\(me\.which, me\.rid, j\.text\.trim\(\)\);/);
   // odmowy samego mostu bez komunikatu (spec D1 §11), reszta kodów przez tr()

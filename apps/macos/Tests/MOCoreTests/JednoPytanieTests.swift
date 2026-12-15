@@ -86,7 +86,7 @@ private func flow(_ s: LearnStatus?) -> LearnFlow {
       for case let .table(rows) in s.blocks { if let r = rows.first(where: { $0.label == HubCopy.nextIf }) { return r.value } }
       return nil
     }
-    let words = "When you ask the modularOS guide to set up the superagent, it can show your masked prompts to Claude in that chat, only after you say yes there."
+    let words = "When you ask your Superagent to learn how you work, it can show your masked prompts to Claude in that chat, only after you say yes there."
     _ = f.handle(.claude(true))
     let on = LearnScreen.make(f)
     #expect(next(on)?.hasSuffix(" " + words) == true, "\(next(on) ?? "")")

@@ -43,7 +43,8 @@ import { filterLoginEnv, pathWithFallback, runBounded, type Env, type LoginEnv, 
 import { DISABLE_ALL_HOOKS } from "./core/judge";
 import { VOICE_DEFAULT_FFMPEG, VOICE_DEFAULT_WHISPER, voiceBackendUsesDaemon, voiceDefaultModel } from "./core/commander-voice";
 import { readLock } from "./lock";
-import { plistPathDirs, run, stableNodePath } from "./launchd";
+import { codexDefaultBin } from "./codex-bin";
+import { run, stableNodePath } from "./launchd";
 import { locateDockd, readNodePathSetting, resolveHookNode } from "./node-path";
 import type { DockBins, DockProfile, Language, VoiceBackend } from "./settings-store";
 import type { HostSummary } from "./hosts";
@@ -193,15 +194,11 @@ export function deepProbeArgs(): string[] {
 }
 
 /** Ścieżki domyślne runtime przy braku bins.* w settings.json: ffmpeg/whisper jak CommanderVoice,
- *  codex pierwszy wykonywalny z PATH plista. */
+ *  codex jak w demonie. */
 async function defaultBin(name: "codex" | "whisper" | "ffmpeg", home: string): Promise<string | null> {
   if (name === "ffmpeg") return VOICE_DEFAULT_FFMPEG;
   if (name === "whisper") return VOICE_DEFAULT_WHISPER;
-  for (const dir of plistPathDirs(home)) {
-    const p = join(dir, "codex");
-    try { await access(p, constants.X_OK); if ((await stat(p)).isFile()) return p; } catch {}
-  }
-  return null;
+  return codexDefaultBin(home);
 }
 
 async function binOrDefault(name: "codex" | "whisper" | "ffmpeg", configured: string | null | undefined, home: string): Promise<BinProbe> {

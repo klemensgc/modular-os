@@ -1,0 +1,21 @@
+{
+  "about": "WP-SUPERAGENT-CC §10.1, §10.2 (W18): every error answer the new routes give, exact. A client decides on status and error only; field, reason and retryAfterMs are extra detail. Owners: Multiplayer routes P1, /api/superagent/session P3 (dispatch and 501 in dock-server.ts: P1); §16 (2.10.0): package U.",
+  "errors": [
+    { "name": "executor-retired", "route": "POST /api/multiplayer/inbox/{id}/allow (executor other than superagent for a person's request)", "status": 409, "answer": { "ok": false, "error": "executor-retired" } },
+    { "name": "needs-text", "route": "POST /api/multiplayer/inbox/{id}/send (stage needs-owner: only inbox/{id}/answer with a text)", "status": 409, "answer": { "ok": false, "error": "needs-text" } },
+    { "name": "answer-unknown", "route": "POST /api/superagent/session from answer (bind gave unknown or not-answered)", "status": 409, "answer": { "ok": false, "error": "answer-unknown" } },
+    { "name": "busy", "route": "POST /api/superagent/session (the session works; the text stays with the sender)", "status": 409, "answer": { "ok": false, "error": "busy" } },
+    { "name": "needs-you", "route": "POST /api/superagent/session (a window or a draft in the session waits for the person)", "status": 409, "answer": { "ok": false, "error": "needs-you" } },
+    { "name": "needs-you", "route": "POST /api/superagent/session (2.10.2: the session's input in Terminal has text in it; nothing typed, the text stays with the sender)", "status": 409, "answer": { "ok": false, "error": "needs-you", "reason": "draft" } },
+    { "name": "unsafe-mode", "route": "POST /api/superagent/session (the session reports bypassPermissions, dontAsk, auto or acceptEdits; nothing typed)", "status": 409, "answer": { "ok": false, "error": "unsafe-mode" } },
+    { "name": "mode-unknown", "route": "POST /api/superagent/session (no hook reported the mode; nothing typed)", "status": 409, "answer": { "ok": false, "error": "mode-unknown" } },
+    { "name": "no-claude", "route": "POST /api/superagent/session (Claude Code is not installed; no window opened)", "status": 409, "answer": { "ok": false, "error": "no-claude" } },
+    { "name": "bad-request", "route": "POST /api/superagent/session (a field is missing, too long, forbidden for this from, or prompt is not one of the list)", "status": 400, "answer": { "ok": false, "error": "bad-request", "field": "text" } },
+    { "name": "peer-unknown", "route": "GET|POST /api/superagent/session (not a human peer, a remote peer, or no X-MC-Dock)", "status": 403, "answer": { "ok": false, "error": "peer-unknown" } },
+    { "name": "rate-limit", "route": "POST /api/superagent/session", "status": 429, "answer": { "ok": false, "error": "rate-limit", "retryAfterMs": 41000 } },
+    { "name": "superagent-session-unavailable", "route": "GET|POST /api/superagent/session (the P3 hook is missing)", "status": 501, "answer": { "ok": false, "error": "superagent-session-unavailable" } },
+    { "name": "host-error", "route": "POST /api/superagent/session (Terminal.app refused: Automation not allowed; the text stays with the sender)", "status": 502, "answer": { "ok": false, "error": "host-error", "reason": "tcc" } },
+    { "name": "advisor-paused", "route": "POST /api/superagent/session from advisor (§16.5: the advisor is turned off or in state paused-changed, paused-unread, paused-paths or broken; nothing written)", "status": 409, "answer": { "ok": false, "error": "advisor-paused" } },
+    { "name": "advisor-unknown", "route": "POST /api/superagent/session from advisor (§16.5: no advisor with this id; nothing written)", "status": 409, "answer": { "ok": false, "error": "advisor-unknown" } }
+  ]
+}

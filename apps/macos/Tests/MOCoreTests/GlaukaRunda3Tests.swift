@@ -32,10 +32,11 @@ import Testing
     }
   }
 
-  /// Testy 1 i 17: klik w postać woła wyłącznie menu perspektyw; „Speak” słucha, „Write” nie.
+  /// Testy 1 i 17: klik w postać otwiera pole pisania (§16.3: bez menu perspektyw); „Speak” słucha, „Write” nie.
   @Test func clickOpensMenuNotRecording() throws {
     let view = try Self.source("Sources/moduleONE/Widget/GlaukaPetView.swift")
-    #expect(view.contains(".onTapGesture { actions.togglePerspectiveMenu() }"))
+    #expect(view.contains(".onTapGesture { actions.tapFigure() }"))
+    #expect(!view.contains("togglePerspectiveMenu"))
     #expect(!view.contains("actions.tapOwl()"))
     let ctl = try Self.source("Sources/moduleONE/Widget/GlaukaPetController.swift")
     #expect(!ctl.contains("clickStartsListening"))
@@ -45,27 +46,6 @@ import Testing
     var w = GlaukaConversation()
     #expect(!w.tapOwl(listen: false).contains(.startRecording), "Write")
     #expect(GlaukaFloatFlags.pill(look: true).map(\.word) == ["Write", "Speak"])
-  }
-
-  /// Test 4: doradca z arkuszem stoi przy widgecie; bez arkusza — Glauka; powrót przywraca Glaukę.
-  @Test func perspectiveFigure() {
-    let p = GlaukaPerspectiveFigure.pick(advisorId: "leverage", advisorSheet: "L", hostSheet: "G")
-    #expect(p.id == "leverage" && p.sheet == "L")
-    let none = GlaukaPerspectiveFigure.pick(advisorId: "x", advisorSheet: String?.none, hostSheet: "G")
-    #expect(none.id == "glauka" && none.sheet == "G", "brak arkusza: zostaje Glauka")
-    let back = GlaukaPerspectiveFigure.pick(advisorId: nil, advisorSheet: "L", hostSheet: "G")
-    #expect(back.id == "glauka" && back.sheet == "G")
-    #expect(GlaukaPerspectiveFigure.nameSeconds == 1.2)
-  }
-
-  /// Test 6: ⌥↑ / ⌥↓ zawijają przez Glaukę.
-  @Test func optionArrowsWrapThroughGlauka() {
-    var c = GlaukaCylinder(ids: [Advisor.hostId, "a", "b"])
-    c.step(-1, now: 0)
-    #expect(c.selectedId == "b")
-    c.step(1, now: 0)
-    #expect(c.selectedId == Advisor.hostId)
-    #expect(GlaukaPerspectivePicker.stepKey(keyCode: 125, option: true, control: false) == 1)
   }
 
   /// Wielkość i dom postaci (K1): 52 × 56 pt, 8 pt od skorupy, 3 pt pod pasem.

@@ -252,6 +252,7 @@ private final class OknoSetUp {
     _ = f.handle(.daemon(running: true))
     _ = f.handle(.claude(.found(version: "2.1.330", minOk: true)))
     _ = f.handle(.previewOutput(.success(previewDoc)))
+    f.confirmLinkPreviewForTests()
     return f
   }
 
@@ -303,6 +304,7 @@ private final class OknoSetUp {
     _ = f.handle(.daemon(running: daemon))
     _ = f.handle(.claude(claude))
     _ = f.handle(.previewOutput(.success(previewDoc)))
+    f.confirmLinkPreviewForTests()
     return f
   }
 
@@ -339,6 +341,7 @@ private final class OknoSetUp {
     _ = f.handle(.connect)
     _ = f.handle(.installOutput(.success(HooksDocument(command: .install, dryRun: false, result: .installed, exitCode: 0,
                                                       expect: nil, files: [], summary: ""))))
+    f.finishLinkForTests()
     _ = f.handle(.hookEvents(0))
     _ = f.handle(.hookEvents(1))
     let s = ConnectScreen.make(f)

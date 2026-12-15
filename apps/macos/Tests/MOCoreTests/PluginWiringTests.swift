@@ -214,16 +214,4 @@ private let teraz: Int64 = 1_700_000_000_000
     try FileManager.default.removeItem(atPath: path)
     #expect(Plugins.standard.isOn(.glauka))
   }
-
-  @Test func superagentDomyslnieIEfektywniePrepare() {
-    #expect(SuperagentView().mode == .prepare)
-    #expect(!SuperagentMode.choiceShown)
-    for saved in ["countdown", "autopilot", "prepare", "nonsense"] {
-      let v = SuperagentView.decode(["mode": saved, "available": true])
-      #expect(v?.mode == .prepare, "\(saved)")
-    }
-    #expect(SuperagentView.decode(["available": true])?.mode == .prepare)
-    // Gdy wybór wróci na ekran, zapisany tryb znowu obowiązuje.
-    #expect(SuperagentMode.effective(.autopilot, choiceShown: true) == .autopilot)
-  }
 }

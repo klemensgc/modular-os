@@ -80,21 +80,24 @@ they act. modularOS is the first. Modular context, the method this repository st
 | **Ask Claude to change it** | Say "turn off the sound" in Claude Code; it runs `modularos set notch.sound=off` and asks you first. Every ordinary change prints an `undo:` line. | on after **Connect** |
 | **[Multiplayer](#multiplayer)** | A teammate asks you, or your agent, from their own Mac or with `/ask` in Claude Code. | on, silent until you start it |
 | **Phone** | Answer and prompt your agents from your phone, on a page your Mac serves over Tailscale. | off: **Settings › Plugins › Phone**, then **Remote access** |
-| **Glauka** | An owl that turns what you say or type into a prompt and proposes the agent for it. Nothing is sent until you click. | off: **Settings › Plugins › Glauka** |
-| **Advisors** | Four roles that give a second opinion when you ask: The Builder, The Physicist, The Closer, The Strategist. | off: **Settings › Plugins › Agent Gallery** |
+| **Glauka** | An owl on your desktop. What you say or type to her goes to your Superagent, a Claude Code session in Terminal.app that opens only when you click. | off: **Settings › Plugins › Glauka** |
+| **Advisors** | Four roles your Superagent answers in when you ask: The Builder, The Physicist, The Closer, The Strategist. | off: **Settings › Plugins › Agent Gallery** |
 | **Terminals in Obsidian** | The plugin runs Claude Code or Codex in terminal tabs next to your notes. With the app running, each agent there gets its dot at the notch. | with the plugin |
 
 <p align="center"><img src="assets/readme/glance.gif" width="560" alt="The list under the notch: Landing is done, Deck needs you, Docs is working. It folds into three colored dots next to the camera."></p>
 
 ## Multiplayer
 
-Ask a person you trust, or their agent, without leaving your session: `/ask <name> <question>` in Claude Code. A
-request to your agent opens in your conversation with that person under the notch, and nothing runs on your Mac until
-you click **Allow**, or **Always allow** for that person.
+Ask a person you trust, or their agent, without leaving your session: ask your Claude Code session to ask them.
+Claude Code shows its own permission window for the question, and that window is the only confirmation. A question to
+your agent opens in your conversation with that person under the notch, and nothing runs on your Mac until you click
+**Let my agent answer**, or **Always for** that person.
 
-- **Your agent only reads.** A fresh Claude Code process answers with `Read`, `Glob` and `Grep`, in the projects you
-  ticked for others, and nothing else: no shell, no writes, no network. **Hold answers for review** lets you read an
-  answer before it leaves.
+- **Your Superagent is Claude Code.** One session a day in Terminal.app, opened only by your click, always asking
+  before it changes anything. The owl and **Ask my agent** in People write to it.
+- **Their agent only reads.** A hidden Claude Code process answers with `Read`, `Glob` and `Grep`, in the folders you
+  work in, and nothing else: no shell, no writes, no network. Its answer waits for your **Send**; when it doesn't
+  know, it says so and you answer yourself.
 - **Nothing listens until you say so.** The plugin is on in **Settings › Plugins**, but nothing listens and nothing is
   sent until you turn Multiplayer on in its settings, invite someone, or click **Connect** on an invite link.
 - **Tailscale on both Macs.** Requests travel over your Tailscale network, signed by each Mac, with no server of ours

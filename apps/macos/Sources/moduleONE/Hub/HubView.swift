@@ -418,8 +418,6 @@ struct HubWindowView: View {
       SurfaceSignRow(sign: s, text: t, tone: SurfaceUI.text, signTone: color(tone), signWeight: s == "!" ? .bold : .regular)
     case let .progress(label, _, _):
       SurfaceSignRow(sign: "…", text: label, tone: SurfaceUI.text, signTone: SurfaceUI.value)
-    case let .drum(list):
-      HubDrumThumb(advisors: list).padding(.leading, SurfaceTokens.signColumn)
     case let .boxTitle(title, text):
       VStack(alignment: .leading, spacing: 0) {
         Text(verbatim: title).fontWeight(.semibold).foregroundStyle(SurfaceUI.text)
@@ -549,20 +547,3 @@ private struct HubContentHeight: PreferenceKey {
   static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
-/// Nieruchoma miniatura bębna 96 pt: ten sam widok co na pulpicie, Glauka u góry, bez ruchu i akcji.
-struct HubDrumThumb: View {
-  let advisors: [Advisor]
-
-  var body: some View {
-    let L = GlaukaCylinderLayout.self
-    let k = 96 / L.dial
-    let map = Dictionary(uniqueKeysWithValues: ([Advisor.host] + advisors).map { ($0.id, $0) })
-    // Sama tarcza (bez plakietki z nazwą nad nią): dolne `dial + 4` pt ramki bębna, przeskalowane do 96 pt.
-    GlaukaCylinderView(cylinder: GlaukaCylinder(ids: [Advisor.hostId] + advisors.map(\.id)), advisors: map)
-      .allowsHitTesting(false)
-      .scaleEffect(k, anchor: .bottomLeading)
-      .frame(width: L.size.width * k, height: L.size.height * k, alignment: .bottomLeading)
-      .frame(width: L.size.width * k, height: (L.dial + 4) * k, alignment: .bottom)
-      .clipped()
-  }
-}

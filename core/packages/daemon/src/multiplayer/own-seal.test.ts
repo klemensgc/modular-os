@@ -307,3 +307,50 @@ test("the reason of a pause never raises trust: on an active pair it is dropped,
     await core.close();
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("Send without review: false written into peers.json by hand reads back as review, the pair stays active; false set from the app survives a restart; review back on before its new seal keeps the pair", async () => {
+  const root = tmp(), dir = join(root, "multiplayer");
+  const k = appJwk(), pair = KeySigner.generate();
+  const self = signerFromJwk(k)!;
+  const editPeer = (f: (p: Record<string, unknown>) => void) => {
+    const raw = JSON.parse(readFileSync(join(dir, "peers.json"), "utf8"));
+    f(raw.peers[0]);
+    writeFileSync(join(dir, "peers.json"), JSON.stringify(raw), { mode: 0o600 });
+  };
+  try {
+    await (await startCore(dir, k)).close();
+    const rec = peerRecord(pair, { role: "person" });
+    writePeers(dir, [{ ...rec, pairSeal: await sealPair(self, rec, 1) }]);
+    // Another process of this account (an agent's session) edits the file: review off, no seal over it.
+    editPeer((p) => { p.holdAnswers = false; });
+    let core = await startCore(dir, k);
+    let p = core.trust.byId(PEER_ID)!;
+    assert.deepEqual([p.holdAnswers, p.state, p.untrusted ?? false, p.pausedBy], [undefined, "active", false, undefined],
+      "the edit turned nothing off: review on, the pair as before");
+    assert.equal((core.peerView(p) as { holdAnswers?: boolean }).holdAnswers, true);
+    await core.trust.flush();
+    await core.close();
+    assert.equal("holdAnswers" in filePeer(dir), false, "written back as review");
+    // From the app: committed under the pair's seal, kept across a restart.
+    core = await startCore(dir, k);
+    await core.trust.commit(core.trust.planHold(mintHumanApproval(APP, "always-open", PEER_ID, Date.now())!, PEER_ID, false));
+    await core.close();
+    assert.equal(pairSealCheck(self, filePeer(dir)), "state", "the seal covers Send without review");
+    core = await startCore(dir, k);
+    assert.equal(core.trust.byId(PEER_ID)!.holdAnswers, false);
+    await core.close();
+    // Review back on (a lowering) before its new seal reached the file: the pair stays active and is sealed again.
+    editPeer((q) => { delete q.holdAnswers; });
+    core = await startCore(dir, k);
+    p = core.trust.byId(PEER_ID)!;
+    assert.deepEqual([p.holdAnswers, p.state, p.untrusted ?? false, p.pausedBy], [undefined, "active", false, undefined]);
+    await core.trust.flush();
+    await core.close();
+    assert.equal(pairSealCheck(self, filePeer(dir)), "state", "sealed again without it");
+    // Its old seal put back with the field: still review (the new seal has no Send without review).
+    editPeer((q) => { q.holdAnswers = false; });
+    core = await startCore(dir, k);
+    assert.deepEqual([core.trust.byId(PEER_ID)!.holdAnswers, core.trust.byId(PEER_ID)!.state], [undefined, "active"]);
+    await core.close();
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

@@ -107,13 +107,12 @@ test("drogi z listy: strona, wiersz z warunkiem i droga dla człowieka", () => {
   assert.equal(pagePath(OPS, "phone"), "Settings… > Plugins > Phone");
   assert.equal(rowPath(OPS, findOp("agents.terminal-app")!), 'Settings… > Agents > "Type into Terminal.app windows"');
   assert.equal(rowPath(OPS, findOp("voice.journal")!), 'Settings… > Plugins > Voice > "keep a work journal" (shown when the Voice plugin is on)');
-  assert.equal(rowPath(OPS, findOp("superagent.chronicle")!), 'Superagent > "chronicle" (only modularos show superagent opens it)');
   assert.equal(personRowPath(OPS, findOp("voice.journal")!), 'Settings › Plugins › Voice › "keep a work journal"');
 });
 
 test("zdania polecenia: wiersz z warunkiem, a bez wiersza w oknie prawdziwa droga zamiast nieistniejącego miejsca", () => {
-  const drum = findOp("glauka.drum")!;
-  assert.equal(M.readOnly(OPS, drum).next, `there is no row for glauka.drum in the Settings window. ${drum.noRow}`);
+  const layout = findOp("notch.layout")!;
+  assert.equal(M.readOnly(OPS, layout).next, `there is no row for notch.layout in the Settings window. ${layout.noRow}`);
   assert.equal(rowPath(OPS, findOp("plugins.other-macs")!), 'Settings… > Plugins > "Other Macs"');
   assert.equal(M.readOnly(OPS, findOp("remote.address")!).next,
     'the person changes it in Settings… > Plugins > Phone > "address" (shown when the Phone plugin is on and remote access is on).');

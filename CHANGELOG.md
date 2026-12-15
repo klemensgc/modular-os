@@ -2,6 +2,56 @@
 
 One entry per public release. Fixes that came from a pull request link to it.
 
+## 2.10.2
+
+### Your Superagent is Claude Code
+
+- **One session a day, in Terminal.app.** Your Superagent is now a plain Claude Code session in `~/modularOS-guide`.
+  The first click of the day (**Open Superagent…** in the menu bar, the owl, **Ask my agent** in People or **Open**
+  on the **Superagent** row of Agent Gallery) opens it; the next click brings the same session back. Nothing opens it
+  without your click. It starts in Claude Code's `manual` permission mode with its own settings file, so it asks
+  before every change whatever your default mode is, and bypass mode is off for it.
+- **It knows your day.** When the session of a new day starts, modularOS writes into its `CLAUDE.md` the subjects of
+  your own commits of the last 7 days, your notes from **What your superagent knows** (`superagent.md`) and, only
+  after you allowed Learn, short summaries of your recent sessions. Commit subjects and summaries are masked.
+- **One brain.** The owl (typed or spoken), **Ask my agent** in People, **Ask** in Glauka's tab on the phone, **Look
+  at my screen**, the advisors and **Prepare** in **+** all write to this one session, each with a prefix such as
+  `[from the owl]`. The phone writes only to a session you opened on your Mac. Text from the phone, Look or an
+  advisor counts as not typed by you: in that turn your Superagent can't change modularOS settings, and a question
+  to another person waits for **Send**. When the session's input in Terminal has text in it, modularOS tells you to
+  send or clear it there instead of typing over it.
+- **Glauka has no model of her own.** Her prompt drafts to your agents, the autopilot, the **Superagent** settings
+  page, the perspective drum, the advisors' opinion card and the ⌥V Look shortcut are gone; only a click on **Look at
+  my screen** (or the eye next to her field) takes a screenshot. Advisors stay: **Ask** next to one in Agent Gallery,
+  or **Ask an advisor ›** in the owl's menu, has your Superagent answer in that style. The files of the removed parts
+  stay on disk unread.
+
+### Multiplayer and Codex
+
+- **Ask from Claude Code or Codex.** `/ask <name> <question>` in Claude Code, `$ask` in Codex. **Install /ask** in
+  People (or `modularos do ask.install`) sets it up for the agents on this Mac, also on a Mac with Codex only. A
+  `/ask` you type yourself, or a question you approve in Claude Code's own permission window, leaves at once; any
+  other waits in People for **Send**. The answer comes back into the same session as data, not instructions, and
+  only to a session in `default` or `plan` mode; any other session gets one line to read it in People. When
+  modularOS starts, it moves a `/ask` skill it installed earlier to the new text; a skill you edited stays as it is.
+- **Their agent answers read-only, and you send.** **Let my agent answer**, or **Always for** that person, starts a
+  hidden Claude Code process with `Read`, `Glob` and `Grep` only (no shell, no MCP servers, no hooks, no writes) in
+  an empty folder of its own, one per question. It reads the folders of your open sessions and board projects, and
+  after you allowed Learn also those of your Claude Code and Codex sessions of the last 30 days; the list **What my
+  agent may read for others** is gone. Its answer waits for your **Send**, with **Edit** and **Don’t send** (**Send
+  without asking** per person); when it doesn't know, you get **Answer yourself**.
+- **The other person needs 2.10 too.** Their agent answers your questions only when they run modularOS 2.10 or
+  later. To an older Mac your agent's question goes as a plain message that the person answers by hand, with a
+  request to update (at most once a week per pair), and People says
+  `<name> has an older modularOS · their agent can’t answer yet`. A question from an older Mac still reaches your
+  agent.
+- **People works like a chat.** Enter in the message field sends your message to the person (Shift+Enter makes a
+  new line). **Ask my agent** reacts only to a click, and no consent or send button of a request or an answer takes
+  Enter, Space or ⌘Return. A question is sent once even when two send requests for it arrive together.
+- **Without the widget.** **Open Session** in the menu bar jumps to one of your running sessions and **Open
+  People…** opens People, so you can work with the widget in the notch turned off. The daily report count
+  `glauka_messages` now counts messages to your Superagent (`TELEMETRY.md`, schema 9).
+
 ## 2.7.3
 
 ### `/ask` finds the person by a word of their name

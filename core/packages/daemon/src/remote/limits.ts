@@ -84,13 +84,9 @@ export const CLOSE_ACTIONS_PER_MIN = 30;
 export const CLOSE_DONE_MAX = 64;
 export const UNDO_ACTIONS_PER_MIN = 120;
 
-/** Glauka na telefonie (W11, II-6 „brief i rozmowa”), na urządzenie: `brief.get` 6 na minutę, `glauka.ask` 10 na minutę
- *  i jedno pytanie naraz, `glauka.draft` 60 na minutę, `glauka.send` i `glauka.discard` razem 20 na minutę. */
+/** Sowa na telefonie, na urządzenie: `brief.get` 6 na minutę, `glauka.ask` (wpis do sesji dnia Superagenta, §16.2)
+ *  10 na minutę. `glauka.draft`, `glauka.send` i `glauka.discard` zniknęły w 2.10.0. */
 export const BRIEF_PER_MIN = 6;
 export const GLAUKA_ASK_PER_MIN = 10;
-export const GLAUKA_DRAFT_PER_MIN = 60;
-export const GLAUKA_SEND_PER_MIN = 20;
-/** Brief z modelu najwyżej raz na tyle ms dla całej furtki; między nimi pamięć podręczna albo brief złożony z kart. */
-export const BRIEF_MODEL_EVERY_MS = 5 * 60_000;
 /** Brief opisuje najwyżej ostatnią dobę. */
 export const BRIEF_SINCE_MAX_MS = 24 * 60 * 60_000;

@@ -1,0 +1,419 @@
+(function () {
+  "use strict";
+  var SIGNET_D = "M21.77,12.02c-.53-.83-1.09-1.6-1.68-2.33-.01-.02-.03-.03-.04-.05C15.85,4.37,10.21,1.34,4.3.38c-.4-.07-.8-.13-1.2-.18-.08,0-.15-.02-.23-.03C2.27.11,1.67.06,1.07.03.81.02.55,0,.3,0c-.1,0-.2,0-.3,0v1.03c1.07.02,2.15.1,3.23.27.26.05.51.1.77.16,2.87.83,5.58,2.49,7.8,5.1,2.46,2.92,3.66,6.32,3.82,9.69-2.49-2.67-5.69-4.76-9.42-5.92-2.07-.64-4.15-.95-6.19-.99v.96c1.93.08,3.9.42,5.87,1.07,4.02,1.33,7.33,3.86,9.71,7.03-.17,2.02-.69,3.99-1.54,5.81-3.04-4.28-8-7.26-14.03-7.3v1c5.9.18,10.57,3.4,13.22,7.83-2.65,4.43-7.31,7.65-13.22,7.83v1c6.04-.03,10.99-3.02,14.03-7.3.85,1.82,1.38,3.79,1.54,5.81-2.38,3.17-5.69,5.7-9.71,7.03-1.97.65-3.94.99-5.87,1.07v.96c2.04-.04,4.12-.34,6.19-.99,3.74-1.16,6.94-3.25,9.42-5.92-.16,3.37-1.36,6.77-3.82,9.69-2.22,2.62-4.93,4.28-7.8,5.1-.26.06-.51.11-.77.16-1.08.17-2.16.25-3.23.27v1.03c.1,0,.2,0,.3,0,.26,0,.52-.02.77-.03.6-.03,1.2-.07,1.8-.14.08,0,.15-.02.23-.03.4-.05.8-.1,1.2-.17,5.9-.96,11.55-3.99,15.75-9.25.01-.02.03-.03.04-.05.59-.74,1.15-1.51,1.68-2.33,2.76-4.19,4.02-8.97,3.98-13.73.04-4.76-1.23-9.54-3.98-13.73ZM13.74,6.82c.86.86,1.68,1.8,2.43,2.85,2.78,3.91,3.83,8.39,3.48,12.73-.63-1.46-1.43-2.85-2.37-4.14.26-3.88-.8-7.92-3.53-11.44ZM15.02,25.75c.92-1.62,1.58-3.39,1.95-5.22.94,1.64,1.66,3.4,2.12,5.22-.46,1.83-1.18,3.58-2.12,5.22-.37-1.83-1.03-3.6-1.95-5.22ZM13.74,44.67c2.74-3.52,3.8-7.55,3.53-11.44.95-1.29,1.74-2.68,2.37-4.14.35,4.33-.7,8.82-3.48,12.73-.75,1.05-1.57,1.99-2.43,2.85ZM16.4,43.71c.3-.35.6-.7.88-1.08,3.96-5.23,4.88-11.34,3.5-16.89,1.38-5.55.46-11.67-3.5-16.89-.28-.37-.58-.73-.88-1.08,4.87,4.63,7.55,11.29,7.64,17.97-.09,6.68-2.77,13.33-7.64,17.97Z";
+  var SIG_W = 25.75, SIG_H = 51.49;
+  var COPPER = [235, 103, 15], PEACH = [255, 157, 107], CREAM = [255, 232, 217], AMBER = [243, 187, 82];
+  var GREEN = [120, 201, 133], RED = [242, 107, 94], RUST = [196, 92, 70], AGGC = [150, 136, 124];
+  var MIN30 = 1800000, TAU = Math.PI * 2;
+  var MAX_EV = 360;
+
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function sstep(a, b, x) { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); }
+  function hashStr(s) { var h = 2166136261; s = String(s); for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } h ^= h >>> 13; h = Math.imul(h, 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967296; }
+  // silk LUT (intensity -> colour), from the original silk
+  var KN = [[0, 0, 0, 0], [0.05, 48, 20, 7], [0.14, 115, 59, 21], [0.3, 190, 84, 20], [0.46, 235, 103, 15], [0.68, 255, 157, 107], [0.88, 255, 232, 217], [1, 255, 248, 243]];
+  function lut(i) { var j = 0; while (j < KN.length - 2 && KN[j + 1][0] < i) j++; var a = KN[j], b = KN[j + 1], f = clamp((i - a[0]) / (b[0] - a[0]), 0, 1); return [Math.round(a[1] + (b[1] - a[1]) * f), Math.round(a[2] + (b[2] - a[2]) * f), Math.round(a[3] + (b[3] - a[3]) * f)]; }
+  // time axis shared with the old pulse chart: 30m..5m -> 0..0.34, 5m..1m -> 0.34..0.67, 1m..now -> 0.67..1
+  function frac(ageMs) { var m = ageMs / 60000; if (m < 0) m = 0; if (m >= 5) return 0.34 * (30 - m) / 25; if (m >= 1) return 0.34 + 0.33 * (5 - m) / 4; return 0.67 + 0.33 * (1 - m); }
+  function parseColor(s, fb) {
+    s = String(s || "").trim(); var m = /^#([0-9a-f]{6})$/i.exec(s);
+    if (m) { var n = parseInt(m[1], 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+    m = /^#([0-9a-f]{3})$/i.exec(s);
+    if (m) { return [parseInt(m[1][0] + m[1][0], 16), parseInt(m[1][1] + m[1][1], 16), parseInt(m[1][2] + m[1][2], 16)]; }
+    m = /rgba?\(\s*(\d+)[ ,]+(\d+)[ ,]+(\d+)/.exec(s);
+    if (m) return [+m[1], +m[2], +m[3]];
+    return fb;
+  }
+  function rgba(c, a) { return "rgba(" + (c[0] | 0) + "," + (c[1] | 0) + "," + (c[2] | 0) + "," + (a < 0 ? 0 : a > 1 ? 1 : a).toFixed(3) + ")"; }
+  function canvasOf(w, h) { var c = document.createElement("canvas"); c.width = Math.max(1, Math.ceil(w)); c.height = Math.max(1, Math.ceil(h)); return c; }
+  function glowSprite(col, R, ratio, core, ring) {
+    var px = Math.ceil(R * 2 * ratio) + 2, c = canvasOf(px, px), g = c.getContext("2d"), r = px / 2;
+    var gr = g.createRadialGradient(r, r, 0, r, r, r);
+    gr.addColorStop(0, "rgba(255,246,238," + core + ")");
+    gr.addColorStop(0.16, rgba(col, 0.95));
+    gr.addColorStop(0.42, rgba(col, 0.22));
+    gr.addColorStop(1, rgba(col, 0));
+    g.fillStyle = gr; g.fillRect(0, 0, px, px);
+    if (ring) { g.strokeStyle = rgba(PEACH, 0.85); g.lineWidth = Math.max(1, 0.8 * ratio); g.beginPath(); g.arc(r, r, r * 0.5, 0, TAU); g.stroke(); }
+    return c;
+  }
+
+  function create() {
+    var canvas = null, ctx = null, mode = "band", W = 720, H = 120, ratio = 1;
+    var running = false, raf = 0, lastFrame = -1e9, lastT = -1;
+    var lastNow = Date.now(), lastPerf = (window.performance ? performance.now() : 0);
+    var threads = {}, order = [];
+    var AGG = newThread({ id: "__agg", name: "" }, 0); AGG.isAgg = true; AGG.members = [];
+    var bg = [27, 26, 24], bgStr = "#1b1a18";
+    var pulse = 0, impulse = 0, sigPath = null;
+    var L = null, SP = null;
+    // scratch buffers (no per-frame allocation)
+    var SX = new Float32Array(256), CONV = new Float32Array(256), BY = new Float32Array(256), AMP = new Float32Array(256), SN = new Float32Array(256), CS = new Float32Array(256), DENS = new Float32Array(256);
+    var BX = new Float32Array(4096), BI = new Int32Array(4096), BT = new Int32Array(4096);
+    var NS = 0, INOW = 0;
+
+    function newThread(a, now) {
+      var h = hashStr(a.id);
+      return { id: a.id, name: a.name || "", label: null, labelMode: "", h: h, h2: hashStr(a.id + "~"), ev: [], lastAt: -1, histMax: -1, wf: {}, st: "working",
+        col: COPPER.slice(), a: 0, sag: 0, kA: 0, kR: 0, kG: 0, kC: 0, flow: h * 40, wph: 0, act: 0, vis: 0, reveal: 0, y: 0, ty: 0, placed: false,
+        present: true, hidden: false, doneAt: 0, born: now, isAgg: false, members: null };
+    }
+
+    function layout() {
+      var l = { mode: mode };
+      if (mode === "ambient") {
+        var sigH = Math.min(176, H * 0.25), sigW = sigH * SIG_W / SIG_H;
+        l.nameX = 28; l.nameW = Math.min(170, W * 0.24); l.x0 = l.nameX + l.nameW + 18;
+        l.sigX = W - 40 - sigW; l.sigH = sigH; l.sigW = sigW; l.xNow = l.sigX - 46;
+        l.top = 72; l.bottom = H - 104; l.gapMax = 48; l.maxLanes = Math.max(1, Math.floor((l.bottom - l.top) / 48) + 1);
+        l.F = 6; l.A0 = 1.3; l.A1 = 3.0; l.und = 2.0; l.kTw = TAU / 46; l.lw = 0.8; l.core = 1.6; l.R = 1.3; l.gap = 2.2; l.sag = 16; l.fade = 64; l.axisY = H - 58;
+      } else if (mode === "inline") {
+        l.x0 = 4; l.xNow = W - 14; l.sigX = W - 4; l.sigW = 0; l.sigH = 0;
+        l.top = H / 2; l.bottom = H / 2; l.gapMax = 0; l.maxLanes = 1;
+        l.F = 4; l.A0 = 0.7; l.A1 = 1.6; l.und = 0.7; l.kTw = TAU / 30; l.lw = 0.7; l.core = 1.2; l.R = 0.85; l.gap = 1.6; l.sag = 4; l.fade = 40;
+      } else {
+        var sh = Math.min(H - 24, 96), sw = sh * SIG_W / SIG_H;
+        l.x0 = 14; l.sigX = W - 16 - sw; l.sigH = sh; l.sigW = sw; l.xNow = l.sigX - 30;
+        l.top = 17; l.bottom = H - 17; l.gapMax = 15; l.maxLanes = 7;
+        l.F = 4; l.A0 = 0.75; l.A1 = 1.7; l.und = 1.2; l.kTw = TAU / 34; l.lw = 0.7; l.core = 1.2; l.R = 1; l.gap = 1.6; l.sag = 5; l.fade = 70;
+      }
+      l.sigY = (l.top + l.bottom) / 2 - l.sigH / 2;
+      l.xS = mode === "inline" ? l.xNow : l.sigX + 0.6;
+      l.span = l.xNow - l.x0;
+      // samples: time region (step ~6 px) then a short bend into the signet
+      var step = mode === "ambient" ? 6 : 6, nT = Math.max(8, Math.ceil(l.span / step)), nB = mode === "inline" ? 0 : 8, i;
+      NS = Math.min(250, nT + 1 + nB);
+      for (i = 0; i <= nT; i++) { SX[i] = l.x0 + l.span * i / nT; CONV[i] = 0; }
+      INOW = nT;
+      for (i = 1; i <= nB; i++) { var f = i / nB; SX[nT + i] = l.xNow + (l.xS - l.xNow) * f; CONV[nT + i] = f * f * (3 - 2 * f); }
+      l.step = l.span / nT;
+      L = l;
+    }
+
+    function sprites() {
+      var r = ratio, R = L.R, s = { bead: [], ring: [] };
+      for (var k = 0; k < 8; k++) { var c = lut(0.5 + 0.45 * k / 7); s.bead.push(glowSprite(c, 3.4 * R, r, 0.35 + 0.5 * k / 7, false)); s.ring.push(glowSprite(c, 6 * R, r, 0.8, true)); }
+      s.beadR = 3.4 * R; s.ringR = 6 * R;
+      s.amber = glowSprite(AMBER, 11 * R, r, 0.9, false); s.amberR = 11 * R;
+      s.red = glowSprite(RED, 7 * R, r, 0.35, false); s.redR = 7 * R;
+      s.green = glowSprite(GREEN, 6 * R, r, 0.8, false); s.greenR = 6 * R;
+      s.copper = glowSprite(PEACH, 5 * R, r, 0.7, false); s.copperR = 5 * R;
+      // signet glow + atmosphere (built once per resize; shadowBlur works in WKWebView too)
+      if (L.sigH > 0) {
+        var pad = 24 * (L.sigH / 96), gw = (L.sigW + 2 * pad) * r, gh = (L.sigH + 2 * pad) * r, gc = canvasOf(gw, gh), g = gc.getContext("2d"), sc = L.sigH / SIG_H * r;
+        g.setTransform(sc, 0, 0, sc, pad * r, pad * r);
+        g.shadowColor = rgba(COPPER, 1); g.shadowBlur = 10 * (L.sigH / 96) * r; g.fillStyle = rgba(COPPER, 1);
+        g.fill(sigPath); g.fill(sigPath);
+        s.sig = gc; s.sigPad = pad;
+        var ar = L.sigH * 1.25, ac = canvasOf(ar * 2 * r, ar * 2 * r), ag = ac.getContext("2d"), ah = ar * r, agr = ag.createRadialGradient(ah, ah, 0, ah, ah, ah);
+        agr.addColorStop(0, rgba(COPPER, 0.16)); agr.addColorStop(0.5, rgba(COPPER, 0.05)); agr.addColorStop(1, rgba(COPPER, 0));
+        ag.fillStyle = agr; ag.fillRect(0, 0, ac.width, ac.height); s.atmo = ac; s.atmoR = ar;
+      }
+      SP = s;
+    }
+
+    function fadeGrad() {
+      if (!ctx) return null;
+      var g = ctx.createLinearGradient(L.x0 - 1, 0, L.x0 + L.fade, 0);
+      g.addColorStop(0, rgba(bg, 1)); g.addColorStop(0.45, rgba(bg, 0.55)); g.addColorStop(1, rgba(bg, 0));
+      return g;
+    }
+
+    function laneMax() { return L ? L.maxLanes : 7; }
+    function prio(T) { return T.st === "needs" ? 0 : T.st === "stuck" ? 1 : T.st === "working" ? 2 : 3; }
+    function lanes() {
+      var vis = [], i, T;
+      for (i = 0; i < order.length; i++) { T = threads[order[i]]; if (T && T.present) vis.push(T); }
+      var max = laneMax();
+      vis.sort(function (a, b) { return prio(a) - prio(b) || b.lastAt - a.lastAt; });
+      var shown = vis, agg = [];
+      if (vis.length > max) { if (mode === "inline") { shown = vis.slice(0, 1); for (i = 1; i < vis.length; i++) vis[i].hidden = true; } else { shown = vis.slice(0, Math.max(0, max - 1)); agg = vis.slice(Math.max(0, max - 1)); } }
+      shown.sort(function (a, b) { return a.h - b.h; });
+      var n = shown.length + (agg.length ? 1 : 0), cy = (L.top + L.bottom) / 2, gap = n > 1 ? Math.min(L.gapMax, (L.bottom - L.top) / (n - 1)) : 0;
+      for (i = 0; i < shown.length; i++) { T = shown[i]; T.hidden = false; T.ty = cy + (i - (n - 1) / 2) * gap; if (!T.placed) { T.y = T.ty; T.placed = true; } }
+      for (i = 0; i < agg.length; i++) { agg[i].hidden = true; if (!agg[i].placed) { agg[i].placed = true; agg[i].y = cy + (n - 1) / 2 * gap; } }
+      AGG.members = agg; AGG.present = agg.length > 0; AGG.hidden = false;
+      AGG.ty = cy + (n - 1 - (n - 1) / 2) * gap; if (!AGG.placed && AGG.present) { AGG.y = AGG.ty; AGG.placed = true; }
+      AGG.name = "+" + agg.length; AGG.label = null;
+      L.gapNow = gap || L.gapMax || 16;
+    }
+
+    function pushEv(T, t, b, m) {
+      var ev = T.ev, n = ev.length;
+      if (n && t < ev[n - 1].t) { ev.push({ t: t, b: b, m: m }); ev.sort(function (x, y) { return x.t - y.t; }); }
+      else ev.push({ t: t, b: b, m: m });
+    }
+    function nearEv(T, t, win) { var ev = T.ev; for (var i = ev.length - 1; i >= 0 && i >= ev.length - 8; i--) if (Math.abs(ev[i].t - t) < win) return true; return false; }
+    function trim(T, now) {
+      var ev = T.ev, cut = 0;
+      while (cut < ev.length && now - ev[cut].t > MIN30 + 60000) cut++;
+      if (cut) ev.splice(0, cut);
+      if (ev.length > MAX_EV) { var half = ev.length >> 1, keep = []; for (var i = 0; i < half; i++) if (i % 2 === 0 || ev[i].m) keep.push(ev[i]); T.ev = keep.concat(ev.slice(half)); }
+    }
+
+    function update(list, now) {
+      if (!Array.isArray(list)) return;
+      if (!Number.isFinite(now)) now = Date.now();
+      lastNow = now; lastPerf = window.performance ? performance.now() : 0;
+      var seen = {}, i, j, T, fresh = 0;
+      for (i = 0; i < list.length; i++) {
+        var a = list[i];
+        if (!a || a.empty || !a.id || a.kind === "terminal" || a.group === "terminal") continue;
+        var age = Number(a.ageMs); if (!Number.isFinite(age) || age < 0) age = 0;
+        var lastAt = now - age, g = a.group, dk = a.detail && a.detail.kind;
+        T = threads[a.id];
+        var st = g === "needs" ? (dk === "error" || dk === "stuck" ? "stuck" : "needs") : g === "working" ? "working" : g === "done" ? "done" : (g === "idle" && T ? "done" : null);
+        if (!st) continue;
+        if (st === "done") {
+          var doneAt = T ? (T.st === "done" ? T.doneAt : now) : lastAt;
+          if (now - doneAt > MIN30) continue;
+        }
+        if (!T) {
+          T = newThread(a, now); threads[a.id] = T; order.push(a.id);
+          if (now - lastAt < MIN30) pushEv(T, lastAt, now - 10000, 0);
+          T.lastAt = lastAt;
+          if (Array.isArray(a.workflows)) for (j = 0; j < a.workflows.length; j++) { var w0 = a.workflows[j]; if (w0 && w0.id) T.wf[w0.id] = { d: w0.done | 0, u: Number(w0.updatedAt) || 0 }; }
+        } else {
+          if (lastAt > T.lastAt + 400) { if (!nearEv(T, lastAt, 300)) { pushEv(T, lastAt, now, 0); fresh++; } T.act = Math.min(1, T.act + 0.26); T.lastAt = lastAt; }
+          if (Array.isArray(a.workflows)) for (j = 0; j < a.workflows.length; j++) {
+            var w = a.workflows[j]; if (!w || !w.id) continue;
+            var d = w.done | 0, u = Number(w.updatedAt) || 0, p = T.wf[w.id];
+            if (p) {
+              if (d > p.d) { for (var k = 0; k < Math.min(4, d - p.d); k++) pushEv(T, now - k * 300, now + k * 220, 1); fresh += 2; T.act = Math.min(1, T.act + 0.3); }
+              else if (u > p.u + 400 && now - u < MIN30 && !nearEv(T, u, 1000)) { pushEv(T, u, now, 0); fresh++; }
+            }
+            T.wf[w.id] = { d: d, u: u };
+          }
+        }
+        if (Array.isArray(a.activity)) {
+          var mx = T.histMax, added = 0;
+          for (j = 0; j < a.activity.length; j++) { var ts = Number(a.activity[j]); if (ts > T.histMax && now - ts < MIN30 && ts <= now + 1000) { if (!nearEv(T, ts, 250)) { T.ev.push({ t: ts, b: ts < now - 3000 ? ts : now, m: 0 }); added++; } if (ts > mx) mx = ts; } }
+          if (added) T.ev.sort(function (x, y) { return x.t - y.t; });
+          T.histMax = mx;
+        }
+        if (st === "done" && T.st !== "done") T.doneAt = T.born === now ? lastAt : now;
+        var nm = String(a.name || a.id).replace(/\s+/g, " ").trim(); if (nm !== T.name) { T.name = nm; T.label = null; } T.st = st; T.present = true; seen[a.id] = 1;
+        trim(T, now);
+      }
+      for (i = 0; i < order.length; i++) { T = threads[order[i]]; if (T && !seen[T.id]) T.present = false; }
+      impulse = Math.min(1.2, impulse + 0.16 * fresh);
+      if (L) lanes();
+    }
+
+    function truncLabel(T, maxW) {
+      if (T.label !== null && T.labelMode === mode) return T.label;
+      var s = T.name || "";
+      if (ctx.measureText(s).width > maxW) { while (s.length > 1 && ctx.measureText(s + "…").width > maxW) s = s.slice(0, -1); s += "…"; }
+      T.label = s; T.labelMode = mode; return s;
+    }
+
+    // ---- one thread ----
+    function drawThread(T, nowD, tSec, dt) {
+      var l = L, i, k, isAgg = T.isAgg;
+      // targets
+      var st = T.st, tc = COPPER, ta = 0.6, tsag = 0, tA = 0, tR = 0, tG = 0, tC = 0, flowV = 0, bm = 1, tau = 1.4;
+      var sinceLast = nowD - T.lastAt;
+      if (isAgg) { tc = AGGC; ta = 0.3; bm = 0.38; }
+      else if (st === "working") {
+        var stall = sstep(90000, 600000, sinceLast), act = T.act;
+        tc = [COPPER[0] + (PEACH[0] - COPPER[0]) * act * 0.45, COPPER[1] + (PEACH[1] - COPPER[1]) * act * 0.45, COPPER[2] + (PEACH[2] - COPPER[2]) * act * 0.45];
+        if (stall > 0) tc = [tc[0] + (RUST[0] - tc[0]) * stall * 0.7, tc[1] + (RUST[1] - tc[1]) * stall * 0.7, tc[2] + (RUST[2] - tc[2]) * stall * 0.7];
+        ta = 0.5 + 0.38 * act - 0.22 * stall; tsag = l.sag * 0.7 * stall; flowV = 1.3 * act; tC = 0.2 + 0.65 * act; bm = 1 - 0.35 * stall;
+      } else if (st === "needs") { tc = AMBER; ta = 0.42; tA = 1; bm = 0.75; }
+      else if (st === "stuck") { tc = RED; ta = 0.3; tsag = l.sag; tR = 0.6; bm = 0.5; }
+      else if (st === "done") {
+        var sd = nowD - T.doneAt, cool = sstep(0, 180000, sd);
+        tc = CREAM; ta = 0.5 - 0.36 * cool; tG = 1 - sstep(20000, 70000, sd); bm = 0.7 - 0.4 * cool; tau = 4.5;
+      }
+      var e = 1 - Math.exp(-dt / tau), e1 = 1 - Math.exp(-dt / 1.1), e2 = 1 - Math.exp(-dt / 0.8);
+      T.col[0] += (tc[0] - T.col[0]) * e; T.col[1] += (tc[1] - T.col[1]) * e; T.col[2] += (tc[2] - T.col[2]) * e;
+      T.a += (ta - T.a) * e1; T.sag += (tsag - T.sag) * (1 - Math.exp(-dt / 3));
+      T.kA += (tA - T.kA) * e1; T.kR += (tR - T.kR) * e1; T.kG += (tG - T.kG) * e1; T.kC += (tC - T.kC) * e1;
+      T.y += (T.ty - T.y) * (1 - Math.exp(-dt / 0.7));
+      T.vis += ((T.present && !T.hidden ? 1 : 0) - T.vis) * e2;
+      if (T.present && !T.hidden) T.reveal = Math.min(1, T.reveal + dt / 2.6);
+      T.act *= Math.exp(-dt / 8);
+      T.flow += flowV * dt;
+      T.wph += (0.03 + 0.4 * (T.act > 1 ? 1 : T.act)) * dt; // lane wave drifts only while the agent is writing
+      if (T.vis < 0.004) return;
+
+      // anchor into the signet edge
+      var cy = (l.top + l.bottom) / 2, spanL = Math.max(1, l.bottom - l.top), kA = l.sigH > 0 ? Math.min(1, (l.sigH - 8) / spanL) : 1;
+      var ay = cy + (T.y - cy) * kA;
+      var rv = T.reveal, rvE = 1 - (1 - rv) * (1 - rv) * (1 - rv), xR = l.xNow - rvE * l.span;
+      // beads -> x positions + density
+      var nb = 0, ev, ei, en, mem = isAgg ? T.members : null, srcN = isAgg ? mem.length : 1, s;
+      for (i = 0; i < NS; i++) DENS[i] = 0;
+      for (s = 0; s < srcN; s++) {
+        ev = isAgg ? mem[s].ev : T.ev; en = ev.length;
+        for (ei = en - 1; ei >= 0 && nb < 4096; ei--) {
+          var age = nowD - ev[ei].t;
+          if (age > MIN30) break;
+          if (nowD < ev[ei].b) continue;
+          var x = l.x0 + frac(age) * l.span;
+          if (x < xR) break;
+          BX[nb] = x; BI[nb] = ei; BT[nb] = s; nb++;
+          var fi = (x - l.x0) / l.step, i0 = fi | 0, ff = fi - i0, wgt = 0.3 + 0.7 * Math.exp(-age / 120000);
+          if (i0 >= 0 && i0 < NS) DENS[i0] += wgt * (1 - ff);
+          if (i0 + 1 < NS) DENS[i0 + 1] += wgt * ff;
+        }
+      }
+      // base line + twist amplitude
+      var undA = l.und, ph = T.h * TAU, sag = T.sag;
+      var istart = 0; while (istart < INOW && SX[istart + 1] < xR) istart++;
+      for (i = 0; i < NS; i++) {
+        var c = CONV[i], xx = SX[i], uu = i <= INOW ? (xx - l.x0) / l.span : 1;
+        var dd = (i > 0 ? DENS[i - 1] * 0.25 : 0) + DENS[i] * 0.5 + (i + 1 < NS ? DENS[i + 1] * 0.25 : 0);
+        BY[i] = T.y + (ay - T.y) * c + undA * (1 - c) * Math.sin(xx * 0.024 + ph + T.wph) + sag * Math.sin(Math.PI * Math.min(1, uu)) * (1 - c);
+        AMP[i] = (l.A0 + l.A1 * (dd > 1 ? 1 : dd)) * (i < INOW ? 0.35 + 0.65 * sstep(1, 0.93, uu) : 0.3);
+        var th = xx * l.kTw + T.flow; SN[i] = Math.sin(th); CS[i] = Math.cos(th);
+      }
+      // partial first segment so the spin-out edge is smooth
+      var alpha = T.a * T.vis;
+      ctx.lineWidth = l.lw;
+      for (k = 0; k < l.F; k++) {
+        var phi = TAU * k / l.F + (T.h2 - 0.5) * 0.6, cp = Math.cos(phi), sp = Math.sin(phi), fa = 0.75 + 0.25 * Math.sin(k * 2.1 + T.h * 9);
+        ctx.strokeStyle = rgba(T.col, alpha * (0.42 + 0.12 * fa));
+        ctx.beginPath();
+        var y0 = BY[istart] + AMP[istart] * fa * (SN[istart] * cp + CS[istart] * sp);
+        ctx.moveTo(Math.max(xR, SX[istart]), y0);
+        for (i = istart + 1; i <= INOW; i++) ctx.lineTo(SX[i], BY[i] + AMP[i] * fa * (SN[i] * cp + CS[i] * sp));
+        ctx.stroke();
+      }
+      ctx.lineWidth = l.core; ctx.strokeStyle = rgba(T.col, alpha * 0.2);
+      ctx.beginPath(); ctx.moveTo(Math.max(xR, SX[istart]), BY[istart]); for (i = istart + 1; i <= INOW; i++) ctx.lineTo(SX[i], BY[i]); ctx.stroke();
+      if (NS > INOW + 1) {
+        ctx.lineWidth = l.lw * 1.3; ctx.strokeStyle = rgba(T.col, alpha * 0.7);
+        ctx.beginPath(); ctx.moveTo(SX[INOW], BY[INOW]); for (i = INOW + 1; i < NS; i++) ctx.lineTo(SX[i], BY[i]); ctx.stroke();
+      }
+
+      // beads (newest first; merge when closer than the gap)
+      var lastX = 1e9, sc0 = isAgg ? 0.75 : 1;
+      for (var bI = 0; bI < nb; bI++) {
+        var bx = BX[bI], evr = (isAgg ? mem[BT[bI]].ev : T.ev)[BI[bI]], m = evr.m;
+        if (!m && lastX - bx < l.gap) continue;
+        lastX = bx;
+        var ageB = nowD - evr.t, heat = 0.85 * Math.exp(-ageB / 30000), lev = Math.min(7, Math.round(heat * 7));
+        var bp = (nowD - evr.b) / 750, scl = sc0, flare = 0;
+        if (bp < 1) { var eb = 1 - (1 - bp) * (1 - bp); scl *= 0.3 + 0.7 * eb; flare = 1 - bp; }
+        var fi2 = (bx - l.x0) / l.step, j0 = fi2 | 0, jf = fi2 - j0, by = j0 + 1 < NS ? BY[j0] + (BY[j0 + 1] - BY[j0]) * jf : BY[NS - 1];
+        var ba = (0.32 + 0.68 * Math.exp(-ageB / 300000)) * bm * T.vis * (1 + 0.35 * flare);
+        var spr = m ? SP.ring[lev] : SP.bead[lev], R = (m ? SP.ringR : SP.beadR) * scl;
+        ctx.globalAlpha = ba > 1 ? 1 : ba;
+        ctx.drawImage(spr, bx - R, by - R, R * 2, R * 2);
+      }
+      ctx.globalAlpha = 1;
+      // the living end of the thread (at "now")
+      var ky = BY[INOW], kx = l.xNow, v = T.vis;
+      if (T.kA > 0.01) { var ka = T.kA * v * (0.9 + 0.1 * Math.sin(tSec * 1.3 + ph)), rA = SP.amberR; ctx.globalAlpha = ka; ctx.drawImage(SP.amber, kx - rA, ky - rA, rA * 2, rA * 2); }
+      if (T.kR > 0.01) { var rR = SP.redR; ctx.globalAlpha = T.kR * v; ctx.drawImage(SP.red, kx - rR, ky - rR, rR * 2, rR * 2); }
+      if (T.kG > 0.01) { var rG = SP.greenR; ctx.globalAlpha = T.kG * v; ctx.drawImage(SP.green, kx - rG, ky - rG, rG * 2, rG * 2); }
+      if (T.kC > 0.01) { var rC = SP.copperR * (0.8 + 0.3 * T.act); ctx.globalAlpha = T.kC * v * 0.8; ctx.drawImage(SP.copper, kx - rC, ky - rC, rC * 2, rC * 2); }
+      ctx.globalAlpha = 1;
+    }
+
+    function draw(t) {
+      if (!ctx || !L || !SP) return;
+      if (!Number.isFinite(t)) t = window.performance ? performance.now() : 0;
+      var dt = lastT < 0 ? 0.033 : clamp((t - lastT) / 1000, 0, 0.1); lastT = t;
+      var nowD = lastNow + clamp(t - lastPerf, 0, 60000), tSec = t / 1000, i, T;
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
+      ctx.fillStyle = bgStr; ctx.fillRect(0, 0, W, H);
+      // total activity -> signet pulse
+      var sumAct = 0, nAct = 0;
+      for (i = 0; i < order.length; i++) { T = threads[order[i]]; if (T && T.present) { sumAct += T.act; nAct++; } }
+      impulse *= Math.exp(-dt / 2.2);
+      var tp = Math.min(1, (nAct ? Math.min(1, sumAct / Math.max(2, nAct * 0.6)) : 0) * 0.65 + impulse * 0.45);
+      pulse += (tp - pulse) * (1 - Math.exp(-dt / 0.9));
+      var l = L;
+      if (SP.atmo) { var ar = SP.atmoR, cxs = l.sigX + l.sigW * 0.45, cys = l.sigY + l.sigH / 2; ctx.globalAlpha = (mode === "ambient" ? 0.5 : 0.35) * (0.4 + 0.6 * pulse); ctx.drawImage(SP.atmo, cxs - ar, cys - ar, ar * 2, ar * 2); ctx.globalAlpha = 1; }
+      // time hairlines
+      ctx.fillStyle = "rgba(255,232,217," + (mode === "ambient" ? 0.06 : 0.045) + ")";
+      var tick = [frac(300000), frac(60000)], tTop = mode === "ambient" ? l.top - 28 : 4, tBot = mode === "ambient" ? l.axisY - 16 : H - 4;
+      for (i = 0; i < 2; i++) ctx.fillRect(Math.round(l.x0 + tick[i] * l.span), tTop, 1 / ratio, tBot - tTop);
+      if (mode === "ambient") ctx.fillRect(Math.round(l.xNow), tTop, 1 / ratio, tBot - tTop);
+      // threads
+      ctx.globalCompositeOperation = "lighter";
+      var dead = null;
+      for (i = 0; i < order.length; i++) {
+        T = threads[order[i]];
+        drawThread(T, nowD, tSec, dt);
+        if (!T.present && T.vis < 0.004) (dead || (dead = [])).push(T.id);
+      }
+      if (AGG.present || AGG.vis > 0.004) drawThread(AGG, nowD, tSec, dt);
+      if (dead) for (i = 0; i < dead.length; i++) { delete threads[dead[i]]; order.splice(order.indexOf(dead[i]), 1); }
+      // past fades into the background
+      ctx.globalCompositeOperation = "source-over";
+      if (!L.fadeG) L.fadeG = fadeGrad();
+      ctx.fillStyle = L.fadeG; ctx.fillRect(l.x0 - 1, 0, l.fade + 1, H);
+      // signet
+      if (l.sigH > 0) {
+        var pad = SP.sigPad;
+        ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = (mode === "ambient" ? 0.1 : 0.14) + 0.5 * pulse;
+        ctx.drawImage(SP.sig, l.sigX - pad, l.sigY - pad, l.sigW + 2 * pad, l.sigH + 2 * pad);
+        ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+        var s = l.sigH / SIG_H;
+        ctx.setTransform(ratio * s, 0, 0, ratio * s, ratio * l.sigX, ratio * l.sigY);
+        ctx.fillStyle = "rgba(255,232,217," + ((mode === "ambient" ? 0.5 : 0.72) + 0.2 * pulse).toFixed(3) + ")";
+        ctx.fill(sigPath);
+        ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      }
+      // labels
+      if (mode === "ambient") {
+        ctx.font = "400 14px \"JetBrains Mono\", ui-monospace, Menlo, monospace"; ctx.textBaseline = "middle"; ctx.textAlign = "left";
+        for (i = 0; i < order.length; i++) {
+          T = threads[order[i]]; if (T.vis < 0.02) continue;
+          var nc = T.st === "needs" ? AMBER : T.st === "stuck" ? RED : T.st === "done" ? [160, 152, 142] : [196, 189, 180];
+          ctx.fillStyle = rgba(nc, T.vis * (T.st === "done" ? 0.7 : 1));
+          ctx.fillText(truncLabel(T, l.nameW), l.nameX, T.y);
+        }
+        if (AGG.vis > 0.02) { ctx.fillStyle = rgba([150, 143, 134], AGG.vis); ctx.fillText(AGG.name + " more", l.nameX, AGG.y); }
+        ctx.font = "400 13px \"JetBrains Mono\", ui-monospace, Menlo, monospace"; ctx.fillStyle = "rgba(160,152,142,0.85)"; ctx.textBaseline = "alphabetic";
+        var ax = [l.x0, l.x0 + tick[0] * l.span, l.x0 + tick[1] * l.span, l.xNow], at = ["30m", "5m", "1m", "now"];
+        for (i = 0; i < 4; i++) { ctx.textAlign = i === 0 ? "left" : "center"; ctx.fillText(at[i], ax[i], l.axisY); }
+        ctx.textAlign = "left";
+      } else if (mode === "band" && AGG.vis > 0.02) {
+        ctx.font = "400 13px \"JetBrains Mono\", ui-monospace, Menlo, monospace"; ctx.textBaseline = "middle"; ctx.textAlign = "left";
+        ctx.fillStyle = rgba([170, 160, 150], AGG.vis * 0.9); ctx.fillText(AGG.name, l.x0, AGG.y - 6);
+      }
+    }
+
+    function loop(t) {
+      if (!running) return;
+      raf = requestAnimationFrame(loop);
+      if (document.hidden) return;
+      if (t - lastFrame < 32) return;
+      lastFrame = t; draw(t);
+    }
+
+    var api = {
+      name: "Threads that tell time",
+      mount: function (cv) { canvas = cv; ctx = canvas.getContext("2d"); sigPath = new Path2D(SIGNET_D); var cs = getComputedStyle(canvas).getPropertyValue("--bg"); bg = parseColor(cs, bg); bgStr = rgba(bg, 1); },
+      resize: function (cssW, cssH, r) {
+        W = cssW || W; H = cssH || H; ratio = r || 1;
+        if (canvas) { canvas.width = Math.round(W * ratio); canvas.height = Math.round(H * ratio); ctx = canvas.getContext("2d"); }
+        if (!sigPath) sigPath = new Path2D(SIGNET_D);
+        layout(); sprites(); L.fadeG = null; lanes();
+        for (var i = 0; i < order.length; i++) { var T = threads[order[i]]; T.y = T.ty; T.label = null; }
+        AGG.y = AGG.ty;
+      },
+      update: update,
+      start: function () { if (!canvas) return; ctx = canvas.getContext("2d"); if (L) L.fadeG = null; lastT = -1; running = true; cancelAnimationFrame(raf); raf = requestAnimationFrame(loop); if (L && SP) draw(window.performance ? performance.now() : 0); },
+      stop: function () { running = false; cancelAnimationFrame(raf); },
+      draw: draw,
+      setMode: function (m) { if (m !== "band" && m !== "ambient" && m !== "inline") return; if (m === mode) return; mode = m; if (L) { layout(); sprites(); lanes(); for (var i = 0; i < order.length; i++) { var T = threads[order[i]]; T.y = T.ty; T.label = null; } AGG.y = AGG.ty; } },
+      // optional: which agent is under a point (CSS px inside the canvas) — for tap-to-name in ambient
+      pick: function (x, y) {
+        if (!L) return null; var best = null, bd = (L.gapNow || 16) / 2 + 2;
+        for (var i = 0; i < order.length; i++) { var T = threads[order[i]]; if (T.vis < 0.3) continue; var d = Math.abs(T.y - y); if (d < bd) { bd = d; best = T; } }
+        if (AGG.vis > 0.3 && Math.abs(AGG.y - y) < bd) return { id: null, name: AGG.name + " more", ids: AGG.members.map(function (m) { return m.id; }) };
+        return best ? { id: best.id, name: best.name, state: best.st } : null;
+      },
+      create: create
+    };
+    return api;
+  }
+
+  (window.BoardAnims = window.BoardAnims || {}).threads = create();
+})();

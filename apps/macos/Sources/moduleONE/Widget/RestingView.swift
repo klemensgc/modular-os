@@ -32,9 +32,6 @@ struct WidgetWingView: View {
   var leftKind: WidgetLeftKind = .pinned
   /// to skrzydło jest stroną śledzonych (`WidgetSides`); po prawej rysuje się lustrzanie.
   var followHere = false
-  /// R3 (mostek W2): niebieska obwódka auto na kropkach tabów; `daemonOffsetMs` = zegar demona − zegar aplikacji.
-  var autoRings: [String: WidgetAutoRing] = [:]
-  var daemonOffsetMs: Double = 0
   /// „+” widoczny (rozwinięte wcięcie albo otwarte pole); w spoczynku jego miejsce stoi puste i nie przyjmuje kliknięć.
   var plusVisible = false
   let actions: WidgetActions
@@ -82,11 +79,9 @@ struct WidgetWingView: View {
     case let .mini(hue):
       WidgetDotView(hue: hue)
     case let .focusLines(lines):
-      FocusLinesView(lines: lines, mirrored: side == .right, animate: animate, autoRings: autoRings,
-                     daemonOffsetMs: daemonOffsetMs, actions: actions)
+      FocusLinesView(lines: lines, mirrored: side == .right, animate: animate, actions: actions)
     case let .followRows(lines, mirrored):
-      FollowRowsView(lines: lines, mirrored: mirrored, animate: animate, autoRings: autoRings,
-                     daemonOffsetMs: daemonOffsetMs, actions: actions)
+      FollowRowsView(lines: lines, mirrored: mirrored, animate: animate, actions: actions)
     case let .endMark(id, hue, label, _):
       // Pojedynczy klik od razu jak dotąd: terminal workflowu; drugi klik dwukliku zdejmuje znak (potwierdzenie
       // obejrzenia). Jeden gest bez czekania na czas dwukliku: liczba kliknięć z bieżącego zdarzenia systemu.
@@ -151,7 +146,6 @@ struct WidgetWingView: View {
           WidgetDotView(hue: hue, dimmed: dimmed)
         }
       }
-      .overlay(AutoRingView(ring: autoRings[id], daemonOffsetMs: daemonOffsetMs, animate: animate))
       .overlay(
         Color.clear
           .frame(width: WidgetLayout.dot + WidgetLayout.dotGap, height: 30)
@@ -185,8 +179,6 @@ struct FollowRowsView: View {
   let lines: [WidgetFollowLine]
   var mirrored = false
   var animate = true
-  var autoRings: [String: WidgetAutoRing] = [:]
-  var daemonOffsetMs: Double = 0
   let actions: WidgetActions
 
   var body: some View {
@@ -275,7 +267,6 @@ struct FollowRowsView: View {
     }
     .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: n <= 1 ? 2 : 1)
       .frame(width: WidgetFollowLayout.dot + (n <= 1 ? 2 : 1), height: WidgetFollowLayout.dot + (n <= 1 ? 2 : 1)))
-    .overlay(AutoRingView(ring: autoRings[l.id], daemonOffsetMs: daemonOffsetMs, animate: animate))
   }
 }
 
@@ -381,8 +372,6 @@ struct FocusLinesView: View {
   /// po prawej stronie wcięcia lustro — kropka przy kamerze, potem linia, liczba na zewnątrz.
   var mirrored = false
   var animate = true
-  var autoRings: [String: WidgetAutoRing] = [:]
-  var daemonOffsetMs: Double = 0
   let actions: WidgetActions
 
   var body: some View {
@@ -436,7 +425,6 @@ struct FocusLinesView: View {
     // Obwódka „przeniesiona” (makieta `.fdot`): 2 pt przy jednym tabie, 1 pt przy 2–3 (wiersze po 9 pt).
     .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: n <= 1 ? 2 : 1)
       .frame(width: WidgetFocusLayout.dot + (n <= 1 ? 2 : 1), height: WidgetFocusLayout.dot + (n <= 1 ? 2 : 1)))
-    .overlay(AutoRingView(ring: autoRings[l.tabId], daemonOffsetMs: daemonOffsetMs, animate: animate))
   }
 
   /// Liczba mono w pasie (jak `WidgetUI.bandMono`, wyjątek od 13 pt): 11 pt przy jednym tabie, 9 pt przy 2–3.
@@ -502,42 +490,6 @@ struct EndGlyph: Shape {
       path.addLine(to: p(0.96, 0.18))
     }
     return path
-  }
-}
-
-/// Niebieska obwódka 1,5 pt (`#5B89FF`) „tu działa auto” (W2 przez mostek); przy odliczaniu kurczy się liniowo do
-/// `fireAt` (zegar demona).
-struct AutoRingView: View {
-  let ring: WidgetAutoRing?
-  var daemonOffsetMs: Double = 0
-  var animate = true
-
-  static let blue = Color(red: 0x5B / 255.0, green: 0x89 / 255.0, blue: 0xFF / 255.0)
-  static let size: CGFloat = WidgetLayout.dot + 5
-
-  var body: some View {
-    if let ring {
-      if let fire = ring.fireAt, animate {
-        TimelineView(.animation(minimumInterval: 1.0 / 15)) { ctx in
-          arc(remaining(fire: fire, start: ring.startedAt, at: ctx.date))
-        }
-      } else {
-        arc(ring.fireAt.map { remaining(fire: $0, start: ring.startedAt, at: Date()) } ?? 1)
-      }
-    }
-  }
-
-  private func remaining(fire: Double, start: Double?, at d: Date) -> Double {
-    let now = d.timeIntervalSince1970 * 1000 + daemonOffsetMs
-    let total = max(1, fire - (start ?? (fire - 15_000)))
-    return min(1, max(0, (fire - now) / total))
-  }
-
-  private func arc(_ f: Double) -> some View {
-    Circle().trim(from: 0, to: f).stroke(AutoRingView.blue, lineWidth: 1.5)
-      .rotationEffect(.degrees(-90))
-      .frame(width: AutoRingView.size, height: AutoRingView.size)
-      .allowsHitTesting(false)
   }
 }
 

@@ -17,14 +17,16 @@ public struct MultiplayerStatus: Decodable, Equatable, Sendable {
   public var selfLogin: String?
   /// Jedyny wyłącznik próśb i zaproszeń od osób.
   public var acceptRequests: Bool
-  /// Etap 2, opcjonalne: agent, który odpowiada innym — ile osób ma „Always allow”, ile projektów może czytać i ile
-  /// odpowiedzi wyszło bez kliknięcia w ostatnich 24 godzinach. nil = starsza usługa.
+  /// Etap 2, opcjonalne: agent, który odpowiada innym — ile osób ma „Always allow”, ile ma „Send without asking”
+  /// (`unreviewed`, WP-MP6; nil = starsza usługa) i ile odpowiedzi wyszło w ostatnich 24 godzinach. nil = starsza usługa.
   public var agent: AgentCounts? = nil
   public struct AgentCounts: Decodable, Equatable, Sendable {
     public var alwaysAllow: Int
-    public var projects: Int
+    public var unreviewed: Int?
     public var answersDay: Int
-    public init(alwaysAllow: Int, projects: Int, answersDay: Int) { self.alwaysAllow = alwaysAllow; self.projects = projects; self.answersDay = answersDay }
+    public init(alwaysAllow: Int, unreviewed: Int? = 0, answersDay: Int) {
+      self.alwaysAllow = alwaysAllow; self.unreviewed = unreviewed; self.answersDay = answersDay
+    }
   }
 
   public init(enabled: Bool, listening: Bool, gate: String, selfAddress: String? = nil, keyId: String? = nil,
@@ -87,6 +89,10 @@ public struct MultiplayerPeer: Decodable, Equatable, Sendable, Identifiable {
   public var alwaysAllow: Bool?
   public var holdAnswers: Bool?
   public var agentAnswers24h: Int?
+  /// WP-SUPERAGENT-CC §5.2, §10.4: agent drugiej strony odpowiada na pytania (`protocol >= 3`); false = starsza wersja
+  /// (pytanie Superagenta idzie jako zwykła wiadomość z prośbą o aktualizację); nil = protokół nieznany albo starsza
+  /// usługa tutaj.
+  public var agentAnswers: Bool?
 
   public var id: String { peerId }
 
@@ -115,7 +121,8 @@ public struct MultiplayerPeer: Decodable, Equatable, Sendable, Identifiable {
               role: String = "person", sameLogin: Bool = true, notice: String? = nil, version: String? = nil,
               pausedBy: String? = nil, untrustedBy: String? = nil, viaLink: Bool? = nil, linkKeyMismatch: Bool? = nil,
               protocol proto: Int? = nil, needsUpdate: String? = nil, gone: Bool? = nil, repair: String? = nil,
-              canReconnect: Bool? = nil) {
+              canReconnect: Bool? = nil, agentAnswers: Bool? = nil) {
+    self.agentAnswers = agentAnswers
     self.peerId = peerId
     self.login = login
     self.displayName = displayName

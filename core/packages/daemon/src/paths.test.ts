@@ -5,6 +5,9 @@ import { resolveDockPaths, DockPathsError, DOCK_LABEL } from "./paths";
 
 test("domyślne: ~/.modular-context/dock, wspólny rejestr sesji z embedded, log w ~/Library/Logs", () => {
   const p = resolveDockPaths({ env: {}, home: "/Users/x" });
+  assert.equal(p.multiplayerCodexSessionsRoot, "/Users/x/.codex/sessions");
+  assert.equal(resolveDockPaths({ env: { MC_DOCK_DIR: "/tmp/d", CODEX_HOME: "/tmp/ch" }, home: "/h" }).multiplayerCodexSessionsRoot, "/tmp/d/codex-sessions");
+  assert.equal(resolveDockPaths({ env: { MC_DOCK_DIR: "/tmp/d", MC_DOCK_CODEX_DIR: "/tmp/test" }, home: "/h" }).multiplayerCodexSessionsRoot, "/tmp/test/sessions");
   assert.equal(p.dir, "/Users/x/.modular-context/dock");
   assert.equal(p.custom, false);
   assert.equal(p.port, 47823);

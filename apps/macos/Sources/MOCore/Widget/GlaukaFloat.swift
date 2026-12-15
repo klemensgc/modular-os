@@ -223,7 +223,7 @@ public enum GlaukaFloatPillItem: String, Equatable, Sendable, CaseIterable {
   /// Bez Claude Code: napis „needs Claude” zamiast Write i Speak; klik pokazuje dymek z „Install Claude Code”.
   case needsClaude
 
-  public var title: String { title(lookKey: GlaukaFloatFlags.defaultLookKey) }
+  public var title: String { word }
 
   /// Słowo pozycji (bez skrótu): „Talk”, „Type”, „Look”, „Hide”.
   public var word: String {
@@ -235,20 +235,12 @@ public enum GlaukaFloatPillItem: String, Equatable, Sendable, CaseIterable {
     case .needsClaude: return NeedsClaude.label
     }
   }
-
-  /// Skrót rysowany obok słowa (przygaszony mono; widget ma dolny próg 12 pt, `WidgetUI.minSize`); tylko Look i tylko gdy skrót nie jest Off (szlif Z4b).
-  public func key(lookKey: String?) -> String? { self == .look ? lookKey : nil }
-
-  /// „Look ⌥V”, przy skrócie Off samo „Look”.
-  public func title(lookKey: String?) -> String {
-    key(lookKey: lookKey).map { "\(word) \($0)" } ?? word
-  }
 }
 
 public enum GlaukaFloatMenuItem: Equatable, Sendable {
   case talk
-  /// „Look ⌥V” (szlif Z4d): widoczne na tych samych warunkach co w pigułce; `key` nil = skrót Off.
-  case look(key: String?)
+  /// „Look at my screen” (WP-SUPERAGENT-CC §16.2): jedno z dwóch wejść Look (drugie: oko w kapsule), bez skrótu.
+  case look
   /// Okno „Glauka's desk” (F4-APP).
   case openDesk
   case muteVoice(on: Bool)
@@ -257,12 +249,14 @@ public enum GlaukaFloatMenuItem: Equatable, Sendable {
   public var title: String {
     switch self {
     case .talk: return "Talk"
-    case let .look(key): return GlaukaFloatPillItem.look.title(lookKey: key)
+    case .look: return GlaukaFloatMenuItem.lookTitle
     case .openDesk: return "Agent Gallery…"
     case .muteVoice: return "Mute voice"
     case .hide: return "Hide Glauka"
     }
   }
+
+  public static let lookTitle = "Look at my screen"
 
   public var enabled: Bool { true }
 
@@ -277,21 +271,20 @@ public enum GlaukaFloatMenuItem: Equatable, Sendable {
 }
 
 public enum GlaukaFloatFlags {
-  /// Skrót Look, gdy ustawienia go nie podają (domyślny ⌥V).
-  public static let defaultLookKey = "⌥V"
+  /// „Ask an advisor ›” w menu prawego kliku (WP-SUPERAGENT-CC §16.2): podmenu włączonych doradców.
+  public static let askAdvisorTitle = "Ask an advisor"
   /// Powrót z pasa na ostatnie miejsce (s).
   public static let returnDuration = 0.35
 
-  /// Pozycje pigułki; `look` = usługa umie szkic (`loop.capability.draft`, szlif Z4a) — stara usługa: bez Look.
-  /// Runda 3 (K1): obok postaci tylko „Write” i „Speak”; Look zostaje pod ⌥V i w menu prawego kliku.
+  /// Pozycje pigułki. Runda 3 (K1): obok postaci tylko „Write” i „Speak”; Look jest w menu prawego kliku i w kapsule.
   /// Bez Claude Code: „needs Claude” i Hide (sowa zostaje na pulpicie, nic nie wysyła).
   public static func pill(look: Bool, needsClaude: Bool = false) -> [GlaukaFloatPillItem] {
     needsClaude ? [.needsClaude, .hide] : [.type, .talk]
   }
 
-  /// Menu prawego kliku; Look po Talk na tych samych warunkach co w pigułce (szlif Z4d).
-  public static func menu(muted: Bool, look: Bool = false, lookKey: String? = defaultLookKey) -> [GlaukaFloatMenuItem] {
-    (look ? [.talk, .look(key: lookKey)] : [.talk]) + [.openDesk, .muteVoice(on: muted), .hide]
+  /// Menu prawego kliku; „Look at my screen” po Talk (§16.2: pozycja zawsze, gdy `look`; bez skrótu w tytule).
+  public static func menu(muted: Bool, look: Bool = true) -> [GlaukaFloatMenuItem] {
+    (look ? [.talk, .look] : [.talk]) + [.openDesk, .muteVoice(on: muted), .hide]
   }
 
   /// Kapsuła wyboru ołówek | fala przy otwartej rozmowie: znika, gdy dymek odpowiedzi jest na ekranie — kolejne

@@ -43,7 +43,9 @@ enum AppScreen: Equatable {
     case "phone": self = .settings(.remote)
     case "multiplayer": self = .settings(.multiplayer)
     case "general": self = .settings(.general)
-    case "superagent": self = .settings(.superagent)
+    // Strona Superagenta (tryby autopilota) usunięta w 2.10.0 (WP-SUPERAGENT-CC §16.4); ekran `superagent` zostaje
+    // na liście dla starszych poleceń i prowadzi na Agents, gdzie stoi „What your superagent knows”.
+    case "superagent": self = .settings(.claude)
     case "about": self = .settings(.about)
     case "sources": self = .sources
     case "past-prompts": self = .pastPrompts

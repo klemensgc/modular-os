@@ -91,11 +91,12 @@ export type ArchiveGuardedRoute = typeof ARCHIVE_GUARDED_ROUTES[number];
  *  = 403; nieustalony klient = 403 poza awarią lsof). /api/focus-group bez guardu (jak /api/focus-tab). */
 export const FOLLOW_GUARDED_ROUTES = ["/api/follow", "/api/follow/clear"] as const;
 export type FollowGuardedRoute = typeof FOLLOW_GUARDED_ROUTES[number];
-/** WP-GLAUKA-ROZMOWA §5.5: dopisek akcji rozmowy do dziennika — agent nie dopisze sobie wpisu (agent-caller = 403;
- *  nieustalony klient = 403 poza awarią lsof, jak /api/pin). */
-export const GLAUKA_GUARDED_ROUTES = ["/api/glauka/did", "/api/glauka/prompt", "/api/glauka/draft", "/api/glauka/draft/target", "/api/glauka/draft/undo", "/api/glauka/draft/send", "/api/glauka/draft/close", "/api/glauka/draft/get", "/api/glauka/sent",
-  // Agent Gallery 1B: doradcy, kontekst ze ścieżek, opinia — tylko pewny człowiek.
-  "/api/glauka/advisors", "/api/glauka/advisors/context", "/api/glauka/advisor/ask",
+/** Trasy galerii, Learn, kart i modeli: tylko pewny człowiek (agent-caller = 403; nieustalony klient = 403 poza awarią
+ *  lsof, jak /api/pin). WP-SUPERAGENT-CC §16.3 (2.10.0): `/api/glauka/did`, `/prompt`, `/draft*`, `/sent`, `/read`,
+ *  `/advisors/context` i `/advisor/ask` zniknęły (404). */
+export const GLAUKA_GUARDED_ROUTES = [
+  // Agent Gallery 1B: doradcy — tylko pewny człowiek.
+  "/api/glauka/advisors",
   // Agent Gallery 2B: zbiór promptów, okno Recent, vault — tylko pewny człowiek.
   "/api/glauka/prompts", "/api/glauka/recent", "/api/glauka/vault",
   // Archiwum pracy: streszczenia cudzych sesji i ich usuwanie — agent ani nie czyta, ani nie kasuje.
@@ -104,10 +105,8 @@ export const GLAUKA_GUARDED_ROUTES = ["/api/glauka/did", "/api/glauka/prompt", "
   "/api/onboarding",
   // Karta agenta: streszczenie cudzej rozmowy — agent nie czyta kart innych agentów; tylko pewny człowiek.
   "/api/glauka/card",
-  // Model i wysiłek Glauki: agent nie podniesie sobie kosztu wywołań na koncie człowieka.
-  "/api/glauka/models",
-  // Zgoda na odczyt pliku spoza projektów i notatek: stuknięcie człowieka, nigdy agenta.
-  "/api/glauka/read"] as const;
+  // Model i wysiłek: agent nie podniesie sobie kosztu wywołań na koncie człowieka.
+  "/api/glauka/models"] as const;
 export type GlaukaGuardedRoute = typeof GLAUKA_GUARDED_ROUTES[number];
 /** Runda focus (WP-FOCUS, K0-54, K0-55): zamykanie, cofnięcie, obserwacja i potwierdzenie alarmu — jak trasy
  *  decyzji (agent-caller = 403). /api/close (sygnał do procesu agenta) fail-closed także przy awarii lsof;

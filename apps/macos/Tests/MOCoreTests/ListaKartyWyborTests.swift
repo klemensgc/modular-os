@@ -39,12 +39,6 @@ private func build(_ m: WidgetModel, _ i: WidgetInteraction = WidgetInteraction(
   WidgetLines.body(model: m, interaction: i, link: .up, follow: nil, r3: r3, keepOpen: false)
 }
 
-private func withSuper() -> WidgetR3Context {
-  var r3 = WidgetR3Context.twoMacs
-  r3.superagent = SuperagentView(agents: [SuperagentAgent(id: "w0", name: "W0", state: .watching)])
-  return r3
-}
-
 /// Siedem kart, pięć miejsc: ostatnia karta pracuje i jest przypięta, nad nią bezczynni i skończeni.
 private let seven: [(String, String)] = [("a", "idle"), ("b", "done"), ("c", "idle"), ("d", "done"), ("e", "idle"),
                                          ("f", "idle"), ("g", "working")]
@@ -84,31 +78,6 @@ struct ListaKartyWyborTests {
     let b = build(model(spec, question: "g"))
     #expect(b.lines.map(\.id) == ["g", "a", "b", "c", "f"], "\(b.lines.map(\.id))")
     #expect(b.more?.count == 2)
-  }
-
-  @Test func liniaSuperagentaIJedenUkryty() {
-    let r3 = withSuper()
-    // k = maxLines - 1: cztery miejsca, pracująca ostatnia karta się mieści.
-    let six: [(String, String)] = [("a", "idle"), ("b", "idle"), ("c", "done"), ("d", "idle"), ("e", "idle"),
-                                   ("f", "working")]
-    let b = build(model(six), r3: r3)
-    #expect(b.superLine != nil)
-    #expect(b.lines.map(\.id) == ["a", "b", "c", "f"], "\(b.lines.map(\.id))")
-    #expect(b.more?.count == 2)
-    // Pod „Others” zostałby jeden agent: jego linia staje w swoim miejscu kolejności kart.
-    let five: [(String, String)] = [("a", "idle"), ("b", "idle"), ("c", "idle"), ("d", "idle"), ("e", "working")]
-    let one = build(model(five), r3: r3)
-    #expect(one.lines.map(\.id) == ["a", "b", "c", "d", "e"] && one.more == nil, "\(one.lines.map(\.id))")
-    // Ukryty gestem „Hide” nie wchodzi na listę żadną drogą (także jako jedyny pod „Others”).
-    var hid = r3
-    hid.hiddenAgents = ["b"]
-    let h = build(model(five), r3: hid)
-    #expect(h.lines.map(\.id) == ["a", "c", "d", "e"] && h.more?.count == 1, "\(h.lines.map(\.id))")
-    // Sześć kart z ukrytym przypiętym pracującym: zostaje pod „Others”, miejsce bierze następny.
-    var hid2 = WidgetR3Context.twoMacs
-    hid2.hiddenAgents = ["g"]
-    let h2 = build(model(seven, pinned: ["g"]), r3: hid2)
-    #expect(h2.lines.map(\.id) == ["a", "b", "c", "d", "e"] && h2.more?.count == 2, "\(h2.lines.map(\.id))")
   }
 
   @Test func kartMniejNizMiejscBezZmian() {

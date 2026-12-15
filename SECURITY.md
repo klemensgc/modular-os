@@ -27,9 +27,9 @@ actions on one person there, are not in the command at all.
 
 The command never prints a key, a password, an invite link or a token; it says only whether one is set. For the file
 **What your superagent knows** it gives only its state (missing, empty, has notes or skipped), its size and the days
-since it changed, never its text. The superagent in **+** sends that file to the model only when you tick **Add
-context from my other agents** and click **Prepare**, masked first; your guide in Claude Code reads it only when you
-ask it to open or edit the file. It prints
+since it changed, never its text. The file lives in `~/modularOS-guide`, the folder of your Superagent and your
+guide: when your Superagent starts a new day, modularOS copies the file into that folder's `CLAUDE.md`, so Claude Code
+sessions there read it. The agent that answers people in Multiplayer reads it masked. It prints
 your name only for `modularos get owner.name`. It never starts modularOS, its service or an agent. Prompts that came
 from your phone, another Mac or another person in Multiplayer cannot use it, not even to read, until you type on
 this Mac again. Agents that modularOS started itself cannot use it either. **Settings… › Agents** › **Let agents

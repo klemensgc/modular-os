@@ -18,34 +18,24 @@ enum GlaukaSurfaceStyle {
 }
 
 struct GlaukaConversationSurface: View {
-  /// Podpowiedź plakietki modelu: droga z nazw paska Ustawień i sekcji (Models to sekcja strony Agents).
-  static let modelHelp = "For this chat. Settings › " + SettingsSection.models.page.title + " › " + SettingsSection.models.title
-    + " sets the usual model."
   let conversation: GlaukaConversation
   var levels: [Double] = []
   var heard: String?
   var speaking = false
   var now: Double = 0
-  /// Kto odpowiada (Glauka albo nazwa doradcy).
+  /// Kto odpowiada: zawsze Glauka (sowa pisze do sesji dnia Superagenta, §16.2).
   var addressee = "Glauka"
-  var advisor = false
   var width: CGFloat = GlaukaSurface.maxWidth
   let actions: GlaukaPetActions
-  var picker: GlaukaPerspectivePicker?
-  /// Pętla Look / szkicu (W8, W9): gdy trwa, jej wiersze stoją w miejscu wiersza pytania i linii klawiszy.
-  var loop: GlaukaCardStore?
-  var loopActions = GlaukaCardActions()
-  var lookKey = ""
-  /// Stan początkowy fokusu odnośnika (uprząż kadrów); w aplikacji zmienia go klawiatura z pola pytania.
-  var initialLinkFocus: Int?
+  /// Look z kliknięcia: gdy trwa, jego wiersze stoją w miejscu wiersza pytania i linii klawiszy.
+  var loop: GlaukaLookStore?
+  var loopActions = GlaukaLookActions()
   /// Fokus ma lista po prawej: wiersz pytania bez miedzianego znaku.
   @Environment(\.surfaceFocusElsewhere) private var elsewhere
-  /// Odnośnik pod najnowszą odpowiedzią z fokusem (`↑` z pustego pola); nil = fokus w polu.
-  @State private var linkFocus: Int?
 
   private var c: GlaukaConversation { conversation }
   private var state: GlaukaSurface.State {
-    GlaukaSurface.state(phase: c.phase, hasExchanges: GlaukaReplyBubble.hasContent(c), advisor: advisor)
+    GlaukaSurface.state(phase: c.phase, hasExchanges: GlaukaReplyBubble.hasContent(c), advisor: false)
   }
 
   private var looping: Bool { loop.map(GlaukaLoopRows.active) ?? false }
@@ -58,8 +48,7 @@ struct GlaukaConversationSurface: View {
           VStack(alignment: .leading, spacing: SurfaceTokens.partGap) {
             history
             if GlaukaReplyBubble.hasContent(c) { reply }
-            GlaukaLoopRows(store: loop, actions: loopActions, lookKey: lookKey, advisor: advisor ? addressee : nil,
-                           width: width)
+            GlaukaLoopRows(store: loop, actions: loopActions, width: width)
           }
         }
       } else {
@@ -79,37 +68,20 @@ struct GlaukaConversationSurface: View {
     .frame(maxHeight: GlaukaSurface.maxHeight, alignment: .top)
     .background(GlaukaSurfaceStyle.shape().fill(GlaukaSurfaceStyle.fill))
     .background(shortcuts)
-    .onAppear { linkFocus = initialLinkFocus }
-    .onChange(of: c.exchanges.count) { _, _ in linkFocus = nil }
-    .onChange(of: c.phase) { _, p in if p == .thinking || p == .recording { linkFocus = nil } }
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Conversation with \(addressee)")
   }
 
-  /// Odnośniki najnowszej odpowiedzi (w przeglądaniu starszej wymiany klawiatura ich nie rusza).
-  private var links: [GlaukaLink] { c.browsing ? [] : c.links }
-
-  /// Klawisz pola pytania przy odnośnikach (`GlaukaLinks.route`); nieobsłużony idzie do pola.
-  private func linkKey(_ k: GlaukaLinks.Key, isRepeat: Bool) -> Bool {
-    let r = GlaukaLinks.route(k, focus: linkFocus, links: links, draftEmpty: c.draft.isEmpty, isRepeat: isRepeat)
-    linkFocus = r.focus
-    if case let .open(l) = r.action { actions.openLink(l) }
-    return r.handled
-  }
-
   /// Wcześniejsze wymiany wątku (najstarsza na górze), bez akcji.
   private var history: some View {
-    ForEach(Array(c.history.enumerated()), id: \.offset) { i, ex in
-      GlaukaExchangeRows(exchange: ex, now: now, open: actions.openLink, underNotch: c.underNotch(at: i, cardDraftId: notchDraftId))
+    ForEach(Array(c.history.enumerated()), id: \.offset) { _, ex in
+      GlaukaExchangeRows(exchange: ex, now: now)
     }
   }
 
-  /// Szkic, który karta pod wcięciem teraz pokazuje albo trzyma odłożony.
-  private var notchDraftId: String? { loop?.card.notchDraftId }
-
   private var reply: some View {
     GlaukaReplyBubble(conversation: c, actions: actions, speaking: speaking, heard: heard, levels: levels, now: now,
-                      embedded: true, linkFocus: c.browsing ? nil : linkFocus, notchDraftId: notchDraftId)
+                      embedded: true)
   }
 
   // MARK: wiersz adresata
@@ -121,14 +93,7 @@ struct GlaukaConversationSurface: View {
   /// Jak znak zachęty: nazwa po lewej, kropka w kolorze stanu i słowo stanu po prawej, potem głośnik i ×.
   private var addresseeRow: some View {
     GlaukaAddresseeRow(name: addressee, state: addresseeState, muted: c.muted, speaking: speaking,
-                       onMute: actions.toggleMute, onClose: actions.close) {
-      // Plakietka modelu wątku: zwykłe słowa, bez ramki i tła; nie jest przyciskiem.
-      if let b = c.modelBadge {
-        Text(verbatim: b).font(SurfaceUI.body()).foregroundStyle(SurfaceUI.value).lineLimit(1).fixedSize()
-          .padding(.leading, SurfaceTokens.dotToName - 6)
-          .help(GlaukaConversationSurface.modelHelp)
-      }
-    }
+                       onMute: actions.toggleMute, onClose: actions.close) { EmptyView() }
   }
 
   // MARK: wiersz pytania
@@ -142,8 +107,7 @@ struct GlaukaConversationSurface: View {
           Text(verbatim: "›").font(WidgetUI.mono(12, .semibold)).foregroundStyle(elsewhere ? WidgetUI.dim : WidgetUI.cu)
             .frame(width: GlaukaSurfaceStyle.column, alignment: .leading)
         }
-        GlaukaInputCapsule(conversation: c, levels: levels, heard: heard, actions: actions, picker: picker, embedded: true,
-                           linkKey: links.isEmpty || c.phase != .typing ? nil : { k, rep in linkKey(k, isRepeat: rep) })
+        GlaukaInputCapsule(conversation: c, levels: levels, heard: heard, actions: actions, embedded: true)
       }
     case .thinking, .transcribing:
       EmptyView()   // w czasie czekania wiersza pytania nie ma (wraca z odpowiedzią)
@@ -152,7 +116,7 @@ struct GlaukaConversationSurface: View {
         HStack(spacing: 0) {
           Text(verbatim: "›").font(WidgetUI.mono(12)).foregroundStyle(WidgetUI.dim)
             .frame(width: GlaukaSurfaceStyle.column, alignment: .leading)
-          Text(verbatim: picker?.fieldHint(base: c.prompt) ?? c.prompt).font(WidgetUI.mono(12)).foregroundStyle(WidgetUI.dim)
+          Text(verbatim: c.prompt).font(WidgetUI.mono(12)).foregroundStyle(WidgetUI.dim)
             .lineLimit(1)
           Spacer(minLength: 0)
         }
@@ -165,33 +129,13 @@ struct GlaukaConversationSurface: View {
 
   // MARK: linia klawiszy
 
-  /// Odnośnik z fokusem, prośba o odczyt albo zwykła linia stanu rozmowy.
+  /// Linia stanu rozmowy.
   private var keyLine: some View {
-    if let f = linkFocus, links.indices.contains(f) { return GlaukaKeyLineView(line: GlaukaLinks.keys(links[f]), width: width, run: run) }
-    if c.pendingRead != nil { return GlaukaKeyLineView(line: GlaukaLinks.readKeys, width: width, run: run) }
     let k = GlaukaSurface.keys(state)
     return GlaukaKeyLineView(line: GlaukaKeyLine(k.left, k.right), width: width, run: run)
   }
 
   private func run(_ k: GlaukaSurface.Key) {
-    let isRepeat = KeyGesture.isRepeat
-    if let f = linkFocus, links.indices.contains(f) {
-      switch k.key {
-      case "↵": _ = linkKey(.enter, isRepeat: isRepeat); return
-      case "↑↓": _ = linkKey(.down, isRepeat: isRepeat); return
-      case "esc": _ = linkKey(.escape, isRepeat: isRepeat); return
-      default: break
-      }
-    }
-    // Prośba o odczyt: czyta tylko `⌘↵` (nie powtórzenie) albo klik w `read once`; `no` odmawia.
-    if let ask = c.pendingRead, k.key != "⌘D", k.key != "esc" {
-      switch GlaukaLinks.readRoute(k, isRepeat: isRepeat) {
-      case .read: actions.approveRead(ask.request)
-      case .deny: actions.denyRead(ask.request)
-      case .none: break
-      }
-      return
-    }
     switch GlaukaSurface.route(k.key, state: state) {
     case .submit: actions.submit()
     case .talk: actions.talk()
@@ -207,10 +151,6 @@ struct GlaukaConversationSurface: View {
     ZStack {
       Button("", action: actions.talk).keyboardShortcut("d", modifiers: .command)
       Button("", action: actions.newChat).keyboardShortcut("n", modifiers: .command)
-      // Zgoda na odczyt pliku z karty prośby: `⌘↵`, nigdy sam `↵` i nigdy powtórzenie przytrzymanego klawisza. Gdy
-      // powierzchnię zajmuje szkic (Look), linii klawiszy prośby nie widać, więc skrót też nie działa.
-      Button("") { run(.init("⌘↵", "read once")) }.keyboardShortcut(.return, modifiers: .command)
-        .disabled(c.pendingRead == nil || looping)
       // Esc bez pola tekstowego (czekanie na odpowiedź): ta sama trasa co pozycja `esc` linii klawiszy.
       Button("") { if !KeyGesture.isRepeat { run(.init("esc", "")) } }.keyboardShortcut(.cancelAction)
         .disabled(state != .waiting)
@@ -297,8 +237,9 @@ enum KeyGesture {
   }
 }
 
-/// Gesty szkicu do agenta na innym Macu; wykonuje je `OwnDesk` przez `OwnDraftStore`. `↵`, `⌘↵` i `esc` niosą
-/// `KeyGesture.isRepeat`: powtórzenie przytrzymanego klawisza nie jest gestem.
+/// Gesty szkicu do agenta na innym Macu; wykonuje je `OwnDesk` przez `OwnDraftStore`. Wysyłkę (`enter`,
+/// `sendAsShown`) zaczyna wyłącznie klik w pozycję linii klawiszy (D10: żadnych `↵`/`⌘↵` na kartach wysyłki); `esc`
+/// niesie `KeyGesture.isRepeat`: powtórzenie przytrzymanego klawisza nie jest gestem.
 struct OwnDraftActions {
   var type: (String) -> Void = { _ in }
   var enter: (_ isRepeat: Bool) -> Void = { _ in }
@@ -397,7 +338,6 @@ struct GlaukaOwnDraftRows: View {
           .textFieldStyle(.plain).font(SurfaceUI.body()).foregroundStyle(SurfaceUI.text)
           .lineLimit(1...6).lineSpacing(SurfaceUI.bodyLineSpacing)
           .focused($field)
-          .onSubmit { actions.enter(KeyGesture.isRepeat) }
           .accessibilityLabel("Prompt for \(draft.addressee.agent)")
       } else {
         marked.font(SurfaceUI.body()).lineSpacing(SurfaceUI.bodyLineSpacing)
@@ -506,8 +446,6 @@ struct GlaukaOwnShortcuts: View {
   var body: some View {
     ZStack {
       Button("") { press("esc") }.keyboardShortcut(.cancelAction)
-      Button("") { press("⌘↵") }.keyboardShortcut(.return, modifiers: .command)
-        .disabled(draft?.phase != .masked)
       Button("") { press("⌘C") }.keyboardShortcut("c", modifiers: .command)
         .disabled(draft == nil || draft?.phase == .editing)
       Button("") { press("⌘D") }.keyboardShortcut("d", modifiers: .command)

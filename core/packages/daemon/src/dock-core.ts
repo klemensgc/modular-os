@@ -18,6 +18,7 @@
  *  migawce ProcTable (hostOfTable, tableDescendant) — także w trybie embedded. */
 import { randomBytes, randomUUID } from "node:crypto";
 import { access, mkdir, readFile as fsReadFile, realpath as fsRealpath, stat } from "node:fs/promises";
+import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import {
@@ -33,15 +34,14 @@ import {
   type DockServerOptions, type DockSettingsPatch, type DockClient,
 } from "./core/dock-server";
 import { CodexSessionMonitor } from "./codex-session-monitor";
-import { AGENT_HOOK_PIDS, type HookPids } from "./core/agent-verdict";
+import { AGENT_HOOK_PIDS, AGENT_TURNS, type HookPids } from "./core/agent-verdict";
 import { ClaudeAgentsSource, PromptsSinceCache, resolveClaudeBin, transcriptPath, type ClaudeAgentInfo, type TranscriptInfo } from "./core/claude-agents";
 import { DockSessionRegistry, type DockSessionRecord } from "./core/dock-sessions";
 import { workArchiveFor, type WorkArchive } from "./core/work-archive";
 import { AgentJudge, type AgentJudgeOptions, type JudgeCalls, type JudgeVerdict } from "./core/judge";
 import { CardStore, cardForView, cardId, cleanField, emptyCard, factsOnly, type CardView } from "./core/agent-card";
 import { codexPromptsSince } from "./core/codex-transcript";
-import { looksPrivate, projectName, shortSid } from "./core/glauka-prompts-sources";
-import { autopilotDirFor } from "./core/glauka-files";
+import { looksPrivate, projectName } from "./core/glauka-prompts-sources";
 import { GlaukaModels, glaukaModelsRoute, type GlaukaModelPatch, type GlaukaModelSettings } from "./core/glauka-model";
 import { focusHost as realFocusHost, hostClient, hostOfTable, type HostApp } from "./core/host-app";
 import { appClass, CLAUDE_BUNDLE_ID, CODEX_BUNDLE_ID, codexThreadUrl, isCodexDesktop, JUMP_WAIT_DEFAULT, openBundle, openUrl, waitSteps, type JumpReason, type JumpWait } from "./core/agent-jump";
@@ -56,6 +56,7 @@ import { Commander, type CommanderAction, type CommanderOptions } from "./core/c
 import { FocusController, FocusError, defaultAlarmPlayer, defaultKill, type CloseTarget, type FocusClosing, type FocusState } from "./core/focus";
 import type { CommanderActionsOutcome } from "./core/dock-server";
 import { phoneGlauka, type RemoteGlauka } from "./core/glauka-phone-core";
+import { commanderLanguage } from "./core/commander-prompt";
 import { dockTabs, type DockTab, type DockTabsView } from "./core/dock-tabs";
 import { awayWatched, computeMine, isCardAgent, isEmptyTerminal, isMineRow, pickTabRow, PinError, tidyTargets, urgencyCompare, type MineView, type PinFlags, type RowPinFlags } from "./core/mine";
 import { buildGroups, DotsSourcePicker, mainEligibleFor, memberProjectCount, type DotsSource, type FilterView, type GroupsView } from "./core/groups";
@@ -75,8 +76,16 @@ import { MacBannerNotifier, NoticeController, type Notifier } from "./notify";
 import { errorClass, type LogFields } from "./logger";
 import { CODEX_CONFIRM_MS, InputAudit, InputService, type InputCaller, type InputReason, type InputResult, type InputStatus, type ResolvedTarget, type SessionView } from "./input-service";
 import { attachCommand, resumeCommand, spawnCommand, TerminalApp, type TerminalAppLike } from "./terminal-app";
+import { SuperagentSession, SUPERAGENT_ROW_NAME, type LiveSession } from "./core/superagent-session";
+import { BRIEF_INLINE, briefBlock, buildBrief, writeClaudeMd, writeOwnerBrief, type Brief, type BriefFolder } from "./core/superagent-brief";
+import { PromptCollection, type Consent } from "./core/glauka-prompts";
+import { autopilotDirFor } from "./core/glauka-files";
+import { AdvisorStore, advisorAskState, advisorFileText } from "./core/glauka-advisors";
+import { capturesDirFor } from "./core/superagent-look";
+import { GUIDE_FOLDER } from "./core/guide-bash-guard";
+import { SUPERAGENT_FILE_NAME } from "./core/superagent-file";
 import { ProjectError, type AgentProjects } from "./core/agent-projects";
-import { SpawnRateLimiter, guideSpawnMode, type SpawnRequestMode } from "./core/spawn";
+import { SpawnRateLimiter } from "./core/spawn";
 import type { PeerInfo } from "./core/peer-guard";
 import { defaultDockProfile, SettingsReadOnlyError, type DockProfile, type ProfilePatch } from "./settings-store";
 import { RoutineService, type RoutineClaude, type RoutineServiceOptions } from "./core/routines";
@@ -92,7 +101,7 @@ import { JournalReader, fallbackLabel, type BackfillSession, type BackfillSource
 import { codexLastPrompt, gitCommitsSince, humanPromptVerdict, readTail, turnResults, type ExecGit } from "./core/journal-results";
 import { rowQuestionOf } from "./core/glauka-context";
 import type { GlaukaJournalHooks } from "./core/dock-server";
-import type { DraftSource, FlowHost, FlowSession } from "./multiplayer/host";
+import type { AnswererSource, FlowHost, FlowSession } from "./multiplayer/host";
 import { readTurnFromTranscript } from "./multiplayer/answer-reader";
 import { readLiveFromTranscript } from "./multiplayer/live-tap";
 import type { AppHost } from "./hosts";
@@ -101,8 +110,8 @@ import type { AppHost } from "./hosts";
 const AUTO_PROMPT_WINDOW_MS = 5_000;
 /** Ostatnie czytanie karty po końcu sesji czeka najwyżej tyle, potem wpis powstaje z tego, co karta już wie. */
 const WORK_LAST_READ_MS = 90_000;
-/** Glauka's send to a Codex session: typing plus waiting for the new turn, ms. The app waits 10 s for the send route
- *  (`GlaukaDraftRoute.send`), so the answer, also "typed, no new turn", arrives with 1.5 s to spare. */
+/** A clicked send to a Codex session: typing plus waiting for the new turn, ms. The app waits 10 s for the send route
+ *  (`POST /api/commander/send`), so the answer, also "typed, no new turn", arrives with 1.5 s to spare. */
 export const CODEX_SEND_BUDGET_MS = CODEX_CONFIRM_MS + 1_500;
 
 export const DOCK_DEFAULT_PORT = 47823;
@@ -172,7 +181,7 @@ export interface DockCoreDeps {
   // wstrzykiwane w testach, domyślnie prawdziwe:
   claudeAgents?: ClaudeFeed;
   /** Proces, który uruchomił hook → sesja (polecenie `modularos`); brak = wspólne `AGENT_HOOK_PIDS`. */
-  hookPids?: Pick<HookPids, "sidOf">;
+  hookPids?: Pick<HookPids, "sidOf"> & Partial<Pick<HookPids, "sidsOf">>;
   procTable?: ProcTable;
   sessions?: SessionStore;
   registry?: DockSessionRegistry;
@@ -242,10 +251,8 @@ export interface DockCoreDeps {
   glaukaCodexBin?: () => string | null;
   /** Droga Terminal.app działa teraz (demon pod aplikacją: podłączony host moduleONE). Brak = jest terminalApp. */
   terminalSpawnAvailable?: () => boolean;
-  /** Katalog domowy z folderem przewodnika (tryb startu `guideSpawnMode`); brak = katalog domowy procesu. Testy. */
+  /** Katalog domowy z folderem Superagenta (`~/modularOS-guide`); brak = katalog domowy procesu. Testy. */
   guideHome?: () => string;
-  /** Wersja Claude Code znana usłudze; brak = pole `claude.version` z `serverOptions.health`. Testy. */
-  guideClaudeVersion?: () => string | null;
   /** Okno „człowiek pisał” przy przerwaniu tury (ms, domyślnie 1500). */
   interruptQuietMs?: number;
   // ── R3 C1 (kontrakt R3 §5, §6) ──
@@ -264,6 +271,23 @@ export interface DockCoreDeps {
   journalTimeZone?: string;
   /** `git` dla commitów tury (testy wstrzykują atrapę). */
   journalGit?: ExecGit;
+  // ── WP-SUPERAGENT-CC: sesja dnia Superagenta ──
+  /** `<dockDir>/superagent` (session.json, settings.json profilu); brak/null = bez trasy sesji (P1: 501). */
+  superagentDir?: string | null;
+  /** §16.2 Look: katalog zrzutów usługi dla sesji dnia (testy); brak = obok `journalDir` (`capturesDirFor`). */
+  superagentCapturesDir?: string | null;
+  /** Imię do briefu, gdy profil go nie ma (pierwsze słowo nazwy Multiplayera). */
+  superagentOwnerFallback?: () => string | null;
+  /** Bezpieczne imię pary Multiplayera (prefiks `[from me in People · thread with X]`); null = nieznana para. */
+  superagentPeerName?: (peerId: string) => string | null;
+  /** Most P1 `AgentAskBridge.bind` („Continue in Superagent”, §10.5); brak = `answer-unknown`. */
+  superagentBind?: () => ((sid: string, outId: string) => Promise<"bound" | "unknown" | "not-answered" | "returned">) | null;
+  /** Wersja modularOS w `today.md`. */
+  superagentVersion?: string;
+  /** `git` briefu (testy wstrzykują atrapę): argumenty po `-C <cwd>`; null = błąd. */
+  superagentGit?: (cwd: string, args: string[]) => Promise<string | null>;
+  /** Korzeń sesji Codexa dla briefu po zgodzie Learn (`~/.codex/sessions`); brak = bez Codexa. */
+  superagentCodexRoot?: string | null;
 }
 
 /** Host z trasowaniem spawn/keys po możliwościach (HostRegistry demona). */
@@ -370,7 +394,7 @@ export interface RemoteCoreApi {
   /** Telefon, etap I: „×” z Maca (`POST /api/dismiss`) i jego cofnięcie. */
   dismiss?(id: string, peer: PeerInfo): Promise<{ ok: true } | { ok: false; status: number; error: string }>;
   undismiss?(id: string): boolean;
-  /** Glauka na telefonie: ta sama instancja co trasy Maca (rozmowa, kolejka szkiców, karty, archiwum); null = bez Glauki. */
+  /** Sowa na telefonie (§16.2): sesja dnia Superagenta, karty i archiwum pracy; null = bez sowy. */
   glauka?(): RemoteGlauka | null;
 }
 
@@ -385,6 +409,9 @@ export class DockCore implements DockServerHooks {
   private readonly terminalApp: TerminalAppLike | null;
   /** Jedna ścieżka wysyłki tekstu do terminali (krok 11). */
   readonly input: InputService;
+  /** WP-SUPERAGENT-CC: sesja dnia Superagenta; null = bez `superagentDir` (embedded, testy). Telefon pisze do niej
+   *  przez `fromPhone` (§16.2), Prepare czyta odpowiedź przez `superagentStop`. */
+  readonly superagent: SuperagentSession | null;
   /** Ścieżka CLI claude z chwili startu (resume/attach w nowym oknie Terminal.app). */
   private bin: string | null = null;
   private readonly isLiveDescendant: (pid: number, ancestor: number) => boolean;
@@ -505,6 +532,7 @@ export class DockCore implements DockServerHooks {
   private autoSends = new Map<string, { from: number; to: number }>();
   private shortLogged = new Set<string>();
   private unsubscribePrompts: (() => void) | null = null;
+  private unsubscribeSuperagent: (() => void) | null = null;
   // ── WP-GLAUKA-ROZMOWA ──
   private journal: Journal | null = null;
   private journalRecorder: JournalRecorder | null = null;
@@ -567,6 +595,7 @@ export class DockCore implements DockServerHooks {
     this.conn = deps.connection ?? new ClaudeConnectionMonitor();
     this.focus = this.makeFocus();
     this.spawnRate = new SpawnRateLimiter(this.now);
+    this.superagent = deps.superagentDir ? this.makeSuperagent(deps.superagentDir) : null;
     this.ledger = new WorkflowEndLedger({
       file: deps.r3StateDir ? join(deps.r3StateDir, "workflow-ends.json") : null, now: this.now,
       emit: (e) => this.r3.emitWorkflowEnd(e), ...(deps.log ? { log: deps.log } : {}),
@@ -621,6 +650,8 @@ export class DockCore implements DockServerHooks {
    *  przez stop() w trakcie albo błąd (wtedy onStartError). `port` nadpisuje deps.port. */
   async start(port?: number): Promise<boolean> {
     if (this.server) return true;
+    // §16.2 Look: sprzątanie `.modularos/look/` i `.modularos/advisors/` przy starcie usługi (zrzuty > 1 h, reszta > 24 h).
+    void this.superagent?.sweepLook();
     const generation = this.gen;
     const want = port ?? this.deps.port;
     const p = Number.isInteger(want) && (want as number) > 1024 && (want as number) <= 65535 ? (want as number) : DOCK_DEFAULT_PORT;
@@ -661,12 +692,17 @@ export class DockCore implements DockServerHooks {
       this.servingAt = this.now();
       this.attachNotices(sessions, server);
       this.attachPrompts(sessions);
+      this.unsubscribeSuperagent?.();
+      this.unsubscribeSuperagent = this.superagent ? sessions.onChange((_s, info) => {
+        try { this.superagent?.onEvent(info.event as { kind: string; sid?: string; at?: number; messageHead?: string | null } | null); } catch { /* dodatek */ }
+      }) : null;
+      void this.superagent?.load().catch(() => undefined);
       this.unsubscribeRemote?.();
       this.unsubscribeRemote = sessions.onChange(() => {
         for (const cb of [...this.remoteListeners]) { try { cb(); } catch { /* słuchacz furtki jest dodatkiem */ } }
       });
       if (this.deps.codexDir) {
-        this.codexSessions = new CodexSessionMonitor({ sessions, codexDir: this.deps.codexDir });
+        this.codexSessions = new CodexSessionMonitor({ sessions, codexDir: this.deps.codexDir, now: () => this.now(), discoveryPort: p });
         this.codexSessions.start();
       }
       const claudeAgents = this.deps.claudeAgents ?? new ClaudeAgentsSource();
@@ -687,35 +723,22 @@ export class DockCore implements DockServerHooks {
       const journal = this.journal;
       this.commanderInst = (this.deps.commanderFactory ?? ((o: CommanderOptions) => new Commander(o)))({
         bin, listAgents: () => this.collect(), models: this.glaukaModelState,
-        // WP-GLAUKA-ROZMOWA: Glauka (persona) z dziennikiem pracy — tylko gdy jest dziennik (demon).
+        // Galeria i Learn z dziennikiem pracy — tylko gdy jest dziennik (demon). §16.3: rozmowa sowy idzie do sesji dnia.
         ...(journal && journalReader ? { glauka: {
           readDay: (day: string) => journalReader.readDay(day),
-          agentLog: (sid: string, hours: number) => journal.forAgent(sid, hours),
           journalOn: () => journal.enabled(),
-          record: (e: { at: number; text: string; by: JournalBy; sid?: string | null; agent?: string; project?: string | null }) =>
-            { journal.add({ at: e.at, kind: "glauka", sid: e.sid ?? null, agent: e.agent ?? "Glauka", project: e.project ?? null, by: e.by, text: e.text }); },
           ...(this.deps.journalTimeZone ? { timeZone: this.deps.journalTimeZone } : {}),
-          canFollow: () => true,
-          canInterrupt: () => !!this.interruptAgent,
           ...(this.deps.log ? { log: this.deps.log } : {}),
-          // GLAUKA-AUTOPILOT §7: `autopilot/` obok katalogu dziennika (prompt w plikach, licznik wywołań).
+          // GLAUKA-AUTOPILOT §7: `autopilot/` obok katalogu dziennika (galeria, Learn, licznik wywołań).
           ...(this.deps.journalDir ? { journalDir: this.deps.journalDir } : {}),
         } } : {}),
         // Superagent = model widgetu (16.11): ten sam zbiór „moich” co `mine` w GET /api/agents, z tej samej migawki.
         mine: (rows) => this.mineShape(rows),
-        // GLAUKA-AUTOPILOT F2 (§13 rows[].reach, adresat): suche sprawdzenie InputService (bez osascript), kanał Terminal.app, śledzeni.
-        // A Codex row is asked as the caller its send uses (Glauka's click), other rows as before.
-        inputStatus: (id: string) => { let s = this.input.status(id); if (s?.agent === "codex") s = this.input.status(id, "commander"); return s ? { reason: s.reason, target: s.target } : null; },
-        terminalAppSend: () => this.settingsState.terminalAppSend === true,
-        followedIds: () => this.followedRowIds(this.collect()),
-        // Bez Claude Code model Glauki (rozmowa, szkice, notatki, doradcy) idzie przez `codex exec`.
+        // Bez Claude Code model planera i vaultu idzie przez `codex exec`.
         codexBin: () => this.glaukaCodexBin(),
         deliver: (id, sid, prompt, ctx) => this.sendCommanderPrompt(id, sid, prompt, ctx?.peer ?? null),
         // Runda nocna (K.7): planer widzi projekty i może tylko PROPONOWAĆ uruchomienie.
         ...(this.projectList ? { listProjects: () => this.currentProjects().map((p) => ({ id: p.id, label: p.label, state: p.state, open: p.counts.open, canSpawn: p.canSpawn })) } : {}),
-        // Czytanie plików z wiadomości: katalogi projektów z rejestru bez pytania; pliki z karty agenta tylko jako prośba.
-        ...(this.projectList ? { readRoots: () => this.currentProjects().map((p) => p.cwd).filter((c): c is string => typeof c === "string" && c.length > 0) } : {}),
-        cardFiles: (id: string) => this.cardFilesOf(id),
       });
       // Czytanie agentów startuje po Glauce: wspólny licznik wywołań (pliki Glauki) i karty w folderze autopilota.
       const cache = this.deps.judgeCacheFile;
@@ -758,6 +781,9 @@ export class DockCore implements DockServerHooks {
     this.unsubscribeNotices = null;
     this.unsubscribePrompts?.();
     this.unsubscribePrompts = null;
+    this.unsubscribeSuperagent?.();
+    this.unsubscribeSuperagent = null;
+    this.superagent?.close();
     this.stopJournal();
     this.unsubscribeRemote?.();
     this.unsubscribeRemote = null;
@@ -963,22 +989,25 @@ export class DockCore implements DockServerHooks {
       a.client = client;
       out.push(a);
     }
-    // Hooki Codexa są niezależnym źródłem, którego nie ma w `claude agents`.
+    // Hooki i świeże sesje Codexa są niezależnym źródłem, którego nie ma w `claude agents`.
     const listed = new Set(out.map((a) => a.sessionId));
     for (const rec of Object.values(this.sessions?.state.sessions ?? {})) {
-      if (listed.has(rec.sid)) continue;
+      if (rec.agent !== "codex" || listed.has(rec.sid)) continue;
+      const child = this.codexSessions?.source(rec.sid) === "subagent";
+      if (child && !rec.pending.length && rec.phase !== "waiting") continue;
       // Werdykt Glauki tylko dla bieżącego stanu pliku sesji Codexa (sygnatura = czas zmiany pliku).
-      const ro = rec.agent === "codex" ? this.codexSessions?.rollout(rec.sid) ?? null : null;
+      // Sam plik wystarcza do pokazania stanu, nie do wysyłania treści rozmowy do modelu.
+      const ro = rec.codexObserved || child ? null : this.codexSessions?.rollout(rec.sid) ?? null;
       const sig = ro ? String(Math.round(ro.mtimeMs)) : "";
       const v = sig && this.masterState.judge ? this.judge?.get(rec.sid) ?? null : null;
       const a = buildCodexDockAgent(now, rec, this.seen.get(`c:${rec.sid}`) ?? 0, this.codexSessions?.lastActivity(rec.sid),
         this.codexSessions?.pendingAction(rec.sid, now), v && v.sig === sig ? v : null);
       if (a) {
-        a.client = isCodexDesktop(rec) ? "codex-app" : "terminal";
+        a.client = isCodexDesktop(rec) && this.codexSessions?.source(rec.sid) !== "cli" ? "codex-app" : "terminal";
         a.judging = !!this.judge?.isJudging(rec.sid);
         if (ro) this.considerCodex(a, rec, sig, ro.path, ro.mtimeMs, now);
         // Codex in a terminal of the host: Send is lit by the same gates the send goes through (dry run, no typing).
-        if (this.deps.codexDir && a.client === "terminal") a.canPrompt = this.input.status(a.id, "commander")?.reason === null;
+        if (this.deps.codexDir && !rec.codexObserved && !child && a.client === "terminal") a.canPrompt = this.input.status(a.id, "commander")?.reason === null;
         out.push(a); listed.add(rec.sid);
       }
     }
@@ -996,6 +1025,9 @@ export class DockCore implements DockServerHooks {
     for (const a of live) if (a.sessionId) bySid.set(a.sessionId, [...(bySid.get(a.sessionId) ?? []), a]);
     this.lastBySid = bySid;
     this.factProjects = factProjects;
+    // WP-SUPERAGENT-CC §10.3: wiersz sesji dnia Superagenta nazywa się „Superagent”.
+    const saSid = this.superagent?.sid() ?? null;
+    if (saSid) for (const a of live) if (a.sessionId?.toLowerCase() === saSid) a.name = SUPERAGENT_ROW_NAME;
     return this.applyArchive(live);
   }
 
@@ -1517,7 +1549,7 @@ export class DockCore implements DockServerHooks {
     if (first === "reconnecting") { why("reconnecting"); return "elsewhere"; }
     const rec = this.sessions?.state.sessions[sid] ?? null;
     // Rozmowa aplikacji Codex: link do tej rozmowy; bez linku (albo gdy `open` zawiedzie) — sama aplikacja na wierzch.
-    if (!ca && isCodexDesktop(rec)) return this.openCodex(sid, opts, j, report);
+    if (!ca && isCodexDesktop(rec) && this.codexSessions?.source(sid) !== "cli") return this.openCodex(sid, opts, j, report);
     // Sesja bez wiersza CLI (np. demon bez `claude agents`): pid z rekordu hooków albo z ProcTable.
     const pid = ca?.pid ?? (this.terminalApp ? this.livePid(sid, rec, undefined, false) : null);
     if (!ca && !pid) {
@@ -1710,10 +1742,15 @@ export class DockCore implements DockServerHooks {
         const st = this.input.status(a.id, "peer");
         return { sid: a.sessionId as string, name: a.name, cwd: a.cwd ?? null, agent: a.provider === "codex" ? "codex" : "claude",
           idle: st?.ready === true, terminalApp: st?.target === "terminal-app", pending: a.group === "needs",
-          permissionMode: this.sessions?.state.sessions[a.sessionId as string]?.permissionMode ?? null };
+          permissionMode: this.sessions?.state.sessions[a.sessionId as string]?.permissionMode ?? null,
+          // Etap 6: the last sign of life (the agent's sessions are listed newest first).
+          ...(typeof a.ageMs === "number" ? { activeAt: this.now() - a.ageMs } : {}) };
       }),
       // Projects a new Codex task may run in: the board's projects (the flow checks each path again).
       projects: () => (this.projectList ? this.currentProjects().map((p) => ({ cwd: p.cwd, name: p.label })) : []),
+      // Etap 6: the board's projects a new session can start in (the agent's `new-session` names one; `spawn` checks
+      // again by the real path).
+      spawnable: () => (this.bin && this.spawnAgent && this.projectList ? this.currentProjects().filter((p) => !!p.cwd && p.canSpawn).map((p) => ({ cwd: p.cwd, name: p.label })) : []),
       // The session that asks (an agent's request to a person): the board row whose live process is in the caller's
       // process chain. None, or more than one (a session started inside another), is no answer.
       sessionOfChain: (chain) => {
@@ -1746,10 +1783,9 @@ export class DockCore implements DockServerHooks {
         if (!row) return false;
         try { await this.interruptNow(row.id, null); return true; } catch { return false; }
       },
-      // A draft of an answer (multiplayer/draft.ts): the board rows, the person's consent to past prompts and, only
-      // with it, the last prompts of the Recent window, the bottom of each terminal screen, Glauka's Claude Code binary
-      // and the conversation's model. One source per draft: the Recent window is read at most once for it.
-      draft: (): DraftSource => this.draftSource(rows),
+      // The answerer of other people (multiplayer/superagent-exec.ts): the service's Claude Code binary and the
+      // conversation's model. WP-SUPERAGENT-CC §16.3: the draft of an answer and its sources (rows, Recent, screen) are gone.
+      answerer: (): AnswererSource => ({ claudeBin: () => this.bin, model: () => this.glaukaModelState.choice("conversation") }),
       onTurnEnd: (cb) => {
         let off: (() => void) | null = null;
         let stopped = false;
@@ -1770,7 +1806,7 @@ export class DockCore implements DockServerHooks {
     // path (the same start as the board's "+": its checks, its limit and its terminal). null = no such project or no start.
     const spawn = async (cwd: string): Promise<string | null> => {
       const start = this.spawnAgent;
-      if (!start || !this.projectList) return null;
+      if (!start || !this.bin || !this.projectList) return null;
       let proj: ProjectRow | undefined;
       for (const p of this.currentProjects()) {
         if (!p.cwd || !p.canSpawn) continue;
@@ -1784,42 +1820,6 @@ export class DockCore implements DockServerHooks {
       } catch { return null; }
     };
     return Object.assign(host, { spawn });
-  }
-
-  /** Sources of one draft of an answer to another person (see `multiplayer/draft.ts`). The consent is the one the app
-   *  shows as `agents.past-prompts` (the prompt collection's consent, asked through the Recent route with a window of
-   *  0, which reads no file); without it the Recent window is never asked. A project that looks private gives no screen. */
-  private draftSource(rows: () => DockAgent[]): DraftSource {
-    const prompts = (o: Record<string, unknown>) => {
-      const c = this.commanderInst as (Commander & { glaukaPrompts?: Commander["glaukaPrompts"] }) | null;
-      return c && typeof c.glaukaPrompts === "function" ? c.glaukaPrompts("/api/glauka/recent", o) : Promise.resolve(null);
-    };
-    let window: Promise<{ at: number; sid: string; kind: string; text: string }[]> | null = null;
-    const recent = async () => {
-      const r = await prompts({ op: "get", n: 100 });
-      const w = r && r.status === 200 ? (r.body as { window?: { entries?: unknown } }).window : null;
-      return Array.isArray(w?.entries) ? w.entries as { at: number; sid: string; kind: string; text: string }[] : [];
-    };
-    const STATE: Record<string, string> = { needs: "waiting for a decision", working: "working", done: "done", idle: "idle", terminal: "terminal" };
-    return {
-      agents: () => rows().map((a) => ({ sid: a.sessionId as string, name: a.name, project: a.cwd ? projectName(a.cwd) : null,
-        state: STATE[a.group] ?? "idle", now: a.report?.now || null })),
-      pastPromptsAllowed: async () => (await prompts({ op: "get", n: 0 }))?.status === 200,
-      recentPrompts: async (sid) => {
-        const short = shortSid(sid);
-        const all = await (window ??= recent());
-        return all.filter((e) => e && e.sid === short && e.kind === "prompt" && typeof e.text === "string")
-          .sort((a, b) => a.at - b.at).map((e) => e.text);
-      },
-      screenTail: async (sid) => {
-        const row = rows().find((a) => a.sessionId === sid);
-        if (!row || (row.cwd && looksPrivate(row.cwd))) return "";
-        const termId = this.factForRow(row.id)?.termId;
-        return termId ? (await this.host.readRecentLines(termId, 40)).join("\n") : "";
-      },
-      claudeBin: () => this.bin,
-      model: () => this.glaukaModelState.choice("conversation"),
-    };
   }
 
   remoteApi(): RemoteCoreApi | null {
@@ -1884,10 +1884,13 @@ export class DockCore implements DockServerHooks {
         const row = local.agents().agents.find((a) => a.id === id && !a.closed);
         return !!row?.sessionId && this.tidyBook.undismiss(row.sessionId);
       },
-      glauka: () => {
-        const cmd = this.commanderInst;
-        return cmd ? phoneGlauka(cmd, { ...(local.decorate ? { decorate: (rows: DockAgent[]) => local.decorate!(rows) } : {}), card: (id) => this.agentCard(id, "get") }) : null;
-      },
+      // §16.2: pytanie z telefonu idzie do sesji dnia Superagenta; karty i archiwum pracy dla briefu z kart.
+      glauka: () => phoneGlauka({
+        session: this.superagent,
+        card: (id) => this.agentCard(id, "get"),
+        work: async () => this.commanderInst?.workEntries() ?? [],
+        lang: () => (commanderLanguage(this.profile().language) === "en" ? "en" : "pl"),
+      }),
     };
   }
 
@@ -2600,6 +2603,8 @@ export class DockCore implements DockServerHooks {
   private journalBy(sid: string, at: number): JournalBy {
     const s = this.lastSendBy.get(sid);
     if (!s || at - s.at > PROMPT_BY_WINDOW_MS || s.at - at > 2_000) return "owner";
+    // Tekst z kliknięcia do sesji dnia Superagenta (sowa, People) to prompt właściciela.
+    if (s.caller === "superagent") return "owner";
     return s.caller === "commander" ? "glauka" : s.caller === "api" || s.caller === "board" ? "module" : "other";
   }
 
@@ -2720,8 +2725,9 @@ export class DockCore implements DockServerHooks {
   private markAutoSends(input: InputService): void {
     const send = input.send.bind(input);
     input.send = async (r) => {
-      // Prompt z telefonu (`remote`) to prompt właściciela, nie automatyczna wysyłka — jak `api`.
-      const sid = r.caller === "api" || r.caller === "remote" ? null : this.sidOfTarget(r.target);
+      // Prompt z telefonu (`remote`) i tekst z kliknięcia do sesji dnia Superagenta (`superagent`) to prompty
+      // właściciela, nie automatyczne wysyłki — jak `api`.
+      const sid = r.caller === "api" || r.caller === "remote" || r.caller === "superagent" ? null : this.sidOfTarget(r.target);
       if (!sid) return send(r);
       const mark = { from: this.now(), to: Infinity };
       this.autoSends.set(sid, mark);
@@ -2966,8 +2972,8 @@ export class DockCore implements DockServerHooks {
     };
   }
 
-  /** POST /api/spawn (K.5) po walidacji wejścia i guardzie. Nigdy pomijanie uprawnień; `--permission-mode auto`
-   *  wyłącznie dla Claude Code w folderze przewodnika (`guideSpawnMode`). Audyt bez treści i ścieżek. */
+  /** POST /api/spawn (K.5) po walidacji wejścia i guardzie. Nigdy pomijanie uprawnień i żaden tryb z żądania (2.10.0:
+   *  `parseSpawnRequest` odrzuca pole `permissionMode`, start zawsze bez flagi trybu). Audyt bez treści i ścieżek. */
   private async spawnNow(projects: AgentProjects, req: SpawnRequest, peer: PeerInfo | null): Promise<SpawnResult> {
     const view = await projects.view(this.list(), this.factProjects);
     const proj = view.all.find((p) => p.id === req.project);
@@ -2977,13 +2983,10 @@ export class DockCore implements DockServerHooks {
     if (!check.ok) throw new ProjectError(400, { error: "bad-path", reason: check.reason });
     const caps = this.spawnCapsNow();
     if (!caps.providers.includes(req.provider)) throw new ProjectError(409, { error: "provider-unavailable", provider: req.provider });
-    // Tryb uprawnień: wyłącznie `auto` i wyłącznie sesja Claude Code w folderze przewodnika (`guideSpawnMode`).
-    const pm = await guideSpawnMode(check.path, req.provider, (req as SpawnRequestMode).permissionMode, {
-      home: this.deps.guideHome?.() ?? homedir(), port: this.port, claudeVersion: this.knownClaudeVersion(),
-      realpath: (p) => fsRealpath(p), readFile: (p) => fsReadFile(p, "utf8"),
-    });
-    if (!pm.ok) throw new ProjectError(400, { error: "bad-request", field: "permissionMode" });
-    const mode = pm.mode;
+    // Tryb uprawnień: żaden (2.10.0). `parseSpawnRequest` odrzuca pole; tu druga bramka dla wołających spoza trasy HTTP.
+    // Sesję Superagenta w folderze przewodnika otwiera tylko `POST /api/superagent/session` (z `--permission-mode manual`).
+    const asked = (req as { permissionMode?: unknown }).permissionMode;
+    if (asked !== undefined && asked !== null) throw new ProjectError(400, { error: "bad-request", field: "permissionMode" });
     // Trasowanie (K.5 pkt 4): hostId z caps spawn → pierwszy host (Obsidian w kolejności slotów) → Terminal.app.
     const hostId = req.target === "terminal" ? null
       : (req.hostId && caps.hosts.some((h) => h.hostId === req.hostId) ? req.hostId : caps.hosts[0]?.hostId ?? null);
@@ -3001,8 +3004,7 @@ export class DockCore implements DockServerHooks {
     if (hostId) {
       let r: HostOpenResult | null;
       try {
-        r = await this.spawnOnHost(hostId, { spawnId, cwd: check.path, provider: req.provider, sessionId, prompt: req.prompt, name: req.name ?? "", projectId: proj.id,
-          ...(mode ? { permissionMode: mode } : {}) });
+        r = await this.spawnOnHost(hostId, { spawnId, cwd: check.path, provider: req.provider, sessionId, prompt: req.prompt, name: req.name ?? "", projectId: proj.id });
       } catch {
         throw new ProjectError(502, { error: "host-error", message: "The terminal host failed while starting the agent." });
       }
@@ -3013,7 +3015,7 @@ export class DockCore implements DockServerHooks {
     }
     if (!target) {
       const bin = req.provider === "claude" ? this.bin : this.codexBin();
-      const cmd = bin ? spawnCommand(check.path, bin, req.provider, sessionId, req.prompt, req.name, mode) : null;
+      const cmd = bin ? spawnCommand(check.path, bin, req.provider, sessionId, req.prompt, req.name) : null;
       if (!cmd || !this.terminalApp) throw new ProjectError(502, { error: "host-error", message: "Terminal.app command could not be prepared." });
       const o = await this.terminalApp.openInNewWindow(cmd);
       if (!o.ok) throw new ProjectError(502, { error: "host-error", message: `Terminal.app did not open a window (${o.error}).` });
@@ -3024,19 +3026,122 @@ export class DockCore implements DockServerHooks {
     // Terminal już otwarty: błąd zapisu przypisania nie może zmienić odpowiedzi, bo ponowienie dałoby drugiego agenta.
     if (sessionId) await projects.store.setAssign(sessionId, proj.id).catch(() => { this.deps.log?.("spawn.assign-failed", { spawnId, projectId: proj.id }); });
     if (proj.pinned && proj.kind !== "group") void projects.registry?.touch(proj.id).catch(() => undefined);
-    this.deps.log?.("spawn.start", { spawnId, projectId: proj.id, provider: req.provider, target, promptLen: req.prompt ? [...req.prompt].length : 0, peer: peer?.kind ?? null,
-      ...(mode ? { mode } : {}) });
+    this.deps.log?.("spawn.start", { spawnId, projectId: proj.id, provider: req.provider, target, promptLen: req.prompt ? [...req.prompt].length : 0, peer: peer?.kind ?? null });
     return { ok: true, spawnId, provider: req.provider, sessionId, target, id, project };
   }
 
-  /** Wersja Claude Code znana usłudze (to samo pole co `GET /api/health` → `claude.version`); null = nieznana. */
-  private knownClaudeVersion(): string | null {
-    try {
-      if (this.deps.guideClaudeVersion) return this.deps.guideClaudeVersion();
-      const info = this.deps.serverOptions?.health?.info() as { claude?: { version?: unknown } | null } | undefined;
-      const v = info?.claude?.version;
-      return typeof v === "string" ? v : null;
-    } catch { return null; }
+  // ── WP-SUPERAGENT-CC: sesja dnia Superagenta ─────────────────────────────────────────────────
+
+  /** Hak trasy `GET|POST /api/superagent/session` (§10.1; dyspozycję i 501 bez haka robi P1 w dock-server.ts). */
+  async superagentSession(req: { method: "GET" | "POST"; body: unknown; peer: PeerInfo | null }): Promise<{ status: number; body: unknown }> {
+    if (!this.superagent) return { status: 501, body: { ok: false, error: "superagent-session-unavailable" } };
+    return this.superagent.handle(req);
+  }
+
+  /** Pole `superagentSession` migawki `GET /api/agents` (§10.3): widok trasy bez `ok`; null = dziś nie było sesji. */
+  superagentSnapshot(): Record<string, unknown> | null {
+    try { return this.superagent?.snapshot() ?? null; } catch { return null; }
+  }
+
+  /** `sid` sesji dnia dla `MultiplayerFlow` (`superagentSid`, §10.5); null = dziś nie było sesji. */
+  superagentSid(): string | null {
+    try { return this.superagent?.sid() ?? null; } catch { return null; }
+  }
+
+  private superagentLive(sid: string): LiveSession {
+    const v = this.sessionView(sid);
+    const raw = this.sessions?.state.sessions[sid] ?? null;
+    const alive = v.pid !== null && !!raw && raw.phase !== "ended";
+    const t = v.pid !== null ? this.procTable?.get(v.pid)?.tty ?? null : null;
+    return { alive, mode: raw?.permissionMode, phase: raw?.phase ?? null,
+      pending: !!raw && (raw.pending.length > 0 || !!this.server?.hasPending(sid)), tty: t ? `/dev/${t}` : null };
+  }
+
+  private superagentHome(): string { return this.deps.guideHome?.() ?? homedir(); }
+
+  /** Zgoda Learn (`<autopilot>/prompts/state.json`); null = brak zgody albo brak dziennika. */
+  private async superagentConsent(): Promise<Consent | null> {
+    const jd = this.deps.journalDir;
+    if (!jd) return null;
+    const h = this.superagentHome();
+    return new PromptCollection({ autopilotDir: autopilotDirFor(jd), claudeDir: join(h, ".claude"), codexDir: process.env.CODEX_HOME || join(h, ".codex") })
+      .consent().catch(() => null);
+  }
+
+  /** Brief Superagenta (§10.6): `owner` przy starcie dnia, `peer` dla ukrytego odpowiadającego (P1, `MultiplayerFlow`).
+   *  Foldery = projekty tablicy i otwarte sesje (bez folderu Superagenta, wyłączonych i prywatnych po zgodzie). */
+  async superagentBrief(profile: "owner" | "peer"): Promise<Brief> {
+    const home = this.superagentHome();
+    const consent = await this.superagentConsent();
+    const folders: BriefFolder[] = [];
+    try { for (const a of this.collect()) if (a.cwd) folders.push({ path: a.cwd, label: a.project?.label ?? basename(a.cwd) }); } catch { /* bez folderów */ }
+    const owner = (() => { try { return this.deps.profile?.().ownerName ?? null; } catch { return null; } })() ?? this.deps.superagentOwnerFallback?.() ?? null;
+    const git = this.deps.superagentGit ?? ((cwd: string, args: string[]) => new Promise<string | null>((resolve) => {
+      execFile("git", ["-C", cwd, "--no-optional-locks", ...args], { timeout: 3_000, killSignal: "SIGKILL", maxBuffer: 256 * 1024,
+        env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" } }, (e, out) => resolve(e ? null : String(out)));
+    }));
+    const jd = this.deps.journalDir;
+    return buildBrief(profile, {
+      now: this.now(), ...(this.deps.journalTimeZone ? { tz: this.deps.journalTimeZone } : {}), home,
+      ownerName: owner, version: this.deps.superagentVersion ?? "", folders, consent, git,
+      claudeProjects: join(home, ".claude", "projects"), codexRoot: this.deps.superagentCodexRoot ?? null,
+      autopilotDir: jd ? autopilotDirFor(jd) : null,
+      ...(profile === "peer" ? { superagentFile: join(home, GUIDE_FOLDER, SUPERAGENT_FILE_NAME) } : {}),
+    });
+  }
+
+  private makeSuperagent(dir: string): SuperagentSession {
+    const home = () => this.superagentHome();
+    const folder = join(home(), GUIDE_FOLDER);
+    return new SuperagentSession({
+      now: this.now, ...(this.deps.journalTimeZone ? { tz: this.deps.journalTimeZone } : {}),
+      dir, folder, home: home(),
+      port: () => this.port,
+      claudeBin: () => this.bin ?? (this.deps.claudeBin !== undefined ? this.deps.claudeBin : null),
+      live: (sid) => this.superagentLive(sid),
+      open: (cmd) => this.terminalApp && this.terminalSpawnOk() ? this.terminalApp.openInNewWindow(cmd) : Promise.resolve({ ok: false as const, error: "error" as const }),
+      focus: (tty) => this.terminalApp ? this.terminalApp.focusTab(tty) : Promise.resolve("error" as const),
+      send: (sid, text, o) => this.input.send({ target: `c:${sid}`, text, mode: "line", caller: "superagent", ...(o?.foreign ? { foreign: true as const } : {}) }),
+      rate: this.spawnRate,
+      consent: async () => !!(await this.superagentConsent()),
+      prepareDay: async (f) => {
+        const brief = await this.superagentBrief("owner");
+        await writeOwnerBrief(f, brief);
+        let notes: string | null = null;
+        if (BRIEF_INLINE) notes = await fsReadFile(join(f, SUPERAGENT_FILE_NAME), "utf8").then((t) => (t.length <= 256 * 1024 ? t : null), () => null);
+        await writeClaudeMd(f, briefBlock(brief, notes), brief.owner);
+      },
+      peerName: (id) => { try { return this.deps.superagentPeerName?.(id) ?? null; } catch { return null; } },
+      bind: async (sid, outId) => {
+        const b = this.deps.superagentBind?.() ?? null;
+        return b ? b(sid, outId) : "unknown";
+      },
+      // §16.2 Prepare: projekt tablicy z `canSpawn` i folderem (ścieżka i etykieta tylko do pliku `inbox/`).
+      project: (id) => {
+        if (!this.projectList) return null;
+        const p = this.currentProjects().find((x) => x.id === id);
+        return p && p.canSpawn && p.cwd ? { path: p.cwd, label: p.label } : null;
+      },
+      // §16.2 Look: katalog zrzutów usługi (obok dziennika; jak dawny Look Glauki).
+      capturesDir: () => this.deps.superagentCapturesDir ?? (this.deps.journalDir ? capturesDirFor(this.deps.journalDir) : null),
+      // §16.2 Doradca: pliki doradców galerii (magazyn komendanta, inaczej folder autopilota); silnik opinii nie istnieje.
+      advisor: async (id) => {
+        const jd = this.deps.journalDir;
+        const store = this.commanderInst?.advisorStore() ?? (jd ? new AdvisorStore({ dir: autopilotDirFor(jd), now: this.now, home: this.superagentHome() }) : null);
+        if (!store) return { state: "unknown", text: null };
+        try {
+          const a = await store.get(id);
+          return advisorAskState(a.advisor) === "ready" ? { state: "ready", text: advisorFileText(a) } : { state: "paused", text: null };
+        } catch { return { state: "unknown", text: null }; }
+      },
+      markForeign: (sid, at) => AGENT_TURNS.markInput(sid, at),
+      ...(this.deps.log ? { log: this.deps.log } : {}),
+    });
+  }
+
+  /** §16.2 Prepare: `Stop` profilu `superagent` (trasa `/hook/superagent-stop`); tekst tylko w tym wywołaniu. */
+  superagentStop(sid: string, text: unknown): void {
+    try { this.superagent?.onStopText(sid, text); } catch { /* Prepare jest dodatkiem */ }
   }
 
   /** POST /api/interrupt (K.4, K0-65): Esc do terminala hosta z caps `keys`; proces i terminal zostają. */
@@ -3088,7 +3193,14 @@ export class DockCore implements DockServerHooks {
       if (typeof s === "string" && s && !out.some((x) => x.toLowerCase() === s.toLowerCase())) out.push(s);
     };
     const guard = (f: () => void) => { try { f(); } catch { /* źródło niedostępne */ } };
-    guard(() => add((this.deps.hookPids ?? AGENT_HOOK_PIDS).sidOf(pid)));
+    guard(() => {
+      const hooks = this.deps.hookPids ?? AGENT_HOOK_PIDS;
+      if (!hooks.sidsOf) return add(hooks.sidOf(pid));
+      const elapsed = this.procTable?.get(pid)?.elapsedSec;
+      // etime z ps ma rozdzielczość sekundową. Starsze hooki Codexa należą do poprzedniego procesu o tym PID.
+      const since = typeof elapsed === "number" ? (this.procTable?.updatedAt || this.now()) - (elapsed + 2) * 1000 : -Infinity;
+      for (const sid of hooks.sidsOf(pid, since)) add(sid);
+    });
     const feed = this.claudeAgents;
     const fresh = !!feed?.ok && this.now() - feed.lastSuccessAt < 10_000;
     let claude = new Map<string, ClaudeAgentInfo>();
@@ -3106,7 +3218,7 @@ export class DockCore implements DockServerHooks {
     const st = this.sessions?.state;
     if (st) {
       for (const rec of Object.values(st.sessions)) {
-        if (rec.phase === "ended") continue;
+        if (rec.phase === "ended" || rec.codexObserved) continue;
         guard(() => { if (rec.agent === "codex" && this.codexTerminal(rec)?.pid === pid) add(rec.sid); });
         guard(() => { if (this.livePid(rec.sid, rec, claude.get(rec.sid), fresh) === pid) add(rec.sid); });
       }
@@ -3159,15 +3271,6 @@ export class DockCore implements DockServerHooks {
     });
   }
 
-  /** Pliki z karty agenta (względne, wewnątrz projektu) i katalog projektu; projekt prywatny i Codex = brak. */
-  private async cardFilesOf(id: string): Promise<{ cwd: string; files: string[] } | null> {
-    const row = this.list().find((a) => a.id === id);
-    const cards = this.judge?.cards ?? null;
-    if (!row?.sessionId || !row.cwd || row.provider === "codex" || !cards || looksPrivate(row.cwd)) return null;
-    const card = await cards.get(cardId("claude", row.sessionId)).catch(() => null);
-    return card && !card.facts ? { cwd: row.cwd, files: card.files.slice(0, 3) } : null;
-  }
-
   /** Karta agenta dla aplikacji (`POST /api/glauka/card`): `get` = karta i stan czytania, `refresh` = czytanie na żądanie
    *  (pula rozmowy) i ten sam widok. Treść karty to dane z transkryptu: aplikacja rysuje ją jako zwykły tekst. Projekt
    *  prywatny ma stan `private` od pierwszego otwarcia (także przed pierwszą kartą): widok z samych faktów (nazwa projektu
@@ -3180,7 +3283,10 @@ export class DockCore implements DockServerHooks {
     if (!sid) return { status: 404, body: { ok: false, error: "no-session" } };
     // Sesja Codexa: karta, gdy usługa zna pliki sesji Codexa (monitor); bez niego dawny stan „codex”.
     const codex = row.provider === "codex";
-    if (codex && !this.codexSessions) return view({ state: "codex", behind: 0, resumesAt: null, limit: null, card: null }, cardId("codex", sid));
+    if (codex && (!this.codexSessions || this.sessions?.state.sessions[sid]?.codexObserved
+        || this.codexSessions.source(sid) === "subagent")) {
+      return view({ state: "codex", behind: 0, resumesAt: null, limit: null, card: null }, cardId("codex", sid));
+    }
     // Without Claude Code and Codex nothing reads the session: an honest state and no reading, also on refresh.
     if (codex && !this.bin && !this.glaukaCodexBin()) return view({ state: "needs-claude", behind: 0, resumesAt: null, limit: null, card: null }, cardId("codex", sid));
     const judge = this.judge;

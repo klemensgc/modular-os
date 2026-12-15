@@ -7,7 +7,7 @@
 //   · `widget-settings.json` (`WidgetSettingsStore`): obserwatorzy pliku przenoszą zmianę na żywe obiekty; ukrycie
 //     Glauki przy udostępnianiu ekranu przestawia też okna (`GlaukaShareGuard`),
 //   · usługa: `POST /api/settings` (komentarze i dziennik Glauki, kropki, reguły powiadomień), `POST /api/config`
-//     (język, imię, automatyczna zgoda na odczyty), `POST /api/glauka/models`, `POST /api/superagent/settings`;
+//     (język, imię, automatyczna zgoda na odczyty), `POST /api/glauka/models`;
 //     nagłówek `X-MC-Dock: 1`. Po zapisanym języku przełącza się język aplikacji (`L10n`, tablica, głos), także bez
 //     otwartego okna; imię przechodzi `SettingsPatch.ownerName` (zła wartość nie wychodzi z aplikacji),
 //   · aktualizacja (`GitUpdater`), raporty (`TelemetryWiring`), tryb i dźwięki (`AppModeWiring`), start przy
@@ -35,7 +35,6 @@ enum SettingsApplied {
   case notifications(NotificationRules)
   case neverSendImages(Bool)
   case loginItem(Bool)
-  case superagent(SuperagentSettings)
   case models(ModelsSnapshot)
   case speechModel
 }
@@ -142,24 +141,12 @@ final class SettingsApply {
     log("settings.glaukaCharacter \(on ? 1 : 0)")
   }
 
-  func setDrumTab(_ on: Bool) {
-    onMain()
-    store.update { $0.drumTab = on }
-    log("settings.drumTab \(on ? 1 : 0)")
-  }
-
   /// Ukrycie Glauki przy udostępnianiu ekranu: plik i od razu otwarte okna Glauki.
   func setHideFromCapture(_ on: Bool) {
     onMain()
     store.update { $0.hideGlaukaFromCapture = on }
     shareGuard(on)
     log("settings.hideGlaukaFromCapture \(on ? 1 : 0)")
-  }
-
-  func setLookHotkey(_ hk: GlaukaHotkey?) {
-    onMain()
-    store.update { $0.lookHotkey = hk }
-    log("settings.lookHotkey \(hk?.storage ?? "off")")
   }
 
   func setToggleHotkey(_ hk: GlaukaHotkey?) {
@@ -413,7 +400,7 @@ final class SettingsApply {
     StatusMenu.shared.setFocus(ids, on: false, done: done)
   }
 
-  // MARK: usługa: modele Glauki, superagent
+  // MARK: usługa: modele Glauki
 
   /// Zmiana modelu albo wysiłku; `done` dostaje migawkę z odpowiedzi (także przy błędzie, z poprzednimi wartościami).
   func setModels(_ patch: ModelsPatch, done: @escaping (ModelsSnapshot?, Bool) -> Void = { _, _ in }) {
@@ -425,31 +412,6 @@ final class SettingsApply {
       if status == 200, let snap { self?.changed(.models(snap)) }
       done(snap, status == 200)
     }
-  }
-
-  /// Ustawienia superagenta (`POST /api/superagent/settings`); `done` dostaje odpowiedź do zdania o błędzie.
-  private func postSuperagent(_ body: Data, what: String, done: @escaping (SettingsPostResult) -> Void = { _ in }) {
-    postToService(SuperagentRoute.settings.rawValue, body) { [weak self] status, data in
-      log("settings.superagent \(what) http=\(status.map(String.init) ?? "-")")
-      if status == 200, let s = SuperagentSettings.decode(data) { self?.changed(.superagent(s)) }
-      done(SettingsPostResult(status: status, body: data))
-    }
-  }
-
-  func setSuperagentMode(_ m: SuperagentMode, done: @escaping (SettingsPostResult) -> Void = { _ in }) {
-    onMain()
-    postSuperagent(SuperagentCommands.settings(mode: m), what: "mode", done: done)
-  }
-
-  func setChronicle(_ on: Bool, done: @escaping (SettingsPostResult) -> Void = { _ in }) {
-    onMain()
-    postSuperagent(SuperagentCommands.settings(kronikaEnabled: on), what: "kronika", done: done)
-  }
-
-  /// Folder kroniki; nil = domyślny.
-  func setChronicleDir(_ path: String?, done: @escaping (SettingsPostResult) -> Void = { _ in }) {
-    onMain()
-    postSuperagent(SuperagentCommands.settings(kronikaDir: .some(path)), what: "kronika-dir", done: done)
   }
 
   // MARK: aktualizacje i raporty

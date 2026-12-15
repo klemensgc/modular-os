@@ -23,9 +23,14 @@ private func agentJSON(_ o: [String: Any]) throws -> WidgetAgent {
 private func codexOnlyConnected() -> ConnectFlow {
   var f = ConnectFlow(hasNotch: true, codexFound: true)
   _ = f.handle(.claude(.missing))
+  _ = f.handle(.start)
+  _ = f.handle(.previewOutput(.success(HooksDocument(command: .install, dryRun: true, result: .preview, exitCode: 0,
+                                                     expect: String(repeating: "a", count: 64)))))
+  f.confirmLinkPreviewForTests()
   _ = f.handle(.connect)
   _ = f.handle(.installOutput(.success(HooksDocument(command: .install, dryRun: false, result: .installed, exitCode: 0,
                                                      files: [], summary: "", backups: []))))
+  f.finishLinkForTests()
   _ = f.handle(.sessions(0))
   return f
 }
@@ -64,7 +69,6 @@ private func row(_ state: WidgetRowState, status: String) -> WidgetListRow {
     #expect(GlaukaFloatFlags.pill(look: true, needsClaude: true).map(\.word) == ["needs Claude or Codex", "Hide"])
     #expect(NeedsClaude.glaukaBubble == "Glauka needs Claude Code or Codex. Your sessions still show at the notch.")
     #expect(NeedsClaude.install == "Install Claude Code")
-    #expect(GlaukaDraftFailure.needsClaude.sentence == "Glauka needs Claude Code or Codex. Nothing was sent.")
     #expect(BubbleModel.common(.needsClaude) == "Glauka needs Claude Code or Codex. Nothing was sent.")
     #expect(NeedsClaude.glaukaSettings == "Glauka needs Claude Code or Codex. These settings apply once one is installed.")
   }
@@ -102,7 +106,7 @@ private func row(_ state: WidgetRowState, status: String) -> WidgetListRow {
 
   /// §2.9: menu paska, „This Mac”, przewodnik.
   @Test func menuThisMacPrzewodnikTeksty() {
-    #expect(HubCopy.claudeNotOnMac == "Not on this Mac. Glauka and advisors can use Codex instead.")
+    #expect(HubCopy.claudeNotOnMac == "Not on this Mac. Your Superagent, the owl and the advisors need it; agent cards can use Codex.")
     #expect(ClaudePane.title == "Agents")
     #expect(ClaudePane.lead == "modularOS sees your agents through hooks in Claude Code and Codex.")
     #expect(GuideCopy.welcomeLead == "modularOS shows your coding agents as dots by the notch. Glance up to see who is working, who is done and who needs you.")
@@ -291,9 +295,11 @@ private func row(_ state: WidgetRowState, status: String) -> WidgetListRow {
     _ = f.handle(.previewOutput(.success(HooksDocument(command: .install, dryRun: true, result: .preview, exitCode: 0,
                                                        expect: String(repeating: "a", count: 64), files: [codexFile],
                                                        summary: "", backups: []))))
+    f.confirmLinkPreviewForTests()
     _ = f.handle(.connect)
     _ = f.handle(.installOutput(.success(HooksDocument(command: .install, dryRun: false, result: .installed, exitCode: 0,
                                                        files: [], summary: "", backups: []))))
+    f.finishLinkForTests()
     #expect(f.phase == .connected)
     _ = f.handle(.sessions(0))
     var s = ConnectScreen.make(f)
@@ -349,9 +355,14 @@ private func row(_ state: WidgetRowState, status: String) -> WidgetListRow {
     for codex in [false, true] {
       var f = ConnectFlow(hasNotch: true, codexFound: codex)
       _ = f.handle(.claude(.found(version: "2.1.0", minOk: true)))
+      _ = f.handle(.start)
+      _ = f.handle(.previewOutput(.success(HooksDocument(command: .install, dryRun: true, result: .preview, exitCode: 0,
+                                                         expect: String(repeating: "a", count: 64)))))
+      f.confirmLinkPreviewForTests()
       _ = f.handle(.connect)
       _ = f.handle(.installOutput(.success(HooksDocument(command: .install, dryRun: false, result: .installed, exitCode: 0,
                                                          files: [], summary: "", backups: []))))
+      f.finishLinkForTests()
       _ = f.handle(.sessions(0))
       let s = ConnectScreen.make(f)
       #expect(s.primary == ConnectButton(ConnectCopy.meetGuide, .meetGuide))
@@ -368,8 +379,8 @@ private func row(_ state: WidgetRowState, status: String) -> WidgetListRow {
   @Test func glaukaBezClaudePigulkaIMenu() {
     #expect(GlaukaFloatFlags.pill(look: true, needsClaude: true) == [.needsClaude, .hide])
     #expect(GlaukaFloatFlags.pill(look: true) == [.type, .talk], "z Claude Code bez zmian")
-    let menu = GlaukaFloatFlags.menu(muted: false, look: true, lookKey: "⌥V")
-    #expect(menu.filter { !$0.enabled(needsClaude: true) }.map(\.title) == ["Talk", "Look ⌥V"])
+    let menu = GlaukaFloatFlags.menu(muted: false, look: true)
+    #expect(menu.filter { !$0.enabled(needsClaude: true) }.map(\.title) == ["Talk", "Look at my screen"])
     #expect(menu.allSatisfy { $0.enabled(needsClaude: false) })
   }
 
@@ -380,20 +391,11 @@ private func row(_ state: WidgetRowState, status: String) -> WidgetListRow {
     #expect(GlaukaReplyRows.keys(state: b.state!, now: 0).left.map(\.word).contains(NeedsClaude.install))
     // Żądanie jednak wyszło: usługa mówi `no-claude` → zdanie „Needs Claude”, nie „isn't available right now”.
     let f = CommanderClient.failure(status: 503, json: ["ok": false, "error": "Glauka needs Claude Code or Codex. Nothing was sent.",
-                                                        "reason": "no-claude"], route: .plan)
+                                                        "reason": "no-claude"], route: .spawn)
     #expect(f == .needsClaude)
     #expect(BubbleModel.planText(f) == NeedsClaude.glaukaNothingSent)
-    #expect(CommanderClient.failure(status: 503, json: ["ok": false, "error": "x"], route: .plan) == .unavailable,
+    #expect(CommanderClient.failure(status: 503, json: ["ok": false, "error": "x"], route: .spawn) == .unavailable,
             "inna awaria 503: dawne zdanie")
-    #expect(GlaukaDraftClient.failure(status: 503, code: "no-claude") == .needsClaude)
-    #expect(GlaukaDraftClient.failure(status: 503, code: "model-unavailable") == .unavailable)
-  }
-
-  @Test func poleBezClaudeMowiNeedsClaude() {
-    var p = GlaukaPerspectivePicker(ids: [Advisor.hostId], selectedId: Advisor.hostId, advisors: [Advisor.hostId: .host])
-    #expect(p.fieldHint(base: "Ask Glauka") == "Ask Glauka")
-    p.needsClaude = true
-    #expect(p.fieldHint(base: "Ask Glauka") == "needs Claude or Codex")
   }
 
   // MARK: galeria i doradcy
@@ -592,16 +594,6 @@ private func row(_ state: WidgetRowState, status: String) -> WidgetListRow {
   }
 
   // MARK: menu paska
-
-  @Test func menuPaskaBezClaudeWyszarzaDoradcow() {
-    var i = StatusMenuInput()
-    i.glauka = true
-    i.advisors = ["The Physicist"]
-    i.advisorsNeedClaude = true
-    #expect(StatusMenuLayout.entries(i).contains(.perspective(active: "Glauka", names: ["Glauka", "The Physicist"], advisorsNeedClaude: true)))
-    i.advisorsNeedClaude = false
-    #expect(StatusMenuLayout.entries(i).contains(.perspective(active: "Glauka", names: ["Glauka", "The Physicist"])))
-  }
 
   @Test func przewodnikBezClaude() {
     let info = OnboardingScreenInfo(hooksConnected: true, agentsRead: false)

@@ -1,5 +1,5 @@
 // Autopilot Glauki, etap 1, szlif Z10, Z16, Z17, Z18 i Z7 (część aplikacyjna): czyste części — spis zrzutów Look
-// i sprzątanie przy starcie, reakcja na blokadę ekranu, narożniki wokół zrzutu, Enter przy pytaniu o sekret,
+// i sprzątanie przy starcie, reakcja na blokadę ekranu, Enter przy pytaniu o sekret (§16.2: tylko kursor),
 // teksty, numeracja wersji i skracanie ścieżki w „Glauka's desk”, pieczęć warstwy, strażnik `sharingType = .none`.
 // Dane zmyślone.
 import CoreGraphics
@@ -29,40 +29,68 @@ import Testing
   // MARK: Z10b — blokada ekranu
 
   @Test func lockSteps() {
-    #expect(GlaukaLockReaction.steps(lookActive: true, micOn: true, hasShot: true, conversationOpen: false, cardOpen: false)
-      == [.cancelLook, .stopMic, .deleteShot])
-    #expect(GlaukaLockReaction.steps(lookActive: false, micOn: false, hasShot: false, conversationOpen: true, cardOpen: true)
-      == [.closeConversation, .parkCard])
-    #expect(GlaukaLockReaction.steps(lookActive: false, micOn: false, hasShot: false, conversationOpen: false, cardOpen: false).isEmpty)
+    #expect(GlaukaLockReaction.steps(lookActive: true, hasShot: true, conversationOpen: false) == [.cancelLook, .deleteShot])
+    #expect(GlaukaLockReaction.steps(lookActive: false, hasShot: false, conversationOpen: true) == [.closeConversation])
+    #expect(GlaukaLockReaction.steps(lookActive: false, hasShot: false, conversationOpen: false).isEmpty)
   }
 
   @Test func lookLockCancelsWithoutSending() {
     var s = GlaukaLookSession()
-    _ = s.trigger(now: 0, serviceLook: "image")
-    _ = s.shotReady(name: "20301101-120000-aaaaaa", text: "npm test", frontApp: "com.apple.Terminal", now: 10)
-    s.heard("fix the test", now: 20)
+    _ = s.trigger(serviceLook: "image")
+    _ = s.shotReady(name: "20301101-120000-aaaaaa", text: "export TOKEN=ghp_" + String(repeating: "Ab1", count: 12),
+                    frontApp: "com.apple.Terminal")
     let fx = s.lock()
-    #expect(fx == [.stopListening, .deleteShot])
+    #expect(fx == [.deleteShot])
     #expect(!fx.contains { if case .submit = $0 { return true }; return false })
     #expect(s.phase == .idle && s.shot == nil)
     #expect(s.lock().isEmpty, "drugi raz nic")
   }
 
-  // MARK: Z17d — Enter przy pytaniu o sekret
+  // MARK: WP-SUPERAGENT-CC §16.2 — pytanie o sekret tylko kursorem (A-T3)
 
-  @Test func enterPicksDefaultSecretChoice() {
+  /// Sesja Look nie ma wejścia z klawiatury: odpowiedź na sekret przychodzi wyłącznie z kliknięcia (`answerSecret`),
+  /// a Enter/spacja nie trafiają do Look w ogóle (`GlaukaLoopKeyPolicy.routes`).
+  @Test func enterNieWybieraOdpowiedziNaSekret() {
     var s = GlaukaLookSession()
-    _ = s.trigger(now: 0, serviceLook: "image")
+    _ = s.trigger(serviceLook: "image")
     _ = s.shotReady(name: "20301101-120000-aaaaaa", text: "export TOKEN=ghp_" + String(repeating: "Ab1", count: 12),
-                    frontApp: "com.apple.Terminal", now: 10)
-    _ = s.enter(isRepeat: false, now: 20)
+                    frontApp: "com.apple.Terminal")
     guard case .askingSecret = s.phase else { Issue.record("oczekiwane pytanie o sekret"); return }
-    #expect(s.enter(isRepeat: true, now: 30).isEmpty, "przytrzymany Enter nie odpowiada")
-    let fx = s.enter(isRepeat: false, now: 40)
+    for k: UInt16 in [36, 76, 49] {
+      #expect(!GlaukaLoopKeyPolicy.routes(keyCode: k, modifiers: false, source: .owl, lookActive: true))
+      #expect(!GlaukaLoopKeyPolicy.routes(keyCode: k, modifiers: true, source: .other, lookActive: true))
+    }
+    #expect(s.trigger(serviceLook: "image").isEmpty)
+    guard case .askingSecret = s.phase else { Issue.record("pytanie zostaje"); return }
+    // Kursor: „Send text only” = bez obrazu, tekst po masce.
+    let fx = s.answerSecret(.textOnly)
     #expect(fx.first == .deleteShot, "tekst bez obrazu: zrzut kasowany")
-    guard case let .submit(_, look)? = fx.last else { Issue.record("brak submit"); return }
-    #expect(look.shot == nil)
+    guard case let .submit(look)? = fx.last else { Issue.record("brak submit"); return }
+    #expect(look.shot == nil && look.noImage && !look.text.contains("ghp_"))
     #expect(GlaukaLookPolicy.secretDefault == .textOnly)
+  }
+
+  /// Look z kliknięcia: bez mikrofonu, gotowy zrzut idzie od razu; sekret = pytanie; menedżer haseł = zdanie bez
+  /// wysyłki; drugie kliknięcie w trakcie nic nie robi.
+  @Test func lookZKliknieciaBezNasluchu() {
+    var s = GlaukaLookSession()
+    #expect(s.trigger(serviceLook: "image").isEmpty)
+    #expect(s.trigger(serviceLook: "image").isEmpty, "w trakcie zrzutu nic")
+    let fx = s.shotReady(name: "20301101-120000-aaaaaa", text: "Quarterly plan", frontApp: "com.apple.Safari")
+    guard case let .submit(look)? = fx.last else { Issue.record("brak submit"); return }
+    #expect(look.shot == "20301101-120000-aaaaaa" && !look.noImage)
+    #expect(s.phase == .sent)
+
+    var k = GlaukaLookSession()
+    _ = k.trigger(serviceLook: "image")
+    #expect(k.shotReady(name: "n1", text: "key sk-ant-" + String(repeating: "x", count: 20), frontApp: nil).isEmpty)
+    guard case .askingSecret = k.phase else { Issue.record("pytanie o sekret"); return }
+    #expect(k.trigger(serviceLook: "image").isEmpty)
+
+    var p = GlaukaLookSession()
+    _ = p.trigger(serviceLook: "image")
+    let r = p.shotReady(name: "n2", text: "", frontApp: "com.1password.1password")
+    #expect(r.contains(.say(GlaukaLookPolicy.refuseSentence)) && !r.contains { if case .submit = $0 { return true }; return false })
   }
 
   // MARK: Z17 — teksty
@@ -77,14 +105,7 @@ import Testing
     #expect(GlaukaHotkey.optionV.settingsSentence(typed: nil) == nil)
   }
 
-  // MARK: Z7 — znak „layer-changed” w szkicu
-
-  @Test func draftNotices() {
-    let d = GlaukaDraft.decode(["id": "d_1", "prompt": "Fix it.", "notices": ["layer-changed", "from-the-future", 3]])
-    #expect(d?.notices == ["layer-changed"])
-    #expect(d?.noticeSentence == "Your style file changed outside the desk. Review it in Agent Gallery.")
-    #expect(GlaukaDraft.decode(["id": "d_2", "prompt": "Fix it."])?.noticeSentence == nil)
-  }
+  // MARK: Z7 — znak „layer-changed” w warstwie
 
   @Test func layerChangedOutside() {
     let o: [String: Any] = ["layers": [
@@ -130,24 +151,6 @@ import Testing
     #expect(GlaukaDeskText.shortPath("/a", home: "") == "/a")
   }
 
-  // MARK: Z16a — narożniki
-
-  @Test func cornersVisibilityAndGeometry() {
-    let r = CGRect(x: 100, y: 100, width: 400, height: 300)
-    #expect(GlaukaCorners.visible(phase: .listening, shotDropped: false, shotRect: r))
-    #expect(!GlaukaCorners.visible(phase: .listening, shotDropped: true, shotRect: r), "× zdejmuje rogi")
-    #expect(!GlaukaCorners.visible(phase: .sent, shotDropped: false, shotRect: r))
-    #expect(!GlaukaCorners.visible(phase: .idle, shotDropped: false, shotRect: r), "Esc zdejmuje rogi")
-    #expect(!GlaukaCorners.visible(phase: .listening, shotDropped: false, shotRect: nil))
-    #expect(GlaukaCorners.frame(shotRect: r, screen: CGRect(x: 0, y: 0, width: 1440, height: 900)) == r.insetBy(dx: -6, dy: -6))
-    let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
-    #expect(GlaukaCorners.frame(shotRect: screen, screen: screen) == screen, "cały ekran: rogi na krawędziach")
-    let segs = GlaukaCorners.segments(size: CGSize(width: 200, height: 100))
-    #expect(segs.count == 4 && segs.allSatisfy { $0.count == 3 })
-    #expect(segs[0][1] == CGPoint(x: 1, y: 99) && segs[0][2] == CGPoint(x: 14, y: 99))
-    #expect(GlaukaCorners.arm == 14 && GlaukaCorners.thickness == 2 && GlaukaCorners.opacity == 0.8)
-  }
-
   // MARK: Z10a — strażnik struktury
 
   /// Z1 (2026-11-18): okna Glauki widoczne na zrzutach (`.readOnly`) i zarejestrowane w `GlaukaShareGuard`, który
@@ -155,9 +158,7 @@ import Testing
   @Test func panelsFollowCaptureSetting() throws {
     let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent().appendingPathComponent("Sources/moduleONE")
-    for (file, cls, kind) in [("Widget/GlaukaPetPanel.swift", "class GlaukaPetPanel", ".owl"),
-                              ("Widget/GlaukaDraftCardView.swift", "class GlaukaCardPanel", ".card"),
-                              ("Widget/GlaukaCornersPanel.swift", "class GlaukaCornersPanel", ".corners")] {
+    for (file, cls, kind) in [("Widget/GlaukaPetPanel.swift", "class GlaukaPetPanel", ".owl")] {
       let src = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
       guard let start = src.range(of: cls) else { Issue.record("brak \(cls)"); continue }
       let body = src[start.upperBound...].prefix(1_600)
@@ -166,6 +167,10 @@ import Testing
     }
     let desk = try String(contentsOf: sources.appendingPathComponent("Glauka/GlaukaDeskWindow.swift"), encoding: .utf8)
     #expect(desk.contains("GlaukaShareGuard.shared.register(window, as: .desk)"))
+    // §16.3: karta szkicu i narożniki zrzutu nie istnieją (Look bez rogów, Draft with agent usunięty).
+    for gone in ["Widget/GlaukaDraftCardView.swift", "Widget/GlaukaCornersPanel.swift"] {
+      #expect(!FileManager.default.fileExists(atPath: sources.appendingPathComponent(gone).path), "\(gone)")
+    }
     for f in ["Vault/VaultWindow.swift", "Vault/VaultAskPanel.swift"] {
       let src = try String(contentsOf: sources.appendingPathComponent(f), encoding: .utf8)
       #expect(src.contains("sharingType = .none") && !src.contains("GlaukaShareGuard"), "\(f): sejf zawsze poza zrzutami")
@@ -173,7 +178,7 @@ import Testing
   }
 
   @Test func captureSettingMapsWindows() {
-    for w: GlaukaShareVisibility.Window in [.card, .owl, .corners, .desk] {
+    for w: GlaukaShareVisibility.Window in [.owl, .desk] {
       #expect(GlaukaShareVisibility.of(w, hideGlauka: false) == .visible)
       #expect(GlaukaShareVisibility.of(w, hideGlauka: true) == .hidden)
     }

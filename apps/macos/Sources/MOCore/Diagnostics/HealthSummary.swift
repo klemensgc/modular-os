@@ -145,7 +145,7 @@ public enum HealthSummary {
 
     switch i.claude {
     case .checking: add("claude", "Claude Code", .info, "Checking…")
-    case .missing: add("claude", "Claude Code", .info, "Not on this Mac. Glauka and advisors can use Codex instead.", .copyClaudeInstall)
+    case .missing: add("claude", "Claude Code", .info, "Not on this Mac. Your Superagent, the owl and the advisors need it; agent cards can use Codex.", .copyClaudeInstall)
     case let .installed(v): add("claude", "Claude Code", .ok, "Installed, version \(v).")
     case let .tooOld(v): add("claude", "Claude Code", .warn, "Version \(v) is older than modularOS needs. Run claude update.")
     }

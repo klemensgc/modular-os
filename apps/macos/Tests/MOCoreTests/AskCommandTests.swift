@@ -30,6 +30,77 @@ private func senders(_ rows: [RightThreadRow]) -> [(mine: Bool, text: String)] {
 }
 
 @Suite struct AskCommandTests {
+  @Test func codexBezClaudeUzywaTejSamejFlagiDlaPoleceniaISkilla() throws {
+    let json = #"{"schema":1,"command":"status","result":"ok","exitCode":0,"skill":"missing","hook":"not-supported","codex":"installed"}"#
+    let runner = FakeCLIRunner(BoundedResult(exit: .code(0), stdout: Data(json.utf8)))
+    let cli = DaemonCLI(location: DaemonLocation(node: "/bin/node", dockd: "/dockd"), environment: [:], cwd: "/", runner: runner)
+    let state = try cli.askLink(.status, codexOnly: true).get()
+    #expect(state.installed && !state.claudeInstalled)
+    _ = cli.askLink(.install, codexOnly: true)
+    _ = cli.askLink(.uninstall, codexOnly: true)
+    _ = cli.agentLinkStatus(codexOnly: true)
+    _ = cli.agentLink(.install(dryRun: false, expect: nil), codexOnly: true)
+    _ = cli.askLink(.status)
+    #expect(runner.calls.map(\.arguments) == [
+      ["/dockd", "ask-link", "status", "--json", "--codex-only"],
+      ["/dockd", "ask-link", "install", "--json", "--codex-only"],
+      ["/dockd", "ask-link", "uninstall", "--json", "--codex-only"],
+      ["/dockd", "agent-link", "status", "--json", "--codex-only"],
+      ["/dockd", "agent-link", "install", "--json", "--codex-only"],
+      ["/dockd", "ask-link", "status", "--json"],
+    ])
+  }
+
+  @Test func codexInstalacjaIBladZgodyBezZapisowClaude() {
+    var only = true, service = false
+    var calls: [String] = []
+    var result = AskLinkState(result: "not-installed", skill: "installed", hook: "not-supported", codex: "missing")
+    let m = AskCommandModel(deps: .init(
+      codexOnly: { only },
+      askLink: { command, scoped in calls.append("\(command.rawValue) \(scoped)"); return .success(result) },
+      commandInstalled: { scoped in calls.append("check \(scoped)"); return false },
+      installCommand: { scoped in calls.append("command \(scoped)"); return true },
+      agentAsks: { on, done in calls.append("agent \(on)"); done(service) },
+      readAgentAsks: { $0(service) }, background: { $0() }, main: { $0() }))
+    m.refresh()
+    #expect(m.phase == .offer && !m.claude)
+    result.result = "partial"
+    result.codex = "foreign"
+    m.install()
+    #expect(m.phase == .failed(AskCommandModel.codexConflict) && !m.claude)
+    #expect(calls == ["status true", "check true", "command true", "install true"])
+    calls = []
+    // Odmowa instalatora, w przeciwieństwie do statusu, nie zawiera pola codex.
+    result = AskLinkState(result: "refused", skill: nil, hook: nil)
+    m.install()
+    #expect(m.phase == .failed(AskCommandModel.codexConflict) && !calls.contains("agent true"))
+    result.result = "installed"
+    result.codex = "installed"
+    m.install()
+    #expect(m.phase == .failed(AskCommandModel.activationFailed))
+    service = true
+    m.install()
+    #expect(m.phase == .done && !m.claude)
+    #expect(AskCommandModel.doneSentence(codex: m.codex, claude: m.claude) == "Codex is ready. Use $ask NAME question.")
+    only = false
+    result.result = "uninstalled"
+    result.codex = "missing"
+    calls = []
+    m.uninstall()
+    #expect(calls == ["agent false", "uninstall true"])
+    #expect(m.phase == .offer)
+    result = .init(result: "ok", skill: "installed", hook: "installed", codex: "installed")
+    m.refresh()
+    #expect(m.phase == .installed && m.claude && calls.last == "status false")
+    only = true
+    service = false
+    m.refresh()
+    #expect(m.phase == .filesOnly("/ask files installed. Agent questions are off.") && !m.claude)
+    service = true
+    m.refresh()
+    #expect(m.phase == .installed && !m.claude && calls.last == "status true")
+  }
+
   /// Etap 3 + 4: prośba agenta czekająca na „Send” to jeden wpis rozmowy jak karta prośby (kto chce wysłać, tekst,
   /// Send · Not now) — bez dymka (nic jeszcze nie wyszło), bez linii stanu i bez wpisu zgody; `needs: "send"` przy
   /// pozycji wychodzącej nie zamienia jej w kartę „Send” trzymanej odpowiedzi.
@@ -70,6 +141,14 @@ private func senders(_ rows: [RightThreadRow]) -> [(mine: Bool, text: String)] {
     #expect(metas(RightThread.rows(t, now: t0, readAt: t0, zone: utc, name: "Nora")) == [RightThread.delivered])
   }
 
+  @Test func codexWidocznyTakzePoOdebraniuOdpowiedzi() {
+    let t = decode([out("mpo_1", "answered", ask: ["by": "codex", "typed": false, "returned": true],
+                        answer: ["text": "8080", "truncated": false, "masked": 0, "at": t0 + 60_000, "viaAgent": true])])
+    let s = senders(RightThread.rows(t, now: t0 + 120_000, readAt: t0, zone: utc, name: "Nora"))
+    #expect(s.first?.text == "Codex asked")
+    #expect(s.last?.text == "Nora’s agent · returned to Codex")
+  }
+
   @Test func sendINotNowIdaDoUslugi() {
     let tr = FakeMPBodyTransport()
     tr.ok("GET peers", ["ok": true, "peers": [] as [Any]])
@@ -108,13 +187,44 @@ private func senders(_ rows: [RightThreadRow]) -> [(mine: Bool, text: String)] {
     #expect(m.phase == .done)
     #expect(log == ["agent-link status", "agent-link install", "ask-link install", "agentAsks true"])
     log = []
+    askResult = AskLinkState(result: "uninstalled", skill: "missing", hook: "missing")
     m.uninstall()
     #expect(m.phase == .offer)
     #expect(log == ["agentAsks false", "ask-link uninstall"], "przełącznik wyłączony przed zdjęciem plików")
+    // WP-MP6: Codex pominięty albo zablokowany (`partial`), część Claude na miejscu = /ask stoi, wiersz zna Codexa.
+    askResult = AskLinkState(result: "partial", skill: "installed", hook: "installed", codex: "foreign")
+    m.install()
+    #expect(m.phase == .done && m.codex == "foreign" && m.claude)
+    // Zdanie po instalacji obiecuje `$ask` tylko ze skillem Codexa.
+    #expect(AskCommandModel.doneSentence(codex: m.codex) == "/ask is on. Claude Code: /ask NAME question.")
+    #expect(AskCommandModel.doneSentence(codex: "installed") == AskCommandModel.doneLine)
+    log = []
     askResult = AskLinkState(result: "refused", skill: nil, hook: nil)
     m.install()
     #expect(m.phase == .failed(AskCommandModel.refusedLine))
     #expect(!log.contains("agentAsks true") || log.filter { $0 == "agentAsks true" }.isEmpty)
+  }
+
+  /// Obcy albo ręcznie zmieniony skill Codexa: instalacja go nie zmieni, więc odczyt nie wraca do „Install /ask” (także
+  /// ze starszej usługi, która podawała wtedy `partial`); brak części Codexa (`missing`) nadal = „Install /ask”.
+  @Test func obcySkillCodexaNieWracaDoInstall() {
+    var status = AskLinkState(result: "partial", skill: "installed", hook: "installed", codex: "foreign")
+    let m = AskCommandModel(deps: AskCommandModel.Deps(
+      askLink: { _ in .success(status) }, commandInstalled: { true }, installCommand: { true },
+      agentAsks: { _, done in done(true) }, background: { $0() }, main: { $0() }))
+    m.refresh()
+    #expect(m.phase == .installed)
+    let fresh = AskCommandModel(deps: AskCommandModel.Deps(
+      askLink: { _ in .success(AskLinkState(result: "ok", skill: "installed", hook: "installed", codex: "foreign")) },
+      commandInstalled: { true }, installCommand: { true }, agentAsks: { _, done in done(true) }, background: { $0() }, main: { $0() }))
+    fresh.refresh()
+    #expect(fresh.phase == .installed)
+    status = AskLinkState(result: "partial", skill: "installed", hook: "installed", codex: "missing")
+    let missing = AskCommandModel(deps: AskCommandModel.Deps(
+      askLink: { _ in .success(status) }, commandInstalled: { true }, installCommand: { true },
+      agentAsks: { _, done in done(true) }, background: { $0() }, main: { $0() }))
+    missing.refresh()
+    #expect(missing.phase == .offer)
   }
 
   /// Polecenie `modularos`: `do ask.install` i `do ask.uninstall` czekają na wynik (`done`), zdjęcie działa także
@@ -142,13 +252,17 @@ private func senders(_ rows: [RightThreadRow]) -> [(mine: Bool, text: String)] {
     status = AskLinkState(result: "partial", skill: "edited", hook: "installed")
     m.commandWord { word = .some($0) }
     #expect(word == .some("partial"))
+    // WP-MP6 §3.9: stara instalacja z samym Claude (Codex brak) = `partial`, więc „Install /ask” staje jeszcze raz.
+    status = AskLinkState(result: "partial", skill: "installed", hook: "installed", codex: "missing")
+    m.commandWord { word = .some($0) }
+    #expect(word == .some("partial"))
     status = AskLinkState(result: "error", skill: nil, hook: nil)
     m.commandWord { word = .some($0) }
     #expect(word == .some(nil), "błąd odczytu = nie wiadomo")
     // Przełącznik usługi odmówił: instalacja nieudana.
     asksOk = false
     m.install { r.append($0) }
-    #expect(r == [true, false] && m.phase == .failed(AskCommandModel.failedLine))
+    #expect(r == [true, false] && m.phase == .failed(AskCommandModel.activationFailed))
     // Zdjęcie z polecenia bez znanego stanu wiersza: przełącznik, potem pliki.
     let fresh = AskCommandModel(deps: AskCommandModel.Deps(
       askLink: { c in log.append("fresh \(c.rawValue)"); return .success(AskLinkState(result: "nothing-to-remove", skill: "missing", hook: "missing")) },
@@ -171,9 +285,108 @@ private func senders(_ rows: [RightThreadRow]) -> [(mine: Bool, text: String)] {
     #expect(r.last == false)
   }
 
+  @Test func usuniecieWymagaZapisuIPlikow() {
+    var saved = false
+    var cli = "uninstalled"
+    var commands: [AskLinkCommand] = []
+    var outcomes: [Bool] = []
+    var statusRead: (() -> Void)?
+    let m = AskCommandModel(deps: .init(
+      askLink: { command in
+        commands.append(command)
+        if command == .status { return .success(.init(result: "ok", skill: "installed", hook: "installed")) }
+        if cli == "no-cli" { return nil }
+        return .success(.init(result: cli, skill: "missing", hook: "missing"))
+      },
+      commandInstalled: { true }, installCommand: { true },
+      agentAsks: { on, done in
+        #expect(!on)
+        done(saved)
+      }, background: { $0() }, main: { block in
+        if commands.last == .status { statusRead = block } else { block() }
+      }))
+    m.refresh()
+    m.uninstall(force: true) { outcomes.append($0) }
+    statusRead?()
+    #expect(m.phase == .removalFailed(AskCommandModel.settingsFailed))
+    #expect(commands == [.status] && outcomes == [false])
+    saved = true
+    for result in ["error", "refused", "installed", "partial", "no-cli"] {
+      cli = result
+      m.uninstall { outcomes.append($0) }
+      #expect(m.phase == .removalFailed(AskCommandModel.removalFailed))
+      #expect(MPYourAgent.askValue(m.phase, codex: nil, claude: true)?.button == MPYourAgent.remove)
+      #expect(outcomes.last == false)
+    }
+    cli = "nothing-to-remove"
+    m.uninstall { outcomes.append($0) }
+    #expect(m.phase == .offer && outcomes == [false, false, false, false, false, false, true])
+    #expect(commands.dropFirst().allSatisfy { $0 == .uninstall })
+  }
+
+  @Test func plikiBezZgodyNieOznaczajaGotowosci() {
+    var on: Bool? = false
+    let m = AskCommandModel(deps: .init(
+      askLink: { _ in .success(.init(result: "ok", skill: "installed", hook: "installed")) },
+      commandInstalled: { true }, installCommand: { true }, agentAsks: { _, _ in Issue.record("Odczyt nie zmienia zgody") },
+      readAgentAsks: { done in done(on) }, background: { $0() }, main: { $0() }))
+    m.refresh()
+    #expect(m.phase == .filesOnly("/ask files installed. Agent questions are off."))
+    on = nil
+    m.refresh()
+    #expect(m.phase == .filesOnly("/ask files installed. Agent status unknown."))
+    on = true
+    m.refresh()
+    #expect(m.phase == .installed)
+  }
+
+  @Test func ustawieniePotwierdzaWartoscZUslugi() {
+    let t = FakeMPBodyTransport()
+    let d = RightPeopleDriver(client: MultiplayerClient(transport: t), isOn: { true }, clock: { t0 })
+    var outcomes: [Bool] = []
+    for value in [true, false] {
+      t.ok("POST agent/settings", ["ok": true, "agentAsks": value])
+      d.setAgentAsks(false) { outcomes.append($0) }
+    }
+    t.ok("POST agent/settings", ["ok": true])
+    d.setAgentAsks(false) { outcomes.append($0) }
+    #expect(outcomes == [false, true, false])
+    var status: [Bool?] = []
+    t.ok("GET agent/settings", ["ok": true, "agentAsks": false])
+    d.readAgentAsks { status.append($0) }
+    t.ok("GET agent/settings", ["ok": true, "agentAsks": 1] as [String: Any])
+    d.readAgentAsks { status.append($0) }
+    t.refuse("GET agent/settings", 503, "not-ready")
+    d.readAgentAsks { status.append($0) }
+    #expect(status == [false, nil, nil])
+  }
+
+  @Test func nieudanaDecyzjaPrzyPytaniuPokazujeBladIPozwalaPonowic() {
+    let t = FakeMPBodyTransport()
+    let d = RightPeopleDriver(client: MultiplayerClient(transport: t), isOn: { true }, clock: { t0 })
+    t.ok("GET peers", ["ok": true, "peers": [] as [Any]])
+    t.ok("GET outbox", ["ok": true, "outbox": [] as [Any]])
+    t.ok("GET thread/\(nora)", ["ok": true, "peerId": nora, "displayName": "Nora", "more": false,
+                                "items": [out("mpa_1", "needs-send", ask: ["by": "claude", "typed": false, "returned": false])]])
+    d.show()
+    d.openThread(nora)
+    for action in ["send", "decline"] {
+      func act() { if action == "send" { d.askSend("mpa_1", confirm: nil) } else { d.askDecline("mpa_1") } }
+      let path = "agent/ask/mpa_1/" + action
+      t.refuse("POST " + path, 503, "not-saved")
+      act()
+      #expect(d.model.askErrors["mpa_1"] != nil && t.posts(path).count == 1)
+      t.ok("POST " + path, ["ok": true])
+      act()
+      #expect(d.model.askErrors.isEmpty && t.posts(path).count == 2)
+    }
+  }
+
   @Test func dokumentAskLink() throws {
     let s = try AskLinkState.decode(Data(#"{"schema":1,"command":"status","result":"ok","exitCode":0,"skill":"installed","hook":"not-supported"}"#.utf8))
-    #expect(s.installed && s.hook == "not-supported")
+    #expect(s.installed && s.hook == "not-supported" && s.codex == nil)
+    let c = try AskLinkState.decode(Data(#"{"schema":1,"command":"install","result":"ok","exitCode":0,"skill":"installed","hook":"installed","codex":"not-needed","paths":{"codexSkill":null}}"#.utf8))
+    #expect(c.installed && c.codex == "not-needed")
     #expect((try? AskLinkState.decode(Data(#"{"schema":2,"result":"ok"}"#.utf8))) == nil)
   }
 }

@@ -299,7 +299,8 @@ public enum SurfaceYield {
     for drop in ["⌘C", "⇥"] where total(l) > room {
       l.left.removeAll { $0.key == drop }
     }
-    if total(l) > room, let i = l.left.firstIndex(where: { $0.key == "↵" }) {
+    // Pozycja wysyłki szkicu do innego Maca nie ma klawisza (tylko klik, D10), ale jej słowo tnie się tak samo.
+    if total(l) > room, let i = l.left.firstIndex(where: { $0.key == "↵" || ($0.key.isEmpty && $0.word.hasSuffix(OwnDraft.enterWordTail)) }) {
       let over = total(l) - room
       let cutChars = Int((over / SurfaceTokens.keyCharWidth).rounded(.up))
       let w = l.left[i].word

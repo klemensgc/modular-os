@@ -1,8 +1,8 @@
 // Pole „+” przewodnika (`WidgetPlus.openGuide`): otwarcie niczego nie uruchamia ani nie zakłada; nigdy „Prepare”, także
 // przy zaznaczonym polu wyboru; Enter przy nietkniętym, podstawionym tekście nie startuje (startuje wyłącznie „Start”);
-// szkic człowieka zostaje; „Start” daje najpierw przygotowanie folderu, a `.spawn` z nazwą „Guide” dopiero z jego
-// udanego wyniku; porażka przed spawnem = zdanie pod polem i ponowny „Start”; rozpoznana odmowa Automatyzacji = zdanie
-// o Terminalu, inne błędy = zwykłe zdanie błędu startu; pole zajęte (`guideBlocked`); po polu przewodnika wraca folder
+// szkic człowieka zostaje; „Start” daje `.openSuperagent` (folder, potem trasa sesji dnia) i nigdy `.spawn`
+// (WP-SUPERAGENT-CC §2.2); porażka = zdanie pod polem i ponowny „Start”; odmowa Automatyzacji (`502 tcc`) = zdanie
+// o Terminalu, inne odmowy trasy = ich zdania; pole zajęte (`guideBlocked`); po polu przewodnika wraca folder
 // zwykłego pola, a projekt przewodnika nie jest domyślnym folderem.
 import Foundation
 import Testing
@@ -22,8 +22,9 @@ import Testing
     e.compactMap { if case let .spawn(_, s) = $0 { return s } else { return nil } }
   }
   func launches(_ e: [WidgetPlusEffect]) -> [(Int, String)] {
-    e.compactMap { if case let .launchGuide(t, p) = $0 { return (t, p) } else { return nil } }
+    e.compactMap { if case let .openSuperagent(t, p) = $0 { return (t, p) } else { return nil } }
   }
+  let reply = SuperagentSessionReply(result: .started, sid: "s", day: "2026-12-14")
   func prepares(_ e: [WidgetPlusEffect]) -> Int { e.filter { if case .prepare = $0 { return true } else { return false } }.count }
 
   @Test func otwarcieNiczegoNieUruchamiaINieZaklada() {
@@ -51,9 +52,10 @@ import Testing
     #expect(p.phase == .compose)
     // To samo dla przykładu z „Show me” (Codex bez Claude Code).
     var e = WidgetPlus()
-    e.update(folders: [folder], defaultId: folder.id, codex: false, opensTerminal: true)
+    e.update(folders: [folder], defaultId: folder.id, claude: false, codex: true, opensTerminal: true)
     _ = e.openExample(HubCopy.firstAgentExample)
     #expect(e.submit().isEmpty && e.phase == .compose)
+    #expect(spawns(e.start()).map(\.provider) == ["codex"])
     // Po zmianie tekstu pole zachowuje się jak zwykle: Enter = „Start” (u przewodnika: przygotowanie folderu).
     p.type(AgentGuideSkill.prompt + " I mostly write docs.")
     #expect(!p.untouched)
@@ -61,7 +63,19 @@ import Testing
     #expect(launches(fx).count == 1 && spawns(fx).isEmpty && prepares(fx) == 0)
   }
 
-  @Test func startPrzygotowujeFolderPotemSpawnZNazwaGuide() throws {
+  /// WP-SUPERAGENT-CC §2.2: pole przewodnika nigdy nie daje `.spawn`; Claude Code sprawdza usługa (`409 no-claude`
+  /// wraca jako zdanie pod polem).
+  @Test func startNigdyNieDajeSpawn() throws {
+    var p = WidgetPlus()
+    _ = p.openGuide(guide)
+    let launch = try #require(launches(p.start()).first)
+    let fx = p.guideReady(token: launch.0, .failure(.init(SuperagentSessionClient.sentence(.noClaude))))
+    #expect(spawns(fx).isEmpty && p.phase == .compose && p.notice == SuperagentSessionCopy.noClaude)
+    let again = try #require(launches(p.start()).first)
+    #expect(spawns(p.guideReady(token: again.0, .success(reply))).isEmpty && !p.open)
+  }
+
+  @Test func startOtwieraSesjeSuperagenta() throws {
     var p = WidgetPlus()
     p.restoreAssist(true)
     _ = p.openGuide(guide)
@@ -72,13 +86,8 @@ import Testing
     // Drugi klik w trakcie: nic.
     #expect(p.start().isEmpty)
     // Stary token nic nie robi.
-    #expect(p.guideReady(token: l.0 - 1, .success(folder)).isEmpty)
-    let go = p.guideReady(token: l.0, .success(folder))
-    let s = try #require(spawns(go).first)
-    #expect(s == CommanderSpawn(project: folder.id, projectLabel: folder.label, prompt: AgentGuideSkill.prompt,
-                                provider: "claude", name: "Guide"))
-    #expect(p.started(token: l.0, .success(SpawnReply(spawnId: "s_1", provider: "claude", target: "terminal", id: nil,
-                                                      projectLabel: nil))) == [.log("plus.started ok")])
+    #expect(p.guideReady(token: l.0 - 1, .success(reply)).isEmpty)
+    #expect(p.guideReady(token: l.0, .success(reply)) == [.log("plus.guide started")])
     #expect(!p.open && p.guide == nil)
   }
 
@@ -98,23 +107,21 @@ import Testing
     var p = WidgetPlus()
     _ = p.openGuide(guide)
     let l = try #require(launches(p.start()).first)
-    _ = p.guideReady(token: l.0, .success(folder))
-    _ = p.started(token: l.0, .failure(.badResponse), automationDenied: true)
+    _ = p.guideReady(token: l.0, .failure(.init(SuperagentSessionClient.sentence(.tcc))))
     let n = try #require(p.notice)
     #expect(n == WidgetPlusCopy.guideTerminal)
     #expect(n.contains("Terminal") && n.contains("Automation") && !n.contains("Glauka"))
     #expect(p.phase == .compose && p.guide != nil)
   }
 
-  /// Inny błąd startu (inne 502, inne 5xx, odpowiedź nie do odczytania): zwykłe zdanie błędu, bez zdania o Automation.
+  /// Inny błąd trasy: zwykłe zdanie, bez zdania o Automation.
   @Test func innyBladStartuToZwykleZdanie() throws {
-    for e in [CommanderFailure.badResponse, .status(500), .unavailable] {
+    for e in [SuperagentSessionFailure.hostError, .offline, .busy, .unsafeMode, .rateLimit(retryAfterMs: 3000)] {
       var p = WidgetPlus()
       _ = p.openGuide(guide)
       let l = try #require(launches(p.start()).first)
-      _ = p.guideReady(token: l.0, .success(folder))
-      _ = p.started(token: l.0, .failure(e))
-      #expect(p.notice == BubbleModel.spawnText(e) && p.notice != WidgetPlusCopy.guideTerminal, "\(e)")
+      _ = p.guideReady(token: l.0, .failure(.init(SuperagentSessionClient.sentence(e))))
+      #expect(p.notice == SuperagentSessionClient.sentence(e) && p.notice != WidgetPlusCopy.guideTerminal, "\(e)")
     }
   }
 
@@ -150,19 +157,18 @@ import Testing
     #expect(p.folder == site)
     _ = p.openGuide(guide)
     let l = try #require(launches(p.start()).first)
-    _ = p.guideReady(token: l.0, .success(folder))
-    _ = p.started(token: l.0, .success(SpawnReply(spawnId: "s_1", provider: "claude", target: "terminal", id: nil, projectLabel: nil)))
-    #expect(!p.open && p.folder == site && p.guideFolders == [folder.id])
-    p.update(folders: [site, folder], defaultId: folder.id, codex: false, opensTerminal: true)
+    _ = p.guideReady(token: l.0, .success(reply))
+    // Folder przewodnika rozpoznaje sterownik z migawki (`guideFolders` w `update`), nie wynik „Start”.
+    #expect(!p.open && p.folder == site)
+    p.update(folders: [site, folder], defaultId: folder.id, codex: false, opensTerminal: true, guideFolders: [folder.id])
     _ = p.toggle()
     #expect(p.folder == site, "zwykłe pole z folderem przewodnika")
     // Bez folderu sprzed przewodnika: domyślny z migawki, bez projektu przewodnika.
     var q = WidgetPlus()
     _ = q.openGuide(guide)
     let m = try #require(launches(q.start()).first)
-    _ = q.guideReady(token: m.0, .success(folder))
-    _ = q.started(token: m.0, .success(SpawnReply(spawnId: "s_2", provider: "claude", target: "terminal", id: nil, projectLabel: nil)))
-    q.update(folders: [folder, site], defaultId: folder.id, codex: false, opensTerminal: true)
+    _ = q.guideReady(token: m.0, .success(reply))
+    q.update(folders: [folder, site], defaultId: folder.id, codex: false, opensTerminal: true, guideFolders: [folder.id])
     _ = q.toggle()
     #expect(q.folder == site)
     // Człowiek wybiera folder przewodnika sam: wybór zostaje przy kolejnej migawce.

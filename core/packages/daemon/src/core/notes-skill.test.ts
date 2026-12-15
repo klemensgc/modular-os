@@ -12,7 +12,7 @@ import { generate } from "../../scripts/gen-notes-skill-fixture.mjs";
 import { lintFile } from "./glauka-vault-lint";
 import { SCHEMA_MD, Vault } from "./glauka-vault";
 import { guideCommandAllowed } from "./guide-bash-guard";
-import { readSuperagentFile } from "./superagent-file";
+import { readSuperagentFile, ROUTING_END, ROUTING_HEADING, ROUTING_START } from "./superagent-file";
 
 const TMP = existsSync("/private/tmp") ? "/private/tmp" : "/tmp";
 const ROOT = process.env.MC_DAEMON_ROOT;
@@ -370,6 +370,22 @@ test("notes-skill: każda notatka trafia też do „What your superagent knows�
     assert.equal(r.state, "notes");
     assert.match(r.text!, /I am Nora\. I review every diff myself\./);
     assert.match(r.text!, /Plan before work/);
+  } finally { s.done(); }
+});
+
+test("notes-skill: `notes superagent` i nowa notatka nie ruszają bloku modularos:routing (etap 6)", async (t) => {
+  if (!ROOT) return t.skip("brak MC_DAEMON_ROOT");
+  const s = setup();
+  try {
+    assert.equal(s.run(["write"], JSON.stringify(topic)).code, 0);
+    const block = `\n${ROUTING_HEADING}\n${ROUTING_START}\n- pricing questions → shop-site · past sessions\n${ROUTING_END}\n`;
+    writeFileSync(s.superagent, readFileSync(s.superagent, "utf8") + block);
+    const pref = { type: "preference", slug: "plan-first", title: "Plan first", state: "Show the plan before changing files.", confidence: "high", evidence: ["p002"] };
+    assert.equal(s.run(["write"], JSON.stringify(pref)).code, 0);
+    s.run(["superagent"]);
+    const after = readFileSync(s.superagent, "utf8");
+    assert.ok(after.endsWith(block), "the routing block stays byte for byte");
+    assert.match(after, /Plan first/);
   } finally { s.done(); }
 });
 

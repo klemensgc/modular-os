@@ -67,7 +67,6 @@ struct GlaukaDodatekWylaczonyTests {
       let lines = try #require(body.lines, "\(reason): the list of agents")
       let all = lines.lines + lines.drawer + [lines.auto].compactMap { $0 }
       #expect(!all.contains { $0.name == "Glauka" || $0.sentence.contains(Self.remark) }, "\(reason): \(all.map(\.sentence))")
-      #expect(lines.superLine == nil)
       #expect(!WidgetGlaukaButton.shows(expanded: true, glaukaOn: false, body: lines, listening: false),
               "\(reason): no Glauka button with the microphone")
     }

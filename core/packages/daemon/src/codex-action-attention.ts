@@ -1,4 +1,6 @@
 /** Stan lokalnego wywołania. Na tablicę trafia tylko etykieta pytania lub ogólny opis pobrania. */
+import { strongSecretKinds } from "./core/journal-mask";
+
 export interface CodexAction {
   kind: "question" | "download";
   text: string;
@@ -36,7 +38,7 @@ export class CodexActionTracker {
     } catch { /* Nieznany format odpowiedzi. */ }
   }
 
-  read(type: string, p: any, at: number): void {
+  read(type: string, p: any, at: number, hideQuestion = false): void {
     if (type === "event_msg") {
       if (["task_started", "task_complete", "turn_aborted"].includes(p.type)) this.calls.clear();
       return;
@@ -50,7 +52,7 @@ export class CodexActionTracker {
     if (typeof id !== "string" || !id || id.length > 256) return;
     if (p.type === "function_call_output") return this.result(id);
     if (p.type !== "function_call" || typeof p.arguments !== "string") return;
-    const question = (!p.namespace || p.namespace === "functions")
+    const question = (!p.namespace || p.namespace === "functions" || p.namespace === "message_user")
       && ["request_user_input", "request_user_input_async"].includes(p.name);
     const browser = p.namespace === "mcp__cua_repl" && p.name === "js";
     if (!question && !browser) return;
@@ -60,7 +62,9 @@ export class CodexActionTracker {
         const questions = new Map<number, string>();
         for (const [i, q] of args.questions.entries()) {
           const label = q?.question || q?.title;
-          questions.set(i, typeof label === "string" ? label.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 240) || "answer in Codex" : "answer in Codex");
+          const safe = !hideQuestion && typeof label === "string" && label.length <= 4096 && !strongSecretKinds(label).length
+            ? label.replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, " ").trim().slice(0, 240) : "";
+          questions.set(i, safe || "answer in Codex");
         }
         this.calls.set(id, { action: { kind: "question", text: questions.get(0)!, at },
           questions: p.name === "request_user_input_async" ? questions : undefined });

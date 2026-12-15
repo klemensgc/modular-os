@@ -43,6 +43,8 @@ export interface DockPaths {
   /** Claude Code transcripts read for Multiplayer answers: ~/.claude/projects; in a sandbox (MC_DOCK_DIR) <dir>/claude-projects,
    *  so a sandbox never reads the real transcripts. */
   multiplayerSessionsRoot: string;
+  /** Recent projects for Multiplayer. An isolated instance never inherits the user's Codex history. */
+  multiplayerCodexSessionsRoot: string;
   label: string;
   /** <dir>/daemon */
   bundleDir: string;
@@ -176,6 +178,7 @@ export function resolveDockPaths(input: ResolveDockPathsInput = {}): DockPaths {
   return {
     home, dir, custom, port, remotePort, peerPort, label,
     multiplayerDir: join(dir, "multiplayer"),
+    multiplayerCodexSessionsRoot: custom && !env.MC_DOCK_CODEX_DIR?.trim() ? join(dir, "codex-sessions") : join(codexDir, "sessions"),
     multiplayerSessionsRoot: custom ? join(dir, "claude-projects") : join(home, ".claude", "projects"),
     bundleDir, bundle: join(bundleDir, "dockd.cjs"),
     lock: join(dir, "dockd.lock"),

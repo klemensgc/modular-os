@@ -384,7 +384,7 @@ final class GuideStageModel: ObservableObject {
 
   var petActions: GlaukaPetActions {
     var a = GlaukaPetActions()
-    a.togglePerspectiveMenu = { [weak self] in
+    a.tapFigure = { [weak self] in
       guard let self, self.scene == .glauka else { return }
       self.act()
       self.user.petOut = true

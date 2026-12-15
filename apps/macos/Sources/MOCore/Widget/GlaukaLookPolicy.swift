@@ -1,5 +1,7 @@
 // Autopilot Glauki, etap 1, pakiet F3-APP (projekt §2 stan 1b, §10 „Treść zrzutu”, „Sekrety na zrzucie”): co wolno
-// wysłać po ⌥V i pętla „patrzy i słucha”. Aplikacja zawsze czyta tekst ze zrzutu lokalnie (Vision) i puszcza go przez
+// wysłać z Look. WP-SUPERAGENT-CC §16.2: Look rusza wyłącznie kliknięciem (menu sowy „Look at my screen”, oko w kapsule),
+// bez skrótu i bez nasłuchu, i idzie do sesji dnia Superagenta; pytanie o sekret tylko kursorem (Enter i spacja nic
+// nie wybierają; pętla „patrzy i słucha” usunięta w 2.10.0). Aplikacja zawsze czyta tekst ze zrzutu lokalnie (Vision) i puszcza go przez
 // reguły sekretów: trafienie = pytanie „Send text only / Send anyway / Cancel” (domyślnie sam tekst po maskowaniu).
 // Menedżery haseł na wierzchu = zdanie bez zrzutu. Usługa w trybie `look:"text"` = zawsze bez obrazu.
 // Czyste typy, bez AppKit i Vision. Logi tylko klasami (rodzaj sekretu, liczby), nigdy tekst.
@@ -17,7 +19,7 @@ public enum GlaukaLookPolicy {
   public static let secretQuestion = "This shot seems to show a key."
   /// Z17d: drugi wiersz pytania o sekret.
   public static let secretNote = "Text only hides the key and sends no picture."
-  /// Z17d: wybór domyślny (pomarańczowy, Enter).
+  /// Z17d: wybór wyróżniony (pomarańczowy). §16.2: wybiera go tylko kursor, nigdy Enter.
   public static let secretDefault: GlaukaSecretChoice = .textOnly
   /// Z17b: pusta lista adresatów w karcie.
   public static let noAgents = "No agents to send to. Copy the prompt instead."
@@ -185,7 +187,7 @@ public enum GlaukaLookDecision: Equatable, Sendable {
 /// Odpowiedź na pytanie o sekret.
 public enum GlaukaSecretChoice: String, Equatable, Sendable { case textOnly, anyway, cancel }
 
-/// `look` w ciele `POST /api/glauka/draft`.
+/// Look do sesji dnia (`SuperagentSessionRequest.look`, WP-SUPERAGENT-CC §16.2): zrzut, tekst, aplikacja z przodu.
 public struct GlaukaLookPayload: Equatable, Sendable {
   public var shot: String?
   public var text: String
@@ -221,264 +223,125 @@ public struct GlaukaLookPayload: Equatable, Sendable {
   }
 }
 
-// MARK: - pętla „patrzy i słucha” (stan 1b)
+// MARK: - Look z kliknięcia (WP-SUPERAGENT-CC §16.2)
 
 public enum GlaukaLookPhase: Equatable, Sendable {
   case idle
-  /// Zrzut w toku (rogi, miniatura jeszcze pusta).
+  /// Zrzut w toku.
   case shooting
-  /// Linia pod wcięciem: miniatura z ×, fala, słowa.
-  case listening
-  /// Sekret na zrzucie: pytanie przed wysłaniem.
+  /// Sekret na zrzucie: pytanie przed wysłaniem (odpowiada tylko kursor).
   case askingSecret(kinds: [String])
-  /// Galeria 1A: nagranie zakończone, czekamy na tekst silnika bez wyników częściowych („Transcribing…”).
-  case transcribing
-  /// Wysłane do usługi („Looking…”).
+  /// Wysłane do sesji dnia (czeka na wynik trasy).
   case sent
 }
 
 public enum GlaukaLookEffect: Equatable, Sendable {
-  case startListening
-  case stopListening
-  /// Galeria 1A: zakończ nagranie i przepisz je (nie kasuj) — tekst wraca przez `finalText(_:now:)`.
-  case finishListening
   case deleteShot
-  case submit(message: String, look: GlaukaLookPayload)
+  case submit(GlaukaLookPayload)
   case say(String)
 }
 
+/// Look z kliknięcia: zrzut → reguły (menedżer haseł = zdanie, sekret = pytanie kursorem) → wysyłka do sesji dnia.
+/// Bez mikrofonu, bez słów i bez skrótu.
 public struct GlaukaLookSession: Equatable, Sendable {
-  public static let silenceMs: Double = 3_000
-  /// Galeria 1A (projekt §1.1): stałe pętli bez wyników częściowych.
-  public static let noVoiceMs: Double = 3_000
-  public static let endSilenceMs: Double = 1_500
-  public static let transcribeTimeoutMs: Double = 12_000
-  public static let maxListenMs: Double = 60_000
-  public static let noTextSentence = "I couldn't turn that into text. Sent the shot only."
-
   public private(set) var phase: GlaukaLookPhase = .idle
   public private(set) var shot: String?
   public private(set) var text = ""
   public private(set) var frontApp: String?
-  public private(set) var heard = ""
-  public private(set) var startedAt: Double = 0
-  public private(set) var lastWordAt: Double?
-  /// Galeria 1A: ostatnia próbka poziomu ponad próg mowy (głos bez słów, np. whisper).
-  public private(set) var lastVoiceAt: Double?
-  /// Silnik daje wyniki częściowe (dictation, sf). false = whisper: koniec mowy liczony z ciszy.
-  public private(set) var livePartials = true
-  public private(set) var transcribingSince: Double?
   public private(set) var serviceLook: String?
-  /// Właściciel wyrzucił zrzut (×): idzie sama wiadomość.
-  public private(set) var shotDropped = false
 
   public init() {}
 
   public var active: Bool { phase != .idle && phase != .sent }
 
-  /// Był głos albo słowa — nagrania nie wolno skasować bez przepisania.
-  public var spoke: Bool { lastVoiceAt != nil || !heard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-
-  /// Liczba słów usłyszanych (do logu: liczba, nigdy treść).
-  public var words: Int { heard.split(whereSeparator: { $0.isWhitespace }).count }
-
-  /// Silnik znany dopiero po starcie nagrania.
-  public mutating func setEngine(livePartials: Bool) { self.livePartials = livePartials }
-
-  /// Poziom dźwięku ponad próg mowy (`AutoEndpoint.speechLevel`).
-  public mutating func voice(now: Double) {
-    guard phase == .listening || phase == .shooting else { return }
-    lastVoiceAt = now
-  }
-
-  /// Końcowy tekst nagrania (nil = silnik nic nie oddał). Po nim idzie wysyłka.
-  public mutating func finalText(_ t: String?, now: Double) -> [GlaukaLookEffect] {
-    guard phase == .transcribing || phase == .listening else { return [] }
-    if let t, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { heard = t; lastWordAt = now }
-    let empty = heard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    phase = .listening
-    transcribingSince = nil
-    var fx = submit(now: now, force: true)
-    if empty, spokeWithoutText, fx.contains(where: { if case .submit = $0 { return true }; return false }) {
-      fx.append(.say(GlaukaLookSession.noTextSentence))
-    }
-    return fx
-  }
-
-  private var spokeWithoutText: Bool { lastVoiceAt != nil }
-
-  /// Ręczne wysłanie (⌥V, Enter, klik w sowę, „Send” w linii): po głosie najpierw przepisanie, potem wysyłka.
-  public mutating func requestSend(now: Double) -> [GlaukaLookEffect] {
-    // `submit` sam kieruje do przepisania, gdy był głos, a tekstu brak (whisper; spóźniony silnik z wynikami).
-    submit(now: now)
-  }
-
-  private mutating func beginTranscribing(now: Double) -> [GlaukaLookEffect] {
-    phase = .transcribing
-    transcribingSince = now
-    return [.finishListening]
-  }
-
-  /// ⌥V w spoczynku: zrzut rusza, mikrofon od razu.
-  public mutating func trigger(now: Double, serviceLook: String?, livePartials: Bool = true) -> [GlaukaLookEffect] {
+  /// Kliknięcie „Look at my screen” albo oka: zrzut rusza. W trakcie Look kolejne kliknięcie nic nie robi.
+  public mutating func trigger(serviceLook: String?) -> [GlaukaLookEffect] {
     switch phase {
     case .idle, .sent:
       self = GlaukaLookSession()
       phase = .shooting
-      startedAt = now
       self.serviceLook = serviceLook
-      self.livePartials = livePartials
-      return [.startListening]
-    case .listening:
-      // Drugie ⌥V = wyślij wcześniej (po głosie: najpierw przepisanie).
-      return requestSend(now: now)
-    case .shooting, .askingSecret, .transcribing:
+      return []
+    case .shooting, .askingSecret:
       return []
     }
   }
 
-  public mutating func shotReady(name: String?, text: String, frontApp: String?, now: Double) -> [GlaukaLookEffect] {
+  /// Zrzut gotowy: menedżer haseł = zdanie bez zrzutu, sekret = pytanie, inaczej wysyłka od razu.
+  public mutating func shotReady(name: String?, text: String, frontApp: String?) -> [GlaukaLookEffect] {
     guard phase == .shooting else { return name == nil ? [] : [.deleteShot] }
-    if GlaukaLookPolicy.isPasswordManager(frontApp) {
-      phase = .idle
-      return (name == nil ? [] : [.deleteShot]) + [.stopListening, .say(GlaukaLookPolicy.refuseSentence)]
-    }
     shot = name
     self.text = text
     self.frontApp = frontApp
-    phase = .listening
-    startedAt = now
-    return []
-  }
-
-  /// Zrzut się nie udał (brak zgody, błąd): zdanie, koniec pętli.
-  public mutating func shotFailed(_ sentence: String) -> [GlaukaLookEffect] {
-    guard active else { return [] }
-    phase = .idle
-    return [.stopListening, .say(sentence)]
-  }
-
-  public mutating func heard(_ partial: String, now: Double) {
-    guard phase == .listening || phase == .shooting else { return }
-    let t = partial.trimmingCharacters(in: .whitespacesAndNewlines)
-    if t != heard.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { lastWordAt = now }
-    heard = partial
-  }
-
-  /// × na miniaturze.
-  public mutating func dropShot() -> [GlaukaLookEffect] {
-    guard phase == .listening, shot != nil || !text.isEmpty else { return [] }
-    shotDropped = true
-    shot = nil
-    text = ""
-    return [.deleteShot]
-  }
-
-  /// Takt: 3 s od startu bez słowa i bez głosu = idzie sam zrzut (kasowanie nagrania niczego nie gubi).
-  /// Bez wyników częściowych: 1,5 s ciszy po głosie = koniec nagrania i przepisanie. Przepisanie > 12 s = sam zrzut.
-  public mutating func tick(now: Double) -> [GlaukaLookEffect] {
-    if phase == .transcribing, let t0 = transcribingSince, now - t0 >= GlaukaLookSession.transcribeTimeoutMs {
-      return finalText(nil, now: now)
-    }
-    guard phase == .listening else { return [] }
-    if lastWordAt == nil, lastVoiceAt == nil, !shotDropped, now - startedAt >= GlaukaLookSession.noVoiceMs {
-      return submit(now: now)
-    }
-    if !livePartials, let v = lastVoiceAt, now - v >= GlaukaLookSession.endSilenceMs { return beginTranscribing(now: now) }
-    if spoke, now - startedAt >= GlaukaLookSession.maxListenMs { return beginTranscribing(now: now) }
-    return []
-  }
-
-  /// Wysyłka z tym, co już usłyszane. Po głosie bez tekstu kieruje do przepisania (chyba że `force`).
-  public mutating func submit(now: Double, force: Bool = false) -> [GlaukaLookEffect] {
-    guard phase == .listening else { return [] }
-    if !force, spoke, heard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return beginTranscribing(now: now) }
-    let message = heard.trimmingCharacters(in: .whitespacesAndNewlines)
-    if shotDropped && message.isEmpty {
-      phase = .idle
-      return [.stopListening]
-    }
     switch GlaukaLookDecision.decide(frontBundle: frontApp, text: text, serviceLook: serviceLook) {
     case let .refuse(s):
       phase = .idle
-      return [.stopListening, .deleteShot, .say(s)]
+      return (name == nil ? [] : [.deleteShot]) + [.say(s)]
     case let .ask(kinds):
       phase = .askingSecret(kinds: kinds)
-      return [.stopListening]
+      return []
     case let .send(noImage):
-      guard let look = GlaukaLookPayload.make(shot: shot, text: text, frontApp: frontApp, noImage: noImage) else { return [] }
+      guard let look = GlaukaLookPayload.make(shot: shot, text: text, frontApp: frontApp, noImage: noImage) else {
+        phase = .idle
+        return shot == nil ? [] : [.deleteShot]
+      }
       phase = .sent
-      var fx: [GlaukaLookEffect] = [.stopListening]
-      if noImage, shot != nil { fx.append(.deleteShot) }
-      fx.append(.submit(message: message, look: look))
-      return fx
+      return (noImage && shot != nil ? [.deleteShot] : []) + [.submit(look)]
     }
   }
 
+  /// Zrzut się nie udał (brak zgody, błąd): zdanie, koniec.
+  public mutating func shotFailed(_ sentence: String) -> [GlaukaLookEffect] {
+    guard active else { return [] }
+    phase = .idle
+    return [.say(sentence)]
+  }
+
+  /// Odpowiedź na pytanie o sekret — wyłącznie kliknięciem w pigułkę.
   public mutating func answerSecret(_ c: GlaukaSecretChoice) -> [GlaukaLookEffect] {
     guard case .askingSecret = phase else { return [] }
-    let message = heard.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let look = GlaukaLookPayload.make(shot: shot, text: text, frontApp: frontApp, noImage: serviceLook == "text",
                                             choice: c) else {
       phase = .idle
-      return [.deleteShot]
+      return shot == nil ? [] : [.deleteShot]
     }
     phase = .sent
-    return (look.shot == nil && shot != nil ? [.deleteShot] : []) + [.submit(message: message, look: look)]
+    return (look.shot == nil && shot != nil ? [.deleteShot] : []) + [.submit(look)]
   }
 
-  /// Z17d: Enter przy pytaniu o sekret wybiera domyślne „Send text only”; w nasłuchu = wyślij (jak ⌥V).
-  /// Powtórzenie klawisza (przytrzymany Enter, który zadał pytanie) nie odpowiada.
-  public mutating func enter(isRepeat: Bool, now: Double) -> [GlaukaLookEffect] {
-    switch phase {
-    case .askingSecret: return isRepeat ? [] : answerSecret(GlaukaLookPolicy.secretDefault)
-    case .listening: return requestSend(now: now)
-    default: return []
-    }
-  }
-
-  /// Z10b: blokada ekranu albo zmiana sesji — pętla gaśnie bez wysyłki, zrzut kasowany.
+  /// Z10b: blokada ekranu albo zmiana sesji — Look gaśnie bez wysyłki, zrzut kasowany.
   public mutating func lock() -> [GlaukaLookEffect] {
     guard active else { return shot == nil ? [] : [.deleteShot] }
     phase = .idle
-    let fx: [GlaukaLookEffect] = [.stopListening] + (shot == nil ? [] : [.deleteShot])
+    let fx: [GlaukaLookEffect] = shot == nil ? [] : [.deleteShot]
     shot = nil
     return fx
   }
 
-  /// Esc: anuluje wszystko (nagranie i zrzut).
+  /// Esc (także globalny przy pytaniu o sekret) albo „Cancel”: zrzut kasowany, nic nie idzie.
   public mutating func cancel() -> [GlaukaLookEffect] {
     guard active else { return [] }
     phase = .idle
-    return [.stopListening] + (shot == nil ? [] : [.deleteShot])
+    return shot == nil ? [] : [.deleteShot]
   }
 
   public mutating func finish() { phase = .idle }
 }
 
-// MARK: - Galeria 1A: zdania linii Look (projekt §1.1, „Co widać”)
+/// Klawisze przy Look (WP-SUPERAGENT-CC §16.2, §16.6): pytanie o sekret odpowiada tylko na kursor; jedyny klawisz to
+/// Esc, który anuluje (niczego nie wysyła) — także z innego programu, bo fokus zostaje zwykle tam, skąd zrobiono zrzut.
+public enum GlaukaLoopKeyPolicy {
+  /// Okno modularOS, z którego przyszedł klawisz: okno postaci albo inne.
+  public enum Source: Equatable, Sendable { case owl, other }
 
-public enum GlaukaLookLineText {
-  public static let listeningNoPartials = "Listening… your words show up when you stop"
-  public static let transcribing = "Transcribing…"
-  public static let idleHint = "Say something, or nothing"
-
-  /// Tekst w linii pod wcięciem; `nil` heard = nic jeszcze nie usłyszano.
-  public static func line(phase: GlaukaLookPhase, heard: String, livePartials: Bool, spoke: Bool) -> String {
-    let h = heard.trimmingCharacters(in: .whitespacesAndNewlines)
-    switch phase {
-    case .shooting: return h.isEmpty ? "Looking…" : h
-    case .transcribing: return transcribing
-    default:
-      if !h.isEmpty { return h }
-      if !livePartials && spoke { return listeningNoPartials }
-      return idleHint
-    }
+  /// Czy klawisz idzie do Look: wyłącznie Esc bez modyfikatorów przy trwającym Look (Enter i spacja nigdy).
+  public static func routes(keyCode: UInt16, modifiers: Bool, source: Source, lookActive: Bool) -> Bool {
+    lookActive && keyCode == 53 && !modifiers
   }
 
-  /// Linia „Looking…” po wysyłce: usłyszane słowa w cudzysłowie, żeby było widać, że weszły do promptu.
-  public static func looking(words: String) -> String {
-    let w = words.trimmingCharacters(in: .whitespacesAndNewlines)
-    return w.isEmpty ? "Looking…" : "Looking… \u{201C}\(w)\u{201D}"
+  /// Esc z innego programu (skrót globalny) tylko przy pytaniu o sekret; skrót zdejmowany z końcem pytania.
+  public static func escapeEverywhere(_ phase: GlaukaLookPhase) -> Bool {
+    if case .askingSecret = phase { return true }
+    return false
   }
 }

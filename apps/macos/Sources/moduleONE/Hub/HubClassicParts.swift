@@ -423,8 +423,6 @@ struct HubClassicBlock: View {
       HubClassicNotice(text: t, mark: .warning)
     case let .notice(t, m):
       HubClassicNotice(text: t, mark: m)
-    case let .drum(list, item):
-      HubClassicItem(item: item, perform: perform).accessibilityHint(list.map(\.name).joined(separator: ", "))
     case let .box(title, text, choices):
       VStack(alignment: .leading, spacing: 8) {
         Text(title).font(HubClassicFont.ui(15, .semibold)).foregroundStyle(HubClassicColor.tx)

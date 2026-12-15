@@ -7,14 +7,16 @@ import Foundation
 public struct MPRunLine: Equatable, Sendable {
   public var taskId: String
   public var name: String
-  /// `queued` | `working` | `needs-person` | `asks-owner`.
+  /// `queued` | `working` | `needs-person` | `asks-owner` | `review` (WP-MP6: szkic czeka na „Send”).
   public var state: String
   public var since: Double
   /// Para (klik otwiera jej rozmowę); nil = starsza usługa.
   public var peerId: String?
+  /// WP-MP6, opcjonalne: ostatni krok agenta (`reading shop-site/pricing.md`, ≤ 80 znaków); nil = starsza usługa.
+  public var now: String?
 
-  public init(taskId: String, name: String, state: String, since: Double, peerId: String? = nil) {
-    self.taskId = taskId; self.name = name; self.state = state; self.since = since; self.peerId = peerId
+  public init(taskId: String, name: String, state: String, since: Double, peerId: String? = nil, now: String? = nil) {
+    self.taskId = taskId; self.name = name; self.state = state; self.since = since; self.peerId = peerId; self.now = now
   }
 
   /// Najwyżej tyle wierszy; reszta jako „+N” przy ostatnim.
@@ -27,13 +29,16 @@ public struct MPRunLine: Equatable, Sendable {
     return n.isEmpty ? "Answering someone" : MultiplayerPane.fit("Answering \(n)", "Answering", max: 28)
   }
 
-  /// „reading · 2 min”, „waiting for a slot”, „needs you”.
+  /// „reading recent sessions · 2 min”, „starting”, „needs you”, „draft ready”.
   public func detail(now: Double) -> String {
     let m = Int(max(0, now - since) / 60_000)
     let t = m >= 1 ? " · \(m) min" : ""
     switch state {
     case "queued": return "starting"
-    case "working": return "reading" + t
+    case "working":
+      let step = self.now.map { MultiplayerPane.clean($0).trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : String($0.prefix(80)) }
+      return (step ?? "reading") + t
+    case "review": return "draft ready"
     case "needs-person": return "needs you"
     case "asks-owner": return "asks you"
     default: return ""
@@ -52,7 +57,8 @@ public struct MPRunLine: Equatable, Sendable {
       guard let id = o["taskId"] as? String, !id.isEmpty, id.count <= 80, let state = o["state"] as? String,
             let since = (o["since"] as? NSNumber)?.doubleValue else { return nil }
       let peer = (o["peerId"] as? String).flatMap { $0.hasPrefix("peer_") ? $0 : nil }
-      return MPRunLine(taskId: id, name: (o["name"] as? String) ?? "", state: state, since: since, peerId: peer)
+      return MPRunLine(taskId: id, name: (o["name"] as? String) ?? "", state: state, since: since, peerId: peer,
+                       now: o["now"] as? String)
     }
   }
 }

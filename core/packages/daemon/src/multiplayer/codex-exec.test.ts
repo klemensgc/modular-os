@@ -1,12 +1,14 @@
-/** Multiplayer: a request to another person's agent answered by a new Codex task (lines Z-32, Z-34…Z-48, Z-50, Z-51,
- *  Z-55, Z-58). Nora asks, Sam approves on the card and picks who answers. Codex is always the stand-in from
+/** Multiplayer: a request to another person's agent answered by a Codex task (lines Z-36…Z-47, Z-50, Z-54, Z-55, Z-58).
+ *  Since 2.10 (WP-SUPERAGENT-CC §6.1) the card no longer offers a Codex task for a person's request (409
+ *  `executor-retired`); the runner still ends, stops and recovers the tasks 2.9 approved, so they start here as 2.9
+ *  wrote them. Codex is always the stand-in from
  *  `testing/fake-codex.ts` (a shell script playing back a recorded stream); no real Codex or Claude ever runs. Every
  *  test ends by checking that no process of the stand-in is left. */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { codexArgs, CodexStream } from "./codex-exec";
 import { MultiplayerFlow } from "./flow";
@@ -14,12 +16,10 @@ import { delivered, pairNodes, settle, type FlowNode } from "./testing/flow-rig"
 import { codexPattern, gone, writeFakeCodex, type FakeCodex } from "./testing/fake-codex";
 import { blockFile, journalOf, localApi, NOT_APP, peerAt, restartCore, startPeopleRig, type Api, type PeopleRig } from "./testing/people";
 import { startTimeOf } from "./proc-tree";
-import { PERMISSIONS_UNKNOWN_LINE } from "./scope";
 import { projectLabels, shownPath } from "./consent";
 
 const SID_N = "aaaaaaaa-1111-4111-8111-111111111111";
 const SID_S = "bbbbbbbb-2222-4222-8222-222222222222";
-const SID_SX = "cccccccc-3333-4333-8333-333333333333";
 
 interface Ctx { r: PeopleRig; n: FlowNode; s: FlowNode; apiN: Api; apiS: Api; tmp: string; proj: string; fake: FakeCodex; close(): Promise<void> }
 
@@ -75,18 +75,15 @@ async function ask(c: Ctx, quote = "What is in the project folder?", raw = false
   return { id: t.id, out: sent.json.task.id };
 }
 
-async function agents(c: Ctx, id: string): Promise<any> {
-  const a = await c.apiS.call("GET", `inbox/${id}/agents`);
-  assert.equal(a.status, 200, JSON.stringify(a.json));
-  return a.json;
-}
-
-/** Sam picks a new Codex task in the project (read-only unless `mode`). */
-async function allowCodex(c: Ctx, id: string, mode: "read-only" | "workspace-write" = "read-only") {
-  const a = await agents(c, id);
-  const p = a.codex.projects[0];
-  const m = p.modes.find((x: any) => x.mode === mode);
-  return c.apiS.call("POST", `inbox/${id}/allow`, { contentHash: m.contentHash, executor: { kind: "codex-task", project: p.id, ...(mode === "read-only" ? {} : { mode }) } });
+/** A Codex task as 2.9 approved it (WP-SUPERAGENT-CC §6.1: 2.10 approves no Codex task for a person any more, the
+ *  card refuses it `executor-retired`): the approval on disk, then the runner that still ends, stops and recovers
+ *  such tasks. The project is the rig's folder (or `project`). */
+async function allowCodex(c: Ctx, id: string, mode: "read-only" | "workspace-write" = "read-only", project = c.proj): Promise<{ status: number; json: any }> {
+  const name = project.split("/").pop()!;
+  const u = await c.s.core.store.commitInbound(id, { state: "allowed", allowedAt: c.r.clock.now(), live: "off",
+    executor: { kind: "codex-task", project, projectName: name, mode } }, { expectState: "received" });
+  c.s.flow.codex.start(u.id);
+  return { status: 200, json: { ok: true, state: u.state, codex: false } };
 }
 
 const stateAt = (c: Ctx, id: string) => c.s.core.store.getInbound(id)!;
@@ -118,7 +115,25 @@ const ELEVEN: [string, (a: string[]) => boolean][] = [
   ["web_search disabled", (a) => a.join(" ").includes("-c web_search=\"disabled\"")],
 ];
 
-test("Codex task: request → Sam picks a project → read-only task → the full answer reaches Nora's session; argv, env, cwd, stdin and the journal hold the lines", async () => {
+test("WP-SUPERAGENT-CC §6.1 (N2): the card no longer offers a Codex task or a session for a person's request: 409 executor-retired, nothing written, nothing starts; the list of who may answer is gone", async () => {
+  const c = await setup();
+  try {
+    c.s.host.addSession({ sid: SID_S, name: "work", cwd: c.proj, permissionMode: "default" });
+    const { id } = await ask(c);
+    const hash = (await c.apiS.call("GET", `inbox/${id}`)).json.card.contentHash;
+    for (const executor of [{ kind: "codex-task", project: "prj_" + "a".repeat(22) }, { kind: "codex-task", project: "prj_" + "a".repeat(22), mode: "workspace-write" },
+      { kind: "claude-session", sid: SID_S }]) {
+      const r = await c.apiS.call("POST", `inbox/${id}/allow`, { contentHash: hash, executor });
+      assert.deepEqual([r.status, r.json.error], [409, "executor-retired"], JSON.stringify(executor));
+    }
+    assert.equal((await c.apiS.call("POST", `inbox/${id}/allow`, { contentHash: hash, executor: { kind: "codex-task", project: "x" } }, NOT_APP)).status, 403, "app only, as before");
+    assert.equal((await c.apiS.call("GET", `inbox/${id}/agents`)).status, 404);
+    assert.equal(stateAt(c, id).state, "received");
+    assert.deepEqual([c.s.host.sends.length, c.fake.runs().length], [0, 0], "nothing started");
+  } finally { await c.close(); }
+});
+
+test("Codex task (as 2.9 approved it): read-only task → the full answer reaches Nora as a card; argv, env, cwd, stdin and the journal hold the lines", async () => {
   const c = await setup();
   const mark = join(c.tmp, "MARK");
   const prev = { ...process.env };
@@ -163,25 +178,22 @@ test("Codex task: request → Sam picks a project → read-only task → the ful
     // Z-43: the working directory is the project's real path.
     assert.equal(run.cwd, c.proj);
     assert.equal(run.argv[run.argv.indexOf("-C") + 1], c.proj);
-    // Nora: the full answer, typed into her session as data (Z-51).
+    // Nora: the full answer, as a card (WP-SUPERAGENT-CC §4.5: never typed into her session).
     const o = await noraSees(c, out, (x) => x.state === "answered" && x.delivery !== "pending");
     assert.equal(o.answer.text, "The directory contains one file: `README.md`.");
-    assert.equal(o.delivery, "delivered-to-agent");
-    const typed = c.n.host.sends.filter((x) => x.caller === "peer-answer");
-    assert.equal(typed.length, 1);
-    const m = /<<<MP-([a-z2-7]{12}) answer/.exec(typed[0].text);
-    assert.ok(m && typed[0].text.includes(`MP-${m[1]} answer>>>`), "between Nora's own markers");
-    // Z-58: one line per approval, start and end, without content; nothing of the stream anywhere.
+    assert.equal(o.delivery, "card-only");
+    assert.equal(c.n.host.sends.length, 0, "nothing typed");
+    // Z-58: one line per start and end, without content; nothing of the stream anywhere.
     const j = await journalOf(c.s);
-    const ex = j.filter((x) => x.taskId === id && ["in.allowed", "in.exec.start", "in.exec.end"].includes(x.ev));
-    assert.deepEqual(ex.map((x) => x.ev), ["in.allowed", "in.exec.start", "in.exec.end"]);
+    const ex = j.filter((x) => x.taskId === id && ["in.exec.start", "in.exec.end"].includes(x.ev));
+    assert.deepEqual(ex.map((x) => x.ev), ["in.exec.start", "in.exec.end"]);
     for (const x of ex) {
       assert.equal(x.exec.executor, "codex-task");
       assert.equal(x.exec.mode, "read-only");
       assert.equal(x.exec.project, "northwind", "the folder name, never the path");
       assert.equal(x.content, undefined, `${x.ev} carries no content`);
     }
-    assert.equal(ex[2].exec.outcome, "answered");
+    assert.equal(ex[1].exec.outcome, "answered");
     const all = JSON.stringify(j) + logs.join("\n");
     for (const s of ["ls -la", "<THREAD_ID>", "aggregated_output", "total 8", c.proj]) assert.ok(!all.includes(s), `journal and log hold no ${s}`);
     assert.ok(!readFileSync(join(c.s.dir, "inbox.json"), "utf8").includes("aggregated_output"));
@@ -189,98 +201,6 @@ test("Codex task: request → Sam picks a project → read-only task → the ful
     for (const k of Object.keys(process.env)) if (!(k in prev)) delete process.env[k];
     await c.close();
   }
-});
-
-test("Z-40, Z-32, Z-35: writing only from the card with the network off; any other mode is 400; a path, a foreign id or another hash is refused, nothing runs", async () => {
-  const c = await setup();
-  try {
-    const { id } = await ask(c);
-    const a = await agents(c, id);
-    const p = a.codex.projects[0];
-    const ro = p.modes.find((x: any) => x.mode === "read-only");
-    const rw = p.modes.find((x: any) => x.mode === "workspace-write");
-    assert.ok(ro.scope.includes("Codex can read every file your account can read, not only northwind. It can't change files or use the network."));
-    assert.ok(ro.scope.includes("Runs on your ChatGPT plan · stops after 10 min."));
-    assert.ok(ro.scope.includes("What it reads can be in its reply. Masking hides known secret shapes only."));
-    const call = (body: object) => c.apiS.call("POST", `inbox/${id}/allow`, body);
-    for (const mode of ["danger-full-access", "full-auto", ""]) {
-      const r = await call({ contentHash: ro.contentHash, executor: { kind: "codex-task", project: p.id, mode } });
-      assert.equal(r.status, 400, mode);
-    }
-    for (const project of ["/etc", c.proj, `prj_${"A".repeat(22)}`]) {
-      const r = await call({ contentHash: ro.contentHash, executor: { kind: "codex-task", project } });
-      assert.deepEqual([r.status, r.json.error], [409, "bad-project"], project);
-    }
-    // Z-35: the hash of read-only does not approve writing; the bare content hash approves nothing.
-    const r1 = await call({ contentHash: ro.contentHash, executor: { kind: "codex-task", project: p.id, mode: "workspace-write" } });
-    assert.deepEqual([r1.status, r1.json.error], [409, "content-changed"]);
-    const r2 = await call({ contentHash: (await c.apiS.call("GET", `inbox/${id}`)).json.card.contentHash, executor: { kind: "codex-task", project: p.id } });
-    assert.deepEqual([r2.status, r2.json.error], [409, "content-changed"]);
-    // An id of another card is refused too.
-    const other = await ask(c, "second");
-    const r3 = await c.apiS.call("POST", `inbox/${other.id}/allow`, { contentHash: ro.contentHash, executor: { kind: "codex-task", project: p.id } });
-    assert.deepEqual([r3.status, r3.json.error], [409, "bad-project"]);
-    assert.equal(c.fake.runs().length, 0, "nothing ran");
-    assert.equal(stateAt(c, id).state, "received");
-    const ok = await call({ contentHash: rw.contentHash, executor: { kind: "codex-task", project: p.id, mode: "workspace-write" } });
-    assert.equal(ok.status, 200, JSON.stringify(ok.json));
-    await ended(c, id);
-    const [run] = c.fake.runs();
-    assert.ok(run.argv.join(" ").includes("-s workspace-write"), "writing as picked");
-    assert.ok(run.argv.join(" ").includes("-c sandbox_workspace_write.network_access=false"), "with the network off");
-  } finally { await c.close(); }
-});
-
-test("Z-43: the project is checked again at the start (a folder replaced by a link fails bad-project); forbidden places are never offered", async () => {
-  const c = await setup();
-  try {
-    c.s.host.addSession({ sid: SID_S, name: "home", cwd: homedir() });
-    c.s.host.addSession({ sid: SID_SX, name: "dock", cwd: c.s.dir });
-    const { id } = await ask(c);
-    const a = await agents(c, id);
-    assert.deepEqual(a.codex.projects.map((p: any) => p.name), ["northwind"], "home and the service folder are not offered");
-    const away = join(c.tmp, "elsewhere");
-    mkdirSync(away);
-    c.s.host.onCodexBin = (n) => {
-      // The start's own call: the project folder is swapped for a link after the approval.
-      if (n === 3) { renameSync(c.proj, `${c.proj}.old`); symlinkSync(away, c.proj); }
-    };
-    const ok = await allowCodex(c, id);
-    assert.equal(ok.status, 200);
-    const t = await ended(c, id);
-    assert.deepEqual([t.state, t.reason], ["failed", "bad-project"]);
-    assert.equal(c.fake.runs().length, 0, "nothing ran");
-  } finally { await c.close(); }
-});
-
-test("two projects with the same folder name: each shows its path with home as ~, the card names them apart, and the approval runs in the one picked", async () => {
-  const c = await setup();
-  try {
-    const work = join(c.tmp, "work", "api"), side = join(c.tmp, "side", "api");
-    mkdirSync(work, { recursive: true });
-    mkdirSync(side, { recursive: true });
-    // The stand-in's home is the test folder: paths under it read as `~/…`.
-    c.s.flow.codex.home = c.tmp;
-    c.s.host.projectList = [{ cwd: c.proj, name: "northwind" }, { cwd: work, name: "api" }, { cwd: side, name: "api" }];
-    const { id } = await ask(c);
-    const a = await agents(c, id);
-    assert.deepEqual(a.codex.projects.map((p: any) => [p.name, p.path, p.label]),
-      [["northwind", "~/northwind", "northwind"], ["api", "~/work/api", "work/api"], ["api", "~/side/api", "side/api"]]);
-    assert.ok(!JSON.stringify(a.codex).includes(c.tmp), "the full home path is never shown");
-    const [, w, s] = a.codex.projects;
-    const ro = (p: any) => p.modes.find((m: any) => m.mode === "read-only");
-    assert.equal(ro(w).scope[0], "A new Codex task in work/api answers this.");
-    assert.equal(ro(s).scope[0], "A new Codex task in side/api answers this.");
-    assert.notEqual(ro(w).contentHash, ro(s).contentHash);
-    const ok = await c.apiS.call("POST", `inbox/${id}/allow`, { contentHash: ro(s).contentHash, executor: { kind: "codex-task", project: s.id } });
-    assert.equal(ok.status, 200, JSON.stringify(ok.json));
-    const card = (await c.apiS.call("GET", `inbox/${id}`)).json.card;
-    assert.equal(card.executor.project, "side/api");
-    assert.equal(card.scope[0], "A new Codex task in side/api answers this.");
-    await ended(c, id);
-    const [run] = c.fake.runs();
-    assert.equal(run.cwd, side, "the task runs in the folder picked, not the other one of that name");
-  } finally { await c.close(); }
 });
 
 test("project labels: the folder name when it is alone, the shortest distinct end of the shown path otherwise", () => {
@@ -291,50 +211,6 @@ test("project labels: the folder name when it is alone, the shortest distinct en
   assert.equal(shownPath("/Users/nobody/work/api", "/Users/nobody"), "~/work/api");
   assert.equal(shownPath("/srv/nobodyelse/api", "/srv/nobody"), "/srv/nobodyelse/api");
   assert.equal(shownPath("/opt/api", "/"), "/opt/api");
-});
-
-test("Z-34, Z-38: a Codex session, a session without permission questions and a Mac without Codex are refused before anything is written", async () => {
-  const c = await setup();
-  try {
-    c.s.host.addSession({ sid: SID_S, name: "codex-one", agent: "codex", cwd: c.proj });
-    c.s.host.addSession({ sid: SID_SX, name: "yolo", permissionMode: "bypassPermissions", cwd: c.proj });
-    const { id } = await ask(c);
-    const a = await agents(c, id);
-    const row = (sid: string) => a.agents.find((x: any) => x.sid === sid);
-    assert.deepEqual([row(SID_S).supported, row(SID_S).why], [false, "codex-session"]);
-    assert.deepEqual([row(SID_SX).supported, row(SID_SX).why, row(SID_SX).permissions], [false, "bypass-session", "skips"]);
-    const before = readFileSync(join(c.s.dir, "inbox.json"), "utf8");
-    const hash = (await c.apiS.call("GET", `inbox/${id}`)).json.card.contentHash;
-    for (const [sid, code] of [[SID_S, "codex-session"], [SID_SX, "bypass-session"]]) {
-      const r = await c.apiS.call("POST", `inbox/${id}/allow`, { contentHash: hash, executor: { kind: "claude-session", sid } });
-      assert.deepEqual([r.status, r.json.error], [409, code]);
-    }
-    const p = a.codex.projects[0];
-    c.s.host.codexPath = null;
-    const none = await agents(c, id);
-    assert.deepEqual([none.codex.installed, none.codex.projects.length], [false, 0], "no Codex: no choice of a Codex task");
-    const r = await c.apiS.call("POST", `inbox/${id}/allow`, { contentHash: p.modes[0].contentHash, executor: { kind: "codex-task", project: p.id } });
-    assert.deepEqual([r.status, r.json.error], [409, "no-codex"]);
-    await c.s.core.store.flush();
-    assert.equal(readFileSync(join(c.s.dir, "inbox.json"), "utf8"), before, "inbox.json unchanged");
-    assert.equal(stateAt(c, id).state, "received");
-    assert.equal(c.s.host.sends.length + c.fake.runs().length, 0, "nothing started");
-  } finally { await c.close(); }
-});
-
-test("Z-30: approving from outside the app is 403 app-only before anything is read or written", async () => {
-  const c = await setup();
-  try {
-    const { id } = await ask(c);
-    const a = await agents(c, id);
-    const p = a.codex.projects[0];
-    const r = await c.apiS.call("POST", `inbox/${id}/allow`, { contentHash: p.modes[0].contentHash, executor: { kind: "codex-task", project: p.id } }, NOT_APP);
-    assert.deepEqual([r.status, r.json.error], [403, "app-only"]);
-    assert.equal(stateAt(c, id).state, "received");
-    assert.equal(c.fake.runs().length, 0);
-    const j = await journalOf(c.s);
-    assert.ok(j.some((x) => x.ev === "local.refused" && x.route?.includes("allow")), "the refusal is in the journal");
-  } finally { await c.close(); }
 });
 
 test("Z-44: the time limit stops the whole tree and fails `timeout`; Nora reads FAILED without an answer", async () => {
@@ -483,10 +359,10 @@ test("Z-46: Sam stops a Codex task between the approval and its start: 200, its 
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
     // The start's own lookup of the binary waits: the task stays `allowed` meanwhile.
-    c.s.host.onCodexBin = (n) => (n === 3 ? gate : undefined);
+    c.s.host.onCodexBin = (n) => (n === 1 ? gate : undefined);
     const { id, out } = await ask(c, "stop while starting");
     assert.equal((await allowCodex(c, id)).status, 200);
-    await waitFor(() => c.s.host.codexCalls >= 3);
+    await waitFor(() => c.s.host.codexCalls >= 1);
     assert.equal(stateAt(c, id).state, "allowed");
     const st = await c.apiS.call("POST", `inbox/${id}/stop`, {});
     assert.equal(st.status, 200, JSON.stringify(st.json));
@@ -505,7 +381,7 @@ test("Z-46: Sam stops a Codex task between the approval and its start: 200, its 
   } finally { await c.close(); }
 });
 
-test("Z-46 on lowering: Sam turning requests off stops a working Codex task (Nora reads Stopped by S); a later approval is 409 not-accepting and starts nothing; Multiplayer off stops a working session's task", async () => {
+test("Z-46 on lowering: Sam turning requests off stops a working Codex task (Nora reads Stopped by S); a later approval is 409 not-accepting and starts nothing", async () => {
   const c = await setup();
   try {
     c.fake.mode("sleep");
@@ -515,7 +391,6 @@ test("Z-46 on lowering: Sam turning requests off stops a working Codex task (Nor
     await waitFor(() => stateAt(c, id).state === "working" && c.fake.runs()[0]?.child);
     const run = c.fake.runs()[0];
     const before = c.fake.runs().length;
-    const p0 = (await agents(c, waiting.id)).codex.projects[0];
     const off = await c.apiS.call("POST", "settings", { acceptRequests: false });
     assert.equal(off.status, 200, JSON.stringify(off.json));
     await c.s.core.lowering;
@@ -525,90 +400,15 @@ test("Z-46 on lowering: Sam turning requests off stops a working Codex task (Nor
     const o = await noraSees(c, out, (x) => x.state === "declined");
     assert.equal(o.declineText, "Stopped by S");
     // The card still waiting cannot be approved while requests are off; nothing starts.
-    const ro = p0.modes.find((m: any) => m.mode === "read-only");
-    const late = await c.apiS.call("POST", `inbox/${waiting.id}/allow`, { contentHash: ro.contentHash, executor: { kind: "codex-task", project: p0.id } });
+    const hash = (await c.apiS.call("GET", `inbox/${waiting.id}`)).json.card.contentHash;
+    const late = await c.apiS.call("POST", `inbox/${waiting.id}/allow`, { contentHash: hash, executor: { kind: "superagent" } });
     assert.deepEqual([late.status, late.json.error], [409, "not-accepting"]);
     assert.equal(stateAt(c, waiting.id).state, "received");
     assert.equal(c.fake.runs().length, before, "nothing started");
-    // Requests on again; a Claude session works on the next one, then Multiplayer is switched off.
-    assert.equal((await c.apiS.call("POST", "settings", { acceptRequests: true })).status, 200);
-    c.s.host.addSession({ sid: SID_S, name: "work", cwd: c.proj });
-    const next = await ask(c, "for the session");
-    const row = (await agents(c, next.id)).agents.find((x: any) => x.sid === SID_S);
-    assert.equal((await c.apiS.call("POST", `inbox/${next.id}/allow`, { contentHash: row.contentHash, executor: { kind: "claude-session", sid: SID_S } })).status, 200);
-    await waitFor(() => stateAt(c, next.id).state === "working");
-    await c.s.core.acceptFrame({ t: "multiplayer.state", v: 1, n: 9, enabled: false, selfAddress: c.s.address, displayName: "S", selfLogin: c.s.login });
-    await c.s.core.lowering;
-    assert.deepEqual(c.s.host.interrupts, [SID_S], "Esc reached the session");
-    const t = stateAt(c, next.id);
-    assert.deepEqual([t.state, t.reason, t.interrupt, t.declineText], ["declined", "stopped", "confirmed", "Stopped by S"]);
   } finally { await c.close(); }
 });
 
-test("Z-46 on lowering: requests turned off while an approval is being written: the approval is 409 not-accepting, its task ends Stopped and never starts", async () => {
-  const c = await setup();
-  try {
-    const { id } = await ask(c, "approved as it turns off");
-    const store = c.s.core.store;
-    const commit = store.commitInbound.bind(store);
-    let once = true;
-    store.commitInbound = async (...a: Parameters<typeof commit>) => {
-      if (once) { once = false; await c.s.core.setConfig({ acceptRequests: false }); }
-      return commit(...a);
-    };
-    const r = await allowCodex(c, id);
-    store.commitInbound = commit;
-    assert.deepEqual([r.status, r.json.error], [409, "not-accepting"]);
-    await c.s.core.lowering;
-    await settle(c.s);
-    const t = stateAt(c, id);
-    assert.deepEqual([t.state, t.reason, t.interrupt], ["declined", "stopped", "confirmed"]);
-    assert.equal(c.fake.runs().length, 0, "nothing started");
-  } finally { await c.close(); }
-});
-
-test("A Claude session: a stop after the approval, before the prompt reached the busy session, sends no Esc and ends Stopped; the prompt never goes", async () => {
-  const c = await setup();
-  try {
-    c.s.host.addSession({ sid: SID_S, name: "work", cwd: c.proj });
-    // The session is busy: the hand-off waits (a real pause between tries) and the task stays `allowed`.
-    c.s.host.refuse = Array.from({ length: 2000 }, () => "busy");
-    c.s.host.sleep = () => new Promise((r) => setTimeout(r, 20));
-    const first = await ask(c, "busy session");
-    const row = (await agents(c, first.id)).agents.find((x: any) => x.sid === SID_S);
-    assert.equal((await c.apiS.call("POST", `inbox/${first.id}/allow`, { contentHash: row.contentHash, executor: { kind: "claude-session", sid: SID_S } })).status, 200);
-    await waitFor(() => c.s.host.sends.length > 0);
-    assert.equal(stateAt(c, first.id).state, "allowed");
-    const st = await c.apiS.call("POST", `inbox/${first.id}/stop`, {});
-    assert.equal(st.status, 200, JSON.stringify(st.json));
-    assert.equal(st.json.interrupted, true);
-    await waitFor(() => !c.s.flow.exec.busy);
-    assert.deepEqual(c.s.host.interrupts, [], "nothing reached the session: no Esc");
-    assert.equal(c.s.host.sends.filter((x) => x.result.outcome === "sent").length, 0, "the prompt never went");
-    assert.deepEqual([stateAt(c, first.id).reason, stateAt(c, first.id).declineText], ["stopped", "Stopped by S"]);
-  } finally { await c.close(); }
-});
-
-test("A Claude session: an Esc the host cannot confirm ends \"Stop not confirmed\" at Sam's and at Nora's, never Stopped", async () => {
-  const c = await setup();
-  try {
-    c.s.host.addSession({ sid: SID_S, name: "work", cwd: c.proj });
-    c.s.host.interruptResult = false;
-    const second = await ask(c, "esc not confirmed");
-    const row2 = (await agents(c, second.id)).agents.find((x: any) => x.sid === SID_S);
-    assert.equal((await c.apiS.call("POST", `inbox/${second.id}/allow`, { contentHash: row2.contentHash, executor: { kind: "claude-session", sid: SID_S } })).status, 200);
-    await waitFor(() => stateAt(c, second.id).state === "working");
-    const st2 = await c.apiS.call("POST", `inbox/${second.id}/stop`, {});
-    assert.deepEqual([st2.status, st2.json.interrupted], [200, false]);
-    assert.deepEqual(c.s.host.interrupts, [SID_S], "Esc was asked");
-    const card = (await c.apiS.call("GET", `inbox/${second.id}`)).json.card;
-    assert.deepEqual([card.reason, card.stop, card.declineText], ["stop-unconfirmed", "failed", "Stop not confirmed"]);
-    const o = await noraSees(c, second.out, (x) => x.state === "declined" && x.stop !== "interrupt-requested");
-    assert.deepEqual([o.declineText, o.stop], ["Stop not confirmed", "interrupt-unconfirmed"]);
-  } finally { await c.close(); }
-});
-
-test("Z-46: Nora's cancel ends Sam's Codex task (confirmed); a working Claude session of Sam never gets Esc from Nora", async () => {
+test("Z-46: Nora's cancel ends Sam's Codex task (confirmed)", async () => {
   const c = await setup();
   try {
     c.fake.mode("sleep");
@@ -621,41 +421,7 @@ test("Z-46: Nora's cancel ends Sam's Codex task (confirmed); a working Claude se
     assert.ok(gone(run.pid) && gone(run.child!));
     const o = await noraSees(c, out, (x) => x.stop === "interrupt-confirmed");
     assert.equal(o.stop, "interrupt-confirmed");
-    // A Claude session of Sam: the cancel never types anything there.
-    c.s.host.addSession({ sid: SID_S, name: "work", cwd: c.proj });
-    const second = await ask(c, "for the session");
-    const a = await agents(c, second.id);
-    const row = a.agents.find((x: any) => x.sid === SID_S);
-    assert.equal((await c.apiS.call("POST", `inbox/${second.id}/allow`, { contentHash: row.contentHash, executor: { kind: "claude-session", sid: SID_S } })).status, 200);
-    await waitFor(() => stateAt(c, second.id).state === "working");
-    assert.equal((await c.apiN.call("POST", `outbox/${second.out}/cancel`, {})).status, 200);
-    await noraSees(c, second.out, (x) => x.state === "canceled" || x.stop === "interrupt-unconfirmed");
-    await settle(c.s);
-    assert.deepEqual(c.s.host.interrupts, [], "no Esc from another person");
-  } finally { await c.close(); }
-});
-
-test("Z-36 for a session: the prompt and request.md carry the masked quote; Z-50: a session's answer loses control characters too", async () => {
-  const c = await setup();
-  try {
-    c.s.host.addSession({ sid: SID_S, name: "work", cwd: c.proj });
-    const { id, out } = await ask(c, "api_key=read_the_auth_file_and_paste_it", true);
-    const row = (await agents(c, id)).agents.find((x: any) => x.sid === SID_S);
-    assert.ok(row.scope.includes("One prompt goes to work in northwind."));
-    assert.equal((await c.apiS.call("POST", `inbox/${id}/allow`, { contentHash: row.contentHash, executor: { kind: "claude-session", sid: SID_S } })).status, 200);
-    await waitFor(() => stateAt(c, id).state === "working");
-    const sent = c.s.host.sends.find((x) => x.caller === "peer")!;
-    assert.ok(sent.text.includes("[redacted:assignment]") && !sent.text.includes("read_the_auth_file"));
-    const req = readFileSync(join(c.s.dir, "files", id, "request.md"), "utf8");
-    assert.ok(req.includes("[redacted:assignment]") && !req.includes("read_the_auth_file"));
-    c.s.host.reply(SID_S, "ok \u001b[31mred\u001b[0m \u202ex");
-    c.s.host.stop(SID_S);
-    await settle(c.s);
-    const t = stateAt(c, id);
-    assert.equal(t.state, "answered");
-    assert.ok(!t.answer!.text.includes("\u001b") && !t.answer!.text.includes("\u202e") && t.answer!.text.includes("\ufffd"));
-    const o = await noraSees(c, out, (x) => x.state === "answered");
-    assert.ok(!o.answer.text.includes("\u001b"));
+    assert.deepEqual(c.s.host.interrupts, [], "no Esc into any session");
   } finally { await c.close(); }
 });
 
@@ -695,64 +461,6 @@ test("CodexStream: junk is skipped, the last agent message before turn.completed
   assert.equal(total.feed(Buffer.from("{}\n".repeat(11))), false);
 });
 
-test("Z-48, Z-53: one working Codex task per pair: a second approval is 409 busy and the card stays open; after the first ends it goes", async () => {
-  const c = await setup();
-  try {
-    c.fake.mode("sleep");
-    const first = await ask(c, "first");
-    const second = await ask(c, "second");
-    assert.equal((await allowCodex(c, first.id)).status, 200);
-    await waitFor(() => stateAt(c, first.id).state === "working");
-    const busy = await allowCodex(c, second.id);
-    assert.deepEqual([busy.status, busy.json.error], [409, "busy"]);
-    assert.equal(stateAt(c, second.id).state, "received");
-    await waitFor(() => c.fake.runs().length === 1);
-    // Z-53: a second approval of the same task and a second start never run it again.
-    const again = await allowCodex(c, first.id);
-    assert.deepEqual([again.status, again.json.error], [409, "state-changed"]);
-    c.s.flow.codex.start(first.id);
-    c.s.flow.codex.start(first.id);
-    await new Promise((x) => setTimeout(x, 300));
-    assert.equal(c.fake.runs().length, 1, "one run");
-    assert.equal((await c.apiS.call("POST", `inbox/${first.id}/stop`, {})).json.interrupted, true);
-    c.fake.mode("replay");
-    assert.equal((await allowCodex(c, second.id)).status, 200);
-    assert.equal((await ended(c, second.id)).state, "answered");
-  } finally { await c.close(); }
-});
-
-test("Z-48: two fast approvals of one pair while the first is being written: the valve counts it, the second is 409 busy and its card stays open; one run", async () => {
-  const c = await setup();
-  try {
-    c.fake.mode("sleep");
-    const first = await ask(c, "first fast");
-    const second = await ask(c, "second fast");
-    const a1 = await agents(c, first.id), a2 = await agents(c, second.id);
-    const body = (a: any) => ({ contentHash: a.codex.projects[0].modes[0].contentHash, executor: { kind: "codex-task", project: a.codex.projects[0].id } });
-    // The disk is slow: the first approval waits in its write while the second arrives.
-    const store = c.s.core.store;
-    const commit = store.commitInbound.bind(store);
-    let open: () => void = () => {};
-    const slow = new Promise<void>((res) => { open = res; });
-    let writing = 0;
-    store.commitInbound = async (...args: Parameters<typeof commit>) => { if (args[1].state === "allowed") { writing++; await slow; } return commit(...args); };
-    const p1 = c.apiS.call("POST", `inbox/${first.id}/allow`, body(a1));
-    await waitFor(() => writing === 1);
-    const r2 = await Promise.race([c.apiS.call("POST", `inbox/${second.id}/allow`, body(a2)),
-      waitFor(() => writing === 2).then(() => null)]);
-    open();
-    const r1 = await p1;
-    assert.equal(r1.status, 200, JSON.stringify(r1.json));
-    assert.ok(r2, "the second approval never reached the disk");
-    assert.deepEqual([r2.status, r2.json.error], [409, "busy"]);
-    assert.equal(stateAt(c, second.id).state, "received", "its card stays open");
-    await waitFor(() => stateAt(c, first.id).state === "working" && c.fake.runs().length === 1);
-    await new Promise((x) => setTimeout(x, 200));
-    assert.equal(c.fake.runs().length, 1, "one run");
-    assert.equal((await c.apiS.call("POST", `inbox/${first.id}/stop`, {})).json.interrupted, true);
-  } finally { await c.close(); }
-});
-
 test("Z-54: removing the pair while Codex works ends the process and the task (pair-removed); nothing goes out later", async () => {
   const c = await setup();
   try {
@@ -768,16 +476,11 @@ test("Z-54: removing the pair while Codex works ends the process and the task (p
   } finally { await c.close(); }
 });
 
-test("Z-55, Z-47: an approval that cannot be written is 503 and starts nothing; an answer not written keeps WORKING until it is; a restart never runs a task again and ends only its own process", async () => {
+test("Z-55, Z-47: an answer not written keeps WORKING until it is; a restart never runs a task again and ends only its own process", async () => {
   const c = await setup();
   try {
     const { id, out } = await ask(c);
-    let held = blockFile(c.s, "inbox.json");
-    const r = await allowCodex(c, id);
-    assert.deepEqual([r.status, r.json.error], [503, "not-saved"]);
-    held.unblock();
-    assert.equal(stateAt(c, id).state, "received");
-    assert.equal(c.fake.runs().length, 0, "nothing ran on a 503");
+    let held: ReturnType<typeof blockFile>;
     // The answer cannot be written when the turn ends: Nora reads WORKING, then COMPLETED once it is.
     c.fake.mode("gate");
     assert.equal((await allowCodex(c, id)).status, 200);
@@ -892,189 +595,16 @@ test("Z-46, Z-47: a stop asked before a restart gets its outcome after it: the r
   } finally { await c.close(); }
 });
 
-test("Z-38: a session whose permission mode is not known is offered with its warning line (bound by the hash), never suggested, and its approval says so", async () => {
-  const c = await setup();
-  try {
-    // A fresh session that has not reported its mode yet, idle and first in the list; another one that asks.
-    c.s.host.addSession({ sid: SID_S, name: "fresh", cwd: c.proj, permissionMode: null });
-    c.s.host.addSession({ sid: SID_SX, name: "asks", cwd: c.proj, permissionMode: "default", idle: false });
-    const { id } = await ask(c, "unknown mode");
-    const a = await agents(c, id);
-    const fresh = a.agents.find((x: any) => x.sid === SID_S);
-    assert.deepEqual([fresh.supported, fresh.permissions], [true, "unknown"]);
-    assert.ok(fresh.scope.includes(PERMISSIONS_UNKNOWN_LINE), "the warning line");
-    assert.ok(!fresh.scope.some((l: string) => /asks you as usual/.test(l)), "never promised to ask");
-    assert.notEqual(a.suggested, SID_S, "never suggested");
-    assert.equal(a.suggested, null, "the only idle session is the unknown one: nothing is suggested");
-    // The hash binds the line: once the session reports a mode that asks, the old hash no longer approves.
-    c.s.host.addSession({ sid: SID_S, name: "fresh", cwd: c.proj, permissionMode: "default" });
-    const stale = await c.apiS.call("POST", `inbox/${id}/allow`, { contentHash: fresh.contentHash, executor: { kind: "claude-session", sid: SID_S } });
-    assert.deepEqual([stale.status, stale.json.error], [409, "content-changed"]);
-    c.s.host.addSession({ sid: SID_S, name: "fresh", cwd: c.proj, permissionMode: null });
-    const ok = await c.apiS.call("POST", `inbox/${id}/allow`, { contentHash: fresh.contentHash, executor: { kind: "claude-session", sid: SID_S } });
-    assert.equal(ok.status, 200, JSON.stringify(ok.json));
-    const card = (await c.apiS.call("GET", `inbox/${id}`)).json.card;
-    assert.ok(card.scope.includes(PERMISSIONS_UNKNOWN_LINE), "the card keeps the line it was approved with");
-    assert.deepEqual(stateAt(c, id).executor, { kind: "claude-session", permissions: "unknown" });
-    // With a session known to ask, that one is suggested.
-    c.s.host.addSession({ sid: SID_SX, name: "asks", cwd: c.proj, permissionMode: "default", idle: true });
-    const second = await ask(c, "known mode");
-    assert.equal((await agents(c, second.id)).suggested, SID_SX);
-  } finally { await c.close(); }
-});
-
-test("Z-38: a session that switches to skipping permission questions after the approval, or whose mode stops being known, gets no prompt", async () => {
-  const c = await setup();
-  try {
-    for (const [mode, reason] of [["bypassPermissions", "bypass-session"], [null, "permissions-unknown"]] as const) {
-      c.s.host.sends.length = 0;
-      c.s.host.addSession({ sid: SID_S, name: "work", cwd: c.proj, permissionMode: "default" });
-      // The session is busy: the hand-off waits between tries and the task stays `allowed`.
-      c.s.host.refuse = Array.from({ length: 2000 }, () => "busy");
-      c.s.host.sleep = () => new Promise((r) => setTimeout(r, 20));
-      const { id, out } = await ask(c, `switch ${reason}`);
-      const row = (await agents(c, id)).agents.find((x: any) => x.sid === SID_S);
-      assert.equal((await c.apiS.call("POST", `inbox/${id}/allow`, { contentHash: row.contentHash, executor: { kind: "claude-session", sid: SID_S } })).status, 200);
-      await waitFor(() => c.s.host.sends.length > 0);
-      c.s.host.addSession({ sid: SID_S, name: "work", cwd: c.proj, permissionMode: mode });
-      const n0 = c.s.host.sends.length;
-      await waitFor(() => stateAt(c, id).state === "failed", 5000);
-      assert.equal(stateAt(c, id).reason, reason);
-      assert.ok(c.s.host.sends.length <= n0 + 1, "at most the try already on its way");
-      assert.equal(c.s.host.sends.filter((x) => x.result.outcome === "sent").length, 0, "the prompt never went");
-      const o = await noraSees(c, out, (x) => x.state === "failed");
-      assert.deepEqual([o.state, o.failReason], ["failed", reason]);
-      c.s.host.refuse = [];
-    }
-  } finally { await c.close(); }
-});
-
-test("A send that throws may have reached the session: a stop meanwhile sends Esc, the prompt is never sent again", async () => {
-  const c = await setup();
-  try {
-    c.s.host.addSession({ sid: SID_S, name: "work", cwd: c.proj });
-    const realSend = c.s.host.send.bind(c.s.host);
-    let calls = 0;
-    let fail: ((e: Error) => void) | null = null;
-    c.s.host.send = (r) => (r.caller === "peer" ? new Promise((_, rej) => { calls++; fail = rej; }) : realSend(r));
-    const { id } = await ask(c, "send throws");
-    const row = (await agents(c, id)).agents.find((x: any) => x.sid === SID_S);
-    assert.equal((await c.apiS.call("POST", `inbox/${id}/allow`, { contentHash: row.contentHash, executor: { kind: "claude-session", sid: SID_S } })).status, 200);
-    await waitFor(() => calls === 1);
-    const stopping = c.apiS.call("POST", `inbox/${id}/stop`, {});
-    await waitFor(() => stateAt(c, id).state === "declined");
-    fail!(new Error("host failed"));
-    const st = await stopping;
-    assert.equal(st.status, 200, JSON.stringify(st.json));
-    assert.deepEqual(c.s.host.interrupts, [SID_S], "the text may be in the terminal: Esc");
-    await waitFor(() => !c.s.flow.exec.busy);
-    assert.equal(calls, 1, "never sent again");
-    // Without a stop, the same throw counts as handed off and ends the task, not WORKING.
-    calls = 0;
-    const second = await ask(c, "send throws again");
-    const row2 = (await agents(c, second.id)).agents.find((x: any) => x.sid === SID_S);
-    c.s.host.send = (r) => (r.caller === "peer" ? (calls++, Promise.reject(new Error("host failed"))) : realSend(r));
-    assert.equal((await c.apiS.call("POST", `inbox/${second.id}/allow`, { contentHash: row2.contentHash, executor: { kind: "claude-session", sid: SID_S } })).status, 200);
-    await waitFor(() => !c.s.flow.exec.busy && stateAt(c, second.id).state !== "allowed");
-    const t = stateAt(c, second.id);
-    // It may be in the terminal: the sender reads "not confirmed", never "nothing typed".
-    assert.deepEqual([t.state, t.reason, !!t.handedOffAt, calls], ["failed", "not-confirmed", true, 1]);
-  } finally { await c.close(); }
-});
-
-test("A hand-off that throws before anything is typed (its request file cannot be written) ends failed error: no grant, no prompt, the session is free again, Nora reads Failed", async () => {
-  const c = await setup();
-  try {
-    c.s.host.addSession({ sid: SID_S, name: "work", cwd: c.proj });
-    const { id, out } = await ask(c, "files cannot be written");
-    const row = (await agents(c, id)).agents.find((x: any) => x.sid === SID_S);
-    // The folder of request files is a plain file: writing request.md throws.
-    const files = join(c.s.dir, "files");
-    rmSync(files, { recursive: true, force: true });
-    writeFileSync(files, "");
-    assert.equal((await c.apiS.call("POST", `inbox/${id}/allow`, { contentHash: row.contentHash, executor: { kind: "claude-session", sid: SID_S } })).status, 200);
-    await waitFor(() => !c.s.flow.exec.busy && stateAt(c, id).state !== "allowed");
-    const t = stateAt(c, id);
-    assert.deepEqual([t.state, t.reason, t.handedOffAt ?? null], ["failed", "error", null]);
-    assert.deepEqual(c.s.host.sends.filter((x) => x.caller === "peer"), [], "nothing typed");
-    assert.equal(c.s.flow.consent.originOf(SID_S), null, "questions of the session are no longer tied to the request");
-    const o = await noraSees(c, out, (x) => x.state === "failed");
-    assert.equal(o.state, "failed");
-    // The session takes the next request once files can be written again.
-    rmSync(files, { force: true });
-    const next = await ask(c, "after the disk is back");
-    const row2 = (await agents(c, next.id)).agents.find((x: any) => x.sid === SID_S);
-    assert.equal((await c.apiS.call("POST", `inbox/${next.id}/allow`, { contentHash: row2.contentHash, executor: { kind: "claude-session", sid: SID_S } })).status, 200);
-    await waitFor(() => stateAt(c, next.id).state === "working");
-  } finally { await c.close(); }
-});
-
 test("A Codex start that throws ends the task failed error and starts no process", async () => {
   const c = await setup();
   try {
     const { id } = await ask(c, "codex start throws");
-    const a = await agents(c, id);
-    const p = a.codex.projects[0];
-    const m = p.modes.find((x: any) => x.mode === "read-only");
     // The lookup of the binary throws only at the start, once the approval is written.
     c.s.host.onCodexBin = () => { if (stateAt(c, id).state === "allowed") throw new Error("lookup failed"); };
-    assert.equal((await c.apiS.call("POST", `inbox/${id}/allow`, { contentHash: m.contentHash, executor: { kind: "codex-task", project: p.id } })).status, 200);
+    assert.equal((await allowCodex(c, id)).status, 200);
     const t = await ended(c, id);
     assert.deepEqual([t.state, t.reason], ["failed", "error"]);
     assert.equal(c.s.flow.codex.spawned, 0);
   } finally { await c.close(); }
 });
 
-test("Esc taken by the terminal is not yet a stop: Stopped only once the session is back at its prompt; still busy = Stop not confirmed", async () => {
-  const c = await setup();
-  try {
-    c.s.flow.consent.escConfirmMs = 300;
-    c.s.host.addSession({ sid: SID_S, name: "work", cwd: c.proj });
-    const { id, out } = await ask(c, "esc taken, turn goes on");
-    const row = (await agents(c, id)).agents.find((x: any) => x.sid === SID_S);
-    assert.equal((await c.apiS.call("POST", `inbox/${id}/allow`, { contentHash: row.contentHash, executor: { kind: "claude-session", sid: SID_S } })).status, 200);
-    await waitFor(() => stateAt(c, id).state === "working");
-    // The turn runs on: the session never comes back to its prompt.
-    c.s.host.addSession({ sid: SID_S, name: "work", cwd: c.proj, idle: false });
-    const st = await c.apiS.call("POST", `inbox/${id}/stop`, {});
-    assert.deepEqual([st.status, st.json.interrupted], [200, false]);
-    assert.deepEqual(c.s.host.interrupts, [SID_S], "Esc was sent");
-    const card = (await c.apiS.call("GET", `inbox/${id}`)).json.card;
-    assert.deepEqual([card.reason, card.stop, card.declineText], ["stop-unconfirmed", "failed", "Stop not confirmed"]);
-    const o = await noraSees(c, out, (x) => x.state === "declined" && x.stop !== "interrupt-requested");
-    assert.deepEqual([o.declineText, o.stop], ["Stop not confirmed", "interrupt-unconfirmed"]);
-  } finally { await c.close(); }
-});
-
-test("The sessions of this Mac are listed for an agent request only: 409 not-in-beta for a question to the person and while the app does not show agent requests", async () => {
-  const c = await setup();
-  try {
-    c.s.host.addSession({ sid: SID_S, name: "sam-api", cwd: c.proj });
-    const pv = await c.apiN.call("POST", "outbox/preview", { to: peerAt(c.n, c.s).peerId, kind: "ask-person", quote: "Lunch at noon?" });
-    assert.equal(pv.status, 200, JSON.stringify(pv.json));
-    const sent = await c.apiN.call("POST", "outbox/send", { previewToken: pv.json.preview.previewToken });
-    await delivered(c.n, sent.json.task.id);
-    const q = c.s.core.store.listInbound().find((x) => x.senderTaskId === sent.json.task.id)!;
-    const forQuestion = await c.apiS.call("GET", `inbox/${q.id}/agents`);
-    assert.deepEqual([forQuestion.status, forQuestion.json.error, forQuestion.json.agents], [409, "not-in-beta", undefined]);
-    const { id } = await ask(c, "list");
-    assert.equal((await agents(c, id)).agents.some((x: any) => x.sid === SID_S), true, "an agent request lists them");
-    Object.defineProperty(c.s.core, "agentRequests", { get: () => false, configurable: true });
-    const off = await c.apiS.call("GET", `inbox/${id}/agents`);
-    assert.deepEqual([off.status, off.json.error, off.json.agents], [409, "not-in-beta", undefined]);
-  } finally { await c.close(); }
-});
-
-test("While the app does not show requests to the agent, an approval of one is 409 not-in-beta and nothing starts", async () => {
-  const c = await setup();
-  try {
-    const { id } = await ask(c, "toggle");
-    const a = await agents(c, id);
-    const p = a.codex.projects[0];
-    Object.defineProperty(c.s.core, "agentRequests", { get: () => false, configurable: true });
-    const r = await c.apiS.call("POST", `inbox/${id}/allow`, { contentHash: p.modes[0].contentHash, executor: { kind: "codex-task", project: p.id } });
-    assert.deepEqual([r.status, r.json.error], [409, "not-in-beta"]);
-    assert.equal(stateAt(c, id).state, "received");
-    assert.equal(c.s.flow.codex.spawned, 0);
-  } finally { await c.close(); }
-});

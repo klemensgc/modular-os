@@ -6,7 +6,24 @@
 // Bez AppKit; źródła migawki (hak widgetu, zapasowy odczyt) wybiera `StatusMenu`.
 import Foundation
 
-public enum MenuAsk: String, Sendable { case permission, question, waiting }
+public enum MenuAsk: String, Sendable { case permission, question, waiting, codex }
+
+/// Cel skoku, bez treści rozmowy i bez ścieżki. Identyfikator trafia do tej samej trasy co klik w widgecie.
+public struct MenuSession: Equatable, Sendable {
+  public let id: String
+  public let title: String
+
+  /// Trasa focus z open=false nie otwiera terminala zadania w tle. Dla aplikacji Claude potrafi jedynie
+  /// aktywować aplikację. Dla Codexa wskazuje konkretny wątek, o ile identyfikator zawiera UUID rozmowy.
+  static func canFocus(_ row: WidgetAgent) -> Bool {
+    guard row.isLive, !row.id.isEmpty else { return false }
+    switch row.client {
+    case "background", "claude-app": return false
+    case "codex-app": return row.id.hasPrefix("c:") && UUID(uuidString: String(row.id.dropFirst(2))) != nil
+    default: return true
+    }
+  }
+}
 
 public struct MenuWaitingAgent: Equatable, Sendable {
   public var id: String
@@ -49,6 +66,8 @@ public struct MenuAgents: Equatable, Sendable {
   /// Najwyżej `waitingLimit`: moi czekający w kolejności `mine.visible`, potem `mine.othersWaiting`.
   public var waiting: [MenuWaitingAgent]
   public var moreWaiting: Int
+  /// Żywe sesje z możliwością skoku, także spoza trzech czekających.
+  public var sessions: [MenuSession] = []
   /// Taby pluginu w kolejności `order` z ✓ przy skupionych; skupione taby, których plugin już nie zgłasza, na końcu.
   public var tabs: [MenuTab]
   /// Nazwy skupionych tabów w kolejności włączenia (najstarszy pierwszy).
@@ -118,9 +137,17 @@ public struct MenuAgents: Equatable, Sendable {
 
     let waitingAll = mineRows.filter { $0.group == "needs" } + othersWaitingRows
     out.waiting = waitingAll.prefix(waitingLimit).map { a in
-      MenuWaitingAgent(id: a.id, name: a.name, ask: a.permission != nil ? .permission : a.question != nil ? .question : .waiting)
+      MenuWaitingAgent(id: a.id, name: a.name, ask: a.waitsInCodex ? .codex :
+                       a.permission != nil ? .permission : a.question != nil ? .question : .waiting)
     }
     out.moreWaiting = max(0, waitingAll.count - waitingLimit)
+    var listed: Set<String> = []
+    out.sessions = (waitingAll + live).compactMap { a in
+      guard MenuSession.canFocus(a), listed.insert(a.id).inserted else { return nil }
+      let name = StatusMenuLayout.agentTitle(a.name)
+      let codex = a.provider == "codex" || a.client == "codex-app" || a.waitsInCodex
+      return MenuSession(id: a.id, title: codex ? "Codex · " + name : name)
+    }
 
     let focus = s.focusMode?.tabs ?? []
     let focusIds = Set(focus.map(\.tabId))

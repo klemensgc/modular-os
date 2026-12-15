@@ -177,7 +177,7 @@ public enum HubCopy {
   /// Dopisek tylko wtedy, gdy przewodnik ruszy dopiero po zgodzie (skill notatek trafia do jego folderu przy „Start”).
   /// Okno otwarte z trwającej rozmowy przewodnika (`show past-prompts`) albo przy żywej sesji przewodnika go nie ma:
   /// ta rozmowa skilla notatek już nie dostanie.
-  public static let nextIfGuide = "When you ask the modularOS guide to set up the superagent, it can show your masked prompts to Claude in that chat, only after you say yes there."
+  public static let nextIfGuide = "When you ask your Superagent to learn how you work, it can show your masked prompts to Claude in that chat, only after you say yes there."
   public static let nextIfNoClaude = "Notes need Claude Code. Without it this step only reads."
   public static let leavesOut = "Leaves out", change = "Change…"
   public static func leavesOutValue(_ k: Int, _ n: Int) -> String { "\(k) of \(count(n, "project")) that \(n == 1 ? "looks" : "look") private" }
@@ -270,18 +270,16 @@ public enum HubCopy {
   public static let advisorsPick = "Turn any of them on or off. You can change this any time in Agent Gallery."
   public static let advisorsNeedClaude = "Advisors need Claude Code or Codex. They answer on your own plan. You can read their prompts in Agent Gallery."
   public static let somethingToRead = "Something to read"
-  /// `added` z `of` doradców dostało ścieżkę; mniej niż wszyscy — wiersz to mówi.
-  public static func readLimit(_ path: String, _ n: Int, added: Int = 0, of: Int = 0) -> String {
+  /// `added` z `of` doradców dostało ścieżkę; mniej niż wszyscy — wiersz to mówi. Bez licznika znaków: raport
+  /// kontekstu doradcy zniknął razem ze swoją trasą w 2.10.0, ścieżkę czyta sama sesja Superagenta.
+  public static func readPath(_ path: String, added: Int = 0, of: Int = 0) -> String {
     let part = added < of ? " · added for \(added) of \(of)" : ""
-    return "\(path)\(part) · \(fmt(n)) of 24,000 characters"
+    return "\(path)\(part)"
   }
   public static let addFolder = "Add folder…"
-  public static func tooLarge(_ files: Int) -> String {
-    "Only the first 24,000 characters are read. \(files) file\(files == 1 ? " was" : "s were") left out."
-  }
-  public static let drumTitle = "Turn the drum to choose who answers"
-  public static let drumText = "Scroll over the owl, or press Tab in her field. The head on top answers."
-  public static let drumAnswer = "Their answer appears next to Glauka."
+  public static let advisorAskTitle = "Ask an advisor from Glauka's menu"
+  public static let advisorAskText = "Right-click the owl and choose Ask an advisor, or click Ask in the Agent Gallery."
+  public static let advisorAnswer = "The answer comes in your Superagent session."
   public static let showMe = "Show me", openAgentGallery = "Open Agent Gallery"
 
   // opcjonalne
@@ -318,7 +316,7 @@ public enum HubCopy {
   public static let claudeCode = "Claude Code", codex = "Codex"
   public static func connectedAgo(_ ago: String?) -> String { ago.map { "Connected. Last event \($0)." } ?? "Connected." }
   public static let notConnected = "Not connected."
-  public static let claudeNotOnMac = "Not on this Mac. Glauka and advisors can use Codex instead.", install = "Install"
+  public static let claudeNotOnMac = "Not on this Mac. Your Superagent, the owl and the advisors need it; agent cards can use Codex.", install = "Install"
   public static let widget = "Widget", widgetNotch = "On, at the notch.", widgetTop = "On, at the top center of the screen."
   public static let widgetWaiting = "Waiting for the agents service."
   public static let updates = "Updates", upToDate = "Up to date. New versions are prepared in the background."

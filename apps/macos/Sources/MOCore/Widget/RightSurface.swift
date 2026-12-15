@@ -97,6 +97,26 @@ public enum RightSurfacePlacement {
     let width = frame(a, height: 0, size: size).rect.width
     return (frame(a, height: height(width), size: size).rect, width)
   }
+
+  /// People i pełna karta pytania z menu lub powiadomienia mogą stać same. Pozostałe powierzchnie wymagają
+  /// skorupy widgetu. Współrzędne ekranu są globalne, a widoczny prostokąt pomija Dock i pasek menu.
+  public static func standaloneWindow(for shown: RightShown, height: (CGFloat) -> CGFloat, multiplayer: Bool,
+                                      visibleFrame: CGRect?) -> (rect: CGRect, width: CGFloat)? {
+    guard multiplayer, let screen = visibleFrame else { return nil }
+    let size: Size
+    switch shown {
+    case .people: size = .people
+    case .other(.question): size = .standard
+    default: return nil
+    }
+    let width = min(size.width, screen.width - 2 * screenMargin)
+    guard width >= size.minWidth else { return nil }
+    let h = min(size.maxHeight, max(size.minHeight, height(width)))
+    guard h > 0, h <= screen.height - 2 * screenMargin else { return nil }
+    let r = CGRect(x: screen.maxX - screenMargin - width, y: screen.maxY - screenMargin - h,
+                   width: width, height: h)
+    return (r, width)
+  }
 }
 
 // MARK: - klawisze
@@ -868,7 +888,7 @@ public enum RightSurfaceLink {
 public enum RightDraftAction: Equatable, Sendable {
   /// Send: podgląd `own/preview`; czysty tekst wychodzi od razu jednym `own/send`, tekst zmieniony przez maskę czeka.
   case send
-  /// Send as shown: druga zgoda na tekst zmieniony przez maskę (tylko kliknięciem albo ⌘↵, nigdy samym Enterem).
+  /// Send as shown: druga zgoda na tekst zmieniony przez maskę (tylko kliknięciem, nigdy klawiszem).
   case sendAsShown
   /// Jeden krok wstecz (`esc`): przy masce, sekrecie i nieudanej wysyłce powrót do pisania, w pisaniu zamknięcie.
   case escape
@@ -990,24 +1010,18 @@ public enum RightDraft {
     case act(RightDraftAction)
   }
 
-  /// Trasa klawiszy okna przy szkicu: sam Enter nie wysyła nigdy (szkic z gotowym zdaniem „Ask for context” ma fokus,
-  /// więc przypadkowy Enter nie może nic wysłać do drugiego Maca); świadome ⌘Enter to Send w pisaniu i druga zgoda
-  /// przy masce; `esc` to krok wstecz. Powtórzenie przytrzymanego klawisza nic nie robi; w czasie składania znaków
-  /// (metoda wprowadzania) Enter i `esc` należą do pola. Reszta idzie do pola tekstu.
+  /// Trasa klawiszy okna przy szkicu: ani Enter, ani ⌘Enter nie wysyłają nigdy (D10 z 14.12: żadnych `↵`/`⌘↵` na
+  /// kartach zgody i wysyłki; szkic z gotowym zdaniem „Ask for context” ma fokus, więc przypadkowy klawisz nie może nic
+  /// wysłać do drugiego Maca): Send, Try again i Send as shown to wyłącznie kliknięcia. `esc` to krok wstecz.
+  /// Powtórzenie przytrzymanego klawisza nic nie robi; w czasie składania znaków (metoda wprowadzania) Enter i `esc`
+  /// należą do pola. Reszta idzie do pola tekstu.
   public static func route(keyCode: UInt16, flags: RightKeyFlags, isRepeat: Bool, phase: OwnDraftPhase,
                            composing: Bool) -> KeyRoute {
     let mods = flags.intersection([.command, .option, .control, .shift])
     switch keyCode {
     case 36, 76:
       if composing { return .pass }
-      if mods == [.command] {
-        if isRepeat { return .swallow }
-        switch phase {
-        case .masked: return .act(.sendAsShown)
-        case .editing, .couldNotSend: return .act(.send)
-        default: return .swallow
-        }
-      }
+      if mods == [.command] { return .swallow }
       guard mods.isEmpty else { return .pass }
       return .swallow
     case 53:

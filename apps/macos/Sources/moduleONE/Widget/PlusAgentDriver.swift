@@ -1,12 +1,14 @@
 // Sterownik „+” (nowy agent z wcięcia): trzyma automat `WidgetPlus` (MOCore) i wykonuje jego efekty — prośbę
-// o prompt do superagenta (`CommanderClient.planSpawn`, plan z `spawnFor`, BEZ persony Glauki), start agenta
+// o prompt do sesji dnia Superagenta (WP-SUPERAGENT-CC §16.2: `POST /api/superagent/session {from:"plus", text,
+// project}` → `plusId`, potem odczyt `GET` tej trasy co 2 s, najwyżej 5 min, aż pole `plus` z tym id przestanie
+// czekać; sesja pisze prompt w swoim oknie, usługa wyjmuje go z odpowiedzi hookiem `Stop`), start agenta
 // (`CommanderClient.spawn`, `POST /api/spawn` z `confirm:true`, wyłącznie z efektu `.spawn`, który daje tylko
 // „Start”: przycisk albo Enter w polu, gdy głównym przyciskiem jest „Start”), zapamiętanie pola wyboru
 // „Add context from my other agents” (ustawienie aplikacji) i dodanie folderu (systemowy wybór folderu, `POST /api/projects/add`). Wyniki wracają na wątek
 // główny z tym samym `token`. Gdzie otworzy się agent, decyduje usługa jak dotąd (wtyczka Obsidiana, inaczej okno
 // Terminala); karta mówi o oknie Terminala tylko na podstawie migawki (`spawn.hosts` i `spawn.targets`).
-// Pole przewodnika (`openGuide`): zawsze droga bezpośrednia — nigdy `planSpawn`, także przy zapamiętanym polu wyboru;
-// po „Start” najpierw `GuideLaunch.run` (folder, skill, `projects/add`), potem `POST /api/spawn` z nazwą „Guide”.
+// Pole przewodnika (`openGuide`): zawsze droga bezpośrednia — nigdy „Prepare” ani `POST /api/spawn`; po „Start”
+// `GuideLaunch.run` (folder, skill, potem `POST /api/superagent/session {from:"start"}`: sesję dnia otwiera usługa).
 // Projekt folderu przewodnika (`~/modularOS-guide` z migawki) nigdy nie jest domyślnym folderem zwykłego pola, także
 // gdy przewodnik jest najświeższym agentem; człowiek może go wybrać sam z listy.
 // Dziennik: tylko klasy (`plus.*`), bez tekstu, nazw i ścieżek.
@@ -20,10 +22,17 @@ final class PlusAgentDriver {
   /// Port usługi; podmiana transportu w testach (`poster`).
   var port: () -> Int = { AppConfig.paths.port }
   var poster: (() -> DaemonPoster)?
+  /// Odczyt `GET /api/superagent/session` (pole `plus`); podmiana w testach.
+  var reader: (() -> DaemonReader)?
+  /// Odczekanie przed kolejnym odczytem `plus`; w testach ręczny zegar.
+  var after: (TimeInterval, @escaping () -> Void) -> Void = { s, f in DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: f) }
+  /// Co ile i jak długo czytać `plus` po „Prepare” (§16.2: usługa czeka na `Stop` najwyżej 5 min).
+  static let pollEvery: TimeInterval = 2
+  static let pollFor: TimeInterval = 5 * 60 + 10
   /// Systemowy wybór folderu (ścieżka albo nil); podmiana w testach.
   var pickFolder: (_ done: @escaping (String?) -> Void) -> Void = PlusAgentDriver.openPanel
-  /// Dodatek Codex włączony i wykryty (`Plugins`); podmiana w testach.
-  var codexOn: () -> Bool = { Plugins.standard.isOn(.codex) && Plugins.detectCodex() }
+  /// Wyraźne wyłączenie dodatku ma pierwszeństwo. Wykrycie pochodzi z migawki (także Codex tylko w PATH).
+  var codexOn: () -> Bool = { CodexChoice.selected(storage: UserDefaults.standard, detected: true) }
   /// Powrót wyniku na wątek główny; w testach od razu.
   var deliver: (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) }
   /// Stan pola wyboru „Add context from my other agents” w ustawieniach aplikacji (`UserDefaults`, brak wpisu =
@@ -32,16 +41,17 @@ final class PlusAgentDriver {
   var saveAssist: (Bool) -> Void = { UserDefaults.standard.set($0, forKey: PlusAgentDriver.assistKey) }
   static let assistKey = "widget.plus.addContext"
 
-  /// Przygotowanie folderu przewodnika po „Start” (podmiana w testach: katalog tymczasowy i atrapa usługi).
-  var launchGuide: (GuideLaunchRequest, DaemonPoster, @escaping @Sendable (Result<WidgetPlusFolder, WidgetPlusGuideFailure>) -> Void) -> Void = {
-    req, poster, done in DispatchQueue.global(qos: .userInitiated).async { GuideLaunch.run(req, poster: poster, done: done) }
+  /// Folder Superagenta i otwarcie sesji dnia po „Start” (podmiana w testach: katalog tymczasowy i atrapa usługi).
+  var openSuperagent: (GuideLaunchRequest, String, DaemonPoster, @escaping @Sendable (Result<SuperagentSessionReply, WidgetPlusGuideFailure>) -> Void) -> Void = {
+    req, prompt, poster, done in DispatchQueue.global(qos: .userInitiated).async { GuideLaunch.run(req, prompt: prompt, poster: poster, done: done) }
   }
   /// Prośba bieżącego pola przewodnika (katalog domowy, notatki po zgodzie).
   private(set) var guideRequest: GuideLaunchRequest?
   /// Katalog domowy, w którym leży folder przewodnika (rozpoznanie jego projektu w migawce); podmiana w testach.
   var home: () -> String = { NSHomeDirectory() }
 
-  private var prepareCancel: DaemonRequestCancel?
+  /// Pokolenie przygotowania: każde nowe „Prepare” i każde przerwanie podnosi je, więc spóźniony odczyt nic nie robi.
+  private var prepareGen = 0
   /// Liczniki wywołań (testy i diagnostyka): ile razy poszło `POST /api/spawn`, prośba o przygotowanie i przygotowanie
   /// folderu przewodnika.
   private(set) var spawnCalls = 0
@@ -67,9 +77,12 @@ final class PlusAgentDriver {
     let guideIds = Set(rows.filter { $0.cwd == guidePath }.map(\.id))
     let def = WidgetPlus.defaultFolder(agents: s.agents, mine: s.mine.map { $0.visible + $0.others } ?? [],
                                        folders: folders, avoid: guideIds.union(state.guideFolders))
-    let codex = codexOn() && (s.spawnProviders?.contains("codex") ?? true)
+    // Brak pola w starszej usłudze nie oznacza pustej listy. Tylko wtedy sprawdzamy Codexa lokalnie.
+    let available = s.spawnAvailable != false
+    let claude = available && (s.spawnProviders?.contains("claude") ?? true)
+    let codex = available && codexOn() && (s.spawnProviders?.contains("codex") ?? Plugins.detectCodex())
     let before = state
-    state.update(folders: folders, defaultId: def, codex: codex, opensTerminal: s.spawnOpensTerminal == true,
+    state.update(folders: folders, defaultId: def, claude: claude, codex: codex, opensTerminal: s.spawnOpensTerminal == true,
                  guideFolders: guideIds)
     if state != before, state.open { onChange?() }
   }
@@ -99,7 +112,7 @@ final class PlusAgentDriver {
     if !state.open { state.restoreAssist(loadAssist()) }
     perform(state.openExample(text))
   }
-  /// „Set up with Claude” (krok 3) albo „Talk to the modularOS guide…” (menu paska): pole z promptem przewodnika
+  /// „Set up with Claude” (krok 3) albo temat z karty propozycji: pole z promptem przewodnika
   /// (tekst prośby albo `AgentGuideSkill.prompt`). Niczego nie zakłada ani nie uruchamia.
   func openGuide(_ r: GuideLaunchRequest) {
     if !state.open { state.restoreAssist(loadAssist()) }
@@ -135,16 +148,23 @@ final class PlusAgentDriver {
       switch e {
       case let .prepare(token, message, project):
         prepareCalls += 1
-        prepareCancel?.cancel()
-        prepareCancel = client().planSpawn(message, project: project) { [weak self] r in
+        prepareGen += 1
+        let gen = prepareGen
+        SuperagentSessionClient.open(.plus(text: message, project: project),
+                                     poster: poster?() ?? LocalDaemonPoster(port: port())) { [weak self] r in
           self?.deliver {
-            guard let self else { return }
-            self.perform(self.state.prepared(token: token, r))
+            guard let self, gen == self.prepareGen else { return }
+            switch r {
+            case let .success(reply):
+              guard let id = reply.plusId else { return self.perform(self.state.prepared(token: token, .failed(nil))) }
+              self.poll(plusId: id, token: token, gen: gen, until: self.now().addingTimeInterval(Self.pollFor))
+            case let .failure(f):
+              self.perform(self.state.prepared(token: token, .refused(f)))
+            }
           }
         }
       case .cancelPrepare:
-        prepareCancel?.cancel()
-        prepareCancel = nil
+        prepareGen += 1
       case let .spawn(token, s):
         spawnCalls += 1
         client().spawn(s, detailed: { [weak self] r, automation in
@@ -153,14 +173,14 @@ final class PlusAgentDriver {
             self.perform(self.state.started(token: token, r, automationDenied: automation))
           }
         })
-      case let .launchGuide(token, _):
+      case let .openSuperagent(token, prompt):
         guard let req = guideRequest else {
           perform(state.guideReady(token: token, .failure(.init(AgentGuideCopy.installFailed))))
           continue
         }
         guideLaunches += 1
         lastGuideLaunchAt = now()
-        launchGuide(req, poster?() ?? LocalDaemonPoster(port: port())) { [weak self] r in
+        openSuperagent(req, prompt, poster?() ?? LocalDaemonPoster(port: port())) { [weak self] r in
           self?.deliver {
             guard let self else { return }
             self.perform(self.state.guideReady(token: token, r))
@@ -178,6 +198,35 @@ final class PlusAgentDriver {
       }
     }
     onChange?()
+  }
+
+  /// Odczyt `plus` z `GET /api/superagent/session` aż prośba `plusId` przestanie czekać (albo minie `until`). Inna
+  /// prośba w polu (`expired`, inne id) albo koniec czasu = tekst człowieka bez zmian. Tekst trzyma tylko automat.
+  private func poll(plusId: String, token: Int, gen: Int, until: Date) {
+    after(Self.pollEvery) { [weak self] in
+      guard let self, gen == self.prepareGen else { return }
+      SuperagentSessionClient.get(reader: self.reader?() ?? LocalDaemonReader(port: self.port())) { [weak self] view in
+        self?.deliver {
+          guard let self, gen == self.prepareGen else { return }
+          let outcome = Self.outcome(view?.plus, plusId: plusId)
+          if let outcome { return self.perform(self.state.prepared(token: token, outcome)) }
+          if self.now() >= until { return self.perform(self.state.prepared(token: token, .failed(.timeout))) }
+          self.poll(plusId: plusId, token: token, gen: gen, until: until)
+        }
+      }
+    }
+  }
+
+  /// Pole `plus` → wynik „Prepare”; nil = nadal czeka (albo odczyt się nie udał: następna próba).
+  static func outcome(_ p: SuperagentPlus?, plusId: String) -> WidgetPlusPrepared? {
+    guard let p else { return nil }
+    guard p.id == plusId else { return .failed(.replaced) }
+    switch p.state {
+    case .waiting: return nil
+    case .ready: return p.text.map { .ready($0) } ?? .failed(nil)
+    case .failed: return .failed(p.reason)
+    case .expired: return .failed(p.reason ?? .replaced)
+    }
   }
 
   /// `POST /api/projects/add {cwd}` (ta sama trasa co budowniczy vaulta); wynik = folder wybrany od razu.

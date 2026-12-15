@@ -47,13 +47,11 @@ private func form(_ k: WidgetAutoKind, _ a: WidgetAgent?, mine: Bool = true, lin
     #expect(form(.alarm(agentId: "a"), agent("a", permission: WidgetPermission(tool: "ExitPlanMode", command: ""))) == .line)
     #expect(form(.alarm(agentId: "a"), agent("a")) == .line)
     #expect(form(.alarm(agentId: "a"), agent("a", group: "done")) == .line)
-    // Koniec workflowu, powrót, notka „✓ Allowed”, odliczanie, notka superagenta.
+    // Koniec workflowu, powrót, notka „✓ Allowed”.
     let p = agent("p", permission: perm)
     #expect(form(.end(endId: "e", rowId: "p"), p) == .line)
     #expect(form(.back(awayId: "w"), p) == .line)
     #expect(form(.note(text: "✓ Allowed", agentId: "p"), p) == .line)
-    #expect(form(.countdown(decisionId: "d", untilMs: 9), p) == .line)
-    #expect(form(.superNote(text: "x"), p) == .line)
   }
 
   @Test func staryDemonIZerwaneLaczeBezZmian() {

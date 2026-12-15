@@ -28,7 +28,7 @@ public enum SettingsCommand: String, Equatable, Sendable {
 
 /// Sekcje bocznej listy (kolejność z artboardu; WP-ONBOARDING2 §4.2: „Notifications” zaraz po „General”).
 public enum SettingsSection: String, CaseIterable, Sendable, Identifiable {
-  // R3 W2: „Superagent” (tryb auto i kronika Glauki) zaraz po „Voice”.
+  // „Superagent” (tryb auto i kronika Glauki, R3) usunięty w 2.10.0 (WP-SUPERAGENT-CC §16.3–16.4).
   // FOLLOW §5: „Customize” zaraz po „General”.
   // F4-APP: „Glauka” (postać, skrót Look, obrazy, nasłuch, komentarze) zaraz po „General”.
   // WP-REMOTE §11: „Remote access” zaraz po „Claude Code”, tylko przy fladze `experimental.remote`.
@@ -36,8 +36,7 @@ public enum SettingsSection: String, CaseIterable, Sendable, Identifiable {
   // włącza; przełącznik żyje w pęku kluczy i zapisuje go gest w tym panelu).
   // Pamięć Glauki: „Models” (model i wysiłek rozmowy i czytania, licznik wywołań) zaraz po „Glauka”.
   // „Plugins” (rejestr dodatków) zaraz przed „About”.
-  case general, glauka, models, customize, notifications, voice, superagent, claude, remote, multiplayer, module, plugins,
-       about
+  case general, glauka, models, customize, notifications, voice, claude, remote, multiplayer, module, plugins, about
   public var id: String { rawValue }
 
   /// Dodatek, od którego zależy sekcja; nil = sekcja bez dodatku.
@@ -51,14 +50,13 @@ public enum SettingsSection: String, CaseIterable, Sendable, Identifiable {
     }
   }
 
-  /// Boczna lista (D12): „Superagent” tylko, gdy demon ma `/api/superagent` (tor C2 nie wchodzi do pakietu —
-  /// notka „old daemon” u testera wyglądałaby jak błąd). „Remote access” tylko przy `Flags.remote` (WP-REMOTE Z3):
+  /// Boczna lista (D12): „Remote access” tylko przy `Flags.remote` (WP-REMOTE Z3):
   /// sama flaga niczego nie włącza, odsłania tylko sekcję. `plugins` = stan dodatków (`Plugins.states`): sekcja
   /// dodatku znika, gdy dodatek jest wyłączony; nil = bez filtra dodatków.
-  public static func visible(superagent: Bool, remote: Bool = false, multiplayer: Bool = false,
+  public static func visible(remote: Bool = false, multiplayer: Bool = false,
                              plugins: [PluginID: Bool]? = nil) -> [SettingsSection] {
     allCases.filter {
-      ($0 != .superagent || superagent) && ($0 != .remote || remote) && ($0 != .multiplayer || multiplayer)
+      ($0 != .remote || remote) && ($0 != .multiplayer || multiplayer)
         && (plugins == nil || $0.plugin.map { plugins?[$0] ?? false } ?? true)
     }
   }
@@ -69,7 +67,6 @@ public enum SettingsSection: String, CaseIterable, Sendable, Identifiable {
     case .customize: return .notch
     case .general, .module: return .general
     case .notifications: return .notifications
-    case .superagent: return .superagent
     case .models, .claude: return .agents
     case .glauka, .voice, .remote, .multiplayer, .plugins: return .plugins
     case .about: return .about
@@ -84,7 +81,6 @@ public enum SettingsSection: String, CaseIterable, Sendable, Identifiable {
     case .customize: return "Customize"
     case .notifications: return "Notifications"
     case .voice: return "Voice"
-    case .superagent: return "Superagent"
     case .claude: return "Claude Code"
     case .remote: return "Remote access"
     case .multiplayer: return "Multiplayer"
@@ -108,21 +104,20 @@ public enum SettingsSection: String, CaseIterable, Sendable, Identifiable {
 }
 
 /// Pozycje paska bocznego okna Ustawień; dzisiejsze sekcje są ich treścią. Kolejność paska: Notch, Agents, Plugins,
-/// General, About. „Superagent” i „Notifications” zostają stronami (sekcje i ich kod żyją dalej), ale pasek boczny
-/// ich nie pokazuje (`sidebar`); wiersze Notifications stoją na stronie Notch.
+/// General, About. „Notifications” zostaje stroną (sekcja i jej kod żyją dalej), ale pasek boczny jej nie pokazuje
+/// (`sidebar`); wiersze Notifications stoją na stronie Notch.
 public enum SettingsPage: String, CaseIterable, Sendable, Identifiable {
-  case notch, notifications, superagent, agents, plugins, general, about
+  case notch, notifications, agents, plugins, general, about
   public var id: String { rawValue }
 
-  /// Pozycje paska bocznego: wszystkie strony poza „Superagent” i „Notifications”.
-  public static let sidebar: [SettingsPage] = allCases.filter { $0 != .superagent && $0 != .notifications }
+  /// Pozycje paska bocznego: wszystkie strony poza „Notifications”.
+  public static let sidebar: [SettingsPage] = allCases.filter { $0 != .notifications }
 
   public var title: String {
     switch self {
     case .notch: return "Notch"
     case .general: return "General"
     case .notifications: return "Notifications"
-    case .superagent: return "Superagent"
     case .agents: return "Agents"
     case .plugins: return "Plugins"
     case .about: return "About"
@@ -133,9 +128,9 @@ public enum SettingsPage: String, CaseIterable, Sendable, Identifiable {
   public var sections: [SettingsSection] { SettingsSection.allCases.filter { $0.page == self } }
 
   /// Strony z co najmniej jedną widoczną sekcją (te same warunki co `SettingsSection.visible`).
-  public static func visible(superagent: Bool, remote: Bool = false, multiplayer: Bool = false,
+  public static func visible(remote: Bool = false, multiplayer: Bool = false,
                              plugins: [PluginID: Bool]? = nil) -> [SettingsPage] {
-    let shown = Set(SettingsSection.visible(superagent: superagent, remote: remote, multiplayer: multiplayer,
+    let shown = Set(SettingsSection.visible(remote: remote, multiplayer: multiplayer,
                                             plugins: plugins))
     return allCases.filter { p in p == .plugins || p.sections.contains(where: shown.contains) }
   }

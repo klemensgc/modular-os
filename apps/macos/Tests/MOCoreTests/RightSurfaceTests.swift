@@ -593,7 +593,7 @@ private func geometry(_ w: CGFloat, notch: CGFloat, notchX: CGFloat? = nil) -> N
   }
 
   /// Strażnik spięcia (bez zależności od wcięć): okno, menu i odczyty dostają flagę z `OwnDraftStore.multiplayerOn()`,
-  /// klawisze idą trasą z MOCore, a lista nie ma drogi wysyłki.
+  /// a lista nie ma drogi wysyłki. Trasę zdarzeń okna sprawdzają RightSurfaceKeyboardTests w AppTests.
   @Test func appWiresRightSurfaceThroughCore() throws {
     let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent().appendingPathComponent("Sources/moduleONE")
@@ -602,6 +602,7 @@ private func geometry(_ w: CGFloat, notch: CGFloat, notchX: CGFloat? = nil) -> N
         .components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
     }
     let panel = try flat("Widget/RightSurfacePanel.swift")
+    let keyboard = try flat("Widget/RightSurfaceKeyboard.swift")
     // Okno stoi na bramce widoczności: ponowny odczyt pęku po geście (Enter w polu wątku) go nie zdejmuje.
     // Etap 3: także karta pierwszego startu (przed włączeniem), w rozmiarze People.
     #expect(panel.contains("RightSurfacePlacement.window(height: h, multiplayer: OwnDraftStore.multiplayerShown() || store.setup != nil, anchor: anchor, size: size)"))
@@ -621,38 +622,24 @@ private func geometry(_ w: CGFloat, notch: CGFloat, notchX: CGFloat? = nil) -> N
     let store = try flat("Multiplayer/OwnDraftStore.swift")
     #expect(store.contains("return MultiplayerWiring.shared.controller.shownOnThisMac"))
     #expect(panel.contains("liveDriver = OwnLiveDriver(client: client, own: OwnDraftStore.shared.driver, isOn: { OwnDraftStore.multiplayerOn() }"))
-    #expect(panel.contains("OwnLive.route(keyCode: e.keyCode, flags: RightKeyFlags(rawValue: e.modifierFlags.rawValue), isRepeat: e.isARepeat)"))
     #expect(panel.contains("isOn: { OwnDraftStore.multiplayerOn() }"))
-    #expect(panel.contains("RightSurfaceRoute.route(keyCode: e.keyCode, flags: RightKeyFlags(rawValue: e.modifierFlags.rawValue), isRepeat: e.isARepeat)"))
     #expect(panel.contains("RightSurfaceLink.wire(driver, to: OwnDraftStore.shared.driver"))
-    // Okno aplikacji dostaje to samo spięcie klawiszy i akcji co okno w uprzęży U5 (prawdziwe `NSEvent` i klik myszą
-    // w ikonę hamulca, kadr U5-10).
-    #expect(panel.contains("p.wire(content: { [weak self] in self?.store.content ?? .none }, list: store.driver, live: store.liveDriver, own: OwnDraftStore.shared.driver, control: store.control, question: RightQuestionRoute.wired(store), people: { [weak self] in self?.store.peopleOpen == true }, peopleKey: { [weak self] e in self?.peopleKey(e) ?? false })"))
-    // People: klawisze pola przez `RightPeopleKeys` i `RightPeopleAskFlow.key` (do panelu tylko przy stojącym polu),
-    // wysyłka wyłącznie gestem `ask()`.
-    #expect(panel.contains("return flow.key(k, pasteboard: { NSPasteboard.general.string(forType: .string) })"))
-    #expect(panel.contains("case .ask: store.askFlow?.ask(); return true"))
-    // Karta pytania od osoby: zdarzenie okna przez `MultiplayerPanel.questionKey` (trasa Ustawień tylko przy stojącym
-    // pytaniu), z powtórzeniem; klik przez `questionRun`. Okno nigdy nie woła `key`, `press` ani `perform` panelu wprost
-    // (to są klawisze i akcje sekcji Multiplayera: reset klucza, wyłączenie).
-    #expect(panel.contains("MPKeyEvent.window(ignoring: e.charactersIgnoringModifiers, characters: e.characters, command: f.contains(.command), shift: f.contains(.shift), isRepeat: e.isARepeat)"))
-    #expect(panel.contains("switch p.questionKey(e, pasteboard: pasteboard) {"))
+    // Karta pytania nie może korzystać wprost ze skrótów sekcji Multiplayera (reset klucza, wyłączenie).
+    // Zachowanie przy wyborze agenta sprawdza MultiplayerSuperagentTests. Tutaj pilnujemy tylko trasy zdarzeń.
+    #expect(panel.contains("p.questionKey("))
     #expect(panel.contains("if p.questionRun(k) == .close { s.closeQuestion() }"))
     #expect(panel.contains("over({ [weak s] in s?.question }, close: { [weak s] in s?.closeQuestion() }"))
     for direct in [".question?.key(", "p.key(", "p.press(", "p.perform(", "question?.press(", "question?.perform("] {
-      #expect(!panel.contains(direct), "prawa powierzchnia woła \(direct) panelu Multiplayera wprost")
+      #expect(!panel.contains(direct) && !keyboard.contains(direct), "prawa powierzchnia woła \(direct) panelu Multiplayera wprost")
     }
     let wiring = try flat("Multiplayer/MultiplayerWiring.swift")
     #expect(wiring.contains("guard Flags.standard.multiplayer else { return } if RightSurfaceController.shared.showQuestion(id"),
             "klik w głowę osoby i w powiadomienie: karta po prawej tylko przy fladze")
-    // Karta sterowania (Mac docelowy): ta sama droga klawiszy okna, własna trasa bez samego `↵` i powtórzeń.
-    #expect(panel.contains("OwnControl.route(keyCode: e.keyCode, flags: RightKeyFlags(rawValue: e.modifierFlags.rawValue), isRepeat: e.isARepeat)"))
     #expect(panel.contains("control = OwnControlDriver(client: client, isOn: { OwnDraftStore.multiplayerOn() }, clock: clock)"))
     #expect(panel.contains("var liveActions: RightSurfaceLiveActions { RightSurfaceLiveActions.wired(store.liveDriver) }"))
     #expect(!panel.contains("p.onKey ="), "klawisze okna tylko przez wire")
-    #expect(!panel.contains("isARepeat,"), "powtórzenie rozstrzyga tylko trasa")
     for route in ["own/preview", "own/send", "outbox/", ".preview(", ".send("] {
-      #expect(!panel.contains(route), "prawa lista nie wysyła: \(route)")
+      #expect(!panel.contains(route) && !keyboard.contains(route), "prawa lista nie wysyła: \(route)")
     }
     let menus = try flat("Widget/WidgetMenus.swift")
     #expect(menus.contains("WidgetBandMenu.items(glauka: glaukaOn, multiplayer: OwnDraftStore.multiplayerOn(), ownMacs: right.surface.ownCount)"))
@@ -943,7 +930,8 @@ private func geometry(_ w: CGFloat, notch: CGFloat, notchX: CGFloat? = nil) -> N
     p.rig.now += MultiplayerQuestionPane.reconfirmPauseMs
     RightDraft.press(.sendAsShown, p.own, isRepeat: true)
     #expect(p.sends == 0, "powtórzenie klawisza nic")
-    #expect(RightDraft.route(keyCode: 36, flags: [.command], isRepeat: false, phase: .masked, composing: false) == .act(.sendAsShown))
+    // D10 (14.12): ⌘Enter nie jest drugą zgodą; Send as shown tylko kliknięciem.
+    #expect(RightDraft.route(keyCode: 36, flags: [.command], isRepeat: false, phase: .masked, composing: false) == .swallow)
     RightDraft.press(.escape, p.own)
     #expect(p.draft?.phase == .editing && p.draft?.text == "Check commit 4f2a9c1e07b3d5a8.", "Edit: z powrotem do pisania")
     RightDraft.press(.cancel, p.own)
@@ -961,8 +949,8 @@ private func geometry(_ w: CGFloat, notch: CGFloat, notchX: CGFloat? = nil) -> N
     #expect(e.draft == nil && e.previews == 0 && e.sends == 0)
   }
 
-  /// Trasa klawiszy okna przy szkicu: sam Enter nie wysyła w żadnym stanie (połknięty), ⌘Enter to Send w pisaniu
-  /// i druga zgoda przy masce, składanie znaków i inne klawisze idą do pola.
+  /// Trasa klawiszy okna przy szkicu: ani Enter, ani ⌘Enter nie wysyłają w żadnym stanie (połknięte; D10 z 14.12:
+  /// Send, Try again i Send as shown tylko kliknięciem), składanie znaków i inne klawisze idą do pola.
   @Test func draftKeyRoute() {
     for phase in [OwnDraftPhase.editing, .couldNotSend, .checking, .masked, .blocked] {
       for code: UInt16 in [36, 76] {
@@ -971,8 +959,12 @@ private func geometry(_ w: CGFloat, notch: CGFloat, notchX: CGFloat? = nil) -> N
       }
     }
     #expect(RightDraft.route(keyCode: 76, flags: [.function], isRepeat: false, phase: .couldNotSend, composing: false) == .swallow)
-    #expect(RightDraft.route(keyCode: 36, flags: [.command], isRepeat: false, phase: .editing, composing: false) == .act(.send))
-    #expect(RightDraft.route(keyCode: 36, flags: [.command], isRepeat: false, phase: .couldNotSend, composing: false) == .act(.send))
+    for phase in [OwnDraftPhase.editing, .couldNotSend, .checking, .masked, .blocked] {
+      for code: UInt16 in [36, 76] {
+        #expect(RightDraft.route(keyCode: code, flags: [.command], isRepeat: false, phase: phase, composing: false) == .swallow,
+                "⌘Enter nic nie wysyła: \(phase)")
+      }
+    }
     #expect(RightDraft.route(keyCode: 36, flags: [.command], isRepeat: true, phase: .editing, composing: false) == .swallow)
     #expect(RightDraft.route(keyCode: 36, flags: [.command], isRepeat: false, phase: .checking, composing: false) == .swallow)
     #expect(RightDraft.route(keyCode: 36, flags: [], isRepeat: true, phase: .editing, composing: false) == .swallow)

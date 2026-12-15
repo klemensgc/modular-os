@@ -1,5 +1,7 @@
-// Agent Gallery, pakiet 2A (kontrakt galerii §1–§2): typy `Advisor`,
-// `ContextReport`, `Opinion` i klient tras `/api/glauka/advisors`, `/advisors/context`, `/advisor/ask`.
+// Agent Gallery, pakiet 2A (kontrakt galerii §1–§2): typy `Advisor`, `Opinion` i klient trasy
+// `/api/glauka/advisors`. Raport kontekstu doradcy (`ContextReport`) zniknął razem ze swoją trasą w 2.10.0
+// (WP-SUPERAGENT-CC §16.3): ścieżki doradcy czyta sama sesja Superagenta. Pytanie do doradcy idzie do
+// sesji dnia Superagenta (`SuperagentSessionRequest.advisor`, WP-SUPERAGENT-CC §16.2) — silnik opinii zniknął.
 // Nagłówki i transport jak `GlaukaDeskClient` (X-MC-Dock: 1, JSON, bez ponawiania). Model woła tylko `ask`.
 import Foundation
 
@@ -136,69 +138,6 @@ public struct AdvisorList: Equatable, Sendable {
   }
 }
 
-public struct ContextReport: Equatable, Sendable {
-  public struct File: Equatable, Sendable {
-    public var path: String; public var chars: Int; public var clipped: Bool
-    public init(path: String, chars: Int, clipped: Bool) { self.path = path; self.chars = chars; self.clipped = clipped }
-  }
-  public struct Skip: Equatable, Sendable {
-    public var path: String; public var why: String
-    public init(path: String, why: String) { self.path = path; self.why = why }
-  }
-  public var files: [File]
-  public var skipped: [Skip]
-  public var chars: Int
-  public var max: Int
-  public init(files: [File] = [], skipped: [Skip] = [], chars: Int = 0, max: Int = 24_000) {
-    self.files = files; self.skipped = skipped; self.chars = chars; self.max = max
-  }
-  public var clipped: Bool { files.contains(where: \.clipped) || skipped.contains { $0.why == "limit" } }
-  /// „7 files · 18,240 of 24,000 characters · 2 skipped” (projekt §4.1).
-  public var summary: String {
-    var s = "\(files.count) file\(files.count == 1 ? "" : "s") · \(GlaukaDeskText.grouped(chars)) of \(GlaukaDeskText.grouped(max)) characters"
-    if !skipped.isEmpty {
-      let whys = Array(Set(skipped.map(\.why))).sorted().map(ContextReport.why).joined(separator: ", ")
-      s += " · \(skipped.count) skipped (\(whys))"
-    }
-    return s
-  }
-  public static func why(_ w: String) -> String {
-    switch w {
-    case "too-large": return "too large"
-    case "not-text": return "not text"
-    case "denied": return "not allowed"
-    case "outside-home": return "outside your home folder"
-    case "symlink": return "link"
-    case "unconfirmed": return "waiting for you"
-    case "limit": return "over the limit"
-    default: return w
-    }
-  }
-  /// Szlif 9: pliki raportu pod ścieżką (sama ścieżka albo jej podkatalogi); nil = nic nie przeczytane.
-  public func under(_ path: String) -> (files: Int, chars: Int)? {
-    let hit = files.filter { $0.path == path || $0.path.hasPrefix(path.hasSuffix("/") ? path : path + "/") }
-    return hit.isEmpty ? nil : (hit.count, hit.reduce(0) { $0 + $1.chars })
-  }
-  /// „1 file · 840” albo „12 files · 18,400” (znaki z separatorem tysięcy).
-  public static func filesLine(files: Int, chars: Int) -> String {
-    "\(files) file\(files == 1 ? "" : "s") · \(GlaukaDeskText.grouped(chars))"
-  }
-
-  public static func decode(_ o: [String: Any]) -> ContextReport? {
-    guard let r = o["report"] as? [String: Any] else { return nil }
-    let files = (r["files"] as? [[String: Any]] ?? []).compactMap { f -> File? in
-      guard let p = f["path"] as? String else { return nil }
-      return File(path: p, chars: (f["chars"] as? NSNumber)?.intValue ?? 0, clipped: jsonBool(f["clipped"]) ?? false)
-    }
-    let sk = (r["skipped"] as? [[String: Any]] ?? []).compactMap { f -> Skip? in
-      guard let p = f["path"] as? String else { return nil }
-      return Skip(path: p, why: f["why"] as? String ?? "")
-    }
-    return ContextReport(files: files, skipped: sk, chars: (r["chars"] as? NSNumber)?.intValue ?? 0,
-                         max: (r["max"] as? NSNumber)?.intValue ?? 24_000)
-  }
-}
-
 public struct AdvisorOpinion: Equatable, Sendable {
   public var id: String
   public var advisorId: String
@@ -295,8 +234,6 @@ public enum GalleryFailure: Error, Equatable, Sendable {
 
 public final class GalleryClient: @unchecked Sendable {
   public static let advisorsPath = "/api/glauka/advisors"
-  public static let contextPath = "/api/glauka/advisors/context"
-  public static let askPath = "/api/glauka/advisor/ask"
   let poster: DaemonPoster
   public init(poster: DaemonPoster) { self.poster = poster }
 
@@ -322,12 +259,6 @@ public final class GalleryClient: @unchecked Sendable {
   /// Jedna ścieżka dopisana i przyjęta; reszta doradcy (prompt, inne ścieżki, ich zgody) bez zmian.
   public func addPath(id: String, path: String, _ c: @escaping Done<Advisor>) {
     call(Self.advisorsPath, ["op": "add-path", "id": id, "path": path], Self.one, c)
-  }
-  public func context(id: String, _ c: @escaping Done<ContextReport>) {
-    call(Self.contextPath, ["id": id], ContextReport.decode, c)
-  }
-  public func ask(_ body: [String: Any], _ c: @escaping Done<AdvisorOpinion>) {
-    call(Self.askPath, body, AdvisorOpinion.decode, c, timeoutMs: 110_000)
   }
 
   static func one(_ o: [String: Any]) -> Advisor? { (o["advisor"] as? [String: Any]).flatMap(Advisor.decode) }
@@ -411,9 +342,30 @@ public struct AdvisorEdit: Equatable, Sendable {
 
 /// `capabilities.commander.glauka.gallery == 1` — bez tego aplikacja nie pokazuje doradców ani bębna (kontrakt §0).
 public enum GalleryCapability {
-  public static func gallery(fromCapabilities data: Data) -> Bool {
+  public static func gallery(fromCapabilities data: Data) -> Bool { state(fromCapabilities: data) == .on }
+
+  /// Galeria w odpowiedzi `/api/capabilities` (2.10.2): `on` = usługa ma doradców; `off` = komendant Glauki jest,
+  /// ale bez galerii (starsza usługa); `notReady` = brak bloku `glauka` (komendant jeszcze nie wstał albo zatrzymany)
+  /// albo nieczytelne ciało. Nie zależy od `glauka.prompt` (warstwy persony usunięte w 2.10.0, §16.3).
+  public enum State: Equatable, Sendable { case on, off, notReady }
+
+  public static func state(fromCapabilities data: Data) -> State {
     guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-          let c = o["commander"] as? [String: Any], let g = c["glauka"] as? [String: Any] else { return false }
-    return jsonInt(g["gallery"]) == 1 && jsonInt(g["advisors"]) == 1
+          let c = o["commander"] as? [String: Any], let g = c["glauka"] as? [String: Any] else { return .notReady }
+    return jsonInt(g["gallery"]) == 1 && jsonInt(g["advisors"]) == 1 ? .on : .off
+  }
+}
+
+/// Sowa (2.10.2, P1b): kiedy znów zapytać usługę o możliwości. Aplikacja zwykle wstaje przed usługą, więc pierwsze
+/// pytanie przy budowie sowy pada; do pierwszej czytelnej odpowiedzi z blokiem `glauka` pytamy co 5 s (przy migawce),
+/// potem już tylko bez Claude Code, co minutę (po instalacji sowa wraca do pracy sama). Do 2.10.1 ponowienie
+/// zależało od zdjętej w 2.10.0 możliwości szkicu, więc „Ask an advisor ›” nie pojawiało się do restartu aplikacji.
+public enum GlaukaCapabilityRetry {
+  public static let unknownMs: Double = 5_000
+  public static let needsClaudeMs: Double = 60_000
+
+  public static func due(known: Bool, needsClaude: Bool, lastAt: Double, now: Double) -> Bool {
+    let gap = now - lastAt
+    return known ? needsClaude && gap > needsClaudeMs : gap > unknownMs
   }
 }

@@ -65,7 +65,6 @@ public enum WidgetLeftWing {
   ///   - petActive: pet Glauki (W2) działa — śpiąca mini-Glauka znika z lewego skrzydła.
   public static func compose(model m: WidgetModel, pinnedItems: [WidgetBandItem], focus: WidgetFocusModeState?,
                              pulse: WidgetWingPulse = WidgetWingPulse(), petActive: Bool = false,
-                             autoRings: Set<String> = [],
                              hidden: WidgetHiddenWorkflows = WidgetHiddenWorkflows()) -> WidgetLeftWingResult {
     let ends = hidden.visible(m.workflowEnds ?? [])
     let unseen = ends.filter { !$0.seen }
@@ -85,7 +84,7 @@ public enum WidgetLeftWing {
       losers += unseen.dropFirst().map { .loser(hue: $0.hue, target: .workflowEnd($0.id)) }
     }
     if let f = focus, f.isActive {
-      let lines = WidgetFocusLines.make(f, autoRings: autoRings)
+      let lines = WidgetFocusLines.make(f)
       consider(.focus, [.focusLines(lines)], loser: lines.map { .loser(hue: $0.hue, target: .tab($0.tabId)) })
     }
     if let row = runningWorkflowRow(m, hidden: hidden.runs), let wf = row.workflow {

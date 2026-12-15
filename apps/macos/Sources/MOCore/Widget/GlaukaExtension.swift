@@ -2,8 +2,8 @@
 // kształtów w jednym oknie pod wcięciem — lista agentów w skorupie (szerokość rozłożonego widgetu, środkiem na wcięciu)
 // i powierzchnia ZAWSZE po lewej. Obok postaci (między nimi stoi postać 52 pt, 8 pt od skorupy i 12 pt od powierzchni),
 // a przy braku miejsca węższa (do 300 pt), potem pod postacią. Po prawej nigdy; linii i wypustki do adresata nie ma.
-// Tu: ramki obu kształtów w układzie okna (y w dół), ruch wysunięcia, model menu perspektyw, widoczność okien Glauki
-// na zrzutach i wybór okna dla Look. Widoki (`GlaukaDraftCardView`, menu perspektyw) tylko to rysują.
+// Tu: ramki obu kształtów w układzie okna (y w dół), ruch wysunięcia, widoczność okien Glauki na zrzutach
+// i wybór okna dla Look. Widoki tylko to rysują.
 import CoreGraphics
 import Foundation
 
@@ -97,163 +97,18 @@ public enum GlaukaExtensionMotion {
   public static func opacity(progress p: Double) -> Double { min(max(p, 0), 1) }
 }
 
-// MARK: - perspektywa
-
-/// Pigułka i menu perspektywy (Glauka albo jeden z włączonych doradców). Wybór idzie tą samą ścieżką co bęben.
-public struct GlaukaPerspectivePicker: Equatable, Sendable {
-  public struct Item: Equatable, Sendable {
-    /// Pełny doradca (głowa w pigułce i menu rysuje się tak samo jak w bębnie).
-    public var advisor: Advisor
-    public var id: String { advisor.id }
-    public var name: String { advisor.isHost ? "Glauka" : advisor.name }
-    public var perspective: String { advisor.perspective }
-    public var isHost: Bool { advisor.isHost }
-    public init(advisor: Advisor) { self.advisor = advisor }
-  }
-
-  /// cała postać w wierszu menu, 36 × 39 pt (komórka 192 × 208).
-  public static let figureWidth: CGFloat = 36
-  /// Nazwa w pigułce do 18 znaków, w menu do 24 (dłuższe kończy „…”).
-  public static let maxNameChars = 18
-  public static let menuNameChars = 24
-  public static let galleryTitle = "Agent Gallery…"
-  /// Pole tekstu przy sowie: 304 pt z Glauką, 360 pt z doradcą (nazwa w pigułce i podpowiedź bez obcięcia).
-  public static let fieldWidthHost: CGFloat = 304
-  public static let fieldWidthAdvisor: CGFloat = 360
-  /// Menu perspektywy: najwęższa szerokość powierzchni (300 pt), opis najwyżej w 2 liniach. Wiersz menu ma wysokość
-  /// wiersza listy powierzchni (`SurfaceTokens.rowHeight`); `menuRowMinHeight` i `figureWidth` opisują dawny wiersz
-  /// z dwuwierszowym opisem i widok ich już nie używa.
-  public static let menuWidth: CGFloat = SurfaceTokens.minWidth
-  public static let menuRowMinHeight: CGFloat = 48
-  public static let menuDescriptionLines = 2
-  public static let menuGap: CGFloat = 4
-
-  /// Glauka pierwsza, potem włączeni doradcy w kolejności bębna (najwyżej 5).
-  public private(set) var items: [Item]
-  public private(set) var selectedId: String
-  /// Brak Claude Code: pole przy postaci jest nieaktywne i mówi „needs Claude” (Glauka i doradcy myślą przez Claude).
-  public var needsClaude = false
-
-  public init(ids: [String], selectedId: String, advisors: [String: Advisor]) {
-    var out: [Item] = []
-    let host = advisors[Advisor.hostId] ?? .host
-    out.append(Item(advisor: host))
-    for id in ids where id != Advisor.hostId {
-      guard let a = advisors[id], !a.isHost, out.count < 6 else { continue }
-      out.append(Item(advisor: a))
-    }
-    items = out
-    self.selectedId = out.contains { $0.id == selectedId } ? selectedId : Advisor.hostId
-  }
-
-  public init(cylinder: GlaukaCylinder, advisors: [String: Advisor]) {
-    self.init(ids: (0..<cylinder.count).compactMap(cylinder.slot), selectedId: cylinder.selectedId, advisors: advisors)
-  }
-
-  public var hasAdvisors: Bool { items.count > 1 }
-  public var selected: Item { items.first { $0.id == selectedId } ?? items[0] }
-
-  /// Nazwa przy postaci po ⌥↑ / ⌥↓ (do 18 znaków).
-  public var shortName: String { Self.short(selected.name) }
-
-  public static func short(_ s: String, max n: Int = maxNameChars) -> String {
-    s.count <= n ? s : String(s.prefix(n - 1)) + "…"
-  }
-
-  /// Nazwa w wierszu menu (jedna linia, do 24 znaków).
-  public static func menuName(_ s: String) -> String { short(s, max: menuNameChars) }
-
-  /// Szerokość pola tekstu przy sowie.
-  public var fieldWidth: CGFloat { selected.isHost ? Self.fieldWidthHost : Self.fieldWidthAdvisor }
-
-  /// Podpowiedź w polu mówi, kto odpowie. `base` to podpowiedź rozmowy („Ask Glauka”, „Goal for X?”, „About X”);
-  /// przy doradcy zwykłe „Ask Glauka” staje się „Ask <doradca>” (pytanie z pola i z głosu idzie wtedy do niego),
-  /// podpowiedzi celu i tematu zostają, bo opisują, o co pytasz, nie kogo.
-  public func fieldHint(base: String) -> String {
-    if needsClaude { return NeedsClaude.label }
-    guard !selected.isHost, base == "Ask Glauka" else { return base }
-    return "Ask \(selected.name)"
-  }
-
-  /// Skrót w polu przy sowie: ⌥↑ poprzednia, ⌥↓ następna perspektywa (⌃ ze strzałkami zajmuje Mission Control).
-  /// `keyCode` 126 = ↑, 125 = ↓. Zwraca krok bębna albo nil.
-  public static func stepKey(keyCode: UInt16, option: Bool, control: Bool, command: Bool = false) -> Int? {
-    guard option, !control, !command else { return nil }
-    switch keyCode {
-    case 126: return -1
-    case 125: return 1
-    default: return nil
-    }
-  }
-  public static let stepKeysLabel = "⌥↑ ⌥↓"
-
-  /// ramka menu w punktach ekranu (y w górę, jak AppKit): 4 pt pod postacią, prawa krawędź menu =
-  /// prawa krawędź postaci; przy dolnej krawędzi ekranu nad postacią; zawsze w `visible`.
-  public static func menuFrame(owl: CGRect, size: CGSize, visible: CGRect) -> CGRect {
-    var x = owl.maxX - size.width
-    x = min(max(x, visible.minX), visible.maxX - size.width)
-    var y = owl.minY - menuGap - size.height
-    if y < visible.minY { y = owl.maxY + menuGap }
-    y = min(max(y, visible.minY), visible.maxY - size.height)
-    return CGRect(x: x, y: y, width: size.width, height: size.height)
-  }
-
-  /// Wiersze menu: perspektywy, kreska, „Agent Gallery…”.
-  public enum Row: Equatable, Sendable {
-    case perspective(Item, checked: Bool)
-    case separator
-    case gallery
-  }
-
-  public var menuRows: [Row] {
-    items.map { .perspective($0, checked: $0.id == selectedId) } + [.separator, .gallery]
-  }
-
-  /// Wiersze, które da się wybrać klawiaturą (bez kreski): indeksy perspektyw, potem galeria.
-  public var selectableCount: Int { items.count + 1 }
-
-  /// Strzałki w menu: podświetlenie bez zawijania (0 … perspektywy, ostatni = galeria).
-  public func moveHighlight(_ h: Int, by dir: Int) -> Int {
-    min(max(h + (dir >= 0 ? 1 : -1), 0), selectableCount - 1)
-  }
-
-  /// Podświetlenie przy otwarciu menu: wybrana perspektywa.
-  public var initialHighlight: Int { items.firstIndex { $0.id == selectedId } ?? 0 }
-
-  /// Enter na podświetleniu: id perspektywy albo nil (= galeria).
-  public func activate(_ h: Int) -> String? { h < items.count ? items[h].id : nil }
-
-  /// Zdanie pod wierszami: perspektywa podświetlonego wiersza (przy galerii nic). Ta sama zasada co pomoc wiersza
-  /// z fokusem w oknie Ustawień.
-  public func help(_ h: Int) -> String { h < items.count ? items[h].perspective : "" }
-
-  /// Linia klawiszy menu: ruch i wybór po lewej; po prawej skrót pola przy postaci, gdy jest między czym przełączać.
-  public var keyLine: GlaukaKeyLine {
-    GlaukaKeyLine([.init("↑↓", "pick"), .init("↵", "choose")], hasAdvisors ? [.init(Self.stepKeysLabel, "switch")] : [])
-  }
-
-  /// Następna perspektywa po wybranej (to samo co ⌥↓ w polu przy postaci), z zawinięciem; nil = sama Glauka.
-  public var nextId: String? {
-    guard hasAdvisors, let i = items.firstIndex(where: { $0.id == selectedId }) else { return nil }
-    return items[(i + 1) % items.count].id
-  }
-
-  /// Opis dla VoiceOver.
-  public var accessibilityLabel: String { "Perspective: \(selected.name)" }
-}
-
 // MARK: - zrzuty ekranu
 
 /// Okna Glauki na zrzutach i w udostępnianiu ekranu. Sejf zawsze poza (pokazuje sekrety).
 public enum GlaukaShareVisibility: Equatable, Sendable {
   case visible, hidden
 
-  public enum Window: Equatable, Sendable { case card, owl, corners, desk, vault }
+  public enum Window: Equatable, Sendable { case owl, desk, vault }
 
   public static func of(_ w: Window, hideGlauka: Bool) -> GlaukaShareVisibility {
     switch w {
     case .vault: return .hidden
-    case .card, .owl, .corners, .desk: return hideGlauka ? .hidden : .visible
+    case .owl, .desk: return hideGlauka ? .hidden : .visible
     }
   }
 

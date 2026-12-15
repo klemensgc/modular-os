@@ -209,11 +209,7 @@ struct WciecieDomkniecieAppTests {
     let t = p.prepare().compactMap { if case let .prepare(t, _, _) = $0 { return t }; return nil }.first ?? 0
     let long = Array(repeating: "Main is changing pricing-page.ts to three tiers with an annual toggle, so read its diff first.",
                      count: 14).joined(separator: " ")
-    let reply = CommanderPlanReply(plan: CommanderPlan(id: "x", reply: "Changelog",
-                                                       spawn: CommanderSpawn(project: site.id, projectLabel: "site", prompt: long,
-                                                                             provider: "claude")),
-                                   undo: nil, actionResults: [], watched: nil)
-    _ = p.prepared(token: t, .success(reply))
+    _ = p.prepared(token: t, .ready(long))
     p.showMore()
     return p
   }

@@ -4,6 +4,7 @@
 // zapamiętana ramka zostaje, póki mieści się na obecnych ekranach. Odczyt przy otwarciu i przy każdym powrocie okna na
 // wierzch (zmiany na dysku z edytora albo warsztatu). Bez `capabilities.commander.glauka.prompt` okno mówi „Needs
 // a newer modularOS background service.” Zapis: lokalna walidacja → świeży `get` (konflikt z dyskiem) → `op:"save"`.
+// Lista doradców (Agent Gallery) zależy tylko od `glauka.gallery` (2.10.2, `applyCapabilities`).
 import AppKit
 import Combine
 import MOCore
@@ -45,30 +46,39 @@ final class GlaukaDeskController: ObservableObject {
 
   private func main(_ f: @escaping () -> Void) { if Thread.isMainThread { f() } else { DispatchQueue.main.async(execute: f) } }
 
-  /// Możliwość w usłudze, potem warstwy i dziennik wysłanych.
+  /// Możliwości usługi, potem lista doradców (i warstwy tylko u starszej usługi z `glauka.prompt`).
   func refresh(done: (() -> Void)? = nil) {
     LocalHTTP.shared.get(port: port, path: "/api/capabilities", timeoutMs: 2000) { [weak self] r in
-      guard let self else { return }
-      var cap: Bool?
-      var gal = false
-      var needs: Bool?
-      if case let .response(200, body) = r {
-        cap = GlaukaDeskCapability.prompt(fromCapabilities: body)
-        gal = GalleryCapability.gallery(fromCapabilities: body)
-        needs = NeedsClaude.fromCapabilities(body)
-      }
-      self.main {
-        self.model.apply(promptCapability: cap)
-        // nil (komendant jeszcze nie wstał albo zatrzymany) nie zmienia stanu: zostaje poprzedni fakt.
-        if let needs {
-          self.model.needsClaude = needs
-          self.gallery.needsClaude = needs
-          self.prompts.needsClaude = needs
-        }
-        guard cap == true else { done?(); return }
-        self.loadPrompt { if gal { self.loadGallery { self.loadSent(done: done) } } else { self.loadSent(done: done) } }
-      }
+      self?.main { self?.applyCapabilities(r, done: done) }
     }
+  }
+
+  /// 2.10.2 (P1a): galeria czeka wyłącznie na `glauka.gallery`. Do 2.10.1 lista ruszała dopiero po `glauka.prompt`,
+  /// które 2.10.0 usunęło razem z `/api/glauka/prompt` (§16.3), więc okno stało na „Asking the background service…”.
+  /// Bez odpowiedzi usługi albo bez bloku `glauka` (komendant jeszcze nie wstał) = „Try again”; komendant bez galerii =
+  /// „Needs a newer…”. Wątek główny.
+  func applyCapabilities(_ r: LocalHTTPResult, done: (() -> Void)? = nil) {
+    var body: Data?
+    if case let .response(200, b) = r { body = b }
+    let cap = body.flatMap { GlaukaDeskCapability.prompt(fromCapabilities: $0) }
+    model.apply(promptCapability: cap)
+    // nil (komendant jeszcze nie wstał albo zatrzymany) nie zmienia stanu: zostaje poprzedni fakt.
+    if let body, let needs = NeedsClaude.fromCapabilities(body) {
+      model.needsClaude = needs
+      gallery.needsClaude = needs
+      prompts.needsClaude = needs
+    }
+    switch body.map({ GalleryCapability.state(fromCapabilities: $0) }) ?? .notReady {
+    case .on: loadGallery { self.loadLayers(cap, done: done) }
+    case .off: gallery.apply(failure: .oldService); loadLayers(cap, done: done)
+    case .notReady: gallery.apply(failure: .unreachable); loadLayers(cap, done: done)
+    }
+  }
+
+  /// Warstwy i dziennik wysłanych tylko u usługi, która je jeszcze ma (przed 2.10.0); dziś `cap` jest false.
+  private func loadLayers(_ cap: Bool?, done: (() -> Void)?) {
+    guard cap == true else { done?(); return }
+    loadPrompt { self.loadSent(done: done) }
   }
 
   func loadPrompt(done: (() -> Void)? = nil) {
@@ -88,18 +98,11 @@ final class GlaukaDeskController: ObservableObject {
       self?.main {
         guard let self else { return }
         switch r {
-        case let .success(l): self.gallery.apply(list: l); self.loadReport(self.gallery.selected)
+        case let .success(l): self.gallery.apply(list: l)
         case let .failure(f): self.gallery.apply(failure: f)
         }
         done?()
       }
-    }
-  }
-
-  private func loadReport(_ id: String) {
-    guard id != Advisor.hostId else { return }
-    galleryClient.context(id: id) { [weak self] r in
-      self?.main { if case let .success(rep) = r { self?.gallery.reports[id] = rep } }
     }
   }
 
@@ -119,7 +122,6 @@ final class GlaukaDeskController: ObservableObject {
       switch r {
       case let .success(a):
         if new { self.gallery.createdNew(a) } else { self.gallery.saved(a) }
-        self.loadReport(a.id)
         GlaukaDeskController.advisorsChanged()
       case let .failure(f): self.gallery.saveFailed(f)
       }
@@ -128,7 +130,7 @@ final class GlaukaDeskController: ObservableObject {
 
   var galleryActions: GalleryActions {
     GalleryActions(
-      select: { [weak self] id in self?.gallery.select(id); self?.loadReport(id) },
+      select: { [weak self] id in self?.gallery.select(id) },
       toggle: { [weak self] id, on in
         guard let self else { return }
         log("glauka.gallery enable on=\(on ? 1 : 0)")
@@ -149,6 +151,7 @@ final class GlaukaDeskController: ObservableObject {
         guard let self else { return }
         self.galleryClient.duplicate(id: id) { self.advisorChanged($0, new: true) }
       },
+      ask: { id in GlaukaPetController.shared.askAdvisor(id: id, source: "gallery") },
       copyPath: { [weak self] path in
         let pb = NSPasteboard.general
         pb.clearContents()

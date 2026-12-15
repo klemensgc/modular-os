@@ -1,0 +1,17 @@
+{
+  "route": "GET /api/multiplayer/inbox/{id}/agent-log?after=N (app only)",
+  "sample": {
+    "ok": true,
+    "lines": [
+      {
+        "n": 1,
+        "at": 1800000000000,
+        "text": "Read northwind/docs/pricing.md"
+      }
+    ],
+    "next": 2,
+    "done": false
+  },
+  "nullable": [],
+  "optional": []
+}

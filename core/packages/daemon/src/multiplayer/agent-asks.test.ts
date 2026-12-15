@@ -2,15 +2,21 @@
  *  on, the agent records a request and nothing is queued until the app process sends it; the session is the one the
  *  service resolved, never one named in the body; limits; the send previews again and compares the content hash; the
  *  answer goes back into that session pasted without Enter, and the agent reads states only. */
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PeerInfo } from "../core/peer-guard";
 import { AGENT_ASKS_FILE, ASK_DAY_MAX, ASK_PENDING_PER_MAC, ASK_QUIET_MS, ASK_TTL_MS } from "./agent-asks";
+import { FILES } from "./constants";
+import { PersistError } from "./fsx";
 import type { FlowHost } from "./host";
+import { KeySigner } from "./signer";
+import { MultiplayerStore } from "./store";
+import { mintHumanApproval } from "./trust-store";
 import { APP, pairNodes, settle, type FlowNode } from "./testing/flow-rig";
-import { journalOf, localApi, NOT_APP, peerAt, startPeopleRig, type Api, type PeopleRig } from "./testing/people";
+import { barrier } from "./testing/harness";
+import { blockFile, journalOf, localApi, NOT_APP, peerAt, startPeopleRig, type Api, type PeopleRig } from "./testing/people";
 
 const SID_N = "aaaaaaaa-1111-4111-8111-111111111111";
 const SID_OTHER = "cccccccc-3333-4333-8333-333333333333";
@@ -42,6 +48,134 @@ async function rig(on: boolean): Promise<Ctx> {
 
 const close = async (c: Ctx) => { await c.api.close(); await c.r.close(); };
 const agentIn = (pid: number, agentPid = pid + 300): PeerInfo => ({ pid: agentPid, kind: "agent", agent: "claude", agentSid: null, chain: [agentPid, pid, 1] });
+
+/** One offline Mac, real preview, sealing, journal and disk. Stop at the boundary with the delivery runner. */
+async function decisionRig(t: TestContext) {
+  const r = await startPeopleRig(["n"], { enable: false });
+  t.after(() => r.close());
+  const { n } = r.n;
+  const p = await n.core.recordInvite({ login: "sam@example.test", displayName: "Sam", address: "https://sam.example.ts.net:8443",
+    key: KeySigner.generate().publicJwk(), inviteId: "a".repeat(22), version: "2.8.0" });
+  const approval = mintHumanApproval(APP, "accept", p.peerId, r.clock.now(), { sealed: true })!;
+  await n.core.trust.commit(n.core.trust.planAccept(approval, p.peerId, p.keyId!));
+  const pokes: string[] = [];
+  n.core.runner.poke = (id) => { pokes.push(id); };
+  await n.flow.agentAsks.setOn(true);
+  return { n, clock: r.clock, asks: n.flow.agentAsks, pokes };
+}
+
+test("agent decision: two Sends during the same preview produce one durable task and one runner wakeup", async (t) => {
+  const { n, asks, clock, pokes } = await decisionRig(t);
+  const a = await asks.proposeFromCommand(SID_N, "Sam Ready?");
+  const pause = barrier();
+  const preview = n.flow.outbound.preview.bind(n.flow.outbound);
+  let previews = 0;
+  n.flow.outbound.preview = async (...args) => {
+    if (++previews === 1) await pause.wait;
+    return preview(...args);
+  };
+  const both = Promise.allSettled([asks.send(a.id, null), asks.send(a.id, null)]);
+  pause.release();
+  const [first, second] = await both;
+  const disk = new MultiplayerStore(n.dir, clock.now);
+  await disk.load();
+  assert.equal(disk.listOutbound().length, 1);
+  assert.equal(first.status, "fulfilled");
+  assert.equal(second.status, "rejected");
+  assert.equal(second.reason.status, 409);
+  assert.equal(second.reason.code, "bad-state");
+  assert.equal(previews, 1);
+  const id = first.value.id;
+  assert.equal(disk.listOutbound()[0].id, id);
+  assert.deepEqual(pokes, [id]);
+  assert.deepEqual([a.state, a.outboundId, asks.list().sent.length], ["sent", id, 1]);
+  assert.deepEqual((await journalOf(n)).filter((e) => e.ev === "agent-ask.sent").map((e) => e.taskId), [id]);
+});
+
+test("agent decision: withdrawal, expiry or switching off during preview prevents the suspended Send", async (t) => {
+  const { n, asks, clock, pokes } = await decisionRig(t);
+  const preview = n.flow.outbound.preview.bind(n.flow.outbound);
+  for (const reason of ["withdraw", "expire", "off"]) {
+    const a = await asks.proposeFromCommand(SID_N, "Sam Ready?");
+    const pause = barrier();
+    n.flow.outbound.preview = async (...args) => { await pause.wait; return preview(...args); };
+    const sending = asks.send(a.id, null);
+    if (reason === "withdraw") assert.equal(asks.withdraw(SID_N), "withdrawn");
+    if (reason === "expire") clock.advance(ASK_TTL_MS);
+    if (reason === "off") await asks.setOn(false);
+    pause.release();
+    await assert.rejects(sending, { status: 409, code: "bad-state" });
+    assert.equal(a.state, reason === "expire" ? "expired" : "withdrawn");
+    n.flow.outbound.preview = preview;
+  }
+  assert.deepEqual([n.core.store.listOutbound(), pokes, asks.list().sent], [[], [], []]);
+});
+
+function pauseOutboxWrite(n: FlowNode) {
+  const entered = barrier(), resume = barrier();
+  const save = n.core.store.createOutboundDurable.bind(n.core.store);
+  n.core.store.createOutboundDurable = async (task) => {
+    entered.release();
+    await resume.wait;
+    return save(task);
+  };
+  return { entered: entered.wait, resume: resume.release };
+}
+
+test("agent decision: Decline cannot overtake a durable Send or silence its session, other asks stay independent", async (t) => {
+  const { n, asks } = await decisionRig(t);
+  const a = await asks.proposeFromCommand(SID_N, "Sam Ready?");
+  const other = await asks.proposeFromCommand(SID_OTHER, "Sam Another?");
+  const write = pauseOutboxWrite(n);
+  const sending = asks.send(a.id, null);
+  await write.entered;
+  try {
+    assert.throws(() => asks.decline(a.id), { status: 409, code: "bad-state" });
+    assert.equal(asks.withdraw(SID_N), "kept");
+    assert.equal(asks.decline(other.id).state, "declined");
+    await assert.rejects(asks.send(other.id, null), { status: 409, code: "bad-state" });
+  } finally { write.resume(); await sending; }
+  assert.equal(a.state, "sent");
+  assert.equal((await journalOf(n)).filter((e) => e.ev === "agent-ask.declined").length, 1);
+  assert.equal((await asks.proposeFromCommand(SID_N, "Sam Next?")).state, "waiting");
+});
+
+for (const action of ["Ctrl+C", "switching off and back on"]) {
+  test(`agent decision: ${action} during a failed outbox write withdraws the ask`, async (t) => {
+    const { n, asks, pokes } = await decisionRig(t);
+    const a = await asks.proposeFromCommand(SID_N, "Sam Ready?");
+    const write = pauseOutboxWrite(n);
+    const held = blockFile(n, FILES.outbox);
+    const sending = asks.send(a.id, null);
+    try {
+      await write.entered;
+      if (action === "Ctrl+C") assert.equal(asks.withdraw(SID_N), "kept");
+      else {
+        await asks.setOn(false);
+        await asks.setOn(true);
+      }
+      write.resume();
+      await assert.rejects(sending, PersistError);
+    } finally { write.resume(); held.unblock(); }
+    assert.equal(a.state, "withdrawn");
+    await assert.rejects(asks.send(a.id, null), { status: 409, code: "bad-state" });
+    assert.deepEqual([n.core.store.listOutbound(), pokes, asks.list().sent], [[], [], []]);
+  });
+}
+
+test("agent decision: a missing confirmation and a failed disk write each allow an explicit retry", async (t) => {
+  const { n, asks, pokes } = await decisionRig(t);
+  const a = await asks.proposeFromCommand(SID_N, `Sam Did ${HEX} land?`);
+  await assert.rejects(asks.send(a.id, null), { status: 409, code: "reconfirm-required" });
+  const held = blockFile(n, FILES.outbox);
+  try { await assert.rejects(asks.send(a.id, a.preview.confirm), PersistError); }
+  finally { held.unblock(); }
+  assert.deepEqual([a.state, a.decidedAt, a.outboundId], ["waiting", null, null]);
+  assert.deepEqual([n.core.store.listOutbound(), pokes, asks.list().sent], [[], [], []]);
+  const task = await asks.send(a.id, a.preview.confirm);
+  assert.deepEqual(pokes, [task.id]);
+  await assert.rejects(asks.send(a.id, a.preview.confirm), { status: 409, code: "bad-state" });
+});
 
 test("off by default: the three agent routes answer 404 to an agent and to a human, the rest of Multiplayer is unchanged; only the app turns it on, written first", async () => {
   const c = await rig(false);
@@ -213,39 +347,22 @@ test("send previews again: an expired preview token still sends the same content
   } finally { await close(c); }
 });
 
-test("Sam's answer is pasted into the asking session without Enter and the agent reads only states; with the setting off it stays a card", async () => {
+test("T8 (WP-SUPERAGENT-CC §4.5): Sam's answer is never typed into the asking session; the agent reads only states and the answer stays a card", async () => {
   const c = await rig(true);
   try {
-    const ask = async (q: string) => {
-      const a = await c.api.call("POST", "agent/ask", { to: c.to, quote: q }, ASKING);
-      const sent = await c.api.call("POST", `agent/ask/${a.json.ask.id}/send`, {}, APP);
-      assert.equal(sent.status, 200);
-      return { askId: a.json.ask.id as string, outId: sent.json.task.id as string };
-    };
-    const answer = async (outId: string) => {
-      const t = c.n.core.store.getOutbound(outId)!;
-      c.n.core.store.updateOutbound(outId, { state: "answered", answer: { text: "Port 8080, ask Sam.", truncated: false, masked: 0 }, delivery: "pending",
-        statusAt: { ...t.statusAt, answer: t.createdAt } });
-      c.n.flow.delivery.consider(c.n.core.store.getOutbound(outId)!);
-      await settle(c.n);
-      return c.n.core.store.getOutbound(outId)!;
-    };
-    const one = await ask("Which port?");
-    const t1 = await answer(one.outId);
-    assert.deepEqual([t1.delivery, t1.deliveryNote], ["delivered-to-agent", "pasted"]);
-    const typed = c.n.host.sends.filter((x) => x.caller === "peer-answer");
-    assert.equal(typed.length, 1);
-    assert.equal(typed[0].sid, SID_N);
-    assert.ok(typed[0].text.includes("Port 8080"));
-    const check = await c.api.call("GET", `agent/ask/${one.askId}`, undefined, ASKING);
-    assert.deepEqual([check.json.ask.request, check.json.ask.answer], ["Answer", "pasted"]);
+    const a = await c.api.call("POST", "agent/ask", { to: c.to, quote: "Which port?" }, ASKING);
+    const sent = await c.api.call("POST", `agent/ask/${a.json.ask.id}/send`, {}, APP);
+    assert.equal(sent.status, 200);
+    const outId = sent.json.task.id as string;
+    const t = c.n.core.store.getOutbound(outId)!;
+    c.n.core.store.updateOutbound(outId, { state: "answered", answer: { text: "Port 8080, ask Sam.", truncated: false, masked: 0 }, delivery: "pending",
+      statusAt: { ...t.statusAt, answer: t.createdAt } });
+    c.n.flow.delivery.consider(c.n.core.store.getOutbound(outId)!);
+    await settle(c.n);
+    const t1 = c.n.core.store.getOutbound(outId)!;
+    assert.deepEqual([t1.delivery, t1.deliveryNote], ["card-only", "refused"]);
+    assert.deepEqual(c.n.host.sends, [], "zero InputService calls, with any caller");
+    const check = await c.api.call("GET", `agent/ask/${a.json.ask.id}`, undefined, ASKING);
     assert.equal(JSON.stringify(check.json).includes("8080"), false, "never the answer's text");
-    // Off: an answer to a request sent earlier stays a card.
-    c.r.clock.advance(ASK_QUIET_MS);
-    const two = await ask("Which branch?");
-    assert.equal((await c.api.call("POST", "agent/settings", { agentAsks: false }, NOT_APP)).status, 200);
-    const t2 = await answer(two.outId);
-    assert.equal(t2.delivery, "card-only");
-    assert.equal(c.n.host.sends.filter((x) => x.caller === "peer-answer").length, 1, "nothing more typed");
   } finally { await close(c); }
 });

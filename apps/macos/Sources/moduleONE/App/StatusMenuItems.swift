@@ -35,13 +35,14 @@ import MOCore
   @objc optional func openSecrets(_ sender: Any?)
   /// Onboarding 2: „Your notes are ready” → Set Up na kroku Learn. Opcjonalne (atrapy uprzęży).
   @objc optional func openNotes(_ sender: Any?)
-  /// „Talk to the modularOS guide…” → pole przewodnika z przygotowanym tekstem. Opcjonalne (atrapy uprzęży).
+  /// „Open Superagent…” → sesja dnia Superagenta (`POST /api/superagent/session {from:"menu"}`). Opcjonalne (atrapy uprzęży).
   @objc optional func askClaude(_ sender: Any?)
   /// Pozycja podmenu „Visible in the notch”: `representedObject` = `NotchMenuItem.Target` w pudełku
   /// (`NotchMenuTarget`); klik przełącza widoczność przy wcięciu. Opcjonalne (atrapy uprzęży).
   @objc optional func toggleNotch(_ sender: NSMenuItem)
   /// „N requests are waiting for you”: otwiera czekającą prośbę Multiplayera. Opcjonalne (atrapy uprzęży).
   @objc optional func openWaiting(_ sender: Any?)
+  @objc optional func openPeople(_ sender: Any?)
 }
 
 /// Cel pozycji podmenu „Visible in the notch” w `representedObject`.
@@ -109,21 +110,6 @@ enum StatusMenuItems {
       for e in items { sub.addItem(make(e, target: target, settingsTitle: settingsTitle, quitTitle: quitTitle)) }
       top.submenu = sub
       return top
-    case let .perspective(active, names, needClaude):
-      // Galeria 1A: szkielet „Perspective ▸” — lista z ✓; wybór zasila pakiet 2A (`GlaukaStatusToggle.choose`).
-      let top = NSMenuItem(title: StatusMenuLayout.perspectiveTitle(active), action: nil, keyEquivalent: "")
-      let sub = NSMenu()
-      sub.autoenablesItems = false
-      for n in names {
-        let i = NSMenuItem(title: n, action: #selector(GlaukaStatusToggle.choosePerspective(_:)), keyEquivalent: "")
-        i.target = GlaukaStatusToggle.shared
-        i.representedObject = n
-        i.state = n == active ? .on : .off
-        i.isEnabled = !(needClaude && n != "Glauka")
-        sub.addItem(i)
-      }
-      top.submenu = sub
-      return top
     case let .secrets(n): return item(VaultCopy.menuItem(active: n), #selector(StatusMenuActions.openSecrets(_:)), target)
     case let .sounds(on):
       return item(StatusMenuLayout.soundsTitle(on: on), #selector(StatusMenuActions.toggleSounds(_:)), target)
@@ -142,6 +128,18 @@ enum StatusMenuItems {
     case let .notch(n): return notchItem(n, target: target)
     case let .peopleWaiting(n):
       return dotted(item(StatusMenuLayout.peopleWaiting(n), #selector(StatusMenuActions.openWaiting(_:)), target))
+    case .openPeople:
+      return item(StatusMenuLayout.openPeople, #selector(StatusMenuActions.openPeople(_:)), target)
+    case let .sessions(sessions):
+      let top = NSMenuItem(title: StatusMenuLayout.openSession, action: nil, keyEquivalent: "")
+      let sub = NSMenu()
+      for s in sessions {
+        let i = item(s.title, #selector(StatusMenuActions.jumpToAgent(_:)), target)
+        i.representedObject = s.id
+        sub.addItem(i)
+      }
+      top.submenu = sub
+      return top
     case .settings:
       return item(settingsTitle, #selector(StatusMenuActions.openSettings(_:)), target, key: ",")
     case .checkUpdates: return item(StatusMenuLayout.checkUpdates, #selector(StatusMenuActions.checkUpdates(_:)), target)
@@ -261,18 +259,14 @@ final class GlaukaStatusToggle: NSObject, NSMenuItemValidation {
   var toggle: () -> Void = {}
   /// Skrót pokaż/schowaj do tytułu (np. „⌥G”); nil = wyłączony albo niezarejestrowany.
   var toggleKey: () -> String? = { nil }
-  /// Wybór perspektywy z „Perspective ▸” (wpina pakiet 2A).
-  var choose: (String) -> Void = { _ in }
 
   static func title(hidden: Bool, key: String? = nil) -> String { StatusMenuLayout.glaukaTitle(hidden: hidden, key: key) }
-  @objc func choosePerspective(_ sender: NSMenuItem) { if let n = sender.representedObject as? String { choose(n) } }
 
   @objc func toggleGlauka(_ sender: Any?) { toggle() }
   @objc func openDesk(_ sender: Any?) { GalleryWindow.show() }
 
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     if item.action == #selector(openDesk(_:)) { return available() }
-    if item.action == #selector(choosePerspective(_:)) { return true }
     item.title = GlaukaStatusToggle.title(hidden: isHidden(), key: toggleKey())
     return available()
   }

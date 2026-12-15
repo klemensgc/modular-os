@@ -102,7 +102,15 @@ private let calls: [String: Any] = ["hour": 38, "limit": 60, "day": 212, "dayLim
     let rows = p.lines.compactMap { if case let .value(_, l, v, _, _, _) = $0 { return "\(l) \(v)" } else { return nil } }
     #expect(rows == ["talk 31", "drafts 12", "advisors 4", "notes 6", "agent cards 118", "quick checks 41", "this hour 38 of 60", "daily budget 800"])
     #expect(p.lines.contains(.bar(used: 11, total: 44)), "212 z 800 = 11 z 44 znaków")
-    #expect(p.limitNotice?.hasPrefix("This hour’s calls are used. The superagent reads agents again at ") == true)
+    // 38 z 60: samoczynne czytanie stoi (połowa godziny), limit nie jest zużyty — bez „calls are used” (2.10.2).
+    #expect(p.limitNotice?.hasPrefix("The superagent read agents enough for this hour. It reads them on its own again at ") == true)
+    #expect(p.limitNotice?.contains("used") == false)
+    var full = c
+    full["hour"] = 60
+    var h = ModelsPane()
+    h.timeZone = TimeZone(identifier: "UTC")!
+    h.loaded(ModelsSnapshot.decode(body(calls: full)))
+    #expect(h.limitNotice?.hasPrefix("This hour’s calls are used. The superagent reads agents again at ") == true, "60 z 60: zużyte")
     var d = calls
     d["day"] = 640; d["readingBlocked"] = "day"
     var q = ModelsPane()
@@ -112,35 +120,5 @@ private let calls: [String: Any] = ["hour": 38, "limit": 60, "day": 212, "dayLim
     #expect(p.key(.right) == .none, "wiersze licznika są tylko do odczytu")
     _ = p.key(.escape)
     #expect(p.screen == .section && p.focus == 4)
-  }
-}
-
-@Suite struct GlaukaModelBadgeTests {
-  private func view(say: String, label: String?, note: String?) -> [String: Any] {
-    var v = GlaukaDemo.view(say: say, intent: "chat")
-    if let label { v["model"] = ["model": "opus", "effort": "high", "label": label] }
-    if let note { v["modelNote"] = note }
-    return v
-  }
-
-  @Test func plakietkaZostajeWWatkuIZnikaZNowaRozmowa() {
-    var c = GlaukaConversation(conversationId: GlaukaDemo.cid)
-    _ = c.tapOwl(now: 1)
-    _ = c.pencil()
-    c.draft = "use Opus and think hard"
-    _ = c.submit(now: 1_000)
-    c.planned(GlaukaDemo.plan(reply: "opus · high for this chat", glauka: view(say: "opus · high for this chat", label: "opus · high", note: "opus · high for this chat")),
-              name: { _ in nil }, now: 2_000)
-    #expect(c.modelBadge == "opus · high")
-    #expect(c.modelNote == "opus · high for this chat")
-    #expect(c.reply == nil, "zdanie stoi w wierszu ✓, bez powtórzenia")
-    _ = c.pencil()
-    c.draft = "what is happening"
-    _ = c.submit(now: 3_000)
-    #expect(c.modelBadge == "opus · high", "plakietka stoi także w czasie myślenia")
-    c.planned(GlaukaDemo.plan(reply: "Two agents.", glauka: view(say: "Two agents are working.", label: "opus · high", note: nil)), name: { _ in nil }, now: 4_000)
-    #expect(c.reply == "Two agents are working." && c.modelNote == nil)
-    _ = c.newChat()
-    #expect(c.modelBadge == nil)
   }
 }

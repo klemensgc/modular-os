@@ -224,51 +224,13 @@ public final class MultiplayerClient {
     post("settings", ["ownControl": on], done)
   }
 
-  // MARK: szkic odpowiedzi agenta (`inbox/{id}/draft*`): tylko proces aplikacji, nic nie wychodzi z Maca
-
-  /// Start (albo ponowny start) szkicu po kliknięciu człowieka; `contentHash` = znak karty, którą człowiek widział.
-  public func startDraft(taskId: String, contentHash: String, _ done: @escaping (Result<MPAnswerDraft, MultiplayerCallError>) -> Void) {
-    post("inbox/\(taskId)/draft", ["contentHash": contentHash]) { Self.draftResult($0, done) }
-  }
-
-  /// Stan szkicu (404 `no-draft`: szkicu nie ma albo zniknął razem z prośbą).
-  public func draft(taskId: String, _ done: @escaping (Result<MPAnswerDraft, MultiplayerCallError>) -> Void) {
-    get("inbox/\(taskId)/draft", MPAnswerDraft.decodeBody, done)
-  }
-
-  /// Zatrzymanie pisania szkicu (proces wykonawcy kończy się, szkic czyta `stopped`).
-  public func stopDraft(taskId: String, _ done: @escaping (Result<MPAnswerDraft, MultiplayerCallError>) -> Void) {
-    post("inbox/\(taskId)/draft/stop", [:]) { Self.draftResult($0, done) }
-  }
-
-  /// Odrzucenie szkicu (znika z pamięci usługi).
-  public func discardDraft(taskId: String, _ done: @escaping (MultiplayerCallResult) -> Void) {
-    post("inbox/\(taskId)/draft/discard", [:], done)
-  }
-
-  private static func draftResult(_ r: MultiplayerCallResult, _ done: (Result<MPAnswerDraft, MultiplayerCallError>) -> Void) {
-    switch r {
-    case let .ok(d):
-      if let v = try? MPAnswerDraft.decodeBody(d) { done(.success(v)) } else { done(.failure(.badShape)) }
-    case let .refused(s, c): done(.failure(.refused(status: s, code: c)))
-    case .failed: done(.failure(.unreachable))
-    }
-  }
-
-  // MARK: wątek rozmowy (People pod wcięciem): jeden odczyt na cały wątek, wklejka odpowiedzi do własnej sesji
+  // MARK: wątek rozmowy (People pod wcięciem): jeden odczyt na cały wątek
 
   /// Rozmowa z parą `peerId` (`GET thread/{peerId}`, usługa składa ją ze skrzynek obu kierunków; domyślnie 40 ostatnich
   /// wymian). 404 `unknown-peer`: pary nie ma i nie było wymian.
   public func thread(peerId: String, limit: Int? = nil, _ done: @escaping (Result<MPThread, MultiplayerCallError>) -> Void) {
     let q = limit.map { "?limit=\(min(100, max(1, $0)))" } ?? ""
     get("thread/\(peerId)\(q)", MultiplayerDecode.thread, done)
-  }
-
-  /// Odpowiedź wysłanej wiadomości do własnej sesji `sid` tego Maca (`POST outbox/{id}/give`): wklejona jako dane, bez
-  /// Entera; tylko z procesu aplikacji po kliknięciu człowieka. Odmowy: 409 `no-answer`, `not-own-session`, `busy`,
-  /// `terminal-app`, `codex`, `refused`, `unsure`; 404 `unknown-task`, `unknown-session`.
-  public func give(taskId: String, sid: String, _ done: @escaping (MultiplayerCallResult) -> Void) {
-    post("outbox/\(taskId)/give", ["sid": sid], done)
   }
 
   // MARK: prośby agentów tego Maca (etap 4, `/ask`)
@@ -294,6 +256,18 @@ public final class MultiplayerClient {
       let peers = ((o["asksWaitingPeers"] as? [Any]) ?? []).compactMap { $0 as? String }
       return MPAsksWaiting(count: max(0, (o["asksWaiting"] as? Int) ?? 0), peers: Set(peers))
     }, done)
+  }
+
+  /// Odczyt i zapis ustawienia /ask zwracają tę samą flagę. Odpowiedź bez potwierdzenia nie oznacza sukcesu.
+  static func decodeAgentAsks(_ data: Data) throws -> Bool {
+    struct Settings: Decodable { let ok: Bool; let agentAsks: Bool }
+    let body = try JSONDecoder().decode(Settings.self, from: data)
+    guard body.ok else { throw MultiplayerCallError.badShape }
+    return body.agentAsks
+  }
+
+  func agentAsksStatus(_ done: @escaping (Result<Bool, MultiplayerCallError>) -> Void) {
+    get("agent/settings", Self.decodeAgentAsks, done)
   }
 
   /// „Install /ask”: pytania agentów tego Maca włączone albo wyłączone (`POST agent/settings`).

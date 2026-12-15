@@ -20,7 +20,7 @@ import { AtomicJsonFile, PersistError, persistCause, readJsonFile } from "./fsx"
 import { isObj, sanitizeConfig } from "./schema";
 import {
   AGENT_STAGES, DEFAULT_CONFIG, INBOUND_TRANSITIONS, LAST_TRY_WHYS, type AgentStage, OUTBOUND_TRANSITIONS, type InboundState, type InboundTask, type LastTryWhy, type MpConfig,
-  type OutboundState, type OutboundTask,
+  type OutboundState, type OutboundTask, SOURCE_KINDS, type AnswerSource, type RouteHint,
 } from "./types";
 
 export class StoreError extends Error {
@@ -29,14 +29,12 @@ export class StoreError extends Error {
     readonly detail: string | null = null) { super(code); }
 }
 
-type ConfigPatch = Partial<Pick<MpConfig, "acceptRequests" | "reviewAnswers" | "ownControl" | "ownControlSeal" | "agentProjects" | "agentProjectsSeal" | "agentV">>;
+type ConfigPatch = Partial<Pick<MpConfig, "acceptRequests" | "reviewAnswers" | "ownControl" | "ownControlSeal" | "agentV">>;
 
 /** Only the state "on" carries a seal; turning the switch off drops it. */
 function mergeConfig(cfg: MpConfig, patch: ConfigPatch): MpConfig {
   const next: MpConfig = { ...cfg, ...patch, v: 1 };
   if (next.ownControl !== true) next.ownControlSeal = null;
-  // An empty list carries neither the list nor its seal.
-  if (!next.agentProjects?.length) { delete next.agentProjects; delete next.agentProjectsSeal; }
   return next;
 }
 
@@ -129,11 +127,11 @@ export class MultiplayerStore {
 
   // ── inbox ──
   listInbound(): InboundTask[] { return this.inbox.map(clone); }
-  /** Requests of a pair still waiting for the person here (received or answering). */
+  /** Requests of a pair still waiting for the person here (received or answering; etap 6: a draft waiting for Send). */
   openInboundCount(peerId: string): number {
     // Etap 2: a request the agent that answers still has (queued or reading, no proposal yet) counts as open too, so one
     // pair cannot pile up runs past OPEN_PER_PAIR_MAX (the next request is held at the sender and tried again later).
-    return this.inbox.filter((t) => t.peerId === peerId && (t.state === "received" || t.state === "answering"
+    return this.inbox.filter((t) => t.peerId === peerId && (t.state === "received" || t.state === "answering" || t.state === "answer-ready"
       || (t.state === "allowed" && t.executor?.kind === "superagent" && !t.proposal))).length;
   }
   persistInbox(): Promise<void> {
@@ -353,8 +351,11 @@ function cleanInbound(t: InboundTask): InboundTask {
   // Etap 2 (executor `superagent`): each field only in its own shape; a damaged one is dropped.
   const ex = t.executor as unknown;
   if (isObj(ex) && ex.kind === "superagent") {
-    const ok = typeof ex.auto === "boolean" && Array.isArray(ex.projects) && ex.projects.every((p) => typeof p === "string" && p.startsWith("/"));
-    t.executor = ok ? { kind: "superagent", auto: ex.auto as boolean, projects: (ex.projects as string[]).slice(0, 50) } : null;
+    // Etap 6: the list of projects an older build kept here is no longer read.
+    const provider = ex.provider;
+    t.executor = typeof ex.auto === "boolean" &&
+      (provider === undefined || provider === "auto" || provider === "claude" || provider === "codex")
+      ? { kind: "superagent", auto: ex.auto, ...(provider === undefined ? {} : { provider }) } : null;
   }
   const st = t.agentStage as unknown;
   if (st !== undefined) t.agentStage = isObj(st) && (AGENT_STAGES as readonly unknown[]).includes(st.stage) && isStamp(st.since)
@@ -364,7 +365,23 @@ function cleanInbound(t: InboundTask): InboundTask {
     ? { pid: ag.pid as number, started: ag.started as string, bin: ag.bin as string, tries: ag.tries as number, ...(typeof ag.ended === "boolean" ? { ended: ag.ended } : {}) } : null;
   const pr = t.proposal as unknown;
   if (pr !== undefined) t.proposal = isObj(pr) && typeof pr.summary === "string" && isStamp(pr.at) && (pr.project === null || typeof pr.project === "string")
-    ? { summary: (pr.summary as string).slice(0, 400), project: pr.project as string | null, at: pr.at as number } : null;
+    ? { summary: (pr.summary as string).slice(0, 400), project: pr.project as string | null, at: pr.at as number,
+      // Etap 6: which kind and its target (a session id or a real path); absent = an older proposal (a new session).
+      ...(pr.kind === "ask-session" || pr.kind === "new-session" ? { kind: pr.kind } : {}),
+      ...(typeof pr.sid === "string" && pr.sid.length <= 128 ? { sid: pr.sid } : {}),
+      ...(typeof pr.session === "string" ? { session: pr.session.slice(0, 120) } : {}),
+      ...(typeof pr.cwd === "string" && pr.cwd.startsWith("/") && pr.cwd.length <= 1024 ? { cwd: pr.cwd } : {}) } : null;
+  const so = t.source as unknown;
+  if (so !== undefined) t.source = isObj(so) && (SOURCE_KINDS as readonly unknown[]).includes(so.kind)
+    && (so.project === null || typeof so.project === "string") && (so.session === null || typeof so.session === "string") && (so.at === null || isStamp(so.at))
+    ? { kind: so.kind as AnswerSource["kind"], project: so.project === null ? null : (so.project as string).slice(0, 120),
+      session: so.session === null ? null : (so.session as string).slice(0, 120), at: so.at as number | null } : null;
+  const ro = t.route as unknown;
+  if (ro !== undefined) t.route = isObj(ro) && typeof ro.topic === "string" && typeof ro.label === "string" && typeof ro.via === "string"
+    && ["past sessions", "files", "your notes", "ask a session", "new session"].includes(ro.via)
+    ? { topic: ro.topic.slice(0, 60), label: ro.label.slice(0, 120), via: ro.via as RouteHint["via"] } : null;
+  if (t.learned !== undefined && t.learned !== null && typeof t.learned !== "string") t.learned = null;
+  if (typeof t.learned === "string") t.learned = t.learned.slice(0, 200);
   const oa = t.ownerAsk as unknown;
   if (oa !== undefined) t.ownerAsk = isObj(oa) && typeof oa.text === "string" && isStamp(oa.askedAt)
     ? { text: (oa.text as string).slice(0, 400), askedAt: oa.askedAt as number,

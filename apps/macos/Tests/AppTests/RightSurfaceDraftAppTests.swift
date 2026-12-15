@@ -91,8 +91,8 @@ private final class Rig {
     #expect(r.content == .live, "after the send the work view stands on the right")
   }
 
-  /// Enter alone never sends from the draft on the right; ⌘Enter (a deliberate gesture) sends once, a repeat nothing.
-  @Test func enterAloneSendsNothingAndCommandEnterSendsOnce() {
+  /// Neither Enter nor ⌘Enter sends from the draft on the right (D10, 14.12: no ↵/⌘↵ on send cards); only the click.
+  @Test func enterAloneSendsNothingAndCommandEnterSendsNothing() {
     let r = Rig()
     r.own.open(deploy, text: "Pull main.")
     r.panel.onKeyStatus?(true)
@@ -104,7 +104,9 @@ private final class Rig {
     r.key(36, "\r", flags: .command, repeat: true)
     #expect(r.previews == 0)
     r.key(36, "\r", flags: .command)
-    #expect(r.previews == 1 && r.sends == 1)
+    r.key(76, "\u{3}", flags: .command)
+    #expect(r.previews == 0 && r.sends == 0, "⌘Enter sends nothing either")
+    #expect(r.own.desk.draft?.text == "Pull main.")
   }
 
   /// „Ask for context” opens the draft with a ready sentence and the keyboard: an Enter right after the click calls

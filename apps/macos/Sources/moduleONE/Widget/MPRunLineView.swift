@@ -20,21 +20,32 @@ struct MPRunLineView: View {
   /// Barwa kropki stanu z palety wcięcia (nigdy błękit auto): pracuje = miedź, reszta = szarość.
   static func hue(_ state: String) -> WidgetHue { state == "working" ? .cu : .dim }
 
+  /// Szkic czeka na człowieka: wiersz bez „Stop”.
+  static func waitsForYou(_ state: String) -> Bool { state == "review" || state == "needs-owner" }
+
+  /// Etap i czas drobno; `needs-owner` (WP-SUPERAGENT-CC §10.4) model w MOCore jeszcze nie nazywa — tu „needs you”.
+  static func detail(_ run: MPRunLine, now: Double) -> String {
+    run.state == "needs-owner" ? "needs you" : run.detail(now: now)
+  }
+
   var body: some View {
     HStack(spacing: L.gap) {
       // Kropka stanu jak w innych wierszach tablicy: pracuje = miedź, czeka w kolejce = pusta szara obwódka.
       LineDot(hue: Self.hue(run.state), hollow: run.state != "working", ring: WidgetUI.dim).frame(width: L.dot)
       Text(verbatim: run.title).font(WidgetUI.sans(13, .semibold)).foregroundStyle(WidgetUI.tx).lineLimit(1).fixedSize()
-      Text(verbatim: run.detail(now: now) + (more > 0 ? " · +\(more)" : "")).font(WidgetUI.sans(12))
+      Text(verbatim: Self.detail(run, now: now) + (more > 0 ? " · +\(more)" : "")).font(WidgetUI.sans(12))
         .foregroundStyle(WidgetUI.dim).lineLimit(1).truncationMode(.tail)
       Spacer(minLength: 0)
-      Button { stop(run.taskId) } label: {
-        Text(verbatim: MPRunLine.stop).font(WidgetUI.sans(13, .semibold)).foregroundStyle(WidgetUI.tx2)
+      // Szkic gotowy (`review`) i „nie wiem” (`needs-owner`) nie mają czego zatrzymać — decyzja stoi w rozmowie.
+      if !Self.waitsForYou(run.state) {
+        Button { stop(run.taskId) } label: {
+          Text(verbatim: MPRunLine.stop).font(WidgetUI.sans(13, .semibold)).foregroundStyle(WidgetUI.tx2)
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .help("Stop your agent now")
+        .accessibilityLabel("Stop answering")
       }
-      .buttonStyle(.plain)
-      .focusable(false)
-      .help("Stop your agent now")
-      .accessibilityLabel("Stop answering")
     }
     .padding(.leading, L.lineLead)
     .padding(.trailing, L.lineTrail)

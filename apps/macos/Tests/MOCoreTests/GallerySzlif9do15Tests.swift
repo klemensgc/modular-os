@@ -1,20 +1,10 @@
-// Agent Gallery, szlif 9, 10, 14, 15: liczba plików przy ścieżce, „Copy path” per ścieżka, lista Latest, liczby
+// Agent Gallery, szlif 9, 10, 14, 15: „Copy path” per ścieżka, lista Latest, liczby
 // z separatorem w zgodzie, „Preview 20”, cztery liczby planu, drzewo vaultu z kropką pewności, podgląd State/Log. Dane zmyślone.
 import Foundation
 import Testing
 @testable import MOCore
 
 @Suite struct GallerySzlif9do15Tests {
-  @Test func plikiPodSciezka() {
-    let r = ContextReport(files: [.init(path: "/w/docs/a.md", chars: 1200, clipped: false), .init(path: "/w/docs/sub/b.md", chars: 800, clipped: false),
-                                  .init(path: "/w/docs-old/c.md", chars: 5, clipped: false)], chars: 2005)
-    let u = r.under("/w/docs")
-    #expect(u?.files == 2 && u?.chars == 2000)
-    #expect(r.under("/w/none") == nil)
-    #expect(ContextReport.filesLine(files: 1, chars: 840) == "1 file · 840")
-    #expect(ContextReport.filesLine(files: 12, chars: 18_400) == "12 files · 18,400")
-  }
-
   @Test func copiedTylkoPrzySkopiowanejSciezce() {
     var m = GlaukaDeskModel()
     m.copiedAt = 1_000; m.copiedPath = "/a/persona.md"

@@ -196,6 +196,7 @@ export async function handleAgentRoute(req: IncomingMessage, res: ServerResponse
   // Etap 4: `people` and `ask` (reads for the verdict: the switch R6 does not apply).
   const askKind: keyof typeof AGENT_ASK_ROUTES | null =
     url.pathname === AGENT_ASK_ROUTES.people && req.method === "GET" ? "people"
+      : url.pathname === AGENT_ASK_ROUTES.check && req.method === "GET" ? "check"
       : url.pathname === AGENT_ASK_ROUTES.ask && req.method === "POST" ? "ask"
         : url.pathname === AGENT_ASK_ROUTES.wait && req.method === "GET" ? "wait"
           : url.pathname === AGENT_ASK_ROUTES.detach && req.method === "POST" ? "detach" : null;

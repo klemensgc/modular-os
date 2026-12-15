@@ -222,8 +222,6 @@ public struct WidgetFollowLine: Equatable, Sendable {
   public var breathes: Bool
   /// Nieobecna grupa albo bezczynna pozycja: przygaszona.
   public var dimmed: Bool
-  /// Superagent prowadzi agenta pozycji (W2: niebieska obwódka); ustawia kontroler z mostka.
-  public var autoRing: Bool
   // terminal z ≥ 2 workflowami — odcinki zamiast linii i liczby.
   /// Odcinki (kolejność startu, ≤ 6); nil = wiersz jak przy jednym przebiegu.
   public var segments: [WidgetWorkflowSegment]?
@@ -241,8 +239,7 @@ public struct WidgetFollowLine: Equatable, Sendable {
   }
 
   public init(id: String, kind: WidgetFollowKind = .agent, name: String = "", hue: WidgetHue, label: String? = nil,
-              fraction: Double? = nil, line: Bool = false, breathes: Bool = false, dimmed: Bool = false,
-              autoRing: Bool = false) {
+              fraction: Double? = nil, line: Bool = false, breathes: Bool = false, dimmed: Bool = false) {
     self.id = id
     self.kind = kind
     self.name = name
@@ -252,7 +249,6 @@ public struct WidgetFollowLine: Equatable, Sendable {
     self.line = line
     self.breathes = breathes
     self.dimmed = dimmed
-    self.autoRing = autoRing
   }
 }
 
@@ -309,16 +305,15 @@ public enum WidgetFollowLayout {
 
 public enum WidgetFollowLines {
   /// Wiersz z pozycji (stan widoczny).
-  public static func line(_ it: WidgetFollowItem, autoRing: Bool = false) -> WidgetFollowLine {
+  public static func line(_ it: WidgetFollowItem) -> WidgetFollowLine {
     let hue: WidgetHue = it.present ? it.state.hue : .dim
     let working = it.present && (it.progress != nil || it.state == .working)
     if working {
       return WidgetFollowLine(id: it.id, kind: it.kind, name: it.name, hue: hue, label: it.progress?.label,
-                              fraction: it.progress?.fraction, line: true, breathes: it.state == .needs,
-                              autoRing: autoRing)
+                              fraction: it.progress?.fraction, line: true, breathes: it.state == .needs)
     }
     return WidgetFollowLine(id: it.id, kind: it.kind, name: it.name, hue: hue, breathes: it.state == .needs && it.present,
-                            dimmed: !it.present || it.state == .idle, autoRing: autoRing)
+                            dimmed: !it.present || it.state == .idle)
   }
 
   /// Menu prawego kliku na kropce albo wierszu: „Follow” / „Unfollow”.
@@ -372,7 +367,6 @@ public enum WidgetFollowWing {
   ///   - sleeping: śpiąca mini-Glauka do wstawienia bez śledzonych (nil = brak: pet działa albo Glauka wyłączona).
   ///   - hidden: znaki workflowów zdjęte z pasa (dwuklik, „Dismiss”).
   public static func compose(model m: WidgetModel, follow: WidgetFollowState, sleeping: WidgetBandItem?,
-                             autoRings: Set<String> = [],
                              hidden: WidgetHiddenWorkflows = WidgetHiddenWorkflows()) -> WidgetLeftWingResult {
     // śledzony agent z ≥ 2 przebiegami ma odcinki; jego końce (także nieobejrzane) stoją w odcinkach
     // (cały zielony / czerwony), więc nie zabierają strony śledzonych i nie stają obok jako przegrani.
@@ -404,7 +398,7 @@ public enum WidgetFollowWing {
       losers += follow.items.map { .loser(hue: loserHue($0), target: target($0)) }
     } else if !follow.items.isEmpty {
       let shown = Array(follow.items.prefix(rowsN))
-      let base = shown.map { WidgetFollowLines.line($0, autoRing: autoRings.contains($0.id)) }
+      let base = shown.map { WidgetFollowLines.line($0) }
       // jeden rząd na terminal, odcinki dla ≥ 2 workflowów (`WidgetWorkflowStack.bandRows`).
       let lines = WidgetWorkflowStack.bandRows(base, stacks: shown.map { stacks[$0.id] }).enumerated().map { i, l in
         WidgetWorkflowStack.decorate(l, item: shown[i], stack: stacks[shown[i].id], model: m, hidden: hidden)

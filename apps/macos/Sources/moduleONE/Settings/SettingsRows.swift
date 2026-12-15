@@ -1,4 +1,4 @@
-// Sekcje Ustawień o zwykłych wierszach (general, Glauka, customize, notifications, voice, superagent, Claude Code,
+// Sekcje Ustawień o zwykłych wierszach (general, Glauka, customize, notifications, voice, Claude Code,
 // remote access, mode & device) jako dane: wiersz 22 pt z nazwą i jedną bieżącą wartością po prawej, pomoc wiersza
 // z fokusem pod listą i klawisze wiersza w jednej linii na dole okna. Te same akcje co dawne przełączniki, segmenty
 // i przyciski (`SettingsActions`); budowa jest czysta (stan + akcje → wiersze), więc klawiatura okna
@@ -311,7 +311,6 @@ enum SettingsRows {
     case .customize: return customize(s, a)
     case .notifications: return notifications(s, a)
     case .voice: return voice(s, a)
-    case .superagent: return superagent(s, a)
     case .claude: return claude(s, a)
     case .remote: return remote(s, a)
     case .module: return module(s, a)
@@ -561,24 +560,17 @@ enum SettingsRows {
       return it
     }
     var items: [SettingsItem] = [
-      toggle("glauka", "Glauka", on, help: "Click her to choose who answers. Write and speak sit next to her.",
+      toggle("glauka", "Glauka", on, help: "Click her to ask your Superagent. Write and speak sit next to her.",
              a.setGlaukaCharacter),
-      shortcut("look", SettingsView.lookShortcutTitle.lowercased(), w.lookHotkey, .default,
-               help: SettingsView.lookHotkeySub(w.lookHotkey, types: s.lookHotkeyTypes), set: a.setLookHotkey,
-               reject: { GlaukaHotkey.conflict($0, other: w.toggleHotkey, otherIsLook: false)
-                 ?? GlaukaHotkey.conflictWithWrite($0, write: w.writeHotkey) }),
+      // WP-SUPERAGENT-CC §16.4: Look nie ma skrótu (tylko klik w menu sowy i w oko kapsuły).
       shortcut("toggle", SettingsView.toggleShortcutTitle.lowercased(), w.toggleHotkey, .toggleDefault,
                help: SettingsView.toggleHotkeySub(w.toggleHotkey, types: s.toggleHotkeyTypes), set: a.setToggleHotkey,
-               reject: { GlaukaHotkey.conflict($0, other: w.lookHotkey, otherIsLook: true)
-                 ?? GlaukaHotkey.conflictWithWrite($0, write: w.writeHotkey) }),
+               reject: { GlaukaHotkey.conflictWithWrite($0, write: w.writeHotkey) }),
       shortcut("write", SettingsView.writeShortcutTitle.lowercased(), w.writeHotkey, .writeDefault, help: GlaukaHotkey.writeSub(w.writeHotkey),
                set: a.setWriteHotkey,
-               reject: { GlaukaHotkey.conflict($0, other: w.lookHotkey, otherIsLook: true)
-                 ?? GlaukaHotkey.conflict($0, other: w.toggleHotkey, otherIsLook: false) }),
+               reject: { GlaukaHotkey.conflictWithToggle($0, toggle: w.toggleHotkey) }),
       toggle("images", "never send images", s.neverSendImages,
              help: "Look sends only the text read on this Mac. The picture never leaves it.", enabled: on, a.setNeverSendImages),
-      toggle("drum", "turn the drum with Tab", w.drumTab,
-             help: "In Glauka's field, Tab picks the next advisor and ⇧Tab the previous one.", enabled: on, a.setDrumTab),
       toggle("capture", "hide from screen sharing", w.hideGlaukaFromCapture,
              help: GlaukaShareVisibility.settingTitle + ". " + GlaukaShareVisibility.settingSub, a.setHideFromCapture),
       toggle("listen", "keep listening after a reply", w.keepListening, help: VoicePaneCopy.keepListeningSub,
@@ -851,51 +843,6 @@ enum SettingsRows {
     case .unsupported: return (speechModelUnavailable, .dim, systemHasSpeechModels ? speechModelNoModel : speechModelOldSystem)
     case .unknown: return (speechModelChecking, .dim, nil)
     }
-  }
-
-  // MARK: superagent
-
-  static let superagentLead = "Glauka can drive an agent toward a goal you give her. She never pushes, deploys, deletes, pays or answers permissions on her own."
-  static let superagentLimits = "Limits stay on in every mode: 5 prompts per goal, 3 agents on auto, and a stop for anything on the never-alone list."
-
-  static func superagent(_ s: SettingsState, _ a: SettingsActions) -> SettingsRowsModel {
-    let p = s.superagent
-    var m = SettingsRowsModel(lead: [AboutHelpLine(superagentLead)])
-    guard p.available else {
-      m.items = [info("service", "superagent", value: "unavailable", tone: .dim, help: [AboutHelpLine(SuperagentCommands.oldDaemon)])]
-      return m
-    }
-    guard let st = p.settings else {
-      m.items = [info("reading", "superagent", value: "reading…", tone: .dim)]
-      return m
-    }
-    // „autopilot” wysyła od razu: podniesienie zaufania przy wysyłce, więc tylko `⌘↵` albo klik w słowo.
-    var mode = choice("mode", "mode", SuperagentMode.allCases.map {
-      SettingsOption(id: $0.rawValue, word: $0 == .countdown ? "countdown (default)" : $0.title.lowercased(),
-                     needsTrust: $0 == .autopilot)
-    }, selected: st.mode.rawValue, help: [AboutHelpLine(st.mode.sentence)], enabled: !p.saving) { id in
-      if let mode = SuperagentMode(rawValue: id) { a.superagent.setMode(mode) }
-    }
-    if st.mode != .autopilot { mode.trust = SettingsAct("autopilot") { a.superagent.setMode(.autopilot) } }
-    // Okno klasyczne: w tym wydaniu superagent niczego nie wysyła bez kliknięcia, więc wybór trybu jest ukryty.
-    if !s.classic { m.items.append(mode) }
-    m.items.append(toggle("chronicle", "chronicle", st.kronikaEnabled,
-                          help: st.kronikaEnabled
-                            ? "Glauka keeps your prompts, turn summaries and results as text files on this Mac. Secrets are masked."
-                            : "Off. Glauka doesn't keep a record of your work.",
-                          enabled: !p.saving, a.superagent.setKronika))
-    if st.kronikaEnabled {
-      let path = st.effectiveDir ?? st.dir ?? st.defaultDir ?? "Default"
-      let home = NSHomeDirectory()
-      let short = path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
-      var folder = action("folder", "folder", value: String(short), help: [AboutHelpLine(String(short)), AboutHelpLine(st.gitSentence)],
-                          enabled: !p.saving, SettingsAct("choose…", a.superagent.chooseDir))
-      if st.dir != nil { folder.remove = SettingsAct("default", a.superagent.defaultDir) }
-      m.items.append(folder)
-    }
-    if let n = p.note { m.notes.append(AboutHelpLine(n, .red)) }
-    m.notes.append(AboutHelpLine(superagentLimits, .dim))
-    return m
   }
 
   // MARK: Claude Code

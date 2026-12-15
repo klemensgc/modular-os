@@ -1,6 +1,6 @@
-/** WP-GLAUKA-ROZMOWA §5 przez HTTP: `persona:"glauka"` w POST /api/commander/plan (pytania agentów z mostka, pole
- *  `glauka`), stary klient bez `persona` = planer, `commander.glauka` w capabilities, POST /api/glauka/did za peer guardem
- *  (agent-caller = 403), sekcja `glauka` w GET/POST /api/settings obok dawnego włącznika komentarzy, prompt z hooka do
+/** HTTP po WP-SUPERAGENT-CC §16.3 (2.10.0): `persona` w POST /api/commander/plan = 410 `retired` bez wywołania modelu
+ *  (także od agenta), stary klient bez `persona` = planer, `commander.glauka` w capabilities bez rozmowy, POST
+ *  /api/glauka/did = 404, sekcja `glauka` w GET/POST /api/settings obok dawnego włącznika komentarzy, prompt z hooka do
  *  dziennika (Claude i Codex; rutyny tylko Claude). Dane demo, piaskownica w procesie (port 0), zero `claude -p`. */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -23,16 +23,13 @@ async function setup(guard: PeerGuard = PeerGuard.fixed("human")) {
   const journal = new Journal({ dir, timer: false });
   await journal.init();
   const reader = new JournalReader(journal, null);
-  const records: string[] = [];
   let journalOn = true;
   const prompts: HookPrompt[] = [];
   const routinePrompts: HookPrompt[] = [];
   const inputs: unknown[] = [];
   const commander = new Commander({ bin: null, listAgents: () => [row], deliver: async () => ({ ok: true, message: "synthetic" }),
-    planner: async (input) => { inputs.push(input); return "persona" in input
-      ? { say: "Invoices fixed the VAT rounding today.", intent: "done", lang: "en", points: ["10:31 Invoices: VAT fix"], suggestions: [{ kind: "open", agentId: "p:0:3" }], deliveries: [] }
-      : { reply: "Planer odpowiada.", deliveries: [] }; },
-    glauka: { readDay: (d) => reader.readDay(d), agentLog: (s, h) => journal.forAgent(s, h), journalOn: () => journalOn, record: (e) => { records.push(e.text); } } });
+    planner: async (input) => { inputs.push(input); return { reply: "Planer odpowiada.", deliveries: [] }; },
+    glauka: { readDay: (d) => reader.readDay(d), journalOn: () => journalOn } });
   const glaukaJournal: GlaukaJournalHooks = {
     onPrompt: (p) => prompts.push(p), onRows: () => undefined, onAnswer: () => undefined,
     settings: () => ({ journal: journalOn }), setSettings: async (p) => { if (p.journal !== undefined) journalOn = p.journal; return { journal: journalOn }; },
@@ -47,43 +44,23 @@ async function setup(guard: PeerGuard = PeerGuard.fixed("human")) {
   const base = `http://127.0.0.1:${server.port}`;
   const headers = { "Content-Type": "application/json", "X-MC-Dock": "1", Origin: base };
   const post = (path: string, body: unknown, h: Record<string, string> = headers) => fetch(base + path, { method: "POST", headers: h, body: JSON.stringify(body) });
-  return { row, commander, server, base, post, records, prompts, routinePrompts, inputs, journal, getBoardGlauka: () => boardGlauka,
+  return { row, commander, server, base, post, prompts, routinePrompts, inputs, journal, getBoardGlauka: () => boardGlauka,
     close: async () => { commander.close(); server.close(); await journal.shutdown(); } };
 }
 
-test("HTTP: persona glauka → pole `glauka`, stary klient → planer, capabilities.commander.glauka", async () => {
+test("HTTP §16.3: persona = 410 retired bez planera, stary klient → planer, capabilities.commander.glauka bez rozmowy, /api/glauka/did = 404", async () => {
   const s = await setup();
   try {
     const caps = await (await fetch(s.base + "/api/capabilities")).json();
-    assert.deepEqual(caps.commander.glauka, { v: 1, journal: "on", thread: true, suggestions: true, did: true });
-    const g = await (await s.post("/api/commander/plan", { message: "What did we do today?", mode: "model", persona: "glauka", conversationId: "c_0123456789ab", surface: "widget" })).json();
-    assert.equal(g.ok, true);
-    assert.equal(g.plan.glauka.say, "Invoices fixed the VAT rounding today.");
-    assert.deepEqual(g.plan.glauka.suggestions.map((x: { label: string; run: string }) => [x.label, x.run]), [["Open Invoices", "tap"]]);
-    assert.equal(g.plan.reply, "Invoices fixed the VAT rounding today. 10:31 Invoices: VAT fix");
-    assert.deepEqual(g.plan.actions, []);
+    assert.deepEqual(caps.commander.glauka, { v: 1, journal: "on" });
+    const g = await s.post("/api/commander/plan", { message: "What did we do today?", mode: "model", persona: "glauka", conversationId: "c_0123456789ab", surface: "widget" });
+    assert.deepEqual([g.status, await g.json()], [410, { ok: false, error: "retired", field: "persona" }]);
+    assert.equal(s.inputs.length, 0, "planer nie wołany");
     const planner = await (await s.post("/api/commander/plan", { message: "Co się dzieje?", mode: "model" })).json();
     assert.equal(planner.plan.reply, "Planer odpowiada.");
     assert.equal(planner.plan.glauka, undefined);
-    assert.equal((await s.post("/api/commander/plan", { message: "x", persona: "glauka", conversationId: "nope" })).status, 400);
-    assert.equal(s.records.length, 1, "wymiana Glauki w dzienniku");
+    assert.equal((await s.post("/api/glauka/did", { conversationId: "c_0123456789ab", kind: "open", agentId: "p:0:3", ok: true })).status, 404);
   } finally { await s.close(); }
-});
-
-test("HTTP: POST /api/glauka/did — człowiek 200, agent 403 (peer guard)", async () => {
-  const human = await setup();
-  try {
-    const r = await human.post("/api/glauka/did", { conversationId: "c_0123456789ab", suggestionId: "s1", kind: "open", agentId: "p:0:3", ok: true });
-    assert.equal(r.status, 200);
-    assert.equal(human.records.at(-1), "Opened Invoices.");
-    assert.equal((await human.post("/api/glauka/did", { kind: "open", ok: "yes" })).status, 400);
-  } finally { await human.close(); }
-  const agent = await setup(PeerGuard.fixed("agent"));
-  try {
-    const r = await agent.post("/api/glauka/did", { conversationId: "c_0123456789ab", kind: "send", agentId: "p:0:3", ok: true });
-    assert.equal(r.status, 403);
-    assert.equal(agent.records.length, 0);
-  } finally { await agent.close(); }
 });
 
 test("HTTP: ustawienie glauka.journal (obiekt) obok dawnego `glauka` (boolean komentarzy)", async () => {
@@ -131,10 +108,11 @@ test("HTTP: UserPromptSubmit z /hook/observe → dziennik (Claude i Codex z teks
 
 void (null as unknown as DockAgent);
 
-test("HTTP (rewizja 17.11): plan persona glauka od agenta = 403 (skrót dnia z promptami innych sesji); stary klient bez zmian", async () => {
+test("HTTP §16.3: plan z persona od agenta = 410 retired (bez modelu); stary klient bez zmian", async () => {
   const s = await setup(PeerGuard.fixed("agent"));
   try {
-    assert.equal((await s.post("/api/commander/plan", { message: "What did we do today?", mode: "model", persona: "glauka" })).status, 403);
+    assert.equal((await s.post("/api/commander/plan", { message: "What did we do today?", mode: "model", persona: "glauka" })).status, 410);
+    assert.equal(s.inputs.length, 0);
     assert.notEqual((await s.post("/api/commander/plan", { message: "What did we do today?", mode: "model" })).status, 403, "planer bez zmian");
   } finally { await s.close(); }
 });

@@ -216,6 +216,26 @@ test("Codex (WP-GLAUKA-ROZMOWA §5.7, rewizja 17.11): approval_policy never (try
   assert.equal(r.sessions.state.sessions[SID].permissionMode, "default");
 });
 
+test("Codex: nieznany approval_policy czyści poprzedni tryb, brak pola w częściowej aktualizacji go zachowuje", async t => {
+  const r = await rig(t);
+  let at = NOW;
+  const set = async (settings: object, event = false) => {
+    const type = event ? "event_msg" : "turn_context";
+    const payload = event ? { type: "thread_settings_applied", thread_settings: settings } : settings;
+    await appendFile(r.file, JSON.stringify({ timestamp: new Date(++at).toISOString(), type, payload }) + "\n");
+    await r.monitor.pollOnce();
+    return r.sessions.state.sessions[SID].permissionMode;
+  };
+  assert.equal(await set({ approval_policy: "untrusted" }), "default");
+  assert.equal(await set({ model: "test-model" }, true), "default");
+  assert.equal(await set({ approval_policy: "new-policy" }, true), null);
+  assert.equal(await set({ approval_policy: "never" }), "bypassPermissions");
+  assert.equal(await set({ approval_policy: { granular: { sandbox_approval: false } } }), null);
+  assert.equal(await set({ approval_policy: "on-request" }, true), "default");
+  assert.equal(await set({ approval_policy: null }), null);
+  assert.equal(JSON.parse(snapshotForStorage(r.sessions.state)).sessions[0].permissionMode ?? null, null);
+});
+
 test("Codex 0.165: zbyt długi wynik narzędzia z polem ordinal w nagłówku zamyka pytanie", async t => {
   const r = await rig(t);
   const line = (ordinal: number, at: number, type: string, payload: object) =>
@@ -249,5 +269,113 @@ test("Codex: recenzent zgód z pliku sesji (approvals_reviewer w turn_context i 
   await r.monitor.pollOnce();
   assert.equal(r.sessions.state.sessions[SID].codexReviewer, null);
   // Nie trafia na dysk: po odtworzeniu nieznany, dopóki monitor nie przeczyta pliku.
-  assert.equal(JSON.parse(snapshotForStorage(r.sessions.state)).sessions?.[SID]?.codexReviewer, undefined);
+  assert.equal(JSON.parse(snapshotForStorage(r.sessions.state)).sessions[0].codexReviewer, undefined);
+});
+
+test("Codex: spóźniony koniec poprzedniej tury nie gasi nowego pytania ani nie odblokowuje terminala", async t => {
+  const r = await rig(t);
+  const event = (type: string, turn_id: string, offset: number) => JSON.stringify({
+    timestamp: new Date(NOW + offset).toISOString(), type: "event_msg", payload: { type, turn_id },
+  }) + "\n";
+  const ask = { type: "function_call", namespace: "message_user", name: "request_user_input", call_id: "call_ask",
+    arguments: JSON.stringify({ questions: [{ question: "Approve work?" }] }) };
+  await appendFile(r.file, event("task_started", "one", 1) + event("task_started", "two", 100)
+    + response(ask, NOW + 110) + event("task_complete", "one", 120) + event("turn_aborted", "two", 5)
+    + event("task_started", "one", 130));
+  await r.monitor.pollOnce();
+  assert.equal(r.monitor.turnState(SID)?.open, true);
+  assert.equal(r.monitor.pendingAction(SID, NOW + 200)?.text, "Approve work?");
+  assert.equal(r.sessions.state.sessions[SID].phase, "working");
+  assert.equal(r.sessions.state.sessions[SID].turnStartedAt, NOW + 100);
+  await appendFile(r.file, event("task_complete", "two", 150) + event("task_started", "two", 145));
+  await r.monitor.pollOnce();
+  assert.equal(r.monitor.turnState(SID)?.open, false);
+  assert.equal(r.monitor.pendingAction(SID, NOW + 200), undefined);
+  assert.equal(r.sessions.state.sessions[SID].lastStop?.at, NOW + 150);
+});
+
+test("Codex: obrót pliku i utrata źródła odbierają ważność podglądowi, starej aktywności i pytaniu", async t => {
+  const r = await rig(t);
+  const ask = { type: "function_call", name: "request_user_input", call_id: "ask-secret",
+    arguments: JSON.stringify({ questions: [{ question: "sk-" + "Q".repeat(32) }] }) };
+  const settings = JSON.stringify({ timestamp: new Date(NOW).toISOString(), type: "turn_context",
+    payload: { approvals_reviewer: "auto_review", approval_policy: "never" } });
+  await appendFile(r.file, settings + "\n" + lifecycle("task_started", NOW + 1) + response(ask, NOW + 2));
+  await r.monitor.pollOnce();
+  assert.equal(r.monitor.pendingAction(SID, NOW + 200)?.text, "answer in Codex");
+  assert.equal(r.sessions.state.sessions[SID].codexReviewer, "auto");
+  const outside = join(r.dir, "other-" + SID + ".jsonl");
+  await writeFile(outside, lifecycle("task_complete", NOW + 120));
+  await rm(r.file);
+  await symlink(outside, r.file);
+  await r.monitor.pollOnce();
+  assert.equal(r.monitor.rollout(SID), null);
+  assert.equal(r.monitor.turnState(SID), null);
+  assert.equal(r.monitor.pendingAction(SID, NOW + 200), undefined);
+  assert.equal(r.monitor.lastActivity(SID), 0);
+  assert.equal(r.sessions.state.sessions[SID].codexReviewer, null);
+  assert.equal(r.sessions.state.sessions[SID].permissionMode, null);
+  await rm(r.file);
+  await writeFile(r.file, lifecycle("task_complete", NOW + 500));
+  await r.monitor.pollOnce();
+  assert.equal(r.sessions.state.sessions[SID].lastStop?.at, NOW + 500);
+  await appendFile(r.file, lifecycle("task_started", NOW + 600).slice(0, -1));
+  await r.monitor.pollOnce();
+  assert.equal(r.monitor.turnState(SID), null, "niedokończona linia nie wystarcza do zapewnienia bezczynności");
+  await appendFile(r.file, "\n");
+  await r.monitor.pollOnce();
+  assert.equal(r.monitor.turnState(SID)?.open, true);
+});
+
+test("Codex: odczyt ogona i nadrabianie długiej historii nie cofają ustawień wątku ani stanu tury", async t => {
+  const r = await rig(t);
+  const settings = { model: "model-current", approvals_reviewer: "user", approval_policy: "on-request" };
+  const ctx = JSON.stringify({ timestamp: new Date(NOW + 1).toISOString(), type: "turn_context",
+    payload: { model: "old", approvals_reviewer: "auto_review", approval_policy: "never" } });
+  const changed = JSON.stringify({ timestamp: new Date(NOW + 50).toISOString(), type: "event_msg",
+    payload: { type: "thread_settings_applied", thread_settings: settings } });
+  await appendFile(r.file, ctx + "\n" + lifecycle("task_started", NOW + 2) + "x".repeat(6 * 1024 * 1024) + "\n"
+    + changed + "\n" + lifecycle("task_complete", NOW + 100));
+  for (let i = 0; i < 5; i++) {
+    await r.monitor.pollOnce();
+    const rec = r.sessions.state.sessions[SID];
+    assert.equal(rec.model, settings.model);
+    assert.equal(rec.codexReviewer, "user");
+    assert.equal(rec.permissionMode, "default");
+    assert.equal(rec.lastStop?.at, NOW + 100);
+    assert.equal(rec.phase, "idle");
+  }
+  assert.equal(r.monitor.turnState(SID)?.startedAt, NOW + 2);
+  assert.equal(JSON.parse(snapshotForStorage(r.sessions.state)).sessions[0].codexReviewer, undefined);
+});
+
+test("Codex: cztery wielkie historie nie blokują odczytu piątej sesji", async t => {
+  const r = await rig(t);
+  for (let i = 0; i < 4; i++) {
+    const sid = SID.slice(0, -1) + String(i);
+    const file = r.file.replace(SID, sid);
+    await writeFile(file, "x".repeat(5 * 1024 * 1024) + "\n" + lifecycle("task_started", NOW + 30));
+    r.sessions.dispatch({ kind: "session.start", sid, agent: "codex", at: NOW + 10, cwd: "/tmp", source: "startup", transcriptPath: file });
+  }
+  await appendFile(r.file, lifecycle("task_started", NOW + 50));
+  await r.monitor.pollOnce();
+  await r.monitor.pollOnce();
+  assert.equal(r.sessions.state.sessions[SID].phase, "working");
+});
+
+test("Codex: SessionEnd pozostaje końcem mimo spóźnionego zapisu, resume czyta nową ścieżkę", async t => {
+  const r = await rig(t);
+  await appendFile(r.file, lifecycle("task_started", NOW + 1));
+  await r.monitor.pollOnce();
+  r.sessions.dispatch({ kind: "session.end", sid: SID, agent: "codex", at: NOW + 20, reason: "exit" });
+  await appendFile(r.file, lifecycle("task_complete", NOW + 25));
+  await r.monitor.pollOnce();
+  assert.equal(r.sessions.state.sessions[SID].phase, "ended");
+  assert.equal(r.monitor.turnState(SID), null);
+  const file = r.file.replace("rollout-test-", "rollout-resumed-");
+  await writeFile(file, lifecycle("task_started", NOW + 40));
+  r.sessions.dispatch({ kind: "session.start", sid: SID, agent: "codex", at: NOW + 30, source: "resume", cwd: null, transcriptPath: file });
+  await r.monitor.pollOnce();
+  assert.equal(r.sessions.state.sessions[SID].phase, "working");
+  assert.equal(r.monitor.turnState(SID)?.startedAt, NOW + 40);
 });

@@ -11,7 +11,7 @@
  *  niczego nie zmienia i przekazuje paczkę do aplikacji, która liczy klasę zmiany jeszcze raz u siebie. */
 import { realpath as fsRealpath } from "node:fs/promises";
 import { dirname } from "node:path";
-import { agentInProc, type PeerInfo, type PeerProcTable } from "./peer-guard";
+import { agentInProc, defaultEnvOf, type PeerInfo, type PeerProcTable } from "./peer-guard";
 import { shellSplit } from "../hooks/shell";
 import type { ProcInfo } from "../proc-table";
 import { descendantsOf, processTable, runPs, type ProcRow, type PsRun } from "../multiplayer/proc-tree";
@@ -291,22 +291,64 @@ export class AgentTurns {
 /** Tury tego procesu usługi. */
 export const AGENT_TURNS = new AgentTurns();
 
-/** Proces, który uruchomił hook sesji (`mc_ppid` z shima) → sesja z tego hooka. Najnowszy hook wygrywa, więc po
- *  `/clear` (SessionStart nowej sesji z tego samego procesu) pid wskazuje nową sesję, a nie tę z argv. */
-export class HookPids {
-  private readonly byPid = new Map<number, { sid: string; at: number }>();
+interface HookSession { sid: string; at: number; ended: boolean; promptAt?: number }
+// Obejmuje zwykły czas oczekiwania na odpowiedź (do 570 s), nie całą historię procesu Desktop.
+const CODEX_PROMPT_WINDOW_MS = 15 * 60_000;
 
-  note(pid: unknown, sid: unknown, at: number): void {
+/** Proces, który uruchomił hook sesji. Dla Claude'a wygrywa najnowszy hook (po /clear nowa sesja). */
+export class HookPids {
+  // Jeden app-server Codexa równolegle obsługuje więcej niż jeden wątek. Kolejność
+  // hooków rozstrzygamy osobno dla każdego SID, także po spóźnionym SessionEnd.
+  private readonly byPid = new Map<number, {
+    codex: boolean; at: number; sessions: Map<string, HookSession>;
+  }>();
+
+  note(pid: unknown, sid: unknown, at: number, agent: "claude" | "codex" = "claude", event?: unknown): "late-start" | void {
     if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 1) return;
-    if (typeof sid !== "string" || !/^[0-9a-f-]{8,64}$/i.test(sid)) return;
+    if (typeof sid !== "string" || !/^[0-9a-f-]{8,64}$/i.test(sid) || !Number.isFinite(at)) return;
     const prev = this.byPid.get(pid);
-    if (prev && prev.at > at) return;
+    const codex = agent === "codex";
+    if (prev && prev.at > at && !(prev.codex && codex)) return;
+    const sessions = codex && prev?.codex ? prev.sessions : new Map<string, HookSession>();
+    const key = sid.toLowerCase();
+    const old = sessions.get(key);
+    // Oba hooki startują asynchronicznie. SessionStart dostarczony tuż po pierwszym prompcie
+    // TEGO procesu i wątku uzupełnia metadane. Nie zamyka tury ani nie przedłuża jej ważności.
+    if (codex && event === "SessionStart" && old?.promptAt !== undefined
+        && Math.abs(at - old.promptAt) <= HOOK_CHAIN_MAX_AGE_SEC * 1000) return "late-start";
+    if (old && (old.at > at || (old.ended && (old.at === at || event !== "SessionStart")))) return;
+    const promptAt = event === "UserPromptSubmit" ? at : event === "PermissionRequest" ? old?.promptAt : undefined;
+    sessions.delete(key);
+    sessions.set(key, { sid, at, ended: codex && event === "SessionEnd", promptAt });
+    bounded(sessions);
     this.byPid.delete(pid);
-    this.byPid.set(pid, { sid, at });
-    while (this.byPid.size > MAX_SESSIONS) this.byPid.delete(this.byPid.keys().next().value!);
+    this.byPid.set(pid, { codex, at: Math.max(at, prev?.at ?? at), sessions });
+    bounded(this.byPid);
   }
 
-  sidOf(pid: number): string | null { return this.byPid.get(pid)?.sid ?? null; }
+  sidsOf(pid: number, since = -Infinity): string[] {
+    const entry = this.byPid.get(pid);
+    if (!entry) return [];
+    return [...entry.sessions.values()].filter(s => !s.ended && (!entry.codex || s.at >= since))
+      .sort((a, b) => b.at - a.at).map(s => s.sid);
+  }
+
+  sidOf(pid: number): string | null {
+    const sids = this.sidsOf(pid);
+    return sids.length === 1 ? sids[0] : null;
+  }
+
+  codexSidsOf(pid: number, since: number): string[] {
+    return this.byPid.get(pid)?.codex ? this.sidsOf(pid, since) : [];
+  }
+
+  /** Jedyny otwarty prompt tego procesu. Dwie otwarte tury, choćby jedna była stara, wykluczają tę ścieżkę. */
+  solePrompt(pid: number, since: number, now: number): HookSession | null {
+    const entry = this.byPid.get(pid);
+    if (!entry?.codex || entry.sessions.size >= MAX_SESSIONS) return null;
+    const active = [...entry.sessions.values()].filter(s => s.promptAt !== undefined && s.promptAt >= since);
+    return active.length === 1 && active[0].promptAt! >= now - CODEX_PROMPT_WINDOW_MS && active[0].promptAt! <= now + 2_000 ? active[0] : null;
+  }
 }
 
 /** Hooki tego procesu usługi. */
@@ -438,7 +480,7 @@ async function isOwnScript(args: string, pkg: string | null, scriptRel: string, 
 
 export interface GatherDeps {
   /** Tabela procesów po identyfikacji (peer guard odświeża ją, gdy nie zna pidu klienta). */
-  procs(): Pick<PeerProcTable, "get" | "ancestors"> | undefined;
+  procs(): (Pick<PeerProcTable, "get" | "ancestors"> & { updatedAt?: number }) | undefined;
   /** Pakiet aplikacji usługi (rozwinięty); null = nieznany. */
   ownPackage(): Promise<string | null>;
   realpath?: (p: string) => Promise<string | null>;
@@ -446,6 +488,9 @@ export interface GatherDeps {
   /** Sesje żywego procesu agenta (rdzeń: hooki, feed `claude agents`, terminal, Codex w terminalu, argv); pierwsza
    *  = najpewniejsza. Pusta lista albo null = nieznana. */
   sessionForPid(pid: number): string | readonly string[] | null;
+  /** Tylko przy współdzielonym procesie Codexa. Surowe środowisko nie opuszcza funkcji odczytu identyfikatora. */
+  codexEnvOf?: typeof defaultEnvOf;
+  codexHooks?: Pick<HookPids, "codexSidsOf" | "solePrompt">;
   turns: Pick<AgentTurns, "isForeign">;
   switchOn(): boolean;
 }
@@ -492,6 +537,63 @@ export function loginShellInProc(p: Pick<ProcInfo, "args" | "comm" | "tty" | "pp
     && !!p.tty && p.ppid !== 1;
 }
 
+function sharedCodex(p: ProcInfo, sids: readonly string[]): boolean {
+  // Nawet jeden zarejestrowany wątek app-servera nie wyklucza drugiego bez hooków.
+  return /(?:^|\s)app-server(?:\s|$)/.test(p.args)
+    || (!p.tty && /\/(?:ChatGPT|Codex|CodexCLI)\.app\/Contents\//.test(p.exe))
+    || new Set(sids.map(s => s.toLowerCase())).size > 1;
+}
+
+/** macOS ps -E wypisuje także argv. Nie wolno dopasować przypisania z treści polecenia.
+ *  undefined = system pokazuje wyłącznie argv, null = błąd lub brak jednoznacznego ID. */
+async function threadFromProcess(p: ProcInfo, read: typeof defaultEnvOf): Promise<string | null | undefined> {
+  const raw = await read(p.pid);
+  if (raw?.trimEnd() === p.args.trimEnd()) return undefined;
+  if (!raw?.startsWith(p.args + " ")) return null;
+  const ids = raw.slice(p.args.length).match(/(?:^|\s)CODEX_THREAD_ID=\S*/g);
+  if (ids?.length !== 1) return null;
+  const id = ids[0].trim().slice("CODEX_THREAD_ID=".length).toLowerCase();
+  return /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/.test(id) ? id : null;
+}
+
+/** Podstawowa korelacja: hook tej instancji oraz CODEX_THREAD_ID powłoki bezpośrednio pod Codexem.
+ *  macOS może ukryć całe środowisko powłoki systemowej. Tylko dla polecenia tego pakietu po R3/R4
+ *  identyfikator procesu klienta może wtedy potwierdzić JEDYNY świeży prompt. Nie wybiera jednego
+ *  z kilku promptów i nie poręcza hooka zdejmującego znacznik obcej tury. */
+async function codexThread(peer: PeerInfo, procs: ProcInfo[], at: number, candidates: readonly string[],
+  d: Pick<GatherDeps, "codexEnvOf" | "codexHooks" | "procs">, purpose: "command" | "hook"): Promise<string | null> {
+  try {
+    const agent = procs[at], shell = at > 1 ? procs[at - 1] : null;
+    if (at < 1 || agent.comm !== "codex" || agent.elapsedSec === null
+        || (shell && !/^\/bin\/(?:zsh|bash|sh|dash)$/.test(shell.exe))
+        || peer.kind !== "agent" || peer.agent !== "codex" || !peer.chain
+        || procs.slice(0, at + 1).some((p, i) => peer.chain![i] !== p.pid || (i < at && p.ppid !== procs[i + 1].pid))) return null;
+    const now = d.procs()?.updatedAt || Date.now();
+    const since = now - (agent.elapsedSec + 2) * 1000;
+    const hooks = d.codexHooks ?? AGENT_HOOK_PIDS;
+    const known = hooks.codexSidsOf(agent.pid, since);
+    if (!known.length || known.some(s => !candidates.some(x => s.toLowerCase() === x.toLowerCase()))) return null;
+    const read = d.codexEnvOf ?? defaultEnvOf;
+    let id = shell ? await threadFromProcess(shell, read) : undefined;
+    if (id === undefined) {
+      if (purpose !== "command" || at > 2 || shell?.args.includes("CODEX_THREAD_ID")) return null;
+      const active = hooks.solePrompt(agent.pid, since, now);
+      if (!active) return null;
+      id = await threadFromProcess(procs[0], read);
+      if (id !== active.sid.toLowerCase() || active !== hooks.solePrompt(agent.pid, since, now)) return null;
+    }
+    if (!id) return null;
+    const table = d.procs();
+    if (!table || procs.slice(0, at + 1).some(p => {
+      const live = table.get(p.pid);
+      return !live || live.ppid !== p.ppid || live.args !== p.args;
+    })) return null;
+    const current = hooks.codexSidsOf(agent.pid, since);
+    if (current.length !== known.length || current.some(s => !known.includes(s))) return null;
+    return known.find(s => s.toLowerCase() === id) ?? null;
+  } catch { return null; }
+}
+
 /** Fakty o wołającym. Nigdy nie odrzuca: wyjątek = fakt, który odmawia. */
 export async function gatherCallerFacts(route: AgentRoute, peer: PeerInfo, d: GatherDeps): Promise<CallerFacts> {
   const facts: CallerFacts = { route, peer, ownCommand: false, serviceSpawned: null, sid: null, sids: [], agent: null, agentUnknown: false,
@@ -520,7 +622,7 @@ export async function gatherCallerFacts(route: AgentRoute, peer: PeerInfo, d: Ga
     facts.terminalApp = procs.some((p) => { try { return terminalInProc(p); } catch { return false; } });
     facts.loginShell = procs.some((p) => { try { return loginShellInProc(p); } catch { return false; } });
     let below: { pid: number; ppid: number; agent: "claude" | "codex" } | null = null;
-    for (const p of procs) {
+    for (const [at, p] of procs.entries()) {
       const a = agentInProc(p);
       if (!a) continue;
       const nearest = !inChain;
@@ -532,6 +634,11 @@ export async function gatherCallerFacts(route: AgentRoute, peer: PeerInfo, d: Ga
         for (const s of typeof got === "string" ? [got] : got ?? []) if (typeof s === "string" && s) own.push(s);
       } catch { /* brak sesji odmawia niżej (R2) */ }
       if (nearest && peer.agentSid && peer.agent === a) own.push(peer.agentSid);
+      if (nearest && a === "codex" && sharedCodex(p, own)) {
+        const chosen = facts.ownCommand && facts.serviceSpawned === false ? await codexThread(peer, procs, at, own, d, "command") : null;
+        if (chosen) add(chosen);
+        else facts.agentUnknown = true;
+      }
       for (const s of own) add(s);
       // Proces-opakowanie tego samego agenta, którego bezpośrednim dzieckiem jest agent poniżej (np. node z paczką
       // claude-code nad binarką): jedna sesja, więc brak własnej nie jest nieznanym agentem.
@@ -549,7 +656,7 @@ export async function gatherCallerFacts(route: AgentRoute, peer: PeerInfo, d: Ga
     if (me && table && peer.agent === "codex") facts.serviceSpawned = true;
   }
   facts.sids = sids;
-  facts.sid = sids[0] ?? null;
+  facts.sid = facts.agentUnknown ? null : sids[0] ?? null;
   try { facts.foreignTurn = sids.some((s) => d.turns.isForeign(s)); } catch { facts.foreignTurn = true; }
   return facts;
 }
@@ -594,7 +701,7 @@ export function hookLaunchChain(procs: readonly Pick<ProcInfo, "args" | "elapsed
  *  (przerwane narzędzie). Każdy brak pewności = false (znacznik zostaje). Heurystyka jak reszta werdyktu: twardą granicą zmian
  *  `exposes` jest pytanie aplikacji. */
 export async function promptFromSessionHook(peer: PeerInfo, sid: string,
-  d: Pick<GatherDeps, "procs" | "ownPackage" | "realpath" | "sessionForPid"> & { turns: Pick<AgentTurns, "toolRunning" | "dropStaleTools"> }): Promise<boolean> {
+  d: Pick<GatherDeps, "procs" | "ownPackage" | "realpath" | "sessionForPid" | "codexEnvOf" | "codexHooks"> & { turns: Pick<AgentTurns, "toolRunning" | "dropStaleTools"> }): Promise<boolean> {
   try {
     if (typeof sid !== "string" || !sid) return false;
     d.turns.dropStaleTools(sid);
@@ -614,6 +721,10 @@ export async function promptFromSessionHook(peer: PeerInfo, sid: string,
     if (at > 0 && !hookLaunchChain(procs.slice(0, at), agent)) return false;
     const got = d.sessionForPid(procs[at].pid);
     const list = typeof got === "string" ? [got] : got ?? [];
+    if (agent === "codex" && sharedCodex(procs[at], list)) {
+      const chosen = await codexThread(peer, procs, at, list, d, "hook");
+      return chosen?.toLowerCase() === sid.toLowerCase() && !d.turns.toolRunning(sid);
+    }
     return list.some((s) => typeof s === "string" && s.toLowerCase() === sid.toLowerCase());
   } catch { return false; }
 }

@@ -94,7 +94,7 @@ struct MinimalAGeometryTests {
     #expect(WidgetLineLayout.listPadTop + WidgetLineLayout.listPadBottom == 10 && WidgetLineLayout.titleBlock == 25)
     for n in 1...12 {
       let b = lines(model(working(n)))
-      let l = CGFloat(b.lines.count + (b.superLine == nil ? 0 : 1))
+      let l = CGFloat(b.lines.count)
       #expect(b.title == nil)
       #expect(b.height - 34 * l == (n > 5 ? 44 : 10), "dół 10 pt, „Others” 34 pt")
     }
@@ -217,15 +217,13 @@ struct MinimalAModelTests {
     #expect(lines(old, i).lines.first?.rank == 4)
   }
 
-  /// 9. Najpilniejszych 5, `N`; z linią superagenta 4 linie agentów; czekający z Recent i spoza filtra wchodzi.
+  /// 9. Najpilniejszych 5, `N`; czekający z Recent i spoza filtra wchodzi (linii superagenta nie ma, §16.3).
   @Test func najpilniejsze3() {
     let m = model(working(12) + [agent("r0", "idle"), agent("r1", "idle")], others: ["r0", "r1"])
     let b = lines(m)
     #expect(b.lines.count == 5 && b.more?.count == 9, "7 + Recent 2")
-    var r3 = WidgetR3Context.twoMacs
-    r3.superagent = SuperagentView(agents: [SuperagentAgent(id: "w0", name: "W0", state: .watching)])
-    let s = lines(m, r3: r3)
-    #expect(s.superLine != nil && s.lines.count == 4 && s.height == 4 * 34 + 26 + 34 + 10)
+    let s = lines(m, r3: WidgetR3Context.twoMacs)
+    #expect(s.lines.count == 5 && s.height == 5 * 34 + 34 + 10)
     // Czekający z Recent wchodzi do linii.
     let rec = model(working(5) + [agent("waits", "needs", question: q3)], others: ["waits"]) { s in
       s.mine?.othersWaiting = ["waits"]
@@ -345,10 +343,9 @@ struct MinimalATimingTests {
   @Test func czasy() {
     #expect(WidgetLineTiming.autoMs == 4_000 && WidgetLineTiming.openGraceMs == 400)
     for k in [WidgetAutoKind.alarm(agentId: "a"), .end(endId: "e", rowId: "a"), .back(awayId: "b"),
-              .note(text: "Answer sent", agentId: "a"), .superNote(text: "x")] {
+              .note(text: "Answer sent", agentId: "a")] {
       #expect(k.deadline(shownAt: 100) == 4_100)
     }
-    #expect(WidgetAutoKind.countdown(decisionId: "d", untilMs: 15_000).deadline(shownAt: 0) == 15_000)
     #expect(GlaukaPetTiming.outMs == 4_000 && GlaukaPetTiming.peekMs == 2_000)
     #expect(WidgetWorkflowEnds.autoSeenMs == 600_000)
   }
@@ -380,20 +377,18 @@ struct MinimalATimingTests {
     #expect(!m.lineActive)
   }
 
-  /// 17. Priorytety i kolejka: odliczanie zastępuje alarm; alarm zastępuje powrót; kolejka ≤ 2.
+  /// 17. Priorytety i kolejka: alarm zastępuje powrót; kolejka ≤ 2 (odliczania superagenta nie ma, §16.3).
   @Test func priorytety() {
     var q = WidgetAutoLines()
     #expect(q.offer(.alarm(agentId: "a"), now: 0, expanded: false).show == .alarm(agentId: "a"))
-    #expect(q.offer(.countdown(decisionId: "d", untilMs: 9_000), now: 100, expanded: false).show
-            == .countdown(decisionId: "d", untilMs: 9_000))
-    #expect(q.offer(.alarm(agentId: "b"), now: 200, expanded: false).show == nil, "niższy czeka")
+    #expect(q.offer(.alarm(agentId: "b"), now: 200, expanded: false).show == nil, "równy czeka")
 
     var r = WidgetAutoLines()
     _ = r.offer(.back(awayId: "x"), now: 0, expanded: false)
     #expect(r.offer(.alarm(agentId: "a"), now: 2_000, expanded: false).show == .alarm(agentId: "a"))
 
     var p = WidgetAutoLines()
-    _ = p.offer(.countdown(decisionId: "d", untilMs: 9_000), now: 0, expanded: false)
+    _ = p.offer(.alarm(agentId: "z"), now: 0, expanded: false)
     _ = p.offer(.note(text: "n1", agentId: nil), now: 1, expanded: false)
     _ = p.offer(.end(endId: "e", rowId: "r"), now: 2, expanded: false)
     _ = p.offer(.alarm(agentId: "a"), now: 3, expanded: false)
@@ -472,9 +467,9 @@ struct MinimalAConfirmTests {
 
     var twice = WidgetAutoLines()
     _ = twice.offer(.back(awayId: "a5"), now: 0, expanded: false)
-    _ = twice.offer(.countdown(decisionId: "d", untilMs: 99), now: 10, expanded: false)
+    _ = twice.offer(.alarm(agentId: "d"), now: 10, expanded: false)
     _ = twice.ended(now: 99)
-    _ = twice.offer(.countdown(decisionId: "d2", untilMs: 200), now: 120, expanded: false)
+    _ = twice.offer(.alarm(agentId: "d2"), now: 120, expanded: false)
     #expect(!twice.pending.contains(.back(awayId: "a5")), "drugi raz niewidziana już nie wraca")
   }
 
@@ -530,9 +525,16 @@ struct MinimalASourceTests {
                   "ReturnCardView", "SuperagentLogView", "AgentCardView", "OptionRowView", "CardMicButton", "LockGlyph",
                   "BellGlyph", "CrossGlyph", "WidgetListBody", "WidgetTopCard", "SuperagentRowLayout",
                   "WidgetVoicePanel", "GlaukaBubble", "GlaukaBubblePanel", "UndoToast", "ConfirmCardView"]
-    for f in swiftFiles("") {
+    // Jedno przejście po pliku. Granice słów odróżniają dawną nazwę od części dłuższego identyfikatora.
+    let names = banned.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|")
+    let pattern = try NSRegularExpression(pattern: #"\b(?:\#(names))\b"#)
+    let files = swiftFiles("")
+    #expect(!files.isEmpty)
+    for f in files {
       let t = try String(contentsOf: f, encoding: .utf8)
-      for b in banned { #expect(t.range(of: "\\b\(b)\\b", options: .regularExpression) == nil, "\(f.lastPathComponent): \(b)") }
+      let ns = t as NSString
+      let hits = pattern.matches(in: t, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range) }
+      #expect(hits.isEmpty, "\(f.lastPathComponent): \(hits)")
     }
   }
 
@@ -596,22 +598,11 @@ struct MinimalAOldDaemonTests {
 
 @Suite("MINIMAL-A · runda poprawek")
 struct MinimalAPoprawkiTests {
-  private func superView(_ agents: [SuperagentAgent]) -> WidgetR3Context {
-    var r3 = WidgetR3Context.twoMacs
-    r3.superagent = SuperagentView(agents: agents)
-    return r3
-  }
-
-  /// Must 2: linia superagenta + 5 agentów → piąty agent jako linia zamiast „Others · 1”.
-  @Test func superagentBezMoreJeden() {
-    let r3 = superView([SuperagentAgent(id: "w0", name: "W0", state: .watching)])
-    let b3 = lines(model(working(5)), r3: r3)
-    #expect(b3.superLine != nil && b3.lines.count == 5 && b3.more == nil)
-    #expect(b3.height == 206, "5 × 34 + superagent 26 + 10")
-    // Dwóch niepokazanych: zostaje „Others · 2” i 4 linie agentów (≤ 5 linii razem z superagentem).
-    let b4 = lines(model(working(6)), r3: r3)
-    #expect(b4.lines.count == 4 && b4.more?.count == 2 && b4.height == 4 * 34 + 26 + 34 + 10)
-    // Bez superagenta: 6 agentów = 5 linii + „Others · 1”.
+  /// Must 2 (po §16.3 bez linii superagenta): 5 agentów = 5 linii bez „Others”; 6 = 5 linii + „Others · 1”.
+  @Test func pieciuBezMore() {
+    let r3 = WidgetR3Context.twoMacs
+    let b5 = lines(model(working(5)), r3: r3)
+    #expect(b5.lines.count == 5 && b5.more == nil && b5.height == 5 * 34 + 10)
     let plain = lines(model(working(6)))
     #expect(plain.lines.count == 5 && plain.more?.count == 1)
     // Jedyny niepokazany jest tylko w Recent (nie czeka): „More · 1” zostaje — Recent żyje w widoku „More”.
@@ -629,28 +620,6 @@ struct MinimalAPoprawkiTests {
     #expect(38 + fb.height <= WidgetLineLayout.shellCeiling)
   }
 
-  /// Must 1: w odliczaniu notka superagenta nie zastępuje promptu (nie czyta się jak „Deck ← notka”).
-  @Test func odliczanieNiesiePrompt() {
-    let cd = SuperagentAgent(id: "w0", name: "Deck", state: .countdown,
-                             pending: SuperagentPending(decisionId: "d1", text: "Run the API tests", createdAt: 1,
-                                                        fireAt: 15_001))
-    var r3 = superView([cd])
-    r3.superNote = "Paused auto for Migration: it wants to run git push"
-    let b = lines(model(working(2)), r3: r3)
-    #expect(b.superLine?.state.fireAt == 15_001 && b.superLine?.note == nil)
-    // Linia samoczynna odliczania: ta sama reguła.
-    let i = WidgetInteraction(mode: .auto)
-    var ra = r3
-    ra.autoLine = .countdown(decisionId: "d1", untilMs: 15_000)
-    #expect(lines(model(working(2)), i, r3: ra).superLine?.note == nil)
-    // Poza odliczaniem notka działa jak dotąd (spokojny stan).
-    var calm = superView([SuperagentAgent(id: "w0", name: "Deck", state: .watching)])
-    calm.superNote = "Deck reached its goal"
-    #expect(lines(model(working(2)), r3: calm).superLine?.note == "Deck reached its goal")
-    #expect(SuperagentLine(state: .prepared(agentId: "a", name: "Deck", text: "t", why: "", decisionId: "d"),
-                           note: "n").note == "n")
-  }
-
   /// Minor: przy rozłożonej linii zdarzenie czeka w kolejce (bez `away/ack`), po zwinięciu pokazuje się (`resume`).
   @Test func kolejkaPrzyRozlozonejLinii() {
     var q = WidgetAutoLines()
@@ -666,10 +635,6 @@ struct MinimalAPoprawkiTests {
     // Lista na ekranie potwierdza od razu (§6.1 pkt 2) — bez zmian.
     var l = WidgetAutoLines()
     #expect(l.offer(.back(awayId: "b"), now: 0, expanded: true, listShown: true).effects == [.awayAck("b")])
-    // Odliczanie, którego termin minął w kolejce, odpada przy wznowieniu.
-    var c = WidgetAutoLines()
-    _ = c.offer(.countdown(decisionId: "d", untilMs: 500), now: 0, expanded: true, listShown: false)
-    #expect(c.resume(now: 600) == nil && c.pending.isEmpty)
   }
 
   /// Major 1 (zmienione przez autopilot etap 1, F2-APP): pływająca sowa nie zerka i nie chowa się przy linii —
@@ -697,12 +662,11 @@ struct MinimalAPoprawkiTests {
     #expect(wc.contains("GlaukaPetController.shared.shellExpanded(machine.presentation == .expanded)"))
   }
 
-  /// Must 4: poza obwódką kropki niebieskiego nie ma — „10 s” i pasek odliczania w kolorze tekstu.
-  @Test func odliczanieBezBlekitu() throws {
-    let v = try String(contentsOf: sources.appendingPathComponent("moduleONE/Widget/SuperagentLineView.swift"), encoding: .utf8)
-    #expect(!v.contains("SuperagentUI.blue"))
-    let ui = try String(contentsOf: sources.appendingPathComponent("moduleONE/Widget/SuperagentUI.swift"), encoding: .utf8)
-    #expect(ui.contains("enum SuperagentUI"))
+  /// §16.3: linia superagenta i jej odliczanie usunięte razem z plikami widoku.
+  @Test func liniiSuperagentaNieMa() {
+    for f in ["moduleONE/Widget/SuperagentLineView.swift", "moduleONE/Widget/SuperagentUI.swift"] {
+      #expect(!FileManager.default.fileExists(atPath: sources.appendingPathComponent(f).path), "\(f)")
+    }
   }
 }
 

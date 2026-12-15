@@ -60,11 +60,9 @@ public enum AgentOpKey: String, CaseIterable, Sendable {
   case pluginsObsidian = "plugins.obsidian"
   case pluginsSecrets = "plugins.secrets"
   case pluginsGlauka = "plugins.glauka"
-  case glaukaLookShortcut = "glauka.look-shortcut"
   case glaukaShowShortcut = "glauka.show-shortcut"
   case glaukaWriteShortcut = "glauka.write-shortcut"
   case glaukaNeverSendImages = "glauka.never-send-images"
-  case glaukaDrum = "glauka.drum"
   case glaukaHideFromSharing = "glauka.hide-from-sharing"
   case glaukaComments = "glauka.comments"
   case voiceReadAloud = "voice.read-aloud"
@@ -103,7 +101,6 @@ public enum AgentOpKey: String, CaseIterable, Sendable {
   case multiplayerPeopleCompareCode = "multiplayer.people.compare-code"
   case multiplayerPeopleWaitingForThem = "multiplayer.people.waiting-for-them"
   case multiplayerPeoplePaused = "multiplayer.people.paused"
-  case multiplayerAgentProjects = "multiplayer.agent-projects"
   case multiplayerPeopleAlwaysAllow = "multiplayer.people.always-allow"
   case multiplayerAgentAnswersDay = "multiplayer.agent-answers.day"
   case multiplayerAlwaysAllowRevokeAll = "multiplayer.always-allow.revoke-all"
@@ -130,9 +127,6 @@ public enum AgentOpKey: String, CaseIterable, Sendable {
   case deviceDriver = "device.driver"
   case deviceInputMonitoring = "device.input-monitoring"
   case deviceDisconnect = "device.disconnect"
-  case superagentMode = "superagent.mode"
-  case superagentChronicle = "superagent.chronicle"
-  case superagentChronicleFolder = "superagent.chronicle-folder"
   case updateCheck = "update.check"
   case updateInstall = "update.install"
   case updateBackground = "update.background"
@@ -196,7 +190,6 @@ public enum AgentOperations {
     "phone": ["Settings…", "Plugins", "Phone"],
     "multiplayer": ["Settings…", "Plugins", "Multiplayer"],
     "general": ["Settings…", "General"],
-    "superagent": ["Superagent"],
     "about": ["Settings…", "About"],
     "sources": ["Repair modularOS"],
   ]
@@ -482,12 +475,7 @@ public enum AgentOperations {
       key: .pluginsGlauka, kind: .set, type: .`enum`, values: ["on", "off"],
       min: nil, max: nil, pattern: nil, page: "plugins", label: "Glauka",
       opClass: .exposes, exposesWhen: ["on"], agentValues: [],
-      card: "Glauka turns on. Once you allow past prompts, she sends your last 50 prompts to her Claude model.", button: "Turn on", value: .plain, show: nil),
-    .glaukaLookShortcut: AgentOpSpec(
-      key: .glaukaLookShortcut, kind: .set, type: .`enum`, values: ["default", "off"],
-      min: nil, max: nil, pattern: nil, page: "glauka", label: "Look shortcut",
-      opClass: .local, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: nil),
+      card: "Glauka turns on. What you write to her, and Look after your click, go to your Superagent session of the day in Terminal, on your Claude account.", button: "Turn on", value: .plain, show: nil),
     .glaukaShowShortcut: AgentOpSpec(
       key: .glaukaShowShortcut, kind: .set, type: .`enum`, values: ["default", "off"],
       min: nil, max: nil, pattern: nil, page: "glauka", label: "Show and hide shortcut",
@@ -502,12 +490,7 @@ public enum AgentOperations {
       key: .glaukaNeverSendImages, kind: .set, type: .`enum`, values: ["on", "off"],
       min: nil, max: nil, pattern: nil, page: "glauka", label: "never send images",
       opClass: .exposes, exposesWhen: ["off"], agentValues: [],
-      card: "Look will send pictures of your screen to Glauka's model.", button: "Send pictures", value: .plain, show: nil),
-    .glaukaDrum: AgentOpSpec(
-      key: .glaukaDrum, kind: .set, type: .`enum`, values: ["on", "off"],
-      min: nil, max: nil, pattern: nil, page: "glauka", label: "turn the drum with Tab",
-      opClass: .local, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: nil),
+      card: "Look will give your Superagent session pictures of your screen: a copy in its folder, deleted after an hour.", button: "Send pictures", value: .plain, show: nil),
     .glaukaHideFromSharing: AgentOpSpec(
       key: .glaukaHideFromSharing, kind: .set, type: .`enum`, values: ["on", "off"],
       min: nil, max: nil, pattern: nil, page: "glauka", label: "hide from screen sharing",
@@ -698,11 +681,6 @@ public enum AgentOperations {
       min: 0, max: nil, pattern: nil, page: "multiplayer", label: "People",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
-    .multiplayerAgentProjects: AgentOpSpec(
-      key: .multiplayerAgentProjects, kind: .status, type: .int, values: [],
-      min: 0, max: nil, pattern: nil, page: "multiplayer", label: "What my agent may read for others",
-      opClass: .personOnly, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: "multiplayer"),
     .multiplayerPeopleAlwaysAllow: AgentOpSpec(
       key: .multiplayerPeopleAlwaysAllow, kind: .status, type: .int, values: [],
       min: 0, max: nil, pattern: nil, page: "multiplayer", label: "Always allow",
@@ -720,7 +698,7 @@ public enum AgentOperations {
       card: nil, button: nil, value: .plain, show: nil),
     .multiplayerHoldAnswersAllOn: AgentOpSpec(
       key: .multiplayerHoldAnswersAllOn, kind: .`do`, type: nil, values: [],
-      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "Hold answers for review for everyone",
+      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "Review answers for everyone",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .multiplayerJoin: AgentOpSpec(
@@ -772,7 +750,7 @@ public enum AgentOperations {
       key: .askInstall, kind: .`do`, type: nil, values: [],
       min: nil, max: nil, pattern: nil, page: "multiplayer", label: "Install /ask",
       opClass: .exposes, exposesWhen: [], agentValues: [],
-      card: "Install /ask? Claude can then ask people you paired with. A question you type with /ask goes out without a click; one Claude starts itself waits for Send.", button: "Install /ask", value: .plain, show: nil),
+      card: "Install /ask? Claude Code and Codex can then ask people you paired with. A question you type with /ask in Claude Code goes out without a click; any other waits for Send.", button: "Install /ask", value: .plain, show: nil),
     .askUninstall: AgentOpSpec(
       key: .askUninstall, kind: .`do`, type: nil, values: [],
       min: nil, max: nil, pattern: nil, page: "multiplayer", label: "Remove /ask",
@@ -780,7 +758,7 @@ public enum AgentOperations {
       card: nil, button: nil, value: .plain, show: nil),
     .askCommand: AgentOpSpec(
       key: .askCommand, kind: .status, type: .`enum`, values: ["installed", "partial", "not installed"],
-      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "/ask in Claude",
+      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "/ask",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .generalOpenAtLogin: AgentOpSpec(
@@ -833,21 +811,6 @@ public enum AgentOperations {
       min: nil, max: nil, pattern: nil, page: "general", label: "disconnect moduleONE",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
-    .superagentMode: AgentOpSpec(
-      key: .superagentMode, kind: .status, type: .`enum`, values: ["prepare", "countdown", "autopilot"],
-      min: nil, max: nil, pattern: nil, page: "superagent", label: "mode",
-      opClass: .personOnly, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: "superagent"),
-    .superagentChronicle: AgentOpSpec(
-      key: .superagentChronicle, kind: .set, type: .`enum`, values: ["on", "off"],
-      min: nil, max: nil, pattern: nil, page: "superagent", label: "chronicle",
-      opClass: .local, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: nil),
-    .superagentChronicleFolder: AgentOpSpec(
-      key: .superagentChronicleFolder, kind: .status, type: .`enum`, values: ["default", "chosen"],
-      min: nil, max: nil, pattern: nil, page: "superagent", label: "folder",
-      opClass: .personOnly, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: "superagent"),
     .updateCheck: AgentOpSpec(
       key: .updateCheck, kind: .`do`, type: nil, values: [],
       min: nil, max: nil, pattern: nil, page: "about", label: "updates",

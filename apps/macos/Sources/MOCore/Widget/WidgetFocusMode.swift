@@ -274,11 +274,9 @@ public struct WidgetFocusLine: Equatable, Sendable {
   public var breathes: Bool
   /// Tab nieobecny (zamknięty w Obsidianie): kropka przygaszona.
   public var dimmed: Bool
-  /// Superagent prowadzi agenta tego taba (W2: niebieska obwódka); ustawia kontroler z mostka.
-  public var autoRing: Bool
 
   public init(tabId: String, name: String = "", hue: WidgetHue, label: String? = nil, fraction: Double? = nil,
-              breathes: Bool = false, dimmed: Bool = false, autoRing: Bool = false) {
+              breathes: Bool = false, dimmed: Bool = false) {
     self.tabId = tabId
     self.name = name
     self.hue = hue
@@ -286,7 +284,6 @@ public struct WidgetFocusLine: Equatable, Sendable {
     self.fraction = fraction
     self.breathes = breathes
     self.dimmed = dimmed
-    self.autoRing = autoRing
   }
 
   public var hasLine: Bool { fraction != nil }
@@ -325,15 +322,15 @@ public enum WidgetFocusLayout {
 
 public enum WidgetFocusLines {
   /// Linie z (widocznego) stanu skupienia, w kolejności włączenia (najstarszy na górze).
-  public static func make(_ s: WidgetFocusModeState, autoRings: Set<String> = []) -> [WidgetFocusLine] {
+  public static func make(_ s: WidgetFocusModeState) -> [WidgetFocusLine] {
     s.tabs.map { t in
       let hue: WidgetHue = t.present ? t.state.hue : .dim
       if let wf = t.workflow, let label = wf.label {
         return WidgetFocusLine(tabId: t.tabId, name: t.name, hue: hue, label: label, fraction: wf.fraction,
-                               breathes: t.state == .needs, dimmed: !t.present, autoRing: autoRings.contains(t.tabId))
+                               breathes: t.state == .needs, dimmed: !t.present)
       }
       return WidgetFocusLine(tabId: t.tabId, name: t.name, hue: hue, breathes: t.state == .needs && t.present,
-                             dimmed: !t.present || t.state == .idle, autoRing: autoRings.contains(t.tabId))
+                             dimmed: !t.present || t.state == .idle)
     }
   }
 

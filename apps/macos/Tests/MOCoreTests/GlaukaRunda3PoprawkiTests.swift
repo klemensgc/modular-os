@@ -22,15 +22,18 @@ import Testing
     return String(rest[..<end.lowerBound])
   }
 
-  /// Klik w postać: sterownik woła wyłącznie menu perspektyw — żadnego mikrofonu, rozmowy ani wysyłki.
+  /// Klik w postać (WP-SUPERAGENT-CC §16.3: bez menu perspektyw): otwiera pole pisania — żadnego mikrofonu, Look ani
+  /// wysyłki.
   @Test func perspectiveMenuBodyNeverRecords() throws {
     let ctl = try Self.source("Sources/moduleONE/Widget/GlaukaPetController.swift")
-    let b = try #require(Self.body(of: "togglePerspectiveMenu", in: ctl))
-    for bad in ["speak(", "openOwl(", "wave(", "startRecording", "tapOwl", "talk(", "lookPressed(", "lookSubmit(",
-                "typeToGlauka(", "submit("] {
+    #expect(ctl.contains("tapFigure: { [weak self] in self?.typeToGlauka() }"))
+    let b = try #require(Self.body(of: "typeToGlauka", in: ctl))
+    for bad in ["speak(", "openOwl(", "wave(", "startRecording", "talk(", "lookPressed(", "lookSubmit(", "submit(",
+                "openSession(", "listen: true"] {
       #expect(!b.contains(bad), "klik w postać nie może wołać \(bad)")
     }
-    #expect(b.contains("GlaukaOwlAnchor.toggleMenu"))
+    #expect(b.contains("$0.pencil()"))
+    #expect(!ctl.contains("togglePerspectiveMenu"))
   }
 
   /// Rozmowa nie stoi w kapsule ani w dymku pod sową — jedna powierzchnia po lewej.
@@ -45,8 +48,8 @@ import Testing
     let surf = try Self.source("Sources/moduleONE/Widget/GlaukaConversationSurface.swift")
     #expect(!surf.contains("strokeBorder"), "bez obrysu i ramek w środku")
     #expect(surf.contains("embedded: true"))
-    let advice = try Self.source("Sources/moduleONE/Widget/GlaukaAdviceBubble.swift")
-    #expect(!advice.contains("strokeBorder(Color.white.opacity(GlaukaReplyStyle.strokeAlpha)"))
+    #expect(!FileManager.default.fileExists(atPath: Self.root.appendingPathComponent("Sources/moduleONE/Widget/GlaukaAdviceBubble.swift").path),
+            "dymek opinii doradcy usunięty (§16.3)")
   }
 
   /// Powierzchnia zawsze na lewo od postaci; przy ciasnym ekranie pod postacią; szerokość zawsze 300…360.
@@ -89,12 +92,15 @@ import Testing
     #expect(GlaukaSurface.keys(.empty).right.map(\.key) == ["⌘D"])
   }
 
-  /// Skrót Write: domyślnie ⌃⌥G, ustępuje Look i Show/Hide, zapis „off”; podpowiedź nie kłamie.
+  /// Skrót Write: domyślnie ⌃⌥G, ustępuje Show/Hide, zapis „off”; podpowiedź nie kłamie. Dawny klucz `lookHotkey`
+  /// w pliku nic już nie zabiera (Look bez skrótu, WP-SUPERAGENT-CC §16.4).
   @Test func writeShortcut() throws {
     let plain = WidgetSettings.decode(Data("{}".utf8))
     #expect(plain.writeHotkey == .controlOptionG)
-    let clash = WidgetSettings.decode(Data(#"{"lookHotkey":"ctrl+opt+g"}"#.utf8))
-    #expect(clash.lookHotkey == .controlOptionG && clash.writeHotkey == nil, "Look wygrywa")
+    let old = WidgetSettings.decode(Data(#"{"lookHotkey":"ctrl+opt+g"}"#.utf8))
+    #expect(old.writeHotkey == .controlOptionG, "dawny skrót Look nie zabiera Write")
+    let clash = WidgetSettings.decode(Data(#"{"toggleHotkey":"ctrl+opt+g"}"#.utf8))
+    #expect(clash.toggleHotkey == .controlOptionG && clash.writeHotkey == nil, "Show/Hide wygrywa")
     var off = plain
     off.writeHotkey = nil
     let back = WidgetSettings.decode(off.encoded())
@@ -103,7 +109,7 @@ import Testing
     #expect(GlaukaHotkey.writeHelp(nil) == "Write")
     #expect(GlaukaHotkey.writeHelp("⌃⌥G") == "Write ⌃⌥G")
     #expect(GlaukaHotkey.conflictWithWrite(.controlOptionG, write: .controlOptionG) == GlaukaHotkey.sameAsWrite)
-    #expect(GlaukaHotkey.writeId != GlaukaHotkey.lookId && GlaukaHotkey.writeId != GlaukaHotkey.toggleId)
+    #expect(GlaukaHotkey.writeId != GlaukaHotkey.toggleId && GlaukaHotkey.writeId != GlaukaHotkey.escapeId)
     let view = try Self.source("Sources/moduleONE/Widget/GlaukaPetView.swift")
     #expect(!view.contains("\"Write ⌃⌥G\""), "podpowiedź na sztywno")
     #expect(view.contains("GlaukaHotkey.writeHelp(writeKey)"))
@@ -113,7 +119,7 @@ import Testing
     #expect(ctl.contains("GlaukaHotkeyRegistrar(id: GlaukaHotkey.writeId)"))
   }
 
-  /// ⌘D w powierzchni mówi (także z pisania), ⌥↑ / ⌥↓ działa przy fokusie na samej postaci.
+  /// ⌘D w powierzchni mówi (także z pisania). ⌥↑ / ⌥↓ na postaci (bęben doradców) usunięte w 2.10.0.
   @Test func speakAndFigureKeys() throws {
     let surf = try Self.source("Sources/moduleONE/Widget/GlaukaConversationSurface.swift")
     #expect(surf.contains(#"keyboardShortcut("d", modifiers: .command)"#))
@@ -125,8 +131,7 @@ import Testing
     _ = c.pencil()
     #expect(c.wave().contains(.startRecording))
     let view = try Self.source("Sources/moduleONE/Widget/GlaukaPetView.swift")
-    #expect(view.contains(".onKeyPress(keys: [.upArrow, .downArrow]"))
-    #expect(view.contains(".focusable()"))
+    #expect(!view.contains(".onKeyPress(keys: [.upArrow, .downArrow]"))
   }
 
   /// K6: siatka 6 kolumn, sekcje, podpisy przełącznika.

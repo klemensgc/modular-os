@@ -28,8 +28,9 @@
 // Kody wyjścia: 0 = PASS, 1 = FAIL, 77 = NOT_RUN (brak Chrome albo Chrome nie wystartował — to nie jest PASS).
 // Chrome dostaje własny profil w katalogu tymczasowym (--user-data-dir, --use-mock-keychain) i kanał CDP przez rurę
 // (--remote-debugging-pipe): żadnego portu, żadnego dotykania profilu użytkownika ani demona na 47823.
+import { pageHtml } from './board-html.mjs';
 import { spawn } from 'node:child_process';
-import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -62,14 +63,6 @@ function findChrome() {
   return candidates.find(exe) ?? null;
 }
 
-/** Tekst strony = zawartość String.raw w dock-page.ts (strona nie ma backticku ani `${`, więc to dokładnie DOCK_PAGE_HTML). */
-function pageHtml() {
-  const src = readFileSync(join(ROOT, 'src/core/dock-page.ts'), 'utf8');
-  const head = 'export const DOCK_PAGE_HTML = String.raw`';
-  const a = src.indexOf(head), b = src.lastIndexOf('`;');
-  if (a < 0 || b < a) throw new Error('nie znaleziono DOCK_PAGE_HTML w dock-page.ts');
-  return src.slice(a + head.length, b);
-}
 
 /** CDP przez --remote-debugging-pipe: fd 3 = polecenia do Chrome, fd 4 = odpowiedzi; wiadomości JSON zakończone \0. */
 class Cdp {
@@ -651,6 +644,15 @@ async function voiceFlow({ ev, until, check, clickAt, hold, release }) {
 async function ambientFlow(v, t) {
   const { ev, check, clickAt } = t;
   const amb = () => ev(`document.getElementById("stage").classList.contains("ambient")`);
+  // Każdy silnik musi zarejestrować się przed pierwszą zmianą widoku. Brak jednego z nich
+  // nie wywołuje błędu renderowania: tablica po cichu wraca do domyślnego wygaszacza.
+  const engines = await ev(`Object.keys(window.BoardAnims || {}).filter(function (name) {
+    var engine = window.BoardAnims[name];
+    return ["mount", "resize", "update", "start", "stop"].every(function (f) { return typeof engine[f] === "function"; });
+  })`);
+  const missing = ['lanes', 'ribbons', 'staff', 'tide', 'currents', 'wells', 'sectors', 'wing', 'threads', 'halo']
+    .filter((name) => !engines.includes(name));
+  check('widok agentów i wygaszacze gotowe po załadowaniu tablicy', !missing.length, missing.join(', '));
   const row = () => ev(`(function () { var r = document.querySelector('[data-set="ambwin"]'); if (!r) return null; r.scrollIntoView({ block: "center" });
     return { text: r.textContent, on: !!r.querySelector(".sw.on") }; })()`);
   await clickAt('.tab[data-tab="settings"]');
@@ -1501,7 +1503,7 @@ async function main() {
   const temp = mkdtempSync(join(tmpdir(), 't-int-3-'));
   if (shotsDir) mkdirSync(shotsDir, { recursive: true });
   const file = join(temp, 'board.html');
-  writeFileSync(file, pageHtml());
+  writeFileSync(file, await pageHtml(ROOT));
   const child = spawn(chrome, ['--headless=new', `--user-data-dir=${join(temp, 'profile')}`, '--remote-debugging-pipe',
     '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--password-store=basic', '--disable-background-networking',
     '--disable-component-update', '--disable-sync', '--disable-extensions', '--disable-default-apps', '--mute-audio', '--metrics-recording-only',

@@ -3,24 +3,15 @@ import MOCore
 import Testing
 
 @Suite struct GlaukaLeftRowsTests {
-  /// W8: Look w wierszu pytania; pozycja poboczna (klawisz Look) po prawej.
+  /// Look z kliknięcia (WP-SUPERAGENT-CC §16.2, §16.6): bez skrótu i bez ↵ — pytanie o sekret ma pozycje tylko dla
+  /// kursora, jedyny klawisz to esc (anuluje, niczego nie wysyła).
   @Test func lookKeys() {
-    let k = GlaukaLookRow.keys(phase: .listening, lookKey: "⌥V")
-    #expect(k.left.map(\.key) == ["↵", "esc"])
-    #expect(k.right.map { "\($0.key) \($0.word)" } == ["⌥V again sends"])
-    #expect(GlaukaLookRow.keys(phase: .sent, lookKey: "⌥V").text == "esc stop")
-    let secret = GlaukaLookRow.keys(phase: .askingSecret(kinds: ["key"]), lookKey: "⌥V")
-    #expect(secret.text == "↵ send text only|send anyway|esc cancel")
-    #expect(GlaukaLookRow.looking(advisor: nil) == "Looking…")
-    #expect(GlaukaLookRow.looking(advisor: "Turtle") == "Looking… · Turtle")
-    #expect(GlaukaLookRow.words(phase: .listening, heard: "", livePartials: true, spoke: false).text == GlaukaLookLineText.idleHint)
-  }
-
-  /// W9: czekanie to jeden wiersz w rozmowie, po 8 s dopowiedzenie.
-  @Test func thinking() {
-    #expect(GlaukaThinkingRow.text(since: 0, now: 1_000) == "Thinking…")
-    #expect(GlaukaThinkingRow.text(since: 0, now: 9_000).hasPrefix("Thinking… reading"))
-    #expect(GlaukaThinkingRow.keys.text == "esc stop")
+    let secret = GlaukaLookRow.keys(phase: .askingSecret(kinds: ["key"]))
+    #expect(secret.text == "send text only|send anyway|esc cancel")
+    #expect(secret.left.allSatisfy { $0.key.isEmpty || $0.key == "esc" })
+    #expect(!secret.text.contains("↵") && !secret.text.contains("⌘") && !secret.text.contains("space"))
+    #expect(GlaukaLookRow.keys(phase: .shooting).text == "esc cancel")
+    #expect(GlaukaLookRow.looking == "Looking…")
   }
 
   private func two(singly: Bool) -> GlaukaDraftList {

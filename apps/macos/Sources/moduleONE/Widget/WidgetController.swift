@@ -13,10 +13,9 @@
 //   treść (filtry, pełna lista, Recent, Clear finished); klik w linię z pytaniem albo zgodą rozkłada TYLKO ją (łaska
 //   400 ms po zjechaniu); reszta linii = terminal agenta. Pod kursorem jedyna kontrolka: pinezka Follow;
 // - sam z siebie widget pokazuje najwyżej jedną linię na 4 s (`WidgetAutoLines`): alarm, koniec ważnego workflowu,
-//   powrót, odliczanie superagenta, notki. Kursor wstrzymuje. Bez OK: powrót potwierdza się sam po linii widzianej
+//   powrót, notki. Kursor wstrzymuje. Bez OK: powrót potwierdza się sam po linii widzianej
 //   (`POST /api/away/ack`), koniec workflowu zostaje znakiem w pasie do wejścia w terminal (sukces sam po 10 min);
-// - narzędzia w prawym kliku (`WidgetMenus.swift`): linia (Follow · Auto · Stop turn · Close), linia superagenta
-//   (Stop auto · Show log…), kropka i wiersz śledzonych (Follow · Keep open · Customize…), pas (Talk to Glauka ·
+// - narzędzia w prawym kliku (`WidgetMenus.swift`): linia (Follow · Stop turn · Close), kropka i wiersz śledzonych (Follow · Keep open · Customize…), pas (Talk to Glauka ·
 //   Keep open · Customize…), chip (Follow projektu);
 // - rozmowa z Glauką otwarta → najechanie nie rozwija linii (sowa i linie nigdy razem).
 // Demon sprzed R2 (bez `mine`): treść `ExpandedView` jak dawniej, alarm rozwija na `WidgetTiming.alarmMs`.
@@ -242,28 +241,17 @@ final class WidgetController {
   private var wasLine = false
   private let bridge = WidgetR3Bridge.shared
   private var bridgeSubs: [AnyCancellable] = []
-  /// F3-APP: panel karty szkicu Glauki pod skorupą (W1 rysuje stan `bridge.glaukaCard`) i ostatnia skorupa.
-  private var cardPanel: GlaukaCardPanel?
   private var lastShell: CGRect?
-  /// STYK (runda 3): wystająca pod skorupę część garbu Glauki (karta stoi pod nim) i czy karta albo pętla
-  /// „patrzy i słucha” jest na ekranie (pierwszeństwo przed linią samoczynną, `WidgetGlaukaYield`).
+  /// STYK (runda 3): wystająca pod skorupę część garbu Glauki i czy Look z kliknięcia jest na ekranie (pierwszeństwo
+  /// przed linią samoczynną, `WidgetGlaukaYield`).
   private var lastBelow: CGFloat = 0
   private var glaukaCardUp = false
   /// Karta pytania o restart po aktualizacji stoi pod skorupą (`UpdateCardPresenter`): widget ustępuje jak karcie Glauki.
   private var updateCardUp = false
   /// Karta Glauki albo karta aktualizacji na ekranie.
   private var cardUp: Bool { glaukaCardUp || updateCardUp }
-  /// Zegar demona − zegar aplikacji (ms epoch), do terminów odliczania.
-  private var daemonOffsetMs: Double = 0
-  /// Superagent: decyzje odliczania i notki, które już miały linię; notka linii superagenta (4 s).
-  private var countdownsShown: Set<String> = []
-  private var noticesShown: Set<String> = []
-  private var superNote: String?
   /// WIDGET-R4: Glauka słucha (przycisk Glauki): transkrypcja na żywo; nil = nie słucha.
   private var glaukaHeard: String?
-  /// Notka superagenta wstrzymana do końca odliczania (`asLine`: w spoczynku jako linia samoczynna).
-  private var deferredSuperNote: (text: String, asLine: Bool)?
-  private var superNoteClear: DispatchWorkItem?
 
   /// Zegar monotoniczny w ms (jak `Touch.now()`).
   private static func nowMs() -> Int { Int(ProcessInfo.processInfo.systemUptime * 1000) }
@@ -281,7 +269,10 @@ final class WidgetController {
     // WIDGET-R4: wysokość linii (26 / 44 pt) z pomiaru krojem linii, nie z szacunku znakami.
     WidgetLineFit.measure = WidgetController.measureLineText
     let p = AgentsPoller.live(port: port)
-    p.onData = { d in WidgetR3Bridge.shared.onSnapshotData?(d) }
+    p.onData = { d in
+      WidgetR3Bridge.shared.onSnapshotData?(d)
+      DispatchQueue.main.async { WidgetVoice.shared.superagentSnapshot(d) }
+    }
     p.onSnapshot = { [weak self] s in self?.received(s) }
     p.onLinkChange = { [weak self] l in self?.linkChanged(l) }
     poller = p
@@ -347,7 +338,6 @@ final class WidgetController {
     onShellFrame?(nil)
     onSurfaceAnchor?(nil)
     lastShell = nil
-    glaukaCardChanged()
     onHidden?()
   }
 
@@ -564,10 +554,6 @@ final class WidgetController {
       self.setMode(.lines)
     }
     a.pin = { [weak self] id in self?.togglePin(id) }
-    a.setGoal = { [weak self] id in
-      let name = self?.model.rows[id]?.name ?? ""
-      self?.bridge.superActions.setGoal(id, name.isEmpty ? "this agent" : name)
-    }
     a.more = { [weak self] in self?.othersTapped() }
     a.back = { [weak self] in self?.setMode(.lines) }
     a.answerOption = { [weak self] id, opts, rid in
@@ -791,7 +777,6 @@ final class WidgetController {
     if lastShell != shell || lastBelow != belowNow {
       lastShell = shell
       lastBelow = belowNow
-      if cardPanel?.isVisible == true { glaukaCardChanged() }
       UpdateCardPresenter.shared.follow()
     }
     let radius = expanded ? g.metrics.expandedRadius : g.metrics.restingRadius
@@ -991,7 +976,7 @@ final class WidgetController {
   private func offerLine(_ k: WidgetAutoKind) {
     guard geometry != nil, model.isMine else { return }
     let now = WidgetController.nowMs()
-    // STYK (runda 3): karta Glauki albo pętla „patrzy i słucha” na ekranie — otworzył ją sam użytkownik, więc ma
+    // STYK (runda 3): Look z kliknięcia na ekranie — otworzył go sam użytkownik, więc ma
     // pierwszeństwo. Rozłożona linia czeka w kolejce (pokaże się `resumeAfterCardMs` po zamknięciu karty, czekanie to
     // nie zignorowanie); jednoliniowa zachowuje się jak przy rozwiniętej liście.
     switch WidgetGlaukaYield.offer(autoForm(k), cardUp: cardUp) {
@@ -1148,12 +1133,10 @@ final class WidgetController {
 
   private static func lineClass(_ k: WidgetAutoKind) -> String {
     switch k {
-    case .countdown: return "countdown"
     case .alarm: return "alarm"
     case .end: return "end"
     case .back: return "back"
     case .note: return "note"
-    case .superNote: return "super-note"
     }
   }
 
@@ -1336,9 +1319,6 @@ final class WidgetController {
         log("widget.wfend quiet")
       }
     }
-    if let now = s.now { daemonOffsetMs = now - Date().timeIntervalSince1970 * 1000 }
-    if store.daemonOffsetMs != daemonOffsetMs { store.daemonOffsetMs = daemonOffsetMs }
-    if SuperagentDaemonClock.shared.offsetMs != daemonOffsetMs { SuperagentDaemonClock.shared.offsetMs = daemonOffsetMs }
     lastSnapshotModel = raw
     lastSnapshot = s
     plus.snapshot(s)
@@ -1467,7 +1447,7 @@ final class WidgetController {
     // Sprzątanie: schowanie potwierdzone (wiersza nie ma już w `mine`) — wróci sam przy nowej aktywności.
     let listed = Set(mn.visible + mn.others)
     interaction.dismissed = interaction.dismissed.intersection(listed)
-    if let h = interaction.hoverRow, m.rows[h] == nil, h != "superagent" {
+    if let h = interaction.hoverRow, m.rows[h] == nil {
       interaction.hoverRow = nil
     }
     // Rozłożona linia, której agent przestał czekać, wraca do listy.
@@ -1618,7 +1598,7 @@ final class WidgetController {
     }
     guard moved else { return }
     let id = rowAt(p)
-    let row = id == "superagent" ? nil : id
+    let row = id
     guard row != interaction.hoverRow else { return }
     interaction.hoverRow = row
     refresh()
@@ -1827,14 +1807,12 @@ final class WidgetController {
   /// Stan rund 3 i kierunku A do widoku.
   private func r3Context() -> WidgetR3Context {
     let focus = focusOverrides.apply(to: model.focusMode, tabs: model.tabs, daemonNow: model.daemonNow)
-    var c = WidgetR3Context(focus: focus, petActive: bridge.petActive, autoRings: Set(bridge.autoRings.keys))
+    var c = WidgetR3Context(focus: focus, petActive: bridge.petActive)
     c.glaukaCharacter = WidgetSettingsStore.app.value.glaukaCharacter
     c.follow = followOverrides.apply(to: model.follow, daemonNow: model.daemonNow)
     c.sides = sides
     c.filterProject = filterProject
-    c.superagent = link == .up ? bridge.superagent : nil
     c.mpRuns = link == .up ? bridge.mpRuns : []
-    c.superNote = superNote
     c.autoLine = interaction.mode == .auto ? autoLines.current : nil
     c.note = note
     c.listening = glaukaHeard
@@ -1883,34 +1861,8 @@ final class WidgetController {
     DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(WidgetLease.renewMs), execute: item)
   }
 
-  /// F3-APP (projekt §2 stany 1b–9): karta szkicu Glauki pod skorupą widgetu (520 pt, góra na dole skorupy). Bez
-  /// widgetu przy wcięciu: dymek z promptem i Copy przy sowie (`bridge.glaukaAnchor`).
-  func glaukaCardChanged() {
-    let store = bridge.glaukaCard
-    glaukaYieldChanged(bridge.glaukaCardVisible && (store.look.active || store.card.isOpen))
-    guard bridge.glaukaCardVisible, store.visible else {
-      if let p = cardPanel, p.isVisible { p.orderOut(nil) }
-      return
-    }
-    let p = cardPanel ?? GlaukaCardPanel(root: GlaukaCardRoot(store: store, actions: bridge.glaukaCardActions))
-    if cardPanel == nil { cardPanel = p }
-    p.host.rootView = GlaukaCardRoot(store: store, actions: bridge.glaukaCardActions)
-    let bubble = lastShell == nil
-    if store.bubbleOnly != bubble { store.bubbleOnly = bubble }
-    let hump = lastShell != nil && lastBelow > 0
-    if store.underHump != hump { store.underHump = hump }
-    // Projekt 2026-11-18, Z2: karta szkicu = lista pod wcięciem + rozszerzenie obok (strona z miejsca na ekranie).
-    // Bez geometrii widgetu lista i tak staje środkiem na skorupie (szerokość domyślna albo skorupy).
-    let screen = lastShell.flatMap { s in NSScreen.screens.first { $0.frame.contains(CGPoint(x: s.midX, y: s.maxY - 1)) } }
-      ?? NSScreen.main
-    let ext = GlaukaExtensionLayout.make(shell: lastShell, cardScene: store.isCardScene,
-                                         expandedWidth: geometry?.metrics.expandedWidth,
-                                         visible: screen?.visibleFrame ?? .infinite)
-    if let l = ext, store.ext != l { store.ext = l }
-    p.place(under: lastShell, below: lastBelow, near: bridge.glaukaAnchor, ext: ext)
-    if !p.isVisible { p.stageFrontRegardless() }
-    p.syncKey(bridge.glaukaCardKey)
-  }
+  /// Look z kliknięcia wszedł na ekran albo z niego zszedł (`bridge.glaukaLookUp`).
+  func glaukaCardChanged() { glaukaYieldChanged(bridge.glaukaLookUp) }
 
   /// STYK (runda 3): karta Glauki weszła na ekran albo z niego zeszła. Stojąca linia samoczynna nie gaśnie pod kartą
   /// (termin wstrzymany w maszynie); po zamknięciu wraca do swojego terminu, a kolejka rusza po `resumeAfterCardMs`.
@@ -1954,28 +1906,14 @@ final class WidgetController {
     return (s, lastBelow)
   }
 
-  /// Mostek W2 → W1: pet, obwódki, superagent (linia, odliczanie, notki), rozmowa.
+  /// Mostek W2 → W1: pet, rozmowa, Look.
   private func subscribeBridge() {
     bridgeSubs = [
       bridge.$petActive.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in
         DispatchQueue.main.async { self?.refresh() }
       },
-      bridge.$autoRings.receive(on: DispatchQueue.main).sink { [weak self] r in
-        guard let self else { return }
-        if self.store.autoRings != r { self.store.autoRings = r }
-        DispatchQueue.main.async { self.refresh() }
-      },
-      bridge.$superagent.receive(on: DispatchQueue.main).sink { [weak self] v in
-        DispatchQueue.main.async { self?.superagentChanged(v) }
-      },
       bridge.$mpRuns.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in
         DispatchQueue.main.async { self?.refresh() }
-      },
-      bridge.$superNote.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] n in
-        DispatchQueue.main.async { if let n { self?.deliverSuperNote(n, asLine: false) } }
-      },
-      bridge.$superNotice.receive(on: DispatchQueue.main).sink { [weak self] n in
-        DispatchQueue.main.async { if let n { self?.superNoticeArrived(n) } }
       },
       bridge.$conversationOpen.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] open in
         DispatchQueue.main.async { self?.conversationChanged(open) }
@@ -1983,15 +1921,9 @@ final class WidgetController {
       bridge.$glaukaListening.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] heard in
         DispatchQueue.main.async { self?.listeningChanged(heard) }
       },
-      // F3-APP: karta szkicu — widoczność, klawiatura i każda zmiana stanu (wysokość panelu idzie za treścią).
-      bridge.$glaukaCardVisible.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in
+      // Look z kliknięcia na ekranie: linia samoczynna ustępuje jak przed kartą.
+      bridge.$glaukaLookUp.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in
         DispatchQueue.main.async { self?.glaukaCardChanged() }
-      },
-      bridge.$glaukaCardKey.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in
-        DispatchQueue.main.async { self?.glaukaCardChanged() }
-      },
-      bridge.glaukaCard.objectWillChange.debounce(for: .milliseconds(16), scheduler: DispatchQueue.main).sink { [weak self] _ in
-        if self?.cardPanel?.isVisible == true { self?.glaukaCardChanged() }
       },
     ]
   }
@@ -2001,77 +1933,6 @@ final class WidgetController {
   /// stoi wtedy pod dołem skorupy).
   private func bridgeExpanded() {
     GlaukaPetController.shared.shellExpanded(machine.presentation == .expanded)
-  }
-
-  /// Nowe odliczanie superagenta → linia samoczynna priorytetu 1 do `fireAt` (dawne `holds[.autoCountdown]`).
-  private func superagentChanged(_ v: SuperagentView?) {
-    if let v, let st = SuperagentLineState.make(v), let d = st.decisionId, let f = st.fireAt, !countdownsShown.contains(d) {
-      countdownsShown.insert(d)
-      let nowEpoch = Date().timeIntervalSince1970 * 1000 + daemonOffsetMs
-      let until = WidgetController.nowMs() + Int(max(0, f - nowEpoch))
-      offerLine(.countdown(decisionId: d, untilMs: until))
-    }
-    // Odliczanie odwołane albo wysłane: linia znika od razu.
-    if case let .countdown(d, _)? = autoLines.current, interaction.mode == .auto,
-       v.flatMap(SuperagentLineState.make)?.decisionId != d, machine.lineActive {
-      machine.handle(.endLine, now: WidgetController.nowMs())
-      afterMachine(changed: true)
-    }
-    // Notka wstrzymana na czas odliczania idzie teraz.
-    flushDeferredSuperNote()
-    refresh()
-  }
-
-  /// Notka superagenta (nowe `notice.id`): zdanie w linii superagenta przez 4 s; w spoczynku linia samoczynna.
-  private func superNoticeArrived(_ n: SuperagentNotice) {
-    guard !noticesShown.contains(n.id) else { return }
-    noticesShown.insert(n.id)
-    deliverSuperNote(n.text, asLine: true)
-  }
-
-  /// Odliczanie trwa: linia superagenta niesie prompt. Termin minął o > 1 s (demon nie zdążył podać nowego stanu)
-  /// = już nie odlicza, żeby wstrzymana notka nie czekała bez końca.
-  private var superFireAt: Double? {
-    guard let f = bridge.superagent.flatMap(SuperagentLineState.make)?.fireAt else { return nil }
-    return f + 1_000 > Date().timeIntervalSince1970 * 1000 + daemonOffsetMs ? f : nil
-  }
-  private var superCountdown: Bool { superFireAt != nil }
-
-  private func flushDeferredSuperNote() {
-    guard let d = deferredSuperNote, !superCountdown else { return }
-    deferredSuperNote = nil
-    deliverSuperNote(d.text, asLine: d.asLine)
-  }
-
-  /// Notka superagenta nie zastępuje promptu w odliczaniu (czytałaby się jak „Deck ← notka”): czeka do końca
-  /// odliczania (najwyżej 15 s), potem idzie zwykłą drogą. Linia samoczynna innego rodzaju → notka do kolejki.
-  private func deliverSuperNote(_ text: String, asLine: Bool) {
-    if let f = superFireAt {
-      deferredSuperNote = (text, asLine)
-      let wait = max(0, f + 1_000 - (Date().timeIntervalSince1970 * 1000 + daemonOffsetMs))
-      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Int(wait) + 50)) { [weak self] in
-        self?.flushDeferredSuperNote()
-      }
-      return
-    }
-    if asLine, machine.presentation == .resting || (interaction.mode == .auto && machine.lineActive) {
-      offerLine(.superNote(text: text))
-    } else {
-      showSuperNote(text)
-    }
-  }
-
-  private func showSuperNote(_ text: String) {
-    superNote = text
-    superNoteClear?.cancel()
-    let item = DispatchWorkItem { [weak self] in
-      self?.superNote = nil
-      if self?.bridge.superNote != nil { self?.bridge.superNote = nil }
-      self?.refresh()
-    }
-    superNoteClear = item
-    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(WidgetLineTiming.autoMs), execute: item)
-    refresh()
   }
 
   /// WIDGET-R4: Glauka zaczęła albo skończyła słuchać (przycisk Glauki). Powód `listening` trzyma skorupę rozwiniętą,
@@ -2428,11 +2289,6 @@ final class WidgetController {
     leaseTimer?.cancel()
     leaseTimer = nil
     lease.reset()
-    countdownsShown = []
-    deferredSuperNote = nil
-    superNote = nil
-    superNoteClear?.cancel()
-    superNoteClear = nil
   }
 
   // MARK: dostęp z rozszerzeń (FOLLOW, menu)
@@ -2446,7 +2302,7 @@ final class WidgetController {
 
   /// „+” w pasie: usługa odpowiada, demon z `mine`, uruchamianie dostępne, jest ekran.
   var plusShown: Bool {
-    geometry != nil && WidgetPlus.available(linkUp: link == .up, mine: model.isMine, spawnAvailable: lastSnapshot?.spawnAvailable)
+    geometry != nil && !plus.state.providers.isEmpty && WidgetPlus.available(linkUp: link == .up, mine: model.isMine, spawnAvailable: lastSnapshot?.spawnAvailable)
   }
 
   /// Zmiana pola albo karty: otwarte trzyma skorupę rozwiniętą (powód `listening`), pole przyjmuje klawiaturę.
@@ -2691,7 +2547,7 @@ final class WidgetController {
       if !st.folders.isEmpty { menu.addItem(.separator()) }
       add(menu, WidgetPlusCopy.chooseFolder) { [weak self] in self?.plus.chooseFolder() }
     } else {
-      for p in WidgetPlusProvider.allCases where p == .claude || st.codexAllowed {
+      for p in st.providers {
         add(menu, p.title) { [weak self] in self?.plus.pickProvider(p) }.state = p == st.provider ? .on : .off
       }
     }
@@ -2780,7 +2636,7 @@ final class WidgetController {
     bridge.talk?()
   }
 
-  /// Linia pod punktem ekranu (id linii albo „superagent”).
+  /// Linia pod punktem ekranu (id linii).
   func lineAt(_ p: CGPoint) -> String? {
     guard machine.presentation == .expanded else { return nil }
     return rowAt(p) ?? cardAt(p)

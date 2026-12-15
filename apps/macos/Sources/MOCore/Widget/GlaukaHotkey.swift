@@ -1,5 +1,5 @@
-// Skrót „Look” Glauki (autopilot etap 1, projekt §4 „Skrót ⌥V”; doprecyzowanie koordynatora 1): domyślnie ⌥V,
-// zmienialny w Ustawieniach (krótka lista bezpiecznych kombinacji, zapis w `widget-settings.json` jako `lookHotkey`).
+// Skróty globalne Glauki: pokaż/schowaj (⌥G) i Write (⌃⌥G), zmienialne w Ustawieniach (zapis w `widget-settings.json`).
+// Look NIE ma skrótu (WP-SUPERAGENT-CC §16.2, A-N2): zrzut tylko po kliknięciu „Look”.
 // Zarejestrowany skrót globalny zabiera znak, który ta kombinacja wpisuje na bieżącym układzie klawiatury — sonda
 // 17.11: na „Polski Pro” ⌥V wpisuje √ (nie „, jak zakładał projekt). Aplikacja sprawdza znak przy rejestracji (UCKeyTranslate, bez
 // wciskania klawiszy; warstwa AppKit/Carbon) i mówi raz: `takesCharacterSentence`. Czyste typy, bez Carbon.
@@ -26,7 +26,6 @@ public struct GlaukaHotkey: Equatable, Sendable, Identifiable {
   public static let controlOptionV = GlaukaHotkey(keyCode: 0x09, option: true, control: true)
   public static let commandShiftL = GlaukaHotkey(keyCode: 0x25, command: true, shift: true)
   public static let controlOptionG = GlaukaHotkey(keyCode: 0x05, option: true, control: true)
-  public static let `default` = optionV
   /// Galeria 1A (projekt §3): drugi skrót — pokaż/schowaj Glaukę, domyślnie ⌥G.
   public static let optionG = GlaukaHotkey(keyCode: 0x05, option: true)
   public static let toggleDefault = optionG
@@ -52,19 +51,18 @@ public struct GlaukaHotkey: Equatable, Sendable, Identifiable {
     guard let d = display, !d.isEmpty else { return "Write" }
     return "Write \(d)"
   }
-  /// `EventHotKeyID.id` dwóch skrótów Glauki (jeden podpis „GLKA”, rozróżnienie po `id`).
-  public static let lookId: UInt32 = 1
+  /// `EventHotKeyID.id` skrótów Glauki (jeden podpis „GLKA”, rozróżnienie po `id`). Id 1 (dawny Look) jest wolny
+  /// i nieużywany: Look nie ma skrótu (§16.2).
   public static let toggleId: UInt32 = 2
   /// Esc na czas pytania o sekret na zrzucie (`GlaukaLoopKeyPolicy.escapeEverywhere`), bez modyfikatorów.
   public static let escapeId: UInt32 = 4
   public static let escape = GlaukaHotkey(keyCode: 53)
-  public static let sameAsLook = "Already used for Look."
   public static let sameAsToggle = "Already used for Show and hide."
 
-  /// Odmowa skrótu równego drugiemu skrótowi Glauki (nil = wolno). `other` = skrót drugiej akcji.
-  public static func conflict(_ hk: GlaukaHotkey?, other: GlaukaHotkey?, otherIsLook: Bool) -> String? {
-    guard let hk, let other, hk == other else { return nil }
-    return otherIsLook ? sameAsLook : sameAsToggle
+  /// Odmowa skrótu równego skrótowi Show and hide (nil = wolno).
+  public static func conflictWithToggle(_ hk: GlaukaHotkey?, toggle: GlaukaHotkey?) -> String? {
+    guard let hk, let toggle, hk == toggle else { return nil }
+    return sameAsToggle
   }
 
   /// Podpis wiersza „Show and hide shortcut” w Ustawieniach › Glauka.

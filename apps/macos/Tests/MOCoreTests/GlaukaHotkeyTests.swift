@@ -1,6 +1,6 @@
-// Autopilot Glauki, etap 1, pakiet F3-APP (projekt §4 „Skrót ⌥V”, doprecyzowanie koordynatora 1): skrót „Look”
-// rejestrowany tylko przy `commander.glauka.draft`, zmiana w Ustawieniach, kolizja (kombinacja zajęta), zdanie o
-// zabranym znaku raz na kombinację (sonda 17.11: ⌥V na Polski Pro wpisuje √).
+// Skróty Glauki (plan rejestracji `GlaukaHotkeyPlan`: zmiana w Ustawieniach, kolizja — kombinacja zajęta, zdanie
+// o zabranym znaku raz na kombinację; sonda 17.11: ⌥V na Polski Pro wpisuje √). Od 2.10.0 Look nie ma skrótu
+// (WP-SUPERAGENT-CC §16.4): zostają pokaż/schowaj (⌥G) i pisz (⌃⌥G).
 import Foundation
 import Testing
 @testable import MOCore
@@ -52,19 +52,18 @@ import Testing
 
   // MARK: Galeria 1A — ⌥G pokaż/schowaj (projekt §3)
 
-  @Test func galeriaDwaSkrotyRozneId() {
-    #expect(GlaukaHotkey.lookId != GlaukaHotkey.toggleId)
+  @Test func galeriaSkrotyRozneId() {
+    #expect(Set([GlaukaHotkey.toggleId, GlaukaHotkey.writeId, GlaukaHotkey.escapeId]).count == 3)
     #expect(GlaukaHotkey.toggleDefault.display == "⌥G" && GlaukaHotkey.toggleDefault.storage == "opt+g")
     #expect(WidgetSettings.defaults.toggleHotkey == .optionG)
-    #expect(WidgetSettings.defaults.lookHotkey != WidgetSettings.defaults.toggleHotkey)
+    #expect(WidgetSettings.defaults.writeHotkey != WidgetSettings.defaults.toggleHotkey)
   }
 
   @Test func galeriaOdmowaRownegoSkrotu() {
-    #expect(GlaukaHotkey.conflict(.optionV, other: .optionV, otherIsLook: true) == "Already used for Look.")
-    #expect(GlaukaHotkey.conflict(.optionG, other: .optionG, otherIsLook: false) == "Already used for Show and hide.")
-    #expect(GlaukaHotkey.conflict(.optionG, other: .optionV, otherIsLook: true) == nil)
-    #expect(GlaukaHotkey.conflict(.controlOptionG, other: .optionG, otherIsLook: false) == nil, "inny zestaw modyfikatorów")
-    #expect(GlaukaHotkey.conflict(nil, other: .optionV, otherIsLook: true) == nil)
+    #expect(GlaukaHotkey.conflictWithToggle(.optionG, toggle: .optionG) == "Already used for Show and hide.")
+    #expect(GlaukaHotkey.conflictWithToggle(.controlOptionG, toggle: .optionG) == nil, "inny zestaw modyfikatorów")
+    #expect(GlaukaHotkey.conflictWithToggle(nil, toggle: .optionG) == nil)
+    #expect(GlaukaHotkey.conflictWithWrite(.controlOptionG, write: .controlOptionG) == GlaukaHotkey.sameAsWrite)
   }
 
   @Test func galeriaZdanieOZabranymZnaku() {
@@ -82,10 +81,12 @@ import Testing
     #expect(WidgetSettings.decode(s.encoded()).toggleHotkey == nil)
     s.toggleHotkey = .controlOptionG
     #expect(WidgetSettings.decode(s.encoded()).toggleHotkey == .controlOptionG)
-    // kolizja w pliku: Look wygrywa, Show/Hide wyłączony
-    let zly = Data(#"{"lookHotkey":"opt+g","toggleHotkey":"opt+g"}"#.utf8)
-    let d = WidgetSettings.decode(zly)
-    #expect(d.lookHotkey == .optionG && d.toggleHotkey == nil)
+    // Dawny skrót Look z pliku 2.9 niczego nie zabiera i zostaje na dysku bez zmian (wycofanie, §16.4).
+    let stary = Data(#"{"lookHotkey":"opt+g","toggleHotkey":"opt+g","drumTab":true}"#.utf8)
+    let d = WidgetSettings.decode(stary)
+    #expect(d.toggleHotkey == .optionG)
+    let zapis = String(decoding: d.encoded(), as: UTF8.self)
+    #expect(zapis.contains(#""lookHotkey" : "opt+g""#) && zapis.contains(#""drumTab" : true"#), "\(zapis)")
   }
 
   @Test func galeriaPlanTogglaBezUslugi() {

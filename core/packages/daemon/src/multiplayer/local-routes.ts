@@ -175,8 +175,8 @@ function installCoreRoutes(r: LocalRoutes, core: MultiplayerCore): void {
   r.register("GET", "status", () => ({ status: 200, body: { ok: true, ...core.status() } }));
   r.register("POST", "settings", async (c) => {
     const patch = parseSettingsInput(c.body);
-    // Answer review has no screen in the beta: it cannot be turned on.
-    if (patch.reviewAnswers === true && core.beta) throw new LocalRouteError(409, "not-in-beta");
+    // Etap 6: the setting is retired (review is per pair, on by default): the field is accepted and changes nothing.
+    delete patch.reviewAnswers;
     const raises = patch.ownControl === true || patch.acceptRequests === true;
     if (raises) appOnly(core, c);
     need(c.approve("settings", "config"));
@@ -187,7 +187,7 @@ function installCoreRoutes(r: LocalRoutes, core: MultiplayerCore): void {
       void core.journal.append({ ev: "settings.accept-requests", side: "peer", caller: callerOf(c.peer), content: { reason: patch.acceptRequests ? "on" : "off" } });
     }
     await core.store.persistConfig();
-    return { status: 200, body: { ok: true, settings } };
+    return { status: 200, body: { ok: true, settings: { ...settings, reviewAnswers: true } } };
   });
   // `linkEnded` (only when there is one): link invites a later try found refused (why, name and address only; memory
   // of this process).

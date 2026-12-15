@@ -29,8 +29,16 @@ import Testing
     #expect(t.contains(SuperagentFile.learnedStart + "\n" + SuperagentFile.learnedEnd + "\n"))
     #expect(!SuperagentFile.hasNotes(t), "pusty szablon to nie notatki")
     #expect(SuperagentFile.hasNotes(t.replacingOccurrences(of: "## About me\n", with: "## About me\n\nI am Sam.\n")))
-    // Zdanie mówi, kiedy plik idzie do modelu.
-    #expect(SuperagentFile.instruction.contains("only when you tick “Add context from my other agents” and click Prepare"))
+    // WP-MP6: linie bloku `modularos:routing` (dopisuje usługa) to nie notatki człowieka.
+    let routed = t + "\n## Where questions go\n" + SuperagentFile.routingStart + "\n- pricing questions → shop-site · past sessions\n"
+      + SuperagentFile.routingEnd + "\n"
+    #expect(!SuperagentFile.hasNotes(routed), "sama nauczona linia to nie notatki")
+    #expect(SuperagentFile.hasNotes(routed.replacingOccurrences(of: "## About me\n", with: "## About me\n\nI am Sam.\n")))
+    // Zdanie mówi, kiedy plik idzie do modelu (WP-SUPERAGENT-CC §2.5: Superagent czyta go codziennie) i czego nie pisać.
+    #expect(SuperagentFile.instruction.contains("Your Superagent reads this file every day"))
+    #expect(SuperagentFile.instruction.contains("Never put passwords or keys here"))
+    // Dawne zdanie szablonu też nie jest notatką człowieka (plik założony przed 2.10.0).
+    #expect(!SuperagentFile.hasNotes(t.replacingOccurrences(of: SuperagentFile.instruction, with: SuperagentFile.instructionOld)))
   }
 
   @Test func startPrzewodnikaZakladaSzablonINieNadpisujeTekstuCzlowieka() throws {

@@ -70,6 +70,24 @@ final class RightSurfaceStore: ObservableObject {
   private(set) var askFlow: RightPeopleAskFlow?
   @Published private(set) var askOpen = false
   @Published private(set) var askRevision = 0
+  /// Trasa sesji dnia Superagenta (`POST /api/superagent/session`, WP-SUPERAGENT-CC §10.1) dla „Ask my agent”, „Open”
+  /// i „Continue in Superagent”. Wołają ją wyłącznie kliknięcia; w testach bez sieci.
+  let superagentSession = PeopleSuperagentSession(
+    poster: TestRun.isActive ? RightSurfaceNoPoster() as DaemonPoster : LocalDaemonPoster(port: AppConfig.paths.port))
+  /// „Ask my agent” w polu wątku: jeden gest naraz, zdanie pod polem.
+  private(set) lazy var askAgent: PeopleAskMyAgent = {
+    let a = PeopleAskMyAgent(session: superagentSession, clock: { Date().timeIntervalSince1970 * 1000 })
+    a.changed = { [weak self, weak a] in
+      guard let self else { return }
+      self.askRevision &+= 1
+      // „Sent to your Superagent · Open” znika po 5 s: jeden budzik na zdanie.
+      if let until = a?.line?.until {
+        let wait = max(0, until - Date().timeIntervalSince1970 * 1000) / 1000 + 0.05
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.askRevision &+= 1 }
+      }
+    }
+    return a
+  }()
   private var askWasSending = false
   private var askTimer: Timer?
   private var askPoll: Timer?
@@ -78,10 +96,17 @@ final class RightSurfaceStore: ObservableObject {
   /// Etap 3: wpisy próśb w rozmowie (Allow · Always allow · Decline i reszta gestów wpisu).
   let consent: RightThreadConsent
   @Published private(set) var consentRev = 0
+  /// WP-MP6: „Show steps” pod dymkiem roboczym (odczyt `agent-log` tylko dla rozwiniętych, co 2 s).
+  let steps: RightThreadSteps
+  @Published private(set) var stepsRev = 0
+  private var stepsBeat = 0
   /// Etap 3: „Remove” z „Undo” (usunięcie wychodzi po oknie; zapis przeżywa restart).
   let undo: MPRemoveUndoDriver
   /// Etap 3: „+ Invite” jako nakładka w People (Maki tej samej sieci).
   @Published private(set) var inviteOpen = false
+  /// Link otwarty w People. Wklejanie w Settings ma własną kartę.
+  @Published private(set) var incomingLink = false
+  private var waitingForStatus: (after: Int, deadline: TimeInterval)?
   /// Etap 4: stopka „⋯” kolumny osób otwarta („Install /ask”).
   @Published private(set) var moreOpen = false
   /// Etap 3: prowadzony pierwszy start (karta w People); nil = nie stoi.
@@ -90,6 +115,8 @@ final class RightSurfaceStore: ObservableObject {
   private var setupProbing = false
   /// Po otwarciu People rozmowa staje sama, gdy tylko są pary (pierwszy odczyt może być w drodze).
   private var wantsPick = false
+  /// Z menu można otworzyć pustą listę i zaprosić pierwszą osobę, także po pominięciu pierwszego startu.
+  private var allowEmptyPeople = false
   /// Karta prośby do Twojego agenta: lista „Choose another” rozwinięta (stan widoku; wybór idzie do panelu) i wysokość
   /// zmierzona przez widok.
   @Published private(set) var requestChoosing = false
@@ -101,7 +128,7 @@ final class RightSurfaceStore: ObservableObject {
 
   var content: RightContent {
     RightContent.pick(list: surface, live: live, control: controlModel.open != nil, question: questionOpen,
-                      draft: draftShown)
+                      draft: draftShown && !peopleOpen)
   }
 
   /// Szkic do innego Maca stoi po prawej: postać Glauki wyłączona (inaczej rysuje go lewa powierzchnia).
@@ -141,6 +168,7 @@ final class RightSurfaceStore: ObservableObject {
               d.object(forKey: MultiplayerPeopleLook.intentKey) as? [String: String] ?? [:])
     })
     consent = RightThreadConsent(client: client, clock: clock)
+    steps = RightThreadSteps(client: client)
     undo = MPRemoveUndoDriver(client: client, storage: UserDefaults.standard, clock: clock)
     control.changed = { [weak self] in self?.controlChanged() }
     // `open terminal` przy stopie bez potwierdzenia: terminal agenta tutaj.
@@ -152,6 +180,7 @@ final class RightSurfaceStore: ObservableObject {
     people.setRemoving(undo.hidden)
     consent.changed = { [weak self] in self?.consentRev &+= 1; self?.changed() }
     consent.reread = { [weak self] in self?.people.rereadThread() }
+    steps.changed = { [weak self] in self?.stepsRev &+= 1; self?.changed() }
     undo.changed = { [weak self] in
       guard let self else { return }
       self.people.setRemoving(self.undo.hidden)
@@ -232,25 +261,31 @@ final class RightSurfaceStore: ObservableObject {
     peopleModel = people.model
     now = Date().timeIntervalSince1970 * 1000
     setupSync()
+    if peopleModel.hasPair { allowEmptyPeople = false }
+    if incomingLink, let wait = waitingForStatus {
+      Self.resumeLink(MultiplayerInviteBox.people.invite, on: OwnDraftStore.multiplayerOn(), status: people.status(after: wait.after),
+                      timedOut: Date().timeIntervalSince1970 >= wait.deadline)
+    }
     // Wyłączony Multiplayer albo ostatnia para zniknęła: sowy nie ma, powierzchnia się zamyka (nie na starym odczycie,
     // gdy świeży jest w drodze: klik w powiadomienie o prośbie o parę otwiera People przed jej pierwszym odczytem).
     // Ponowny odczyt pęku po geście (Enter w polu wątku) to nie wyłączenie: People zostaje (`multiplayerShown`).
     // Karta pierwszego startu trzyma People bez par i przed włączeniem.
     if peopleOpen, setup == nil,
-       !OwnDraftStore.multiplayerShown() || (peopleModel.peers != nil && !peopleModel.hasPair && !people.reading) {
+       !OwnDraftStore.multiplayerShown() || (peopleModel.peers != nil && !peopleModel.hasPair && !people.reading && !incomingLink && !allowEmptyPeople) {
       closePeople()
       return
     }
     // Pierwsza para kończy pierwszy start na stałe.
     if peopleModel.hasPair, !MultiplayerFlags.setupDone(UserDefaults.standard) { MultiplayerFlags.markSetupDone(UserDefaults.standard) }
     // Klik w sowę otwiera ostatnią rozmowę od razu (gdy pary przyszły po kliknięciu — przy pierwszym odczycie).
-    if peopleOpen, wantsPick, peopleModel.peers != nil {
+    if peopleOpen, !incomingLink, wantsPick, peopleModel.peers != nil {
       wantsPick = false
       if peopleModel.threadPeer == nil, let id = pickPeer() { openThread(id, make: Self.makeAsk) }
     }
     // Wpisy próśb stojące teraz w rozmowie czytają swoje karty.
     let rows = peopleOpen ? peopleModel.threadView(now: now, zone: .current)?.rows ?? [] : []
     consent.sync(rows.compactMap { if case let .request(e) = $0.kind { return e } else { return nil } })
+    steps.sync(working: Set(rows.compactMap { if case let .working(_, _, _, stop) = $0.kind { return stop } else { return nil } }))
     let owl = setup != nil ? MacWingOwl(open: peopleOpen, pairing: true) : peopleModel.owl(count: 0)
     WidgetController.shared.setPeopleOwl(owl)
     changed()
@@ -266,23 +301,28 @@ final class RightSurfaceStore: ObservableObject {
 
   /// Otwiera People (klik w sowę) z ostatnią rozmową. Inne rzeczy po prawej zamyka wołający
   /// (`RightSurfaceController.showPeople`).
-  func openPeople() {
+  func openPeople(fromMenu: Bool = false, pick: Bool = true) {
     guard OwnDraftStore.multiplayerOn() || setupWanted else { return }
+    allowEmptyPeople = fromMenu && !peopleModel.hasPair
     peopleOpen = true
     people.show()
-    wantsPick = true
+    wantsPick = pick
     peopleSync()
   }
 
   func closePeople() {
     guard peopleOpen else { return }
+    if incomingLink { endLink() }
     closeAsk()
+    askFlow?.panel.clearAskDrafts()
     people.close()
     consent.clear()
+    steps.clear()
     inviteOpen = false
     moreOpen = false
     peopleOpen = false
     wantsPick = false
+    allowEmptyPeople = false
     peopleSync()
   }
 
@@ -339,6 +379,11 @@ final class RightSurfaceStore: ObservableObject {
     }
   }
 
+  /// Wersja ze strony Tailscale (także instalator w Get started) oraz wersja z Mac App Store.
+  static func tailscaleApp(resolve: (String) -> URL?) -> URL? {
+    resolve("io.tailscale.ipn.macsys") ?? resolve("io.tailscale.ipn.macos")
+  }
+
   /// Przycisk karty pierwszego startu: strona Tailscale, aplikacja Tailscale, włączenie (ten sam gest co przełącznik
   /// w Ustawieniach) albo „+ Invite”. Nic nie wychodzi do innego Maca.
   func setupGo(_ g: RightPeopleSetup.Go, make: () -> MultiplayerPanel) {
@@ -346,16 +391,41 @@ final class RightSurfaceStore: ObservableObject {
     case .getTailscale:
       if let u = URL(string: RightPeopleSetup.downloadURL) { NSWorkspace.shared.open(u) }
     case .openTailscale:
-      if let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "io.tailscale.ipn.macos") {
+      if let u = Self.tailscaleApp(resolve: { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }) {
         NSWorkspace.shared.openApplication(at: u, configuration: NSWorkspace.OpenConfiguration())
+      } else {
+        HubController.sources.openTailscale()
       }
     case .turnOn:
-      ensureFlow(make: make).panel.perform(.turnOn)
+      let panel = ensureFlow(make: make).panel
+      let on = Self.turnOnFromCard(panel)
       MultiplayerInviteBox.shared.entrance.switched(true)
+      // WP-MP6 (S9): karta zapowiada instalację /ask lub $ask. Polecenie instaluje się wyłącznie po
+      // udanym włączeniu (ta sama droga co „Install /ask”). Pęk zablokowany, odczyt pęku w toku, zapis nieudany:
+      // Multiplayer wyłączony, nic nie trafia do ~/.claude ani ~/.codex. Błąd instalacji otwiera stopkę „⋯” kolumny
+      // („/ask didn’t install” i „Try again”), widoczną od razu po zamknięciu karty pierwszego startu.
+      if on, !TestRun.isActive {
+        AskCommandInstall.shared.install { [weak self] ok in
+          guard let self, !ok, !self.moreOpen else { return }
+          self.moreOpen = true
+          self.changed()
+        }
+      }
     case .invite:
       openInvite()
     }
     probeTailscale()
+  }
+
+  /// „Turn on” z karty pierwszego startu: true = Multiplayer włączył się tym kliknięciem (`onEnabled` panelu odpala
+  /// się wyłącznie przy udanym zapisie; zablokowany pęk, odczyt pęku w toku i nieudany zapis = false).
+  static func turnOnFromCard(_ panel: MultiplayerPanel) -> Bool {
+    var enabled = false
+    let before = panel.onEnabled
+    panel.onEnabled = { before(); enabled = true }
+    defer { panel.onEnabled = before }
+    panel.perform(.turnOn)
+    return enabled
   }
 
   /// „Not now” na karcie pierwszego startu: karta nie wraca.
@@ -410,23 +480,69 @@ final class RightSurfaceStore: ObservableObject {
     return RightPeopleInviteSheet(looking: box.looking, people: g.people, macs: g.macs)
   }
 
-  /// Karta „Connect with” linku otwartego z `modularos://` (nil = brak linku).
+  /// Link ma pierwszeństwo przed nakładką „+ Invite”, pierwszym startem i pustą listą par.
+  func openLink() {
+    inviteOpen = false
+    incomingLink = true
+    waitingForStatus = nil
+    if !peopleOpen { openPeople() }
+  }
+
+  private func endLink() {
+    incomingLink = false
+    waitingForStatus = nil
+    MultiplayerInviteBox.people.invite.forget()
+  }
+
+  func cancelLink() {
+    let i = MultiplayerInviteBox.people.invite
+    guard incomingLink, !i.joining || i.waitingToJoin else { return }
+    endLink()
+    peopleSync()
+  }
+
   func connectCard(_ box: MultiplayerInviteBox) -> RightPeopleConnectCard? {
-    let i = box.invite
-    guard let n = i.cardName, let h = i.cardHost else { return nil }
-    return RightPeopleConnectCard(name: n, host: h, joining: i.joining, sentence: i.sentence?.text)
+    guard incomingLink else { return nil }
+    return RightPeopleConnectCard.make(box.invite, setup: setup, on: OwnDraftStore.multiplayerOn())
   }
 
   /// „Connect” na karcie linku: `peers/join` (przy wyłączonym Multiplayerze najpierw ten sam gest co „Turn on”).
   func connectLink() {
-    let box = MultiplayerInviteBox.shared
-    guard box.invite.card != nil else { return }
+    let box = MultiplayerInviteBox.people
+    guard case .link(_, _, _, .connect)? = connectCard(box) else { return }
     box.entrance.kick()
     box.invite.onJoined = { [weak self] in self?.people.retry() }
-    let on = OwnDraftStore.multiplayerOn()
-    box.invite.connect(on: on, listening: peopleModel.status?.listening == true) { [weak self] in
-      self?.ensureFlow(make: Self.makeAsk).panel.perform(.turnOn)
+    Self.connectLink(box.invite, on: OwnDraftStore.multiplayerOn(), status: peopleModel.status) {
+      guard Self.turnOnFromCard(self.ensureFlow(make: Self.makeAsk).panel) else { return false }
       box.entrance.switched(true)
+      return true
+    }
+    if box.invite.waitingToJoin {
+      // Przed włączeniem show() nie czytało statusu. Otwórz odczyty teraz, bez czekania na rytm tła.
+      waitingForStatus = (people.statusRequest, Date().timeIntervalSince1970 + 30)
+      people.show()
+    }
+  }
+
+  static func connectLink(_ invite: MultiplayerInviteModel, on: Bool, status: MultiplayerStatus?, turnOn: () -> Bool) {
+    var enabled = on
+    invite.connect(on: on, listening: status?.listening == true) { enabled = turnOn() }
+    if !enabled { invite.listening(false, stuck: MultiplayerInviteModel.Copy.notOn) }
+  }
+
+  /// W People nie działa pageChanged z Settings. Na nasłuch czeka wyłącznie karta kliknięta przez człowieka.
+  static func resumeLink(_ invite: MultiplayerInviteModel, on: Bool, status: MultiplayerStatus?, timedOut: Bool = false) {
+    guard invite.waitingToJoin else { return }
+    if timedOut {
+      invite.listening(false, stuck: MultiplayerInviteModel.Copy.noService)
+    } else if on, let status {
+      let reason: String?
+      switch status.gate {
+      case "no-address": reason = MultiplayerInviteModel.Copy.noTailscale
+      case "port-busy", "no-port": reason = MultiplayerInviteModel.Copy.notOn
+      default: reason = nil
+      }
+      invite.listening(status.listening, stuck: reason)
     }
   }
 
@@ -485,7 +601,7 @@ final class RightSurfaceStore: ObservableObject {
     askFlow?.disarm()
     askTimer?.invalidate(); askTimer = nil
     askPoll?.invalidate(); askPoll = nil
-    askFlow?.panel.closed()
+    askFlow?.panel.closed(keepingAskDrafts: true)
     askFlow?.forget()
     askOpen = false
     askWasSending = false
@@ -497,7 +613,19 @@ final class RightSurfaceStore: ObservableObject {
   func askModel(width: CGFloat) -> RightPeopleAsk? {
     guard askOpen, let p = askFlow?.panel, let a = p.input.person, let m = p.askModel(notch: width) else { return nil }
     let name = peopleModel.people.first { $0.peerId == a.peerId }?.name ?? "them"
-    return RightPeopleAsk.make(m, peerId: a.peerId, name: name)
+    var out = RightPeopleAsk.make(m, peerId: a.peerId, name: name)
+    out?.agentLine = askAgent.line(for: a.peerId, now: Date().timeIntervalSince1970 * 1000)
+    out?.agentBusy = askAgent.busy
+    return out
+  }
+
+  /// „Ask my agent”: tekst pola idzie do sesji dnia Superagenta jako polecenie tej osoby; pole czyści się dopiero, gdy
+  /// sesja go przyjęła (przy `busy`/`needs-you` tekst zostaje). Tylko klik (§1.2).
+  func askMyAgent() {
+    guard askOpen, let p = askFlow?.panel, let a = p.input.person, a.kind == .person else { return }
+    let peer = a.peerId
+    askFlow?.disarm()
+    askAgent.ask(text: a.text, peerId: peer) { [weak p] in p?.clearPersonText(peer) }
   }
 
   var askPeerId: String? { askOpen ? (askFlow?.panel.input.person?.peerId ?? askFlow?.pending) : nil }
@@ -528,8 +656,16 @@ final class RightSurfaceStore: ObservableObject {
   private func bandTick() {
     band.tick(open: content != .none)
     control.tick()
-    people.tick()
+    // Pierwsze otwarcie z menu mogło nastąpić przed włączeniem przyjmowania na tym Macu.
+    if peopleOpen, !people.model.open, OwnDraftStore.multiplayerOn() { people.show() } else { people.tick() }
+    if let wait = waitingForStatus {
+      let invite = MultiplayerInviteBox.people.invite
+      if Date().timeIntervalSince1970 >= wait.deadline { Self.resumeLink(invite, on: false, status: nil, timedOut: true) }
+      if !invite.waitingToJoin { waitingForStatus = nil }
+    }
     undo.tick(peers: people.model.peers)
+    stepsBeat &+= 1
+    if peopleOpen, !steps.open.isEmpty, stepsBeat % 2 == 0 { steps.poll() }
     // Pasek „Undo” idzie co sekundę.
     if peopleOpen, !undo.model.pending.isEmpty {
       now = Date().timeIntervalSince1970 * 1000
@@ -569,7 +705,8 @@ final class RightSurfaceStore: ObservableObject {
   /// Klik w sesję na liście: propozycja zmienia się drogą kliku w wiersz „who answers”, lista się zwija.
   func requestChoose(_ sid: String) {
     question?.focus(.answerer(sid))
-    requestChoosing = false
+    // Po „More” klik sesji ma pozostawić na ekranie zgodę na tę sesję.
+    requestChoosing = question?.requestCard()?.canAllowAgent == true
     questionChanged()
   }
 
@@ -584,7 +721,7 @@ final class RightSurfaceStore: ObservableObject {
 
   /// Otwiera kartę pytania `id` z fokusem. Pytanie stanie dopiero po świeżym `GET status` z przyjmowaniem włączonym
   /// (`MultiplayerPanel.openQuestion`); przy wyłączonym przyjmowaniu karta się zamyka i nic od osoby nie widać.
-  func openQuestion(_ id: String, make: () -> MultiplayerPanel) {
+  func openQuestion(_ id: String, edit: Bool = false, make: () -> MultiplayerPanel) {
     let p = question ?? make()
     if question == nil {
       p.onChange = { [weak self] in self?.questionChanged() }
@@ -605,6 +742,8 @@ final class RightSurfaceStore: ObservableObject {
     }
     questionFocused = true
     questionAsked = id
+    // WP-MP6: „Edit” przy szkicu w rozmowie — karta staje od razu w edycji szkicu.
+    p.editOnOpen = edit ? id : nil
     p.openQuestion(id)
     questionChanged()
   }
@@ -797,8 +936,8 @@ final class RightSurfacePanel: NSPanel {
   /// dla aplikacji i uprzęży (droga zdarzeń okna sprawdzana na prawdziwych `NSEvent`).
   func wire(content: @escaping () -> RightContent, list: RightSurfaceDriver, live: OwnLiveDriver, own: OwnDraftDriver,
             control: OwnControlDriver? = nil, question: RightQuestionRoute? = nil,
-            people: (() -> Bool)? = nil, peopleKey: ((NSEvent) -> Bool)? = nil) {
-    let peopleShown = { people?() == true }
+            people: RightPeopleKeyTarget? = nil) {
+    let peopleShown = { [weak people] in people?.peopleOpen == true }
     // People i karta prośby (stoi w People) przewijają się w SwiftUI ponad sufitem wysokości.
     passWheel = { [weak self] in peopleShown() || content() == .question || (content() == .draft && self?.draftKey != nil) }
     // Jedna powierzchnia z fokusem: sterownik zgłasza klawiaturę listy szkicowi po lewej (`RightSurfaceLink`).
@@ -825,48 +964,12 @@ final class RightSurfacePanel: NSPanel {
     }
     // Długa lista przewija się w środku: kółko przesuwa okno wierszy z modelu (tytuł, Maki i klawisze stoją).
     onWheel = { n in list.scroll(n) }
-    // Jedna trasa klawiszy na zawartość: modyfikatory, powtórzenie `↵` i `esc`, strzałki.
-    onKey = { [weak self] e in
-      // Szkic po prawej: Enter, ⌘Enter i `esc` trasą `RightDraft.route`, reszta do pola tekstu.
-      if content() == .draft, let k = self?.draftKey { return k(e) }
-      // People: pole pytania do osoby (`RightPeopleKeys`); bez pola tylko `esc` zamyka powierzchnię.
-      if peopleShown() { return peopleKey?(e) ?? false }
-      // Karta pytania: zdarzenie jako `MPKeyEvent` przez `MultiplayerPanel.questionKey` (trasa ekranu w Ustawieniach
-      // tylko przy stojącym pytaniu; bez niego żaden klawisz nie dociera do sekcji Multiplayera).
-      if content() == .question, let question {
-        let f = e.modifierFlags
-        guard let k = MPKeyEvent.window(ignoring: e.charactersIgnoringModifiers, characters: e.characters,
-                                        command: f.contains(.command), shift: f.contains(.shift), isRepeat: e.isARepeat)
-        else { return false }
-        return question.key(k)
-      }
-      if content() == .control, let control {
-        switch OwnControl.route(keyCode: e.keyCode, flags: RightKeyFlags(rawValue: e.modifierFlags.rawValue), isRepeat: e.isARepeat) {
-        case .pass: return false
-        case .swallow: return true
-        case let .key(k):
-          control.press(k)
-          return true
-        }
-      }
-      if content() == .live {
-        switch OwnLive.route(keyCode: e.keyCode, flags: RightKeyFlags(rawValue: e.modifierFlags.rawValue), isRepeat: e.isARepeat) {
-        case .pass: return false
-        case .swallow: return true
-        case let .key(k):
-          live.press(k)
-          return true
-        }
-      }
-      switch RightSurfaceRoute.route(keyCode: e.keyCode, flags: RightKeyFlags(rawValue: e.modifierFlags.rawValue),
-                                     isRepeat: e.isARepeat) {
-      case .pass: return false
-      case .swallow: return true
-      case let .key(k):
-        list.press(k)
-        return true
-      }
-    }
+    let keyboard = RightSurfaceKeyboard(list: list.press, live: live.press, control: control?.press,
+                                        question: question?.key, people: people,
+                                        composing: { [weak self] in
+                                          (self?.firstResponder as? NSTextView)?.hasMarkedText() == true
+                                        })
+    onKey = { [weak self] e in keyboard.handle(e, content: content(), draft: self?.draftKey) }
   }
 }
 
@@ -881,7 +984,7 @@ struct RightSurfaceHost: View {
   @ObservedObject var own: OwnDraftStore = .shared
   /// Etap 3: Maki sieci dla nakładki „+ Invite” i karta linku z `modularos://`.
   @ObservedObject var nearby: MultiplayerNearbyBox = .shared
-  @ObservedObject var invite: MultiplayerInviteBox = .shared
+  @ObservedObject var invite: MultiplayerInviteBox = .people
   /// Etap 4: stan „Install /ask” dla stopki „⋯” kolumny osób.
   @ObservedObject var askCommand: AskCommandInstall = .shared
   var body: some View {
@@ -897,9 +1000,14 @@ struct RightSurfaceHost: View {
                                now: store.now, width: place.width, actions: RightSurfaceController.shared.peopleActions,
                                measured: { store.peopleMeasured($0) },
                                consent: { [consentRev = store.consentRev] e in _ = consentRev; return store.consent.view(e) },
+                               steps: { [stepsRev = store.stepsRev] id in
+                                 _ = stepsRev
+                                 return store.steps.isOpen(id) ? store.steps.shown(id) : nil
+                               },
                                banner: store.undo.model.banner(now: store.now), inviteSheet: store.inviteSheet(nearby),
                                connect: store.connectCard(invite), setup: store.setup, askPhase: askCommand.phase,
-                               moreOpen: store.moreOpen)
+                               askCodex: askCommand.codex, askClaude: askCommand.claude, moreOpen: store.moreOpen,
+                               close: place.standalone ? { store.closePeople() } : nil)
           .onAppear { AskCommandInstall.shared.refresh() }
       } else if store.content == .question, store.questionOff {
         RightSurfaceOffCard(width: place.width, open: RightSurfaceController.shared.offOpenSettings,
@@ -943,12 +1051,14 @@ final class RightSurfaceController {
   /// Szerokość powierzchni dla widoku (300…360 pt z miejsca na ekranie).
   final class Place: ObservableObject {
     @Published var width: CGFloat = SurfaceTokens.width
+    @Published var standalone = false
   }
 
   let store = RightSurfaceStore.shared
   let place = Place()
   private var panel: RightSurfacePanel?
   private var anchor: RightSurfaceAnchor?
+  private var screenObserver: NSObjectProtocol?
   /// Co stało po prawej przy ostatnim położeniu (przejście na szkic przy kluczowym oknie oddaje mu fokus).
   private var lastShown: RightShown?
 
@@ -956,6 +1066,10 @@ final class RightSurfaceController {
 
   /// Spięcie z widgetem; raz, przy starcie aplikacji.
   func install(widget: WidgetController) {
+    screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                                           object: nil, queue: .main) { [weak self] _ in
+      if self?.anchor == nil { self?.layout() }
+    }
     widget.onSurfaceAnchor = { [weak self] a in
       guard let self, self.anchor != a else { return }
       self.anchor = a
@@ -973,38 +1087,63 @@ final class RightSurfaceController {
 
   // MARK: People
 
+  private var visibleScreen: CGRect? {
+    let current = panel?.isVisible == true ? panel?.screen : nil
+    return (current ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+  }
+
+  /// Nie uruchamia widgetu i nie zmienia widoczności sowy. Przy braku miejsca zostaje dotychczasowa droga Ustawień.
+  private func hasRoom(_ shown: RightShown) -> Bool {
+    anchor != nil || RightSurfacePlacement.standaloneWindow(for: shown, height: { _ in .greatestFiniteMagnitude },
+                                                            multiplayer: true, visibleFrame: visibleScreen) != nil
+  }
+
   /// Klik w sowę: People z ostatnią rozmową od razu (czekająca prośba ma pierwszeństwo: jej rozmowa, w niej wpis
   /// prośby). Drugi klik zamyka People. Nic nie wysyła.
   func showPeople() {
     if store.peopleOpen { store.closePeople(); return }
-    guard OwnDraftStore.multiplayerOn() || store.setupWanted else { return }
+    _ = presentPeople()
+  }
+
+  /// Otwarcie z menu jest idempotentne. Przy wskazanej osobie nie otwieramy po drodze ostatniego wątku
+  /// (jego odpowiedzi pozostałyby oznaczone jako przeczytane).
+  func presentPeople(fromMenu: Bool = false, pick: Bool = true) -> Bool {
+    guard hasRoom(.people), OwnDraftStore.multiplayerOn() || store.setupWanted else { return false }
+    if store.peopleOpen {
+      if panel?.isVisible == true { panel?.makeKey() }
+      return true
+    }
     store.closeQuestion()
     if store.surface.opened { store.driver.close() }
     store.liveDriver.close()
     store.control.close()
-    store.openPeople()
+    store.openPeople(fromMenu: fromMenu, pick: pick)
+    return store.peopleOpen
   }
 
   /// Rozmowa z osobą `peerId` pod wcięciem (powiadomienie o prośbie, wiersz w menu ikony). false = prawa powierzchnia
   /// nie może stać (wołający otwiera Ustawienia).
   func showThread(_ peerId: String) -> Bool {
-    guard OwnDraftStore.multiplayerOn(), anchor != nil else { return false }
+    guard !peerId.isEmpty, OwnDraftStore.multiplayerOn(), !store.incomingLink, presentPeople(pick: false) else { return false }
+    store.openThread(peerId, make: RightSurfaceStore.makeAsk)
+    return store.peopleModel.threadPeer == peerId
+  }
+
+  /// Link z `modularos://`: People z kartą „Connect with” (nic nie łączy bez kliknięcia). false = nie może stać.
+  func showConnect(_ link: String) -> Bool {
+    guard hasRoom(.people), !store.draftShown, OwnDraftStore.multiplayerOn() || store.setupWanted else { return false }
+    let invite = MultiplayerInviteBox.people.invite
+    // Kolejny link nie dziedziczy zgody ani spóźnionego wyniku poprzedniej karty.
+    invite.forget()
+    invite.open(link)
     if !store.peopleOpen {
       store.closeQuestion()
       if store.surface.opened { store.driver.close() }
       store.liveDriver.close()
       store.control.close()
-      store.openPeople()
     }
-    store.openThread(peerId, make: RightSurfaceStore.makeAsk)
-    return true
-  }
-
-  /// Link z `modularos://`: People z kartą „Connect with” (nic nie łączy bez kliknięcia). false = nie może stać.
-  func showConnect() -> Bool {
-    guard anchor != nil, OwnDraftStore.multiplayerOn() || store.setupWanted else { return false }
-    if !store.peopleOpen { showPeople() }
-    return store.peopleOpen
+    store.openLink()
+    return store.peopleOpen && store.connectCard(.people) != nil
   }
 
   var peopleActions: RightSurfacePeopleActions {
@@ -1013,13 +1152,14 @@ final class RightSurfaceController {
     return RightSurfacePeopleActions(
       person: { id in s.openThread(id, make: make) },
       ask: { s.askFlow?.ask() },
+      askAgent: { s.askMyAgent() },
+      openSuperagent: { s.askAgent.open() },
       copy: { text in
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
       },
       shield: { s.people.toggleIdentity() },
-      give: { id in s.people.openGive(id) },
-      giveTo: { sid in s.people.giveTo(sid) },
+      continueIn: { id in s.people.continueInSuperagent(id, session: s.superagentSession) },
       askSend: { id, confirm in s.people.askSend(id, confirm: confirm) },
       askDecline: { id in s.people.askDecline(id) },
       askInstall: { AskCommandInstall.shared.install() },
@@ -1042,11 +1182,13 @@ final class RightSurfaceController {
       reveal: { id in s.people.toggleReveal(id) },
       allow: { id, always in s.consent.allow(id, always: always) },
       decline: { id in s.consent.decline(id) },
-      start: { id in s.consent.start(id) },
-      sendHeld: { id in s.consent.sendHeld(id) },
+      sendHeld: { id, draftID in s.consent.sendHeld(id, reviewed: draftID) },
+      retryDraft: { id in s.consent.retryDraft(id) },
+      edit: { id in MultiplayerWiring.shared.openQuestionCard(id, edit: true) },
+      steps: { id in s.steps.toggle(id) },
       stop: { id in s.consent.stop(id) },
       scope: { id in s.consent.toggleScope(id) },
-      // „More…”, „Reply myself”, „Reply”: pełna karta tej prośby (wybór zadania, własna odpowiedź) tą samą drogą co dotąd.
+      // „Reply myself”, „Reply”: pełna karta tej prośby (własna odpowiedź) tą samą drogą co dotąd.
       card: { id in MultiplayerWiring.shared.openQuestionCard(id) },
       personMenu: { id in RightSurfaceController.showPersonMenu(id, store: s) },
       undo: { id in s.undo.undo(id) },
@@ -1069,28 +1211,9 @@ final class RightSurfaceController {
       case .remove: return (it.title, { s.remove(peerId) })
       }
     }
-    MPMoreMenu.show(lines: items)
-  }
-
-  /// Klawisz z okna People: pole pytania przez `RightPeopleKeys` (Enter = „Ask”, `esc` = Cancel, reszta do pola
-  /// panelu), bez pola `esc` zamyka powierzchnię.
-  private func peopleKey(_ e: NSEvent) -> Bool {
-    let f = e.modifierFlags
-    switch RightPeopleKeys.route(keyCode: e.keyCode, field: store.askOpen, command: f.contains(.command),
-                                 shift: f.contains(.shift), option: f.contains(.option), control: f.contains(.control),
-                                 isRepeat: e.isARepeat) {
-    case .ask: store.askFlow?.ask(); return true
-    case .cancel: store.closeThread(); return true
-    case .close: store.closePeople(); return true
-    case .swallow: return true
-    case .pass: return false
-    case .field:
-      guard let flow = store.askFlow,
-            let k = MPKeyEvent.window(ignoring: e.charactersIgnoringModifiers, characters: e.characters,
-                                      command: f.contains(.command), shift: f.contains(.shift), isRepeat: e.isARepeat)
-      else { return false }
-      return flow.key(k, pasteboard: { NSPasteboard.general.string(forType: .string) })
-    }
+    let menu = RightPeoplePersonMenu.items(p)
+    MPMoreMenu.show(lines: items, checked: Set(menu.filter(\.checked).map(\.title)),
+                    help: Dictionary(menu.compactMap { i in i.help.map { (i.title, $0) } }, uniquingKeysWith: { a, _ in a }))
   }
 
   /// Lista Maca `peerId` (albo pierwszego); z fokusem okno bierze klawiaturę.
@@ -1146,14 +1269,13 @@ final class RightSurfaceController {
   /// Karta pytania od osoby (klik w głowę osoby z `?` albo w powiadomienie), z fokusem. false = prawa powierzchnia nie
   /// może teraz stać (widget poza ekranem, Multiplayer wyłączony): pytanie otwiera wtedy okno Ustawień. Nic nie wysyła.
   @discardableResult
-  func showQuestion(_ id: String, make: () -> MultiplayerPanel) -> Bool {
-    guard let a = anchor, OwnDraftStore.multiplayerOn(),
-          RightSurfacePlacement.window(height: { _ in SurfaceTokens.rowHeight }, multiplayer: true, anchor: a) != nil else { return false }
+  func showQuestion(_ id: String, edit: Bool = false, make: () -> MultiplayerPanel) -> Bool {
+    guard OwnDraftStore.multiplayerOn(), !store.incomingLink, hasRoom(.other(.question)) else { return false }
     store.closePeople()
     if store.surface.opened { store.driver.close() }
     store.liveDriver.close()
     store.control.close()
-    store.openQuestion(id, make: make)
+    store.openQuestion(id, edit: edit, make: make)
     return true
   }
 
@@ -1170,14 +1292,8 @@ final class RightSurfaceController {
   /// powierzchnia nie może teraz stać (widget poza ekranem, Multiplayer wyłączony). Nic nie łączy.
   @discardableResult
   func showPairCard() -> Bool {
-    guard let a = anchor, OwnDraftStore.multiplayerOn(),
-          RightSurfacePlacement.window(height: { _ in SurfaceTokens.rowHeight }, multiplayer: true, anchor: a) != nil else { return false }
-    if store.peopleOpen { return true }
-    store.closeQuestion()
-    if store.surface.opened { store.driver.close() }
-    store.liveDriver.close()
-    store.control.close()
-    store.openPeople()
+    guard OwnDraftStore.multiplayerOn(), !store.incomingLink, presentPeople() else { return false }
+    store.closeInvite()
     return true
   }
 
@@ -1285,11 +1401,16 @@ final class RightSurfaceController {
     }
     guard let h = height,
           let w = RightSurfacePlacement.window(height: h, multiplayer: OwnDraftStore.multiplayerShown() || store.setup != nil,
-                                               anchor: anchor, size: size) else {
+                                               anchor: anchor, size: size)
+            ?? RightSurfacePlacement.standaloneWindow(for: store.shown, height: h,
+                                                      multiplayer: OwnDraftStore.multiplayerShown() || store.setup != nil,
+                                                      visibleFrame: visibleScreen) else {
       if let p = panel, p.isVisible { p.orderOut(nil) }
+      lastShown = nil
       return
     }
     if place.width != w.width { place.width = w.width }
+    if place.standalone != (anchor == nil) { place.standalone = anchor == nil }
     let p = panel ?? makePanel()
     p.place(surface: w.rect)
     if !p.isVisible { p.stageFrontRegardless() }
@@ -1297,16 +1418,17 @@ final class RightSurfaceController {
     // więc fokus dostaje szkic teraz.
     let shownNow = store.shown
     if shownNow == .other(.draft), lastShown != shownNow, p.isKeyWindow { p.onKeyStatus?(true) }
-    lastShown = shownNow
     let wantsKey: Bool
     switch store.shown {
     case .other(.draft): wantsKey = store.draftWantsKey
-    case .people: wantsKey = store.askOpen
+    // Esc działa także na pustej liście. Odczyt w tle nie może zabrać klawiatury aplikacji, do której wrócono.
+    case .people: wantsKey = lastShown != shownNow
     case .other(.list): wantsKey = s.focused
     case .other(.control): wantsKey = store.controlModel.focused
     case .other(.question): wantsKey = store.questionFocused
     default: wantsKey = store.live?.focused == true
     }
+    lastShown = shownNow
     if wantsKey, !p.isKeyWindow { p.makeKey() }
   }
 
@@ -1314,7 +1436,7 @@ final class RightSurfaceController {
     let p = RightSurfacePanel(root: RightSurfaceHost(store: store, place: place))
     p.wire(content: { [weak self] in self?.store.content ?? .none }, list: store.driver, live: store.liveDriver,
            own: OwnDraftStore.shared.driver, control: store.control, question: RightQuestionRoute.wired(store),
-           people: { [weak self] in self?.store.peopleOpen == true }, peopleKey: { [weak self] e in self?.peopleKey(e) ?? false })
+           people: store)
     p.draftKey = { [weak self] e in self?.draftKey(e) ?? false }
     p.draftFocus = { [weak self] on in self?.draftFocus(on) }
     panel = p
@@ -1330,11 +1452,12 @@ struct RightQuestionRoute {
   var focus: (Bool) -> Void
 
   static func over(_ panel: @escaping () -> MultiplayerPanel?, close: @escaping () -> Void,
-                   focus: @escaping (Bool) -> Void, pasteboard: @escaping () -> String?) -> RightQuestionRoute {
+                   focus: @escaping (Bool) -> Void, choosing: @escaping () -> Bool = { false },
+                   pasteboard: @escaping () -> String?) -> RightQuestionRoute {
     RightQuestionRoute(
       key: { e in
         guard let p = panel() else { return false }
-        switch p.questionKey(e, pasteboard: pasteboard) {
+        switch p.questionKey(e, choosing: choosing(), pasteboard: pasteboard) {
         case .taken: return true
         case .ignored: return false
         case .close: close(); return true
@@ -1345,6 +1468,7 @@ struct RightQuestionRoute {
 
   static func wired(_ s: RightSurfaceStore) -> RightQuestionRoute {
     over({ [weak s] in s?.question }, close: { [weak s] in s?.closeQuestion() }, focus: { [weak s] on in s?.questionFocus(on) },
+         choosing: { [weak s] in s?.requestChoosing == true },
          pasteboard: { NSPasteboard.general.string(forType: .string) })
   }
 }
@@ -1563,5 +1687,17 @@ struct RightSurfaceMacSign: View {
   var body: some View {
     MachineSign(kind: kind, label: label, scale: SurfaceTokens.macSignListScale)
       .frame(width: SurfaceTokens.rowHeight, height: SurfaceTokens.macCell.height * SurfaceTokens.macSignListScale)
+  }
+}
+
+/// Poster bez sieci dla testów (`TestRun.isActive`): każde wywołanie trasy sesji kończy się „brak odpowiedzi”.
+struct RightSurfaceNoPoster: DaemonPoster {
+  func postJSON(path: String, body: Data, timeoutMs: Int, completion: @escaping @Sendable (LocalHTTPResult) -> Void) {
+    completion(.failed(timeout: false))
+  }
+  func postJSONCancellable(path: String, body: Data, timeoutMs: Int,
+                           completion: @escaping @Sendable (LocalHTTPResult) -> Void) -> DaemonRequestCancel {
+    completion(.failed(timeout: false))
+    return .none
   }
 }

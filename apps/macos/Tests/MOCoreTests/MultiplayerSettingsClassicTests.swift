@@ -46,8 +46,8 @@ private func peerLink(_ id: String, _ name: String, _ state: String, login: Stri
     let page = MultiplayerSettingsClassic.page(p.m)
     #expect(!page.screen)
     #expect(page.groups.map(\.part) == [.status, .waiting, .connected, .invite, .agentRead, .connection])
-    // Etap 5: bez „This week”; etap 2 („What my agent may read for others”) przed Details.
-    #expect(page.group(.agentRead)?.title == "What my agent may read for others")
+    // Etap 5: bez „This week”; WP-MP6: grupa „Your agent” przed Details.
+    #expect(page.group(.agentRead)?.title == "Your agent")
     #expect(page.group(.connected)?.title == "People" && page.group(.connection)?.title == "Details")
     #expect(page.switchOn == true)
     // Bez niczego do decyzji części Waiting nie ma.
@@ -177,7 +177,7 @@ private func peerLink(_ id: String, _ name: String, _ state: String, login: Stri
     let card = try! #require(page.lists?.waiting.first)
     #expect(card.peerId == mini && card.kind == .mac)
     #expect(card.notes.contains { $0.style == .code && $0.text == "maple · river · 47" })
-    #expect(card.keys.contains { $0.action == .accept(mini) && $0.stroke == .cmdEnter })
+    #expect(card.keys.contains { $0.action == .accept(mini) && $0.stroke == .click })
     #expect(card.keys.contains { $0.action == .decline(mini) })
     #expect(!card.keys.contains { if case .move = $0.action { return true } else { return false } })
   }

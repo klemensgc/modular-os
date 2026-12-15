@@ -209,14 +209,8 @@ final class GlaukaPetStore: ObservableObject {
   @Published var visibility: GlaukaVisibility = .hidden
   @Published var mood: GlaukaMood = .calm
   @Published var sheet: GlaukaSheet?
-  /// Runda 3 (K3): arkusz Glauki; `sheet` to arkusz aktywnej perspektywy (doradca z własnym arkuszem albo Glauka).
-  var hostSheet: GlaukaSheet?
-  /// Id postaci, która stoi przy widgecie (zmiana = przejście 180 ms).
-  @Published var figureId: String = "glauka"
-  /// Nazwa perspektywy przy postaci po ⌥↑ / ⌥↓ (1,2 s, tylko przy zamkniętej rozmowie).
-  @Published var switchName: String?
   @Published var conversation = GlaukaConversation()
-  /// Zdanie Glauki bez rozmowy (`notice` superagenta).
+  /// Zdanie Glauki bez rozmowy (wynik skrótu, odmowa Look).
   @Published var bubble: String?
   /// Poziomy głosu do fali w trakcie nagrania (0…1).
   @Published var levels: [Double] = []
@@ -239,12 +233,10 @@ final class GlaukaPetStore: ObservableObject {
   @Published var heard: String?
   /// Zegar do odliczania zgody (takt 250 ms przy otwartej rozmowie).
   @Published var now: Double = 0
-  /// Szlif Z4a: usługa umie szkic (`loop.capability.draft`) — „Look” w pigułce i menu prawego kliku.
+  /// „Look at my screen” w menu prawego kliku (§16.2: zawsze, kliknięciem).
   @Published var lookAvailable = false
   /// Brak Claude Code na tym Macu (`commander.plannerAvailable == false`): sowa zostaje, pigułka mówi „needs Claude”.
   @Published var needsClaude = false
-  /// Skrót Look z ustawień do napisu („⌥V”); nil = skrót Off (samo „Look”).
-  @Published var lookKey: String? = GlaukaFloatFlags.defaultLookKey
   /// Skrót Write z ustawień do podpowiedzi („⌃⌥G”); nil = skrót Off (samo „Write”).
   @Published var writeKey: String? = GlaukaHotkey.writeDefault.display
   /// Runda 3 (§5.3): powierzchnia rozmowy po lewej od postaci — szerokość i tryb „pod postacią” (`GlaukaSurface.fit`).
@@ -252,28 +244,13 @@ final class GlaukaPetStore: ObservableObject {
   @Published var surfaceBelow = false
   /// Miejsce od lewej krawędzi ekranu do postaci (pod postacią powierzchnia nie wychodzi poza ekran).
   @Published var surfaceRoom: CGFloat = .infinity
-  /// Galeria 2A (projekt §5): bęben perspektyw, doradcy w komorach (id → doradca) i opinia doradcy.
-  @Published var cylinder = GlaukaCylinder()
-  @Published var advisors: [String: Advisor] = [Advisor.hostId: .host]
-  @Published var advice = GlaukaAdvice()
-
-  /// Z3: pigułka perspektywy (stan bębna: komory, wybrana, doradcy).
-  var picker: GlaukaPerspectivePicker {
-    var p = GlaukaPerspectivePicker(cylinder: cylinder, advisors: advisors)
-    p.needsClaude = needsClaude
-    return p
-  }
-
-  /// Aktywny doradca (nil = odpowiada Glauka).
-  var perspective: Advisor? {
-    let id = cylinder.selectedId
-    return id == Advisor.hostId ? nil : advisors[id]
-  }
+  /// Włączeni doradcy (stan `ready`) do „Ask an advisor ›” w menu prawego kliku (WP-SUPERAGENT-CC §16.2).
+  @Published var advisors: [Advisor] = []
 }
 
 struct GlaukaPetActions {
-  /// Runda 3: klik w postać otwiera i zamyka menu perspektyw (nic więcej — bez rozmowy i nagrania).
-  var togglePerspectiveMenu: () -> Void = {}
+  /// Klik w postać: pole pisania przy postaci (jak „Write”).
+  var tapFigure: () -> Void = {}
   var pencil: () -> Void = {}
   var wave: () -> Void = {}
   var submit: () -> Void = {}
@@ -281,8 +258,7 @@ struct GlaukaPetActions {
   var close: () -> Void = {}
   /// „esc stop” w trakcie „Thinking…”: pytanie przerwane, rozmowa zostaje.
   var stop: () -> Void = {}
-  var tapProposal: (String) -> Void = { _ in }
-  /// WP-GLAUKA-ROZMOWA §9: akcja z rozmowy, „Cancel” odliczania, głośnik, „New chat”, historia „‹ ›”.
+  /// WP-GLAUKA-ROZMOWA §9: akcja z rozmowy („Open”), „Cancel” odliczania, głośnik, „New chat”, historia „‹ ›”.
   var tapSuggestion: (String) -> Void = { _ in }
   var cancelCountdown: () -> Void = {}
   var toggleMute: () -> Void = {}
@@ -294,31 +270,18 @@ struct GlaukaPetActions {
   /// F2-APP: pigułka najechania i menu prawego kliku.
   var talk: () -> Void = {}
   var type: () -> Void = {}
+  /// „Look at my screen” w menu sowy i oko w kapsule (§16.2: jedyne wejścia Look).
   var look: () -> Void = {}
+  var eye: () -> Void = {}
+  /// „Ask an advisor ›” w menu sowy: id doradcy (§16.2).
+  var askAdvisor: (String) -> Void = { _ in }
   var hide: () -> Void = {}
-  /// F4-APP: „Open desk” w menu prawego kliku.
+  /// F4-APP: „Agent Gallery…” w menu prawego kliku.
   var openDesk: () -> Void = {}
-  /// „Agent Gallery…” z menu perspektywy: galeria od razu na zakładce Agents.
-  var openGallery: () -> Void = {}
   /// Przeciąganie sowy: `true` = trwa, `false` = puszczona (miejsce liczy sterownik z położenia kursora).
   var drag: (Bool) -> Void = { _ in }
   /// Ramka treści (sowa + dymek + kapsuła) w układzie panelu (y w dół) — do przepuszczania kliknięć.
   var contentFrame: (CGRect) -> Void = { _ in }
-  /// Galeria 2A: wybór komory (klik w głowę), powrót do Glauki, klatka bębna, Agent Gallery z pustej komory.
-  var chooseAdvisor: (String) -> Void = { _ in }
-  var backToGlauka: () -> Void = {}
-  var cylinderTick: (Double) -> Void = { _ in }
-  /// ⌥↑ / ⌥↓ w polu — poprzednia / następna perspektywa (ta sama ścieżka co krok bębna).
-  var stepPerspective: (Int) -> Void = { _ in }
-  /// „Copy” przy prompcie, który czeka za innym szkicem (tylko schowek, nic nie wychodzi).
-  var copyText: (String) -> Void = { _ in }
-  var advice = GlaukaAdviceActions()
-  var askPill: () -> Void = {}
-  /// Odnośnik pod odpowiedzią o historii: okno Agent Gallery na wpisie albo na całej zakładce Work.
-  var openLink: (GlaukaLink) -> Void = { _ in }
-  /// Karta prośby o odczyt pliku: `⌘↵` albo klik w `read once` (zgoda), klik w `no` (odmowa).
-  var approveRead: (String) -> Void = { _ in }
-  var denyRead: (String) -> Void = { _ in }
   /// „Install Claude Code” przy stanie „Needs Claude” (Set Up › Connect your agents).
   var installClaude: () -> Void = {}
 }
@@ -334,8 +297,9 @@ private struct GlaukaContentFrameKey: PreferenceKey {
 struct GlaukaPetRoot: View {
   @ObservedObject var store: GlaukaPetStore
   var actions: GlaukaPetActions
-  /// Pętla Look / szkicu i odpowiedź planu (W8–W11) stoją na lewej powierzchni, nie pod wcięciem.
-  @ObservedObject var loop: GlaukaCardStore = WidgetR3Bridge.shared.glaukaCard
+  var lookActions = GlaukaLookActions()
+  /// Look z kliknięcia stoi na lewej powierzchni (zrzut w toku, pytanie o sekret).
+  @ObservedObject var loop: GlaukaLookStore = WidgetR3Bridge.shared.glaukaLook
   @ObservedObject var voice: WidgetVoice = .shared
   /// Szkic do agenta na innym Twoim Macu (tylko przy włączonym Multiplayerze; bez niego `shown` jest nil).
   @ObservedObject var own: OwnDraftStore = .shared
@@ -360,19 +324,9 @@ struct GlaukaPetRoot: View {
     let pill = !c.isOpen && store.hovering && !store.dragging
     ZStack(alignment: .topLeading) {
       owl.offset(x: owlLeft, y: store.owlTop)
-      if let name = store.switchName, !c.isOpen, !pill {
-        // Runda 3 (K3): nazwa perspektywy po ⌥↑ / ⌥↓ w miejscu przycisków, 1,2 s.
-        Text(verbatim: name).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx).lineLimit(1).fixedSize()
-          .padding(.vertical, 3).padding(.horizontal, 7)
-          .background(RoundedRectangle(cornerRadius: 5).fill(Color(.sRGB, red: 0x2b / 255, green: 0x2a / 255, blue: 0x28 / 255)))
-          .frame(width: L.panelWidth, alignment: .trailing)
-          .offset(x: owlLeft - GlaukaFloatPill.gapToOwl - L.panelWidth, y: store.owlTop + L.owl.height / 2 - 11)
-          .transition(.opacity)
-          .accessibilityHidden(true)
-      }
       if pill {
         // Runda 3 (K1): pigułka zawsze po lewej stronie postaci, 6 pt od niej, wyśrodkowana w pionie.
-        GlaukaFloatPill(items: GlaukaFloatFlags.pill(look: store.lookAvailable, needsClaude: store.needsClaude), lookKey: store.lookKey,
+        GlaukaFloatPill(items: GlaukaFloatFlags.pill(look: store.lookAvailable, needsClaude: store.needsClaude),
                         writeKey: store.writeKey, actions: actions)
           .background(frameReader)
           .frame(width: L.panelWidth, alignment: .trailing)
@@ -384,7 +338,7 @@ struct GlaukaPetRoot: View {
       // Szkic do innego Maca tylko przy włączonej postaci (bez niej stoi po prawej i tam ma klawiaturę).
       let mine = c.isOpen || loopUp || !OwnDraftStore.drawsLeft ? nil : own.shown
       let ownActions = own.actions(speak: actions.talk, glauka: actions.pencil)
-      if store.advice.phase == .idle, agentCard.isOpen || c.isOpen || loopUp || reply != nil || mine != nil || (bubbleText != nil && !pill) {
+      if agentCard.isOpen || c.isOpen || loopUp || reply != nil || mine != nil || (bubbleText != nil && !pill) {
         // Rozmowa na jednej czarnej powierzchni PO LEWEJ od postaci (przy ciasnym ekranie pod
         // postacią, prawe krawędzie równo); bez kapsuły i dymku przy sowie.
         let w = store.surfaceWidth
@@ -394,16 +348,13 @@ struct GlaukaPetRoot: View {
             AgentCardSurfaceView(store: agentCard, width: w)
           } else if c.isOpen || loopUp {
             GlaukaConversationSurface(conversation: c, levels: store.levels, heard: store.heard, speaking: store.speaking,
-                                      now: store.now, addressee: store.perspective?.name ?? "Glauka",
-                                      advisor: store.perspective != nil, width: w, actions: actions, picker: store.picker,
-                                      loop: loop, loopActions: WidgetR3Bridge.shared.glaukaCardActions,
-                                      lookKey: store.lookKey ?? "")
+                                      now: store.now, width: w, actions: actions, loop: loop, loopActions: lookActions)
           } else if let r = reply {
             GlaukaReplySurface(state: r, now: voice.now, width: w,
                                onUndo: { voice.undoClose() }, onConfirm: { id in voice.confirmCard(agentId: id) },
                                onCancel: { if r.card != nil { voice.cancelCard() } else { voice.dismissBubble() } },
                                onPark: { voice.parkCard() }, onOpen: { voice.openCard() },
-                               onTell: { t, name in voice.tellGlauka(t, about: name) },
+                               onTell: { t, _ in voice.tellGlauka(t) },
                                onCopy: { t in NSPasteboard.general.clearContents(); NSPasteboard.general.setString(t, forType: .string) },
                                onSpeak: actions.talk, onInstall: actions.installClaude, speaking: store.speaking,
                                muted: c.muted, onMute: actions.toggleMute,
@@ -423,7 +374,6 @@ struct GlaukaPetRoot: View {
           .transition(.opacity.combined(with: .offset(x: 12)))
       }
     }
-    .overlay(alignment: .topLeading) { galleryLayer(owlLeft: owlLeft) }
     .frame(width: L.panelWidth, height: L.panelHeight, alignment: .topLeading)
     .opacity(shown ? 1 : 0)
     .scaleEffect(shown ? 1 : 0.6, anchor: UnitPoint(x: store.owlX / L.panelWidth, y: store.owlTop / L.panelHeight))
@@ -440,47 +390,6 @@ struct GlaukaPetRoot: View {
     .environment(\.colorScheme, .dark)
   }
 
-  /// Galeria 2A: plakietka doradcy przy prawym górnym rogu sowy, bęben wokół sowy (gdy się kręci), żeton nad polem
-  /// i dymek opinii pod sową (nad sową przy dolnej krawędzi). Bęben znika przy otwartym polu (projekt §5).
-  @ViewBuilder private func galleryLayer(owlLeft: CGFloat) -> some View {
-    let L = GlaukaPetLayout.self
-    let C = GlaukaCylinderLayout.self
-    ZStack(alignment: .topLeading) {
-      if let p = store.perspective, GlaukaPerspectiveFigure.showsBadge(perspectiveId: p.id, figureId: store.figureId),
-         !store.dragging, !store.cylinder.visible {
-        GlaukaPerspectiveBadge(advisor: p, back: actions.backToGlauka)
-          .offset(x: owlLeft + L.owl.width - C.badge * 0.55, y: store.owlTop - C.badge * 0.35)
-          .background(frameReaderAt)
-      }
-      if store.cylinder.visible || store.cylinder.settling {
-        let drum = C.frame(owlLeft: owlLeft, owlTop: store.owlTop)
-        TimelineView(.animation(minimumInterval: nil, paused: false)) { ctx in
-          GlaukaCylinderView(cylinder: store.cylinder, advisors: store.advisors, choose: actions.chooseAdvisor,
-                             openGallery: actions.openDesk, labelBelow: drum.labelBelow)
-            .onChange(of: ctx.date) { _, d in actions.cylinderTick(d.timeIntervalSince1970) }
-        }
-        .frame(width: C.size.width, height: C.size.height)
-        .offset(x: drum.rect.minX, y: drum.rect.minY)
-        .background(frameReaderAt)
-        .transition(.opacity)
-      }
-      if store.advice.phase != .idle {
-        // Opinia doradcy na tej samej czarnej powierzchni po lewej od postaci, w tym samym miejscu co
-        // rozmowa (przy dolnej krawędzi ekranu rośnie w górę i nie wychodzi poza panel).
-        let w = store.surfaceWidth
-        let slot = surfaceSlot
-        GlaukaAdviceBubble(advice: store.advice, advisor: store.advisors[adviceId] ?? store.perspective,
-                           now: store.now, actions: actions.advice, width: w, maxHeight: slot.height)
-          .fixedSize(horizontal: false, vertical: true)
-          .background(frameReaderAt)
-          .frame(width: w, height: slot.height, alignment: slot.alignBottom ? .bottom : .top)
-          .offset(x: GlaukaSurface.x(owlLeft: owlLeft, width: w, below: store.surfaceBelow, room: store.surfaceRoom),
-                  y: slot.y)
-          .transition(.opacity)
-      }
-    }
-  }
-
   /// Pionowe miejsce lewej powierzchni (rozmowa, odpowiedź, szkic, karta doradcy) w panelu postaci.
   private var surfaceSlot: (y: CGFloat, height: CGFloat, alignBottom: Bool) {
     let s = GlaukaSurface.slot(owlTop: store.owlTop, owlHeight: GlaukaPetLayout.owl.height,
@@ -488,14 +397,6 @@ struct GlaukaPetRoot: View {
     // Panel bywa wyższy niż miejsce na ekranie (pasek menu, krawędź): miejsce kończy się na widocznym pasie.
     let top = max(s.y, store.visibleTop), bottom = min(s.y + s.height, store.visibleBottom)
     return (top, max(0, bottom - top), s.alignBottom)
-  }
-
-  private var adviceId: String {
-    switch store.advice.phase {
-    case let .thinking(id, _, _), let .failed(id, _, _): return id
-    case let .shown(o): return o.advisorId
-    case .idle: return ""
-    }
   }
 
   private var frameReaderAt: some View { frameReader }
@@ -514,31 +415,14 @@ struct GlaukaPetRoot: View {
       // Runda 3: obwódka świetlna (dwie warstwy bieli, promień 0,6 pt) — ciemne postacie na czerni pasa.
       .shadow(color: .white.opacity(0.9), radius: 0.6)
       .shadow(color: .white.opacity(0.45), radius: 0.6)
-      // Runda 3 (K3): podmiana postaci — stara opada o 6 pt i gaśnie, nowa wschodzi; Reduce Motion: samo przenikanie.
-      .id(store.figureId)
-      .transition(GlaukaFigureTransition.make(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
-      .animation(.easeInOut(duration: GlaukaFigureTransition.seconds), value: store.figureId)
       .contentShape(Rectangle())
       .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .global)
         .onChanged { _ in actions.drag(true) }
         .onEnded { _ in actions.drag(false) })
-      .background(GlaukaScreenAnchorView(anchor: GlaukaOwlAnchor.shared))
-      .onTapGesture { actions.togglePerspectiveMenu() }
-      // Runda 3 (K2): fokus klawiatury na samej postaci — ⌥↑ / ⌥↓ przełączają perspektywę, ↵ i spacja otwierają menu.
-      .focusable()
-      .focusEffectDisabled()
-      .onKeyPress(keys: [.upArrow, .downArrow], phases: .down) { press in
-        guard press.modifiers.contains(.option) else { return .ignored }
-        actions.stepPerspective(press.key == .upArrow ? -1 : 1)
-        return .handled
-      }
-      .onKeyPress(keys: [.return, .space], phases: .down) { _ in
-        actions.togglePerspectiveMenu()
-        return .handled
-      }
+      .onTapGesture { actions.tapFigure() }
       .contextMenu {
-        ForEach(Array(GlaukaFloatFlags.menu(muted: store.conversation.muted, look: store.lookAvailable,
-                                                       lookKey: store.lookKey).enumerated()), id: \.offset) { _, item in
+        ForEach(Array(GlaukaFloatFlags.menu(muted: store.conversation.muted, look: store.lookAvailable).enumerated()),
+                id: \.offset) { _, item in
           Button {
             switch item {
             case .talk: actions.talk()
@@ -551,23 +435,23 @@ struct GlaukaPetRoot: View {
             if case let .muteVoice(on) = item, on { Label(item.title, systemImage: "checkmark") } else { Text(item.title) }
           }
           .disabled(!item.enabled(needsClaude: store.needsClaude))
+          // §16.2: „Ask an advisor ›” zaraz po „Look at my screen” (tylko gdy jest włączony doradca).
+          if case .look = item, !store.advisors.isEmpty {
+            Menu(GlaukaFloatFlags.askAdvisorTitle) {
+              ForEach(store.advisors, id: \.id) { a in
+                Button(a.name) { actions.askAdvisor(a.id) }
+              }
+            }
+            .disabled(store.needsClaude)
+          }
         }
       }
       .background(frameReader)
-      .help("Click to choose who answers (⌥↑ ⌥↓) · drag to move")
+      .help("Click to write to Glauka · right-click for more · drag to move")
       .accessibilityElement()
-      .accessibilityLabel(store.perspective?.name ?? "Glauka")
-      .accessibilityValue("Perspective")
-      .accessibilityHint("Opens the list of perspectives")
+      .accessibilityLabel("Glauka")
+      .accessibilityHint("Opens the field to write to Glauka")
       .accessibilityAddTraits(.isButton)
-      // Galeria 2A: VoiceOver — sowa jest elementem regulowanym (w górę / w dół = następna / poprzednia perspektywa).
-      .accessibilityAdjustableAction { dir in
-        let ids = (0..<store.cylinder.count).compactMap { store.cylinder.slot($0) }
-        guard ids.count > 1 else { return }
-        let i = store.cylinder.selected
-        let next = dir == .increment ? (i + 1) % ids.count : (i - 1 + ids.count) % ids.count
-        actions.chooseAdvisor(ids[next])
-      }
   }
 
   private var frameReader: some View {
@@ -581,7 +465,6 @@ struct GlaukaPetRoot: View {
 /// chowania. Pierwszy segment podświetlony; obrys jednym konturem.
 struct GlaukaFloatPill: View {
   let items: [GlaukaFloatPillItem]
-  var lookKey: String? = GlaukaFloatFlags.defaultLookKey
   /// Skrót Write z ustawień (nil = Off: podpowiedź bez skrótu).
   var writeKey: String? = GlaukaHotkey.writeDefault.display
   let actions: GlaukaPetActions

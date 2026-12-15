@@ -25,10 +25,10 @@ private func peers(_ list: [[String: Any]]) -> [MultiplayerPeer] {
 }
 
 private func sa(available: Bool = true, why: String? = nil, always: Bool = false, content: Character = "S") -> [String: Any] {
-  ["available": available, "why": why ?? NSNull(), "projects": available ? ["clinic-site", "notes"] : [],
-   "scope": available ? ["Your agent reads clinic-site and notes.", "It only reads."] : NSNull(),
-   "contentHash": available ? hash(content) : NSNull(), "alwaysAllow": always, "auto": NSNull(), "stage": NSNull(),
-   "since": NSNull(), "proposal": NSNull(), "ownerAsk": NSNull(), "tries": 0]
+  ["available": available, "why": why ?? NSNull(),
+   "scope": available ? ["Reads the folders your agents work in and your recent sessions.", "Only reads: no commands, no changes, no files with keys."] : NSNull(),
+   "contentHash": available ? hash(content) : NSNull(), "alwaysAllow": always, "holdAnswers": true, "auto": NSNull(), "stage": NSNull(),
+   "since": NSNull(), "steps": 0, "answer": NSNull()]
 }
 
 private func card(state: String = "received", superagent: [String: Any]? = sa(), answer: [String: Any]? = nil) -> [String: Any] {
@@ -37,7 +37,7 @@ private func card(state: String = "received", superagent: [String: Any]? = sa(),
                           "scope": ["A Claude Code session answers this."], "quote": "Which endpoint handles refunds?",
                           "remainingMs": 600_000, "state": state, "contentHash": hash("H"), "deliveredAt": t0]
   for k in ["liveView", "attachment", "plan", "agentSid", "chain", "seenAt", "answerReadAt", "declineText", "decidedAt", "stop",
-            "reason", "executor", "startHash"] {
+            "reason", "executor"] {
     c[k] = NSNull()
   }
   c["answer"] = answer ?? NSNull()
@@ -46,6 +46,72 @@ private func card(state: String = "received", superagent: [String: Any]? = sa(),
 }
 
 @Suite struct Etap3RozmowaTests {
+  @Test func trybPrzegladuZKartyAStarszaUslugaBezObietnicyPrzegladu() {
+    let t = FakeMPBodyTransport()
+    let c = RightThreadConsent(client: MultiplayerClient(transport: t), clock: { t0 })
+    let e = RightThreadEntry(taskId: r1, need: .decide)
+    var offer = sa()
+    offer["scope"] = ["Reads your project folders and up to 30 days of Claude Code and Codex sessions."]
+    offer["holdAnswers"] = false
+    t.ok("GET inbox/\(r1)", card(superagent: offer))
+    c.sync([e])
+    #expect(c.view(e).scopeLine == "Your agent only reads · it sends without asking you")
+    #expect(c.view(e).scopeOpen && c.view(e).scope.first?.contains("30 days of Claude Code and Codex") == true)
+    c.clear()
+    offer["holdAnswers"] = nil
+    t.ok("GET inbox/\(r1)", card(superagent: offer))
+    c.sync([e])
+    #expect(c.view(e).scopeLine == RightThreadConsentView.whatItCanDo)
+    #expect(c.view(e).scopeOpen && c.view(e).allow && !c.view(e).canAllow)
+    #expect(t.posts("inbox/\(r1)/allow").isEmpty)
+  }
+
+  @Test func wyborWatkuUwzgledniaLokalnePytanieIPrzeglad() {
+    var m = RightPeople()
+    m.peers(.success(peers([peerJSON(nora, "Nora"), peerJSON(sam, "Sam")])))
+    m.askPeers = [sam]
+    #expect(m.pick(waiting: nil, last: nora) == sam)
+    #expect(m.pick(waiting: nora, last: sam) == nora)
+    m.askPeers = []
+    let from = MultiplayerInboxRow.From(displayName: "Sam", login: "sam@example.test")
+    var row = MultiplayerInboxRow(id: r1, peerId: sam, from: from, kind: "ask-agent", state: "allowed", remainingMs: 0)
+    m.inbox(.success([row]))
+    #expect(m.pick(waiting: nil, last: nora) == nora)
+    row.ownerActionNeeded = true
+    m.inbox(.success([row]))
+    #expect(m.pick(waiting: nil, last: nora) == sam)
+    #expect(m.column.first { $0.peerId == sam }?.signal == .request)
+    row.state = "answered"
+    m.inbox(.success([row]))
+    #expect(m.pick(waiting: nil, last: nora) == nora)
+  }
+
+  @Test func zmianaDostepnosciAgentaWymagaNowegoOdczytuIZgody() {
+    let t = FakeMPBodyTransport()
+    var now = t0
+    let c = RightThreadConsent(client: MultiplayerClient(transport: t), clock: { now })
+    let path = "GET inbox/\(r1)"
+    t.ok(path, card(superagent: sa(available: false, why: "no-agent")))
+    var e = RightThreadEntry(taskId: r1, need: .decide, bar: "no-agent")
+    c.sync([e])
+    now += 5_000
+    #expect(!c.view(e).canAllow && c.view(e).bar?.contains("Claude Code") == true && c.view(e).bar?.contains("Codex") == false)
+    c.allow(r1, always: false)
+    t.ok(path, card(superagent: sa()))
+    e.bar = nil
+    c.sync([e])
+    #expect(c.view(e).allow && !c.view(e).canAllow)
+    now += RightThreadConsent.allowDelayMs
+    #expect(c.view(e).canAllow && c.view(e).bar == nil)
+    #expect(t.posts("inbox/\(r1)/allow").isEmpty)
+    t.ok(path, card(superagent: sa(available: false, why: "no-agent")))
+    e.bar = "no-agent"
+    c.sync([e])
+    c.allow(r1, always: true)
+    #expect(!c.view(e).canAllow && t.posts("inbox/\(r1)/allow").isEmpty)
+    #expect(RightThread.inReason("no-agent", bar: nil) == "Your agent couldn’t start")
+  }
+
   // MARK: Remove z Undo
 
   /// „Undo” w oknie: nic nie wychodzi do usługi, osoba wraca do kolumny, zapis znika.
@@ -210,7 +276,7 @@ private func card(state: String = "received", superagent: [String: Any]? = sa(),
     #expect(t.posts("inbox/\(r1)/seen").count == 1)
     var v = c.view(e)
     #expect(v.loaded && v.allow && !v.canAllow, "Allow stoi, ale jeszcze martwy")
-    #expect(v.scopeLine == "Your agent reads clinic-site, notes · read-only")
+    #expect(v.scopeLine == "Your agent only reads · you review before it sends")
     c.allow(r1, always: false)
     #expect(t.posts("inbox/\(r1)/allow").isEmpty, "klik w pierwszej sekundzie nic nie zatwierdza")
     clock += RightThreadConsent.allowDelayMs
@@ -224,8 +290,8 @@ private func card(state: String = "received", superagent: [String: Any]? = sa(),
     #expect((b[0]["executor"] as? [String: Any])?["kind"] as? String == "superagent")
   }
 
-  /// Agent tutaj nie może (brak Claude Code): „Allow” nie stoi, jedno czytelne zdanie; „Decline” działa bez kroku powodu.
-  @Test func brakClaudeCodeToZdanieBezAllow() {
+  /// Historyczny kod braku wykonawcy. „Decline” działa bez kroku powodu.
+  @Test func brakObuAgentowToZdanieBezAllow() {
     let t = FakeMPBodyTransport()
     let clock = t0
     let c = RightThreadConsent(client: MultiplayerClient(transport: t), clock: { clock + 5_000 })
@@ -235,7 +301,7 @@ private func card(state: String = "received", superagent: [String: Any]? = sa(),
     c.sync([e])
     let v = c.view(e)
     #expect(!v.allow && !v.canAllow)
-    #expect(v.bar == "Your agent can’t answer: Claude Code isn’t on this Mac.")
+    #expect(v.bar == "Your agent is unavailable. Check Claude Code in \(AgentCopy.settingsPath(.plugins, .multiplayer)).")
     c.allow(r1, always: false)
     #expect(t.posts("inbox/\(r1)/allow").isEmpty)
     var reread = 0
@@ -243,39 +309,47 @@ private func card(state: String = "received", superagent: [String: Any]? = sa(),
     c.decline(r1)
     #expect(t.posts("inbox/\(r1)/decline").count == 1 && t.posts("inbox/\(r1)/decline")[0].isEmpty)
     #expect(reread == 1, "po geście rozmowa czyta się od razu")
-    #expect(RightThread.inReason("no-agent", bar: "no-claude") == "Your agent couldn’t start · Claude Code isn’t on this Mac")
+    #expect(RightThread.inReason("no-agent", bar: "no-claude") == v.bar)
   }
 
-  /// Propozycja pracy (prośba po zgodzie, agent w `needs-person`): „Decline” idzie trasą `stop`, bo usługa po zgodzie
-  /// odmawia `decline` (409 `state-changed`); „Start an agent” idzie ze skrótem propozycji. Przed zgodą „Decline”
-  /// zostaje `decline`.
-  @Test func propozycjaDeclineIdzieStopem() {
+  /// Po zgodzie, gdy odpowiadający jeszcze czyta (`queued`/`working`), „Decline” idzie trasą `stop` (usługa po zgodzie
+  /// odmawia `decline`); przy szkicu (`review`) i „nie wiem” to „Don’t send” trasą `decline` (§10.2). Przed zgodą
+  /// „Decline” zostaje `decline`.
+  @Test func odmowaPoZgodzieStopemAlboDecline() {
     let t = FakeMPBodyTransport()
     let c = RightThreadConsent(client: MultiplayerClient(transport: t), clock: { t0 })
     var s = sa()
-    s["stage"] = "needs-person"
+    s["stage"] = "working"
     s["since"] = t0
-    s["proposal"] = ["summary": "Change the refund handler in clinic-site", "project": "clinic-site", "at": t0, "contentHash": hash("P")]
     var body = card(state: "allowed", superagent: s)
     var inner = body["card"] as! [String: Any]
-    inner["startHash"] = hash("P")
     inner["executor"] = ["kind": "superagent"]
     body["card"] = inner
     t.ok("GET inbox/\(r1)", body)
     t.ok("POST inbox/\(r1)/stop", ["ok": true, "state": "declined", "interrupted": true, "reached": false])
     t.refuse("POST inbox/\(r1)/decline", 409, "state-changed")
-    let e = RightThreadEntry(taskId: r1, need: .start)
+    let e = RightThreadEntry(taskId: r1, need: .decide)
     c.sync([e])
-    let v = c.view(e)
-    #expect(v.loaded && v.text == "Change the refund handler in clinic-site")
     #expect(t.posts("inbox/\(r1)/seen").isEmpty, "seen tylko przed zgodą")
     var reread = 0
     c.reread = { reread += 1 }
     c.decline(r1)
-    #expect(t.posts("inbox/\(r1)/stop").count == 1, "odmowa propozycji = stop")
-    #expect(t.posts("inbox/\(r1)/decline").isEmpty, "trasa decline po zgodzie zawsze dałaby 409")
+    #expect(t.posts("inbox/\(r1)/stop").count == 1, "odmowa w trakcie pracy = stop")
+    #expect(t.posts("inbox/\(r1)/decline").isEmpty)
     #expect(c.view(e).said == nil && !c.view(e).busy, "bez „That didn’t go through”")
     #expect(reread == 1)
+    // Szkic w `review`: „Don’t send” = `decline`.
+    let tr = FakeMPBodyTransport()
+    let cr = RightThreadConsent(client: MultiplayerClient(transport: tr), clock: { t0 })
+    s["stage"] = "review"
+    s["answer"] = ["text": "POST /refunds", "knows": true]
+    inner["superagent"] = s
+    body["card"] = inner
+    tr.ok("GET inbox/\(r1)", body)
+    tr.ok("POST inbox/\(r1)/decline", ["ok": true])
+    cr.sync([RightThreadEntry(taskId: r1, need: .send)])
+    cr.decline(r1)
+    #expect(tr.posts("inbox/\(r1)/decline").count == 1 && tr.posts("inbox/\(r1)/stop").isEmpty)
     // Ten sam przycisk przed zgodą: `decline`.
     let t2 = FakeMPBodyTransport()
     let c2 = RightThreadConsent(client: MultiplayerClient(transport: t2), clock: { t0 })
@@ -319,7 +393,7 @@ private func card(state: String = "received", superagent: [String: Any]? = sa(),
     #expect(runs[1].detail(now: t0) == "starting" && runs[1].peerId == nil)
     #expect(runs[2].peerId == nil && runs[2].title == "Answering Ola")
     #expect(MPRunLine.decode(snapshot: try JSONSerialization.data(withJSONObject: ["agents": []])).isEmpty)
-    var r3 = WidgetR3Context(focus: nil, petActive: false, autoRings: [])
+    var r3 = WidgetR3Context(focus: nil, petActive: false)
     r3.mpRuns = runs
     let b = WidgetLines.body(model: WidgetModel(), interaction: WidgetInteraction(), link: .up, follow: nil, r3: r3, keepOpen: false)
     #expect(b.mpRuns.count == MPRunLine.shown && b.mpRunsMore == 1)
@@ -335,11 +409,15 @@ private func card(state: String = "received", superagent: [String: Any]? = sa(),
     let a = MPAgentPerson(p)
     #expect(a.line == "Always allow · answered 3 times today")
     let items = RightPeoplePersonMenu.items(p)
-    #expect(items.map(\.title) == ["Always allow · answered 3 times today", "Turn off Always allow", "Hold answers for review", "Mute", "Remove"])
-    #expect(items[0].action == nil && items[1].action == .turnOffAlways && items[2].action == .hold(true))
+    #expect(items.map(\.title) == ["Always allow · answered 3 times today", "Turn off Always allow", "Send without asking", "Mute", "Remove"])
+    // Nora ma jawne `holdAnswers: false`: znacznik „Send without asking” stoi, klik przywraca przegląd.
+    #expect(items[0].action == nil && items[1].action == .turnOffAlways && items[2].action == .hold(true) && items[2].checked)
+    #expect(items[2].help == "Answers to Nora go out before you read them")
     #expect(!items.contains { $0.title.lowercased().contains("turn on") || $0.title == "Always allow" }, "menu nie podnosi zaufania")
     let q = peers([peerJSON(sam, "Sam", state: "paused", hold: true)])[0]
-    #expect(RightPeoplePersonMenu.items(q).map(\.title) == ["Your agent asks you first", "Stop holding answers", "Unmute", "Remove"])
+    let qi = RightPeoplePersonMenu.items(q)
+    #expect(qi.map(\.title) == ["Your agent asks you first", "Send without asking", "Unmute", "Remove"])
+    #expect(qi[1].action == .hold(false) && !qi[1].checked)
     // Ustawienia: „Ask” i „Ask agent” zeszły z przycisków osoby.
     let keys = [MPKey(.enter, "↵", "ask", .ask(nora)), MPKey(.tab, "⇥", "ask agent", .askAgent(nora)),
                 MPKey(.space, "space", "pause", .pause(nora))]

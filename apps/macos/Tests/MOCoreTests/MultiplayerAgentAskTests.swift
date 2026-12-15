@@ -149,13 +149,13 @@ private func points(_ m: MultiplayerPaneModel) -> Double {
     #expect(a.previews.first?["returnTo"] == nil, "wartość wyjściowa: this screen only")
     #expect(a.previews.first?.keys.sorted() == ["kind", "quote", "to"])
     #expect(a.texts == ["→ leaves exactly as typed", "Nora must allow it before any agent runs", "its answer stays on this screen"])
-    #expect(a.keyWords == ["⌘↵ send to Nora’s agent", "esc edit"])
+    #expect(a.keyWords == ["send to Nora’s agent", "esc edit"])
     #expect(points(a.m) <= 332)
     // `⇥` po podglądzie kasuje go (podgląd pieczętuje sesję); następny `↵` niesie wybraną sesję z listy.
     a.panel.press(.tab)
     #expect(valueRow(a.m) == "api-refactor")
     #expect(a.keyWords == ["↵ preview", "⇥ answer to", "esc back"])
-    a.panel.press(.cmdEnter)
+    a.panel.tap(.cmdEnter)
     #expect(a.sends.isEmpty, "bez podglądu nie ma czego wysłać")
     a.panel.press(.enter)
     #expect(a.previews.count == 2)
@@ -220,7 +220,7 @@ private func points(_ m: MultiplayerPaneModel) -> Double {
     #expect(!a.texts.contains("its answer stays on this screen"))
     #expect(valueRow(a.m) == nil, "w podglądzie tylko zdanie o odpowiedzi")
     a.t.ok("POST outbox/send", ["ok": true, "task": req("mpo_000000000000000000000009", "queued")])
-    a.panel.key(a.cmdEnter)
+    a.panel.tap(.cmdEnter)
     #expect(a.sends.count == 1)
     #expect(a.sends.first?.keys.sorted() == ["previewToken"], "sesję niesie token podglądu, nie wysyłka")
     // Po `esc edit` ekran znów liczy z listy: sesji już nie ma, więc `this screen only`, a podgląd jej nie niesie.
@@ -285,7 +285,7 @@ private func points(_ m: MultiplayerPaneModel) -> Double {
     a.keys("Run the import with SEED_PASS=winter-harbor-22 and count rows")
     a.t.ok("POST outbox/preview", preview("Run the import with SEED_PASS=[redacted:password] and count rows", hits: 1))
     a.panel.press(.enter)
-    #expect(a.keyWords == ["⌘↵ send as shown", "esc edit"])
+    #expect(a.keyWords == ["send as shown", "esc edit"])
     #expect(a.texts.first == "→ leaves as SEED_PASS=[redacted:password]")
     #expect(a.texts.contains("Nora must allow it before any agent runs"))
     a.t.ok("POST outbox/send", ["ok": true, "task": req("mpo_000000000000000000000009", "queued")])
@@ -294,7 +294,7 @@ private func points(_ m: MultiplayerPaneModel) -> Double {
     a.panel.perform(.sendQuestion)
     #expect(a.sends.isEmpty, "odruchowe ⌘↵ i klik tuż po pokazaniu maski nic nie wysyłają")
     a.advance(MultiplayerQuestionPane.reconfirmPauseMs)
-    a.panel.key(a.cmdEnter)
+    a.panel.tap(.cmdEnter)
     #expect(a.sends.count == 1)
     #expect(a.sends.first?["confirm"] as? String == confirmA)
 
@@ -321,14 +321,14 @@ private func points(_ m: MultiplayerPaneModel) -> Double {
       (req("mpo_3", "allowed", delivered: d, seen: s, allowed: al), "allowed", nil, ["⌘⌫ cancel request"]),
       (req("mpo_4", "working", delivered: d, seen: s, allowed: al, working: w, executor: "codex-task"), "working", "1:00", ["⌘⌫ stop"]),
       (req("mpo_5", "canceled", allowed: al, working: w, ended: e, stop: "interrupt-requested"), "stopping", nil, []),
-      (req("mpo_6", "canceled", allowed: al, working: w, ended: e, stop: "interrupt-confirmed"), "stopped", "14:08", ["↵ ask again"]),
+      (req("mpo_6", "canceled", allowed: al, working: w, ended: e, stop: "interrupt-confirmed"), "stopped", "14:08", ["ask again"]),
       (req("mpo_7", "declined", allowed: al, working: w, ended: e, side: ["label": "Declined", "reason": "Stopped by Nora"],
-           stop: "interrupt-confirmed"), "stopped", "14:08", ["↵ ask again"]),
-      (req("mpo_8", "canceled", allowed: al, working: w, ended: e, stop: "interrupt-unconfirmed"), "canceled", "14:08", ["↵ ask again"]),
-      (req("mpo_9", "declined", delivered: d, ended: e, side: ["label": "Declined", "reason": "not now"]), "declined", "14:08", ["↵ ask again"]),
-      (req("mpo_10", "expired", delivered: d, ended: e, side: ["label": "Expired", "reason": NSNull()]), "expired", "14:08", ["↵ ask again"]),
-      (req("mpo_11", "failed", allowed: al, ended: e, side: ["label": "Failed", "reason": "agent-unavailable"]), "failed", "14:08", ["↵ ask again"]),
-      (req("mpo_12", "failed", ended: e, side: ["label": "Failed", "reason": "not-in-beta"]), "refused", "14:08", ["↵ ask again"]),
+           stop: "interrupt-confirmed"), "stopped", "14:08", ["ask again"]),
+      (req("mpo_8", "canceled", allowed: al, working: w, ended: e, stop: "interrupt-unconfirmed"), "canceled", "14:08", ["ask again"]),
+      (req("mpo_9", "declined", delivered: d, ended: e, side: ["label": "Declined", "reason": "not now"]), "declined", "14:08", ["ask again"]),
+      (req("mpo_10", "expired", delivered: d, ended: e, side: ["label": "Expired", "reason": NSNull()]), "expired", "14:08", ["ask again"]),
+      (req("mpo_11", "failed", allowed: al, ended: e, side: ["label": "Failed", "reason": "agent-unavailable"]), "failed", "14:08", ["ask again"]),
+      (req("mpo_12", "failed", ended: e, side: ["label": "Failed", "reason": "not-in-beta"]), "refused", "14:08", ["ask again"]),
     ]
     for (row, word, rest, keys) in cases {
       let id = row["id"] as! String

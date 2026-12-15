@@ -20,8 +20,6 @@
 //   · hooki: `HooksMonitor` (wiersz stanu), „Update Hooks…” → Stan z kartą hooków, „Run setup again” → onboarding,
 //   · głos (GLOS): `cloudVoice` w `widget-settings.json` (bool), klucz ElevenLabs w pęku kluczy przez `AppKeys`
 //     (pole → `save`, maska, Remove, przełącznik superagenta), „Test voice” → `WidgetVoice.testVoice`,
-//   · R3 W2: Superagent — tryb auto (Prepare / Countdown / Autopilot) i kronika Glauki (włącznik, folder przez
-//     `NSOpenPanel`, stan gita) przez `GET/POST /api/superagent/settings` (peer guard: POST fail-closed),
 //   · WP-ONBOARDING2 §4.2: Notifications — `GET /api/settings` → `NotificationRules.decode` przy wejściu w sekcję
 //     i po każdym zapisie, zapis `POST /api/settings` z `NotificationRules.*Patch` (`X-MC-Dock: 1`, JSON); dźwięk przez
 //     `AppModeWiring.setSounds` (aplikacja jest właścicielem); dzwonki i skupienie z `StatusMenu.agents`, „Clear”
@@ -116,7 +114,6 @@ final class SettingsController: ObservableObject {
       self?.state.widget = s
       self?.state.customize.sides = s.sides
       self?.state.voiceKey.cloudVoice = s.cloudVoice
-      self?.state.lookHotkeyTypes = s.lookHotkey.flatMap(GlaukaHotkeyRegistrar.typedCharacter(for:))
       self?.state.toggleHotkeyTypes = s.toggleHotkey.flatMap(GlaukaHotkeyRegistrar.typedCharacter(for:))
       self?.state.restartNeeded = AppModeWiring.shared.restartNeeded
       self?.readPlugins()
@@ -136,7 +133,6 @@ final class SettingsController: ObservableObject {
     state.deviceRunning = AppModeWiring.shared.launched.runsDevice
     state.restartNeeded = AppModeWiring.shared.restartNeeded
     state.guideAvailable = GuideBridge.showGuide != nil
-    state.lookHotkeyTypes = store.value.lookHotkey.flatMap(GlaukaHotkeyRegistrar.typedCharacter(for:))
     state.toggleHotkeyTypes = store.value.toggleHotkey.flatMap(GlaukaHotkeyRegistrar.typedCharacter(for:))
     state.neverSendImages = GlaukaDeskPrefs.shared.neverSendImages
     AppKeys.shared.refresh()
@@ -246,7 +242,6 @@ final class SettingsController: ObservableObject {
       state.notifications.reachable = true
     case let .neverSendImages(v): state.neverSendImages = v
     case let .loginItem(v): state.loginItem = v
-    case let .superagent(s): state.superagent.settings = s
     case let .models(m): state.models.loaded(m)
     case .speechModel: readSpeechModel()
     }
@@ -376,7 +371,7 @@ final class SettingsController: ObservableObject {
 
   /// Pozycja paska bocznego.
   private func selectPage(_ p: SettingsPage) {
-    let first = p.sections.first { $0 == .superagent || state.sections.contains($0) } ?? .plugins
+    let first = p.sections.first { state.sections.contains($0) } ?? .plugins
     if state.page != p || state.pluginDetail != nil {
       Telemetry.emit(.settingsSectionOpened, [.section: .literal(TelemetryMapping.settingsSection(p == .plugins ? .plugins : first))])
     }
@@ -520,12 +515,7 @@ final class SettingsController: ObservableObject {
       setWidget: { [weak self] on in self?.apply.setWidget(on) },
       setGlauka: { [weak self] on in self?.setGlauka(on) },
       setGlaukaCharacter: { [weak self] on in self?.apply.setGlaukaCharacter(on) },
-      setDrumTab: { [weak self] on in self?.apply.setDrumTab(on) },
       setHideFromCapture: { [weak self] on in self?.apply.setHideFromCapture(on) },
-      setLookHotkey: { [weak self] hk in
-        self?.apply.setLookHotkey(hk)
-        self?.state.lookHotkeyTypes = hk.flatMap(GlaukaHotkeyRegistrar.typedCharacter(for:))
-      },
       setToggleHotkey: { [weak self] hk in
         self?.apply.setToggleHotkey(hk)
         self?.state.toggleHotkeyTypes = hk.flatMap(GlaukaHotkeyRegistrar.typedCharacter(for:))
@@ -549,11 +539,6 @@ final class SettingsController: ObservableObject {
       setJournal: { [weak self] on in self?.setJournal(on) },
       setMode: { [weak self] m in self?.apply.setMode(m) },
       setSounds: { [weak self] on in self?.apply.setSounds(on) },
-      superagent: SuperagentSettingsActions(
-        setMode: { [weak self] m in self?.postSuperagent { self?.apply.setSuperagentMode(m, done: $0) } },
-        setKronika: { [weak self] on in self?.postSuperagent { self?.apply.setChronicle(on, done: $0) } },
-        chooseDir: { [weak self] in self?.chooseKronikaDir() },
-        defaultDir: { [weak self] in self?.postSuperagent { self?.apply.setChronicleDir(nil, done: $0) } }),
       notifications: NotificationsActions(
         setMinTurn: { [weak self] ms in
           self?.saveRule(row: "minTurn", { $0.minTurnMs = ms }) { self?.apply.setMinTurn(ms, done: $0) }
@@ -934,7 +919,6 @@ final class SettingsController: ObservableObject {
   }
 
   private func readDaemon() {
-    readSuperagent()
     readNotifications()
     // Ten sam fakt co widget i galeria: `commander.plannerAvailable` z `GET /api/capabilities`.
     LocalHTTP.shared.get(port: port(), path: "/api/capabilities", timeoutMs: 2000) { [weak self] r in
@@ -998,60 +982,6 @@ final class SettingsController: ObservableObject {
   /// Odczyty i zapisy okna bez ustawienia (grupy projektów, modele): ta sama droga co `SettingsApply`.
   private func post(_ path: String, _ body: Data, done: @escaping (Int?, Data) -> Void) {
     apply.postToService(path, body, done: done)
-  }
-
-  // MARK: Superagent (R3 W2)
-
-  private func readSuperagent() {
-    LocalHTTP.shared.get(port: port(), path: SuperagentRoute.settings.rawValue, timeoutMs: 3000) { [weak self] r in
-      var s: SuperagentSettings?
-      var available = true
-      switch r {
-      case let .response(200, body): s = SuperagentSettings.decode(body)
-      case .response: available = false            // 404/405 = demon bez superagenta
-      case .failed: break
-      }
-      DispatchQueue.main.async {
-        self?.state.superagent.available = available
-        if let s { self?.state.superagent.settings = s }
-      }
-    }
-  }
-
-  /// Zapis superagenta (`send` woła `SettingsApply`): „saving” w widoku, po odpowiedzi stan albo zdanie o błędzie.
-  private func postSuperagent(_ send: (@escaping (SettingsPostResult) -> Void) -> Void) {
-    state.superagent.saving = true
-    state.superagent.note = nil
-    send { [weak self] r in
-      guard let self else { return }
-      let status = r.status
-      let data = r.body
-      self.state.superagent.saving = false
-      if status == 200, let s = SuperagentSettings.decode(data) {
-        self.state.superagent.settings = s
-        return
-      }
-      let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-      if (o?["error"] as? String) == "bad dir" {
-        self.state.superagent.note = SuperagentCommands.dirRule(o?["rule"] as? String)
-      } else {
-        self.state.superagent.note = SuperagentCommands.sentence(code: o?["error"] as? String, category: nil,
-                                                                 status: status ?? 0)
-      }
-    }
-  }
-
-  private func chooseKronikaDir() {
-    let p = NSOpenPanel()
-    p.canChooseDirectories = true
-    p.canChooseFiles = false
-    p.canCreateDirectories = true
-    p.allowsMultipleSelection = false
-    p.prompt = "Use This Folder"
-    p.message = "Pick a folder in your home folder, outside iCloud, Obsidian and other git repositories."
-    if let d = state.superagent.settings?.effectiveDir { p.directoryURL = URL(fileURLWithPath: d) }
-    guard Modals.run(p) == .OK, let url = p.url else { return }
-    postSuperagent { [weak self] in self?.apply.setChronicleDir(url.path, done: $0) }
   }
 
   /// „Keep a work journal” (WP-GLAUKA-ROZMOWA §10): `POST /api/settings {glauka:{journal}}`.

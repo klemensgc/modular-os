@@ -122,6 +122,11 @@
         "sent": 0,
         "refused": 0,
         "typedNotSubmitted": 0
+      },
+      "superagent": {
+        "sent": 0,
+        "refused": 0,
+        "typedNotSubmitted": 0
       }
     },
     "lastAt": null,

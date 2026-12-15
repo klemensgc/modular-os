@@ -115,7 +115,7 @@ public struct ModelsPane: Equatable, Sendable {
     ("agent cards", "card", "The superagent reading an agent when its turn ends."),
     ("quick checks", "light", "A short look after a small change: does the agent need you?"),
   ]
-  public static let hourHelp = "Sixty calls an hour, so one busy hour cannot use up the day."
+  public static let hourHelp = "Sixty calls an hour. Reading agents on its own uses at most half of them, so the rest stays for you."
   public static let budgetHelp = "Counted again from 05:00. One agent can use at most 120 of them."
   /// Liczba znaków paska budżetu.
   public static let barChars = 44
@@ -218,6 +218,11 @@ public struct ModelsPane: Equatable, Sendable {
     // Usługa wstrzymuje samo czytanie już przy 80% dnia; budżet jest zużyty dopiero przy dayLimit.
     if b == "day" && c.day < c.dayLimit {
       return "The superagent is saving the rest of today’s budget. It reads agents on its own again at \(at)."
+    }
+    // Tak samo w godzinie (2.10.2): samoczynne czytanie staje przy połowie limitu godziny, reszta zostaje na rozmowę,
+    // doradców i notatki. „Used” tylko przy pełnym limicie (wcześniej „30 of 60” i „calls are used” naraz).
+    if b == "hour" && c.hour < c.limit {
+      return "The superagent read agents enough for this hour. It reads them on its own again at \(at). The rest of the hour stays for you."
     }
     return b == "day" ? "Today’s budget is used. The superagent reads agents again at \(at). Agent rows show what the code knows."
       : "This hour’s calls are used. The superagent reads agents again at \(at)."

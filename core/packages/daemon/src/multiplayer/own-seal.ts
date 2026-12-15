@@ -7,8 +7,9 @@
  *  seal can never stand in for the other. Only the state "on" is sealed: no role and `ownControl:false` carry nothing.
  *  A new installation key (`Reset key…`) or a new key of the pair makes every old seal invalid by itself.
  *
- *  The seal of a pair also binds its trust state (active or paused; a changed key counts as the state it came from)
- *  and `alwaysOpenQuestions`. A seal over another state, or one from before states were sealed, still proves the pair
+ *  The seal of a pair also binds its trust state (active or paused; a changed key counts as the state it came from),
+ *  `alwaysOpenQuestions` and, only when it is on, "Send without review" (`holdAnswers: false`, etap 6: `noReview` in the
+ *  payload; a seal without it is the same seal as before etap 6, so no pair needs a new one). A seal over another state, or one from before states were sealed, still proves the pair
  *  itself: the pair is then read as paused with questions closed (a human resumes it), never as active.
  *
  *  Not closed here: restoring an old, genuinely sealed file after the role was dropped (a copy made before). The brake
@@ -25,8 +26,6 @@ export const CONTENT_DOMAIN = "mp.content.v1";
 /** The key a link named for an outgoing invite (joined by a link): the pair becomes active without the code comparison
  *  only if the other Mac answers with exactly this key, so the expectation is kept on disk only under this seal. */
 export const EXPECT_DOMAIN = "mp.expect.v1";
-/** Etap 2: the list of projects this Mac's agent may read for other people (sorted real paths). */
-export const AGENT_PROJECTS_DOMAIN = "mp.agent-projects.v1";
 
 export interface OwnGrant { v: 1; grantedAt: number; sig: string }
 export interface OwnControlSeal { v: 1; sealedAt: number; sig: string }
@@ -71,26 +70,13 @@ export async function sealOwnControl(signer: Signer, now: number): Promise<OwnCo
   return { v: 1, sealedAt: now, sig: await sign(signer, controlPayload(signer.keyId(), now)) };
 }
 
-/** Etap 2: the list is sealed sorted, so the order on disk never matters. */
-export function agentProjectsPayload(selfKeyId: string, projects: readonly string[], sealedAt: number): string {
-  return canonicalJson({ d: AGENT_PROJECTS_DOMAIN, selfKeyId, projects: [...projects].sort(), sealedAt });
-}
-
-export async function sealAgentProjects(signer: Signer, projects: readonly string[], now: number): Promise<OwnControlSeal> {
-  return { v: 1, sealedAt: now, sig: await sign(signer, agentProjectsPayload(signer.keyId(), projects, now)) };
-}
-
-/** The list carries a seal of this installation key over exactly these paths. */
-export function agentProjectsSealValid(signer: Signer, projects: readonly string[], s: OwnControlSeal | null | undefined): boolean {
-  if (!s || s.v !== 1 || !Number.isFinite(s.sealedAt) || typeof s.sig !== "string" || !SIG_RE.test(s.sig)) return false;
-  return verifyP256(signer.publicJwk(), agentProjectsPayload(signer.keyId(), projects, s.sealedAt), s.sig);
-}
 
 export interface PairSubject { peerId: string; keyId: string | null; login: string | null; address: string }
-/** What the seal of a pair binds besides its identity. */
-export interface PairTrust { state: "active" | "paused"; open: boolean }
+/** What the seal of a pair binds besides its identity. `noReview` (etap 6) = answers to this person leave without the
+ *  person here's "Send"; signed only when true. */
+export interface PairTrust { state: "active" | "paused"; open: boolean; noReview?: boolean }
 export interface PairStateSubject extends PairSubject {
-  state: string; alwaysOpenQuestions?: boolean; keyChangedFrom?: string | null;
+  state: string; alwaysOpenQuestions?: boolean; keyChangedFrom?: string | null; holdAnswers?: boolean;
 }
 
 export function pairPayload(selfKeyId: string, p: PairSubject, sealedAt: number): string {
@@ -99,13 +85,14 @@ export function pairPayload(selfKeyId: string, p: PairSubject, sealedAt: number)
 
 export function pairStatePayload(selfKeyId: string, p: PairSubject, t: PairTrust, sealedAt: number): string {
   return canonicalJson({ d: PAIR_STATE_DOMAIN, selfKeyId, peerId: p.peerId, keyId: p.keyId, login: p.login, address: p.address,
-    state: t.state, alwaysOpenQuestions: t.open, sealedAt });
+    state: t.state, alwaysOpenQuestions: t.open, ...(t.noReview ? { noReview: true } : {}), sealedAt });
 }
 
 /** The trust state a seal binds: a changed key counts as the state it came from; null = a state that carries no trust. */
 export function pairTrustOf(p: PairStateSubject): PairTrust | null {
   const s = p.state === "key-changed" ? (p.keyChangedFrom ?? "active") : p.state;
-  return s === "active" || s === "paused" ? { state: s, open: p.alwaysOpenQuestions === true } : null;
+  return s === "active" || s === "paused"
+    ? { state: s, open: p.alwaysOpenQuestions === true, ...(p.holdAnswers === false ? { noReview: true } : {}) } : null;
 }
 
 /** What a content seal binds: the task, its pair, which field and the exact text (by hash). */
@@ -151,19 +138,20 @@ const sealShape = (s: { v?: unknown; sealedAt?: unknown; sig?: unknown } | null 
 const pairSealShape = (s: { v?: unknown; sealedAt?: unknown; sig?: unknown } | null | undefined): s is PairSeal =>
   !!s && (s.v === 1 || s.v === 2) && typeof s.sealedAt === "number" && Number.isFinite(s.sealedAt) && typeof s.sig === "string" && SIG_RE.test(s.sig);
 
-const PAIR_TRUSTS: readonly PairTrust[] = [{ state: "active", open: false }, { state: "active", open: true },
-  { state: "paused", open: false }, { state: "paused", open: true }];
+const PAIR_TRUSTS: readonly PairTrust[] = (["active", "paused"] as const).flatMap((state) =>
+  [false, true].flatMap((open) => [{ state, open }, { state, open, noReview: true }]));
+const sameTrust = (a: PairTrust, b: PairTrust) => a.state === b.state && a.open === b.open && !!a.noReview === !!b.noReview;
 
 /** What the seal of a pair proves: `state` = this installation key sealed the pair with its current key, login,
- *  address, trust state and `alwaysOpenQuestions`; `pair` = it sealed the pair itself, but over another state or before
- *  states were sealed (read as paused); `none` = no valid seal of this key. */
+ *  address, trust state, `alwaysOpenQuestions` and "Send without review"; `pair` = it sealed the pair itself, but over
+ *  another state or before states were sealed (read as paused); `none` = no valid seal of this key. */
 export function pairSealCheck(signer: Signer, p: PairStateSubject & { pairSeal?: PairSeal | null }): "state" | "pair" | "none" {
   const s = p.pairSeal;
   if (!pairSealShape(s) || !p.keyId || !p.login) return "none";
   if (s.v === 1) return verifyP256(signer.publicJwk(), pairPayload(signer.keyId(), p, s.sealedAt), s.sig) ? "pair" : "none";
   const now = pairTrustOf(p);
   if (now && verifyP256(signer.publicJwk(), pairStatePayload(signer.keyId(), p, now, s.sealedAt), s.sig)) return "state";
-  const other = PAIR_TRUSTS.some((t) => (!now || t.state !== now.state || t.open !== now.open)
+  const other = PAIR_TRUSTS.some((t) => (!now || !sameTrust(t, now))
     && verifyP256(signer.publicJwk(), pairStatePayload(signer.keyId(), p, t, s.sealedAt), s.sig));
   return other ? "pair" : "none";
 }

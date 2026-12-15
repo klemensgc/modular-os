@@ -8,6 +8,9 @@ import Testing
 @testable import MOCore
 @testable import moduleONE
 
+/// One answer of a poster (the refusing poster answers synchronously).
+private final class ResultBox: @unchecked Sendable { var value: LocalHTTPResult? }
+
 /// Voice bridge stand-in: records what the widget asks for; recording events are sent by the test.
 private final class Bridge: WidgetVoiceBridge {
   var starts: [String] = []
@@ -35,7 +38,8 @@ private final class Poster: DaemonPoster, @unchecked Sendable {
   var questions: [[String: Any]] {
     lock.lock()
     defer { lock.unlock() }
-    return bodies.filter { $0["_path"] as? String == CommanderRoute.plan.rawValue }
+    // WP-SUPERAGENT-CC §3.1: pytanie z kapsuły idzie do sesji dnia Superagenta (nie do planu Glauki).
+    return bodies.filter { $0["_path"] as? String == SuperagentSessionClient.path }
   }
 }
 
@@ -95,9 +99,10 @@ struct GlaukaVoiceChatTests {
   private func expectOnlyB(_ chatB: String) {
     let q = poster.questions
     #expect(q.count == 1)
-    #expect(q.first?["message"] as? String == "bravo question")
-    #expect(q.first?["conversationId"] as? String == chatB)
-    #expect(!q.contains { ($0["message"] as? String)?.contains("alpha") == true })
+    #expect(q.first?["text"] as? String == "bravo question" && q.first?["from"] as? String == "owl")
+    #expect(q.first?["voice"] as? Bool == true)
+    #expect(pet.store.conversation.conversationId == chatB)
+    #expect(!q.contains { ($0["text"] as? String)?.contains("alpha") == true })
     #expect(pet.store.conversation.phase == .thinking)
   }
 
@@ -120,6 +125,19 @@ struct GlaukaVoiceChatTests {
     engineText(r.a, "alpha question")
     voice.onCapsuleText?("alpha question", r.a)
     expectOnlyB(r.chatB)
+  }
+
+  /// The default client of the owl never reaches the real service port in a test run, even when a test drives
+  /// `GlaukaPetController.shared` without replacing `client` (outside tests: `LocalDaemonPoster` on the service port).
+  @Test func defaultPosterRefusesInTestRun() {
+    #expect(TestRun.isActive)
+    #expect(GlaukaPetController.defaultPoster(test: true, port: 47823) is GlaukaPetController.RefusingPoster)
+    #expect((GlaukaPetController.defaultPoster(test: false, port: 47999) as? LocalDaemonPoster)?.port == 47999)
+    let got = ResultBox()
+    GlaukaPetController.defaultPoster(test: true, port: 47823).postJSON(path: "/api/superagent/session", body: Data(), timeoutMs: 1) {
+      got.value = $0
+    }
+    #expect(got.value == .failed(timeout: false), "answered at once, without a connection")
   }
 
   @Test func textWithoutRecordingIdIsDropped() throws {

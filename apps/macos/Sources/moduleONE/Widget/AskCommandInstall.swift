@@ -1,6 +1,7 @@
-// Etap 4: „Install /ask” — stan i kliki (`AskCommandModel`, MOCore) z prawdziwym CLI usługi (`HooksMonitor.shared.cli`)
-// i trasą `agent/settings` panelu People. Jeden egzemplarz dla trzech miejsc: People pod wcięciem
-// (`RightSurfacePeopleView.askRow`), wiersz „/ask in Claude” w Settings › Multiplayer (`MultiplayerAgentAnswerSection`)
+// Etap 4 / WP-MP6: „Install /ask” (Claude Code i Codex) — stan i kliki (`AskCommandModel`, MOCore) z prawdziwym CLI
+// usługi (`HooksMonitor.shared.cli`) i trasą `agent/settings` panelu People. Jeden egzemplarz dla czterech miejsc: People
+// pod wcięciem (`RightSurfacePeopleView.askRow`), wiersz „/ask” grupy „Your agent” w Settings › Multiplayer
+// (`MultiplayerAgentAnswerSection`), „Turn on” karty pierwszego startu
 // i polecenie `modularos` (`do ask.install`, `do ask.uninstall`, `get ask.command` w `AppOpsSettingsBackend`).
 import Foundation
 import MOCore
@@ -10,23 +11,43 @@ final class AskCommandInstall: ObservableObject {
   static let shared = AskCommandInstall()
 
   @Published private(set) var phase: AskCommandModel.Phase = .unknown
+  /// Część Codexa z ostatniego `ask-link` i czy część Claude Code jest (wiersz „/ask” w ustawieniach).
+  @Published private(set) var codex: String?
+  @Published private(set) var claude = false
+
+  /// Obecność katalogu .claude nie dowodzi instalacji. Używamy tego samego PATH co demon i tych samych
+  /// znanych lokalizacji, które sprawdza ekran konfiguracji. Sprawdzanie plików tylko w tle.
+  static func codexOnly(codexDirectory: Bool, claudeOnDisk: Bool, path: String?, executable: (String) -> Bool) -> Bool {
+    guard !claudeOnDisk,
+          path?.split(separator: ":").contains(where: { executable(String($0) + "/claude") }) != true else { return false }
+    return codexDirectory || CodexChoice.onPath(path, exists: executable)
+  }
+
   private lazy var model: AskCommandModel = {
     let m = AskCommandModel(deps: AskCommandModel.Deps(
-      askLink: { c in HooksMonitor.shared.cli.map { $0.askLink(c) } },
-      commandInstalled: {
-        guard let cli = HooksMonitor.shared.cli, case let .success(s) = cli.agentLinkStatus() else { return nil }
+      codexOnly: {
+        Self.codexOnly(codexDirectory: CodexPresence.codexDir, claudeOnDisk: HubController.claudeOnDisk(home: NSHomeDirectory()),
+                       path: HooksMonitor.shared.cli?.environment["PATH"], executable: { FileManager.default.isExecutableFile(atPath: $0) })
+      },
+      askLink: { c, only in HooksMonitor.shared.cli.map { $0.askLink(c, codexOnly: only) } },
+      commandInstalled: { only in
+        guard let cli = HooksMonitor.shared.cli, case let .success(s) = cli.agentLinkStatus(codexOnly: only) else { return nil }
         return s.command == "installed" || s.command == "outdated"
       },
-      installCommand: {
-        guard let cli = HooksMonitor.shared.cli, case .success = cli.agentLink(.install(dryRun: false, expect: nil)) else { return false }
-        return true
+      installCommand: { only in
+        guard let cli = HooksMonitor.shared.cli,
+              case let .success(doc) = cli.agentLink(.install(dryRun: false, expect: nil), codexOnly: only) else { return false }
+        return doc.result == .installed || doc.result == .unchanged
       },
       agentAsks: { on, done in RightSurfaceStore.shared.people.setAgentAsks(on) { ok in DispatchQueue.main.async { done(ok) } } },
+      readAgentAsks: { done in RightSurfaceStore.shared.people.readAgentAsks { on in DispatchQueue.main.async { done(on) } } },
       background: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) },
       main: { DispatchQueue.main.async(execute: $0) }))
     m.changed = { [weak self, weak m] in
       guard let self, let m else { return }
       self.phase = m.phase
+      self.codex = m.codex
+      self.claude = m.claude
     }
     return m
   }()

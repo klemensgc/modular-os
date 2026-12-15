@@ -85,6 +85,8 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
   private var menuOpen = false
   private var shownEntries: [StatusMenuEntry] = []
   private var headerLinked = false
+  private var lastJump = 0
+  private var jumpNotice: String?
   private var hooksToken: UUID?
   private var observers: [UUID: () -> Void] = [:]
 
@@ -297,7 +299,11 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
 
   func menuWillOpen(_ menu: NSMenu) { menuOpen = true }
 
-  func menuDidClose(_ menu: NSMenu) { menuOpen = false }
+  func menuDidClose(_ menu: NSMenu) {
+    menuOpen = false
+    // Wynik skoku, który przyszedł po zamknięciu menu, czeka do następnego otwarcia.
+    jumpNotice = nil
+  }
 
   /// Wejście układu z bieżącego stanu.
   func input() -> StatusMenuInput {
@@ -313,14 +319,11 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
     i.remoteSignIn = plugins.isOn(.phone) && RemoteWiring.shared.menuLine
     i.glauka = plugins.isOn(.glauka)
     i.gallery = plugins.isOn(.gallery)
-    if i.glauka {
-      // Galeria 2A: „Perspective ▸” zasilone listą włączonych doradców (puste = pozycji nie ma).
-      i.advisors = GlaukaPerspectiveMenu.shared.names
-      i.perspective = GlaukaPerspectiveMenu.shared.activeName
-      i.advisorsNeedClaude = GlaukaPerspectiveMenu.shared.needsClaude
-    }
     i.secretsActive = plugins.isOn(.secrets) ? VaultWiring.shared.activeCount : nil
     i.notch = notchMenu()
+    i.multiplayer = plugins.isOn(.multiplayer)
+    i.widgetShown = widgetShown
+    i.focusNotice = jumpNotice
     i.waitingCount = MultiplayerWiring.shared.waitingCount
     i.routinesDue = badges.routinesDue
     i.agentSwitch = AgentSwitch.standard.enabled
@@ -347,6 +350,9 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
   /// Klik w wiersz „N requests are waiting for you”: otwiera czekającą prośbę (People pod wcięciem albo Settings ›
   /// Multiplayer). Ukrytej sowy nie przywraca.
   @objc func openWaiting(_ sender: Any?) { MultiplayerWiring.shared.openWaiting() }
+
+  /// Ta sama powierzchnia co przy sowie, także przed pierwszą parą i przy wyłączonym widgecie.
+  @objc func openPeople(_ sender: Any?) { MultiplayerWiring.shared.openPeople() }
 
   /// Klik w pozycję „Visible in the notch”: przełącza od razu, bez pytań (pas przelicza się z obserwatora).
   @objc func toggleNotch(_ sender: NSMenuItem) {
@@ -403,10 +409,14 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
   /// „Update modularOS…”, „Restart to update…” albo „Couldn't prepare the update · Details” — `GitUpdater` wie, co pokazać.
   @objc func updateApp(_ sender: Any?) { GitUpdater.shared.menuAction() }
 
-  /// Skok do terminala czekającego agenta (jak klik w widgecie, UX1 P1).
+  /// Skok do sesji z podmenu albo z wiersza czekającego agenta, także do rozmowy w aplikacji Codex.
   @objc func jumpToAgent(_ sender: NSMenuItem) {
-    guard let id = sender.representedObject as? String else { return }
-    AgentFocusClient.live(port: { [weak self] in self?.port ?? AppConfig.paths.port }).focus(agentId: id) { o in
+    lastJump &+= 1
+    let jump = lastJump
+    Self.focus(sender, via: .live(port: { [weak self] in self?.port ?? AppConfig.paths.port })) { [weak self] o in
+      guard let self, self.lastJump == jump else { return }
+      self.jumpNotice = AgentFocus.notice(o)
+      if self.menuOpen { self.rebuild() }
       switch o {
       case .focused:
         log("menu.focus ok")
@@ -419,6 +429,12 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
         TestRun.beep()
       }
     }
+  }
+
+  /// Test i menu wybierają tę samą sesję. Link do rozmowy, uprawnienia oraz aktywowanie Codexa obsługuje usługa.
+  static func focus(_ sender: NSMenuItem, via client: AgentFocusClient, done: @escaping (AgentFocusOutcome) -> Void) {
+    guard let id = sender.representedObject as? String, !id.isEmpty else { return }
+    client.focus(agentId: id, done: done)
   }
 
   @objc func repairDriver(_ sender: Any?) { AppActions.shared.repairDriver?() }
@@ -496,7 +512,7 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
 
   @objc func openNotes(_ sender: Any?) { HubWindow.show(.learn) }
 
-  /// „Talk to the modularOS guide…”: pole przewodnika z przygotowanym tekstem (agent rusza dopiero po „Start”).
+  /// „Open Superagent…”: sesja dnia Superagenta w Terminal.app (otwarcie, wznowienie albo wysunięcie okna).
   @objc func askClaude(_ sender: Any?) { HubController.askClaudeFromMenu() }
 
   @objc func healthCheck(_ sender: Any?) { HubWindow.show(.thisMac) }

@@ -3,8 +3,9 @@
 // „Sam removed · Undo” na dole) i rozmową po prawej. Klik w sowę otwiera ostatnią rozmowę od razu. Rozmowa: nagłówek
 // (imię, Mac drobno, tarcza tożsamości, menu „⋯” osoby), dymki (moje po prawej, ich po lewej), jedna linia stanu pod
 // moją ostatnią wiadomością, dymek-zastępca, gdy agent pracuje, odpowiedź agenta z metką sesji, „1 item hidden · Show”
-// pod wiadomością z zakrytym fragmentem, wpisy próśb (Allow · Always allow · Decline i reszta) i jedno pole na dole
-// (Enter wysyła do agenta tej osoby). Nakładka „+ Invite” (Maki tej samej sieci), karta „Connect with” po otwarciu
+// pod wiadomością z zakrytym fragmentem, wpisy próśb (Let my agent answer · Always for Nora · Decline; szkic: Send ·
+// Edit · Don’t send; „nie wiem”: Answer yourself · Don’t send) i jedno pole na dole z „Ask my agent” i „Send”
+// (WP-SUPERAGENT-CC §1.2, §16: „Ask my agent” tylko kursorem; Enter w polu wysyła wiadomość do osoby jak „Send”, `PeopleCompose.enterSends`). Nakładka „+ Invite” (Maki tej samej sieci), karta „Connect with” po otwarciu
 // linku i karta pierwszego startu stoją w tym samym panelu. Etap 4 (`/ask`): prośba agenta tego Maca czekająca na
 // „Send” to wpis rozmowy jak karta prośby (Send · Not now), osoba z taką prośbą ma kropkę w kolumnie, a „Install /ask”
 // (jedno zdanie o skutku, potem „Undo”) stoi pod „⋯” w stopce kolumny obok „+ Invite”. Model, odczyty i wysyłka: `RightPeople`, `RightThread`,
@@ -17,15 +18,17 @@ import SwiftUI
 struct RightSurfacePeopleActions {
   /// Klik w osobę w kolumnie: rozmowa z nią (z polem wiadomości).
   var person: (String) -> Void = { _ in }
-  /// Strzałka wysyłki w polu (ta sama droga co Enter w polu).
+  /// „Send” w polu: zwykła wiadomość do osoby (`ask-person`).
   var ask: () -> Void = {}
+  /// „Ask my agent” w polu: tekst idzie do sesji dnia Superagenta jako polecenie tej osoby (§1.2).
+  var askAgent: () -> Void = {}
+  /// „Open” przy zdaniu pod polem: sesja dnia Superagenta (focus albo wznowienie).
+  var openSuperagent: () -> Void = {}
   var copy: (String) -> Void = { _ in }
   /// Tarcza w nagłówku rozmowy: tożsamość pokazana albo schowana.
   var shield: () -> Void = {}
-  /// „Give to my agent” pod odpowiedzią: lista własnych sesji (nic nie wpisuje).
-  var give: (String) -> Void = { _ in }
-  /// Klik w sesję na liście: tekst odpowiedzi do tej sesji bez Entera.
-  var giveTo: (String) -> Void = { _ in }
+  /// „Continue in Superagent” pod odpowiedzią (stała linia do sesji dnia, §4.5; nic nie wkleja).
+  var continueIn: (String) -> Void = { _ in }
   /// Etap 4: „Send” i „Not now” przy prośbie agenta tego Maca w rozmowie (`agent/ask/{id}/send|decline`).
   var askSend: (String, String?) -> Void = { _, _ in }
   var askDecline: (String) -> Void = { _ in }
@@ -47,13 +50,19 @@ struct RightSurfacePeopleActions {
   var earlier: () -> Void = {}
   /// „Show” / „Hide” przy zakrytym fragmencie mojej wiadomości (oryginał tylko w pamięci aplikacji).
   var reveal: (String) -> Void = { _ in }
-  /// Wpis prośby: „Allow” / „Always allow”.
+  /// Wpis prośby: „Let my agent answer” / „Always for <imię>”.
   var allow: (String, Bool) -> Void = { _, _ in }
+  /// „Decline” (zgoda) i „Don’t send” (szkic, „nie wiem”).
   var decline: (String) -> Void = { _ in }
-  /// „Start an agent” przy propozycji pracy.
-  var start: (String) -> Void = { _ in }
-  /// „Send” przy odpowiedzi trzymanej do przejrzenia.
-  var sendHeld: (String) -> Void = { _ in }
+  /// „Send” przy szkicu odpowiedzi.
+  var sendHeld: (String, UUID) -> Void = { _, _ in }
+  /// Ponowny odczyt szkicu, bez wysyłki.
+  var retryDraft: (String) -> Void = { _ in }
+  /// WP-MP6: „Edit” przy szkicu — pełna karta tej prośby od razu w edycji szkicu; przy „nie wiem” ta sama droga
+  /// otwiera pole „Answer yourself”.
+  var edit: (String) -> Void = { _ in }
+  /// WP-MP6: „Show steps” / „Hide steps” pod dymkiem roboczym mojego agenta.
+  var steps: (String) -> Void = { _ in }
   /// „Stop” przy pracy mojego agenta dla tej osoby.
   var stop: (String) -> Void = { _ in }
   /// „What it can do”.
@@ -69,7 +78,7 @@ struct RightSurfacePeopleActions {
   var setupDismiss: () -> Void = {}
   /// „Connect” / „Cancel” na karcie linku otwartego z `modularos://`.
   var connectLink: () -> Void = { RightSurfaceStore.shared.connectLink() }
-  var cancelLink: () -> Void = { MultiplayerInviteBox.shared.invite.cancelCard() }
+  var cancelLink: () -> Void = { RightSurfaceStore.shared.cancelLink() }
   /// „Connect” na karcie „<imię> opened your invite”: `peers/accept` z kluczem z karty.
   var consentConnect: (RightPeopleLinkInvite) -> Void = { RightSurfaceStore.shared.people.connect($0) }
   var consentDecline: (RightPeopleLinkInvite) -> Void = { RightSurfaceStore.shared.people.decline($0) }
@@ -96,12 +105,33 @@ struct RightPeopleInviteSheet: Equatable {
   var macs: [MultiplayerNearby.Row]
 }
 
-/// Karta „Connect with” po otwarciu linku z zaproszeniem.
-struct RightPeopleConnectCard: Equatable {
-  var name: String
-  var host: String
-  var joining: Bool
-  var sentence: String?
+/// Osobna droga zaproszonego. Tylko dwa pierwsze kroki są wspólne z zapraszającym.
+/// Nazwa i host pozostają widoczne przez logowanie. „Connect” jest osobnym gestem także po powrocie.
+enum RightPeopleConnectCard: Equatable {
+  enum Action: Equatable {
+    case prerequisite(RightPeopleSetup.Go, String)
+    case connect, waiting, sending
+  }
+  case link(name: String, host: String, text: String, action: Action)
+  case result(String)
+
+  static func make(_ invite: MultiplayerInviteModel, setup: MultiplayerSetupFlow?, on: Bool) -> Self? {
+    guard let name = invite.cardName, let host = invite.cardHost else {
+      return invite.sentence.map { .result($0.text) }
+    }
+    let copy = MultiplayerInviteModel.Copy.self
+    if invite.joining {
+      return .link(name: name, host: host, text: invite.waitingToJoin ? "Starting Multiplayer…" : copy.cardSafe,
+                   action: invite.waitingToJoin ? .waiting : .sending)
+    }
+    if let f = setup, f.step == .getTailscale || f.step == .signIn,
+       let card = f.card, let button = card.button, let go = RightPeopleSetup.go(f.step) {
+      return .link(name: name, host: host, text: card.text, action: .prerequisite(go, button))
+    }
+    let detail = on ? copy.cardSafe : copy.turnsOn(name)
+    let text = [invite.sentence?.text, detail].compactMap { $0 }.joined(separator: " ")
+    return .link(name: name, host: host, text: text, action: .connect)
+  }
 }
 
 private typealias T = RightMessageTokens
@@ -133,10 +163,14 @@ struct RightSurfacePeopleView: View {
   var width: CGFloat = SurfaceTokens.peopleWidth
   var actions = RightSurfacePeopleActions()
   var measured: (CGFloat) -> Void = { _ in }
+  /// Dolna krawędź pola rozmowy w układzie panelu (test wysokości `threadBody`).
+  var fieldBottom: (CGFloat) -> Void = { _ in }
   /// Pełna karta prośby do Twojego agenta (stara droga, „More…”): stoi zamiast kolumny i rozmowy.
   var request: RightSurfacePeopleRequest?
   /// Wpisy próśb w rozmowie (z `RightThreadConsent`).
   var consent: (RightThreadEntry) -> RightThreadConsentView? = { _ in nil }
+  /// WP-MP6: kroki agenta pod dymkiem roboczym (nil = zwinięte).
+  var steps: (String) -> [String]? = { _ in nil }
   /// Stopka „Undo”.
   var banner: MPRemoveBanner?
   /// Nakładka „+ Invite” (nil = zamknięta).
@@ -147,7 +181,12 @@ struct RightSurfacePeopleView: View {
   var setup: MultiplayerSetupFlow?
   /// Etap 4: stan „Install /ask” (`AskCommandInstall.shared.phase`) i stopka „⋯” kolumny otwarta.
   var askPhase: AskCommandModel.Phase = .unknown
+  /// Część Codexa z ostatniego `ask-link` (zdanie po instalacji obiecuje `$ask` tylko z nią).
+  var askCodex: String?
+  var askClaude = false
   var moreOpen = false
+  /// Samodzielne okno zamykamy bez zmiany preferencji widoczności w widgecie.
+  var close: (() -> Void)?
   /// Strefa godzin i dni w rozmowie.
   var zone: TimeZone = .current
   @State private var hover: String?
@@ -173,6 +212,8 @@ struct RightSurfacePeopleView: View {
     return min(SurfaceTokens.peopleMaxHeight, max(SurfaceTokens.peopleMinHeight, want.rounded(.up)))
   }
 
+  private static let space = "people-surface"
+
   private var surface: some View {
     let h = height
     return HStack(spacing: 0) {
@@ -188,6 +229,8 @@ struct RightSurfacePeopleView: View {
     .onChange(of: h) { measured(h) }
     .onPreferenceChange(ThreadContentKey.self) { threadContent = $0 }
     .onPreferenceChange(ThreadFixedKey.self) { threadFixed = $0 }
+    .onPreferenceChange(ThreadFieldBottomKey.self) { fieldBottom($0) }
+    .coordinateSpace(name: Self.space)
     .background(SurfaceUI.shape().fill(SurfaceUI.fill)
       .shadow(color: .black.opacity(SurfaceTokens.shadowAlpha), radius: SurfaceTokens.shadowBlur / 2, y: SurfaceTokens.shadowY))
     .clipShape(SurfaceUI.shape())
@@ -204,13 +247,13 @@ struct RightSurfacePeopleView: View {
           .frame(width: P.head.width, height: P.head.height)
         Text(verbatim: "People").font(WidgetUI.sans(13, .semibold)).foregroundStyle(WidgetUI.tx).lineLimit(1)
         Spacer(minLength: 2)
-        Button { actions.hide() } label: {
-          Text(verbatim: "Hide").font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim)
+        Button(action: close ?? actions.hide) {
+          Text(verbatim: close == nil ? "Hide" : "Close").font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim)
         }
         .buttonStyle(.plain)
         .focusable(false)
-        .help(NotchVisibilityCopy.hideHelp)
-        .accessibilityLabel(NotchVisibilityCopy.hide)
+        .help(close == nil ? NotchVisibilityCopy.hideHelp : "Close People")
+        .accessibilityLabel(close == nil ? NotchVisibilityCopy.hide : "Close People")
       }
       .frame(height: P.row)
       ScrollView(.vertical, showsIndicators: false) {
@@ -221,7 +264,7 @@ struct RightSurfacePeopleView: View {
       Spacer(minLength: 0)
       if let b = banner { undoBanner(b) }
       // Przed włączeniem (karta pierwszego startu) zapraszać nie ma kogo: „+ Invite” wraca w kroku 4.
-      if setup == nil {
+      if setup == nil, connect == nil {
         if moreOpen, Self.askOffered(askPhase) { askFooter }
         HStack(spacing: 0) {
           Button { actions.invite() } label: {
@@ -243,7 +286,7 @@ struct RightSurfacePeopleView: View {
             }
             .buttonStyle(.plain)
             .focusable(false)
-            .help(moreOpen ? "Close" : "/ask in Claude")
+            .help(moreOpen ? "Close" : "Ask from your agent")
             .accessibilityLabel(moreOpen ? "Close more" : "More")
           }
         }
@@ -301,7 +344,7 @@ struct RightSurfacePeopleView: View {
   /// skończyła lub nie wyszła (zainstalowane wcześniej i stan nieznany: bez „⋯”).
   static func askOffered(_ p: AskCommandModel.Phase) -> Bool {
     switch p {
-    case .offer, .working, .done, .failed: return true
+    case .offer, .working, .removing, .done, .failed, .removalFailed, .filesOnly: return true
     case .unknown, .installed: return false
     }
   }
@@ -318,19 +361,25 @@ struct RightSurfacePeopleView: View {
         Button(AskCommandModel.button) { actions.askInstall() }
           .moButton(.primary, size: .small, arrow: false)
           .focusable(false)
-      case .working:
-        Text(verbatim: AskCommandModel.working).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim)
+      case .working, .removing:
+        Text(verbatim: askPhase == .removing ? AskCommandModel.removing : AskCommandModel.working).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim)
           .fixedSize(horizontal: false, vertical: true)
       case .done:
-        Text(verbatim: AskCommandModel.doneLine).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx2)
+        Text(verbatim: AskCommandModel.doneSentence(codex: askCodex, claude: askClaude)).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx2)
           .fixedSize(horizontal: false, vertical: true)
         Button(AskCommandModel.undo) { actions.askUndo() }
           .moButton(.quiet, size: .small)
           .focusable(false)
-      case let .failed(line):
+      case let .filesOnly(line):
         Text(verbatim: line).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx2)
           .fixedSize(horizontal: false, vertical: true)
-        Button("Try again") { actions.askInstall() }
+        Button("Turn on /ask") { actions.askInstall() }
+          .moButton(.quiet, size: .small)
+          .focusable(false)
+      case let .failed(line), let .removalFailed(line):
+        Text(verbatim: line).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx2)
+          .fixedSize(horizontal: false, vertical: true)
+        Button("Try again") { if askPhase.retryRemoval { actions.askUndo() } else { actions.askInstall() } }
           .moButton(.quiet, size: .small)
           .focusable(false)
       case .unknown, .installed:
@@ -342,7 +391,7 @@ struct RightSurfacePeopleView: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(WidgetUI.card))
     .accessibilityElement(children: .contain)
-    .accessibilityLabel("/ask in Claude")
+    .accessibilityLabel("Ask from your agent")
   }
 
   /// „Sam removed · Undo” z paskiem czasu albo „Couldn’t remove Sam yet · retrying”.
@@ -378,7 +427,13 @@ struct RightSurfacePeopleView: View {
   // MARK: prawa strona
 
   @ViewBuilder private func pane(height h: CGFloat) -> some View {
-    if let f = setup, let c = f.card {
+    if let c = connect {
+      VStack(alignment: .leading, spacing: P.gap) {
+        connectCard(c)
+        Spacer(minLength: 0)
+      }
+      .padding(P.pad)
+    } else if let f = setup, let c = f.card {
       VStack(alignment: .leading, spacing: P.gap) {
         setupCard(f, c)
         Spacer(minLength: 0)
@@ -395,7 +450,7 @@ struct RightSurfacePeopleView: View {
     } else {
       VStack(alignment: .leading, spacing: P.gap) {
         cards
-        if model.people.isEmpty && !model.consentWaiting && connect == nil {
+        if model.people.isEmpty && !model.consentWaiting {
           Text(verbatim: "No one here yet. Invite someone with + Invite.").font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim)
         } else if !model.people.isEmpty {
           Text(verbatim: "Pick someone on the left.").font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim)
@@ -406,9 +461,8 @@ struct RightSurfacePeopleView: View {
     }
   }
 
-  /// Karty nad rozmową: zgoda na parę, link otwarty z `modularos://`, „Connected with …”.
+  /// Karty nad rozmową: zgoda na parę, „Connected with …”.
   @ViewBuilder private var cards: some View {
-    if let c = connect { connectCard(c) }
     if let c = model.linkInvite {
       linkConsentCard(c)
     } else if let c = model.codeConsent {
@@ -511,21 +565,28 @@ struct RightSurfacePeopleView: View {
   /// Link otwarty z `modularos://`: imię, Mac, jedno zdanie, „Connect” i „Cancel” (nic nie łączy bez kliknięcia).
   private func connectCard(_ c: RightPeopleConnectCard) -> some View {
     card {
-      Text(verbatim: "Connect with \(c.name)").font(WidgetUI.sans(13, .semibold)).foregroundStyle(WidgetUI.tx)
-        .lineLimit(1)
-      Text(verbatim: c.host).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim).lineLimit(1).truncationMode(.middle)
-      if let s = c.sentence {
-        Text(verbatim: s).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx2).fixedSize(horizontal: false, vertical: true)
-      }
-      HStack(spacing: 8) {
-        Button(c.joining ? RightPeopleLinkInvite.connecting : RightPeopleLinkInvite.connect) { actions.connectLink() }
-          .moButton(.primary, size: .small, arrow: false)
-          .focusable(false)
-          .disabled(c.joining)
-        Button("Cancel") { actions.cancelLink() }
-          .moButton(.quiet, size: .small)
-          .focusable(false)
-        Spacer(minLength: 0)
+      switch c {
+      case let .link(name, host, text, action):
+        Text(verbatim: "Connect with \(name)").font(WidgetUI.sans(13, .semibold)).foregroundStyle(WidgetUI.tx)
+          .lineLimit(1)
+        Text(verbatim: host).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim).lineLimit(1).truncationMode(.middle)
+        Text(verbatim: text).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx2).fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 8) {
+          if case let .prerequisite(go, button) = action {
+            Button(button) { actions.setupGo(go) }
+              .moButton(.primary, size: .small, arrow: false).focusable(false)
+          } else {
+            Button(action == .connect ? RightPeopleLinkInvite.connect : RightPeopleLinkInvite.connecting) { actions.connectLink() }
+              .moButton(.primary, size: .small, arrow: false).focusable(false).disabled(action != .connect)
+          }
+          if action != .sending {
+            Button("Cancel") { actions.cancelLink() }.moButton(.quiet, size: .small).focusable(false)
+          }
+          Spacer(minLength: 0)
+        }
+      case let .result(text):
+        Text(verbatim: text).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx2).fixedSize(horizontal: false, vertical: true)
+        Button("Close") { actions.cancelLink() }.moButton(.quiet, size: .small).focusable(false)
       }
     }
   }
@@ -612,8 +673,10 @@ struct RightSurfacePeopleView: View {
   // MARK: rozmowa
 
   private func threadBody(_ t: RightThreadView, height h: CGFloat) -> some View {
+    // Okno dymków bierze cały wolny budżet, więc pole stoi zawsze przy dolnej krawędzi panelu; krótka rozmowa
+    // stoi przy polu (dół), pusta przestrzeń nad nią (WP-MP6 S1, I4).
     let budget = h - 2 * P.pad - 2 * P.gap - threadFixed
-    let shown = max(P.threadMin, min(threadContent, budget))
+    let shown = max(P.threadMin, budget)
     let rows = t.rows ?? []
     return VStack(alignment: .leading, spacing: P.gap) {
       VStack(alignment: .leading, spacing: 8) {
@@ -644,16 +707,20 @@ struct RightSurfacePeopleView: View {
             Color.clear.frame(height: 1).id("end")
           }
           .frame(width: room, alignment: .topLeading)
+          // Pomiar przed `minHeight`: inaczej wysokość panelu zapada się na raz osiągniętej wartości.
           .background(GeometryReader { g in Color.clear.preference(key: ThreadContentKey.self, value: g.size.height) })
+          .frame(minHeight: shown, alignment: .bottom)
         }
         .defaultScrollAnchor(.bottom)
         .frame(width: room, height: shown)
         .onChange(of: rows.count) { proxy.scrollTo("end", anchor: .bottom) }
-        .onChange(of: t.give) { if t.give != nil { proxy.scrollTo("end", anchor: .bottom) } }
+        .onChange(of: t.continued) { if t.continued != nil { proxy.scrollTo("end", anchor: .bottom) } }
       }
       threadField(t)
-        .background(GeometryReader { g in Color.clear.preference(key: ThreadFixedKey.self, value: g.size.height) })
-      Spacer(minLength: 0)
+        .background(GeometryReader { g in
+          Color.clear.preference(key: ThreadFixedKey.self, value: g.size.height)
+            .preference(key: ThreadFieldBottomKey.self, value: g.frame(in: .named(Self.space)).maxY)
+        })
     }
     .padding(P.pad)
     .accessibilityElement(children: .contain)
@@ -754,11 +821,11 @@ struct RightSurfacePeopleView: View {
     case let .tools(id, answer):
       VStack(alignment: .leading, spacing: 6) {
         HStack(spacing: 8) {
-          Button(RightThread.give) { actions.give(id) }
+          Button(RightThread.continueWord) { actions.continueIn(id) }
             .moButton(.secondary, size: .small)
             .fullOutline()
             .focusable(false)
-            .help("Type this answer into one of your sessions, without sending it")
+            .help("Your Superagent picks up this answer · nothing is pasted")
           Button(RightThread.copy) { actions.copy(answer) }
             .moButton(.quiet, size: .small)
             .focusable(false)
@@ -766,13 +833,12 @@ struct RightSurfacePeopleView: View {
           Spacer(minLength: 0)
         }
         .frame(height: T.buttonRow)
-        if let g = t.give, g.taskId == id { giveList(g) }
+        if let c = t.continued, c.taskId == id {
+          Text(verbatim: c.text).font(WidgetUI.sans(12)).foregroundStyle(tone(c.tone))
+            .fixedSize(horizontal: false, vertical: true)
+        }
       }
       .frame(width: room, alignment: .leading)
-    case let .given(text):
-      Text(verbatim: text).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx2)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(width: room, alignment: .leading)
     case let .fix(mine, fix, button):
       HStack(spacing: 8) {
         if mine { Spacer(minLength: 0) }
@@ -799,6 +865,10 @@ struct RightSurfacePeopleView: View {
       Text(verbatim: a.text.isEmpty ? "(empty)" : a.text).font(WidgetUI.sans(13)).foregroundStyle(WidgetUI.tx)
         .fixedSize(horizontal: false, vertical: true)
         .textSelection(.enabled)
+      if let error = model.askErrors[a.askId] {
+        Text(verbatim: error).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx2)
+          .fixedSize(horizontal: false, vertical: true)
+      }
       HStack(spacing: 6) {
         Button(RightThread.askSendButton) { actions.askSend(a.askId, a.confirm) }
           .moButton(.primary, size: .small, arrow: false)
@@ -832,11 +902,24 @@ struct RightSurfacePeopleView: View {
       HStack(spacing: 8) {
         Text(verbatim: text).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim).lineLimit(1)
         if let id = stop {
+          Button(steps(id) == nil ? RightThread.showSteps : RightThread.hideSteps) { actions.steps(id) }
+            .moButton(.quiet, size: .small)
+            .focusable(false)
           Button(RightThreadConsentView.stopWord) { actions.stop(id) }
             .moButton(.quiet, size: .small)
             .focusable(false)
             .help("Stop your agent now")
         }
+      }
+      if let id = stop, let lines = steps(id) {
+        // WP-MP6: kroki na żywo, przygaszone; pusto, zanim przyjdzie pierwszy.
+        VStack(alignment: mine ? .trailing : .leading, spacing: 2) {
+          ForEach(Array((lines.isEmpty ? ["…"] : lines).enumerated()), id: \.offset) { _, l in
+            Text(verbatim: l).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim).lineLimit(1).truncationMode(.tail)
+          }
+        }
+        .frame(maxWidth: room * T.bubbleShare, alignment: mine ? .trailing : .leading)
+        .accessibilityLabel("Steps")
       }
     }
     .frame(width: room, alignment: mine ? .trailing : .leading)
@@ -848,11 +931,32 @@ struct RightSurfacePeopleView: View {
   private func requestEntry(_ e: RightThreadEntry, _ v: RightThreadConsentView?) -> some View {
     VStack(alignment: .leading, spacing: 6) {
       if let v {
+        if let t = v.title {
+          // „Nora’s agent asks: …” nad zgodą, „Answer for Nora · from: …” nad szkicem, „Your agent doesn’t know.”
+          Text(verbatim: t).font(WidgetUI.sans(12, .medium))
+            .foregroundStyle(e.need == .send && !v.needsOwner ? WidgetUI.dim : WidgetUI.tx)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        if e.need == .send, v.text == nil, !v.needsOwner {
+          Text(verbatim: v.canRetryDraft ? MultiplayerAgentRequestPane.draftUnavailable : "Loading draft…")
+            .font(WidgetUI.sans(12)).foregroundStyle(v.canRetryDraft ? WidgetUI.amber : WidgetUI.dim)
+            .fixedSize(horizontal: false, vertical: true)
+        }
         if let txt = v.text {
-          Text(verbatim: e.need == .send ? RightThreadConsentView.held : txt).font(WidgetUI.sans(12, .medium))
-            .foregroundStyle(e.need == .send ? WidgetUI.dim : WidgetUI.tx2).fixedSize(horizontal: false, vertical: true)
           if e.need == .send {
-            Text(verbatim: txt).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx).fixedSize(horizontal: false, vertical: true)
+            if v.title == nil {
+              Text(verbatim: RightThreadConsentView.held).font(WidgetUI.sans(12, .medium)).foregroundStyle(WidgetUI.dim)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(verbatim: txt).font(WidgetUI.sans(13)).foregroundStyle(WidgetUI.tx).fixedSize(horizontal: false, vertical: true)
+              .textSelection(.enabled)
+            if let src = v.source {
+              Text(verbatim: src).font(WidgetUI.sans(12)).foregroundStyle(v.sourceTone == .amber ? WidgetUI.amber : WidgetUI.dim)
+                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
+          } else {
+            Text(verbatim: txt).font(WidgetUI.sans(12, v.title == nil ? .medium : .regular))
+              .foregroundStyle(v.title == nil ? WidgetUI.tx2 : WidgetUI.dim).fixedSize(horizontal: false, vertical: true)
           }
         }
         if e.need == .decide {
@@ -860,7 +964,7 @@ struct RightSurfacePeopleView: View {
             HStack(spacing: 6) {
               Button { actions.scope(e.taskId) } label: {
                 HStack(spacing: 4) {
-                  Text(verbatim: s).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx2).lineLimit(1)
+                  Text(verbatim: s).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx2).fixedSize(horizontal: false, vertical: true)
                   Image(systemName: v.scopeOpen ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .semibold))
                     .foregroundStyle(WidgetUI.dim)
                 }
@@ -872,10 +976,9 @@ struct RightSurfacePeopleView: View {
               Spacer(minLength: 0)
               expiresText(e)
             }
-            if v.scopeOpen {
-              ForEach(Array(v.scope.enumerated()), id: \.offset) { _, l in
-                Text(verbatim: "· " + l).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim).fixedSize(horizontal: false, vertical: true)
-              }
+            // Pierwsze zdanie usługi określa zakres odczytu. Widać je jeszcze przed rozwinięciem szczegółów.
+            ForEach(Array(v.scope.prefix(v.scopeOpen ? v.scope.count : 1).enumerated()), id: \.offset) { _, l in
+              Text(verbatim: "· " + l).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim).fixedSize(horizontal: false, vertical: true)
             }
           }
           if let b = v.bar {
@@ -916,18 +1019,19 @@ struct RightSurfacePeopleView: View {
   @ViewBuilder private func entryButtons(_ e: RightThreadEntry, _ v: RightThreadConsentView, part: EntryPart) -> some View {
       switch e.need {
       case .decide:
+        // §1.3: tylko kursor (`.focusable(false)`), żadnych skrótów klawiszy.
         if v.allow, part != .rest {
           Button(RightThreadConsentView.allowWord) { actions.allow(e.taskId, false) }
             .moButton(.primary, size: .small, arrow: false)
             .focusable(false)
             .disabled(!v.canAllow)
           if !v.alwaysOn {
-            Button(RightThreadConsentView.alwaysWord) { actions.allow(e.taskId, true) }
+            Button(RightThreadConsentView.alwaysWord(v.asker)) { actions.allow(e.taskId, true) }
               .moButton(.secondary, size: .small, arrow: false)
               .fullOutline()
               .focusable(false)
               .disabled(!v.canAllow)
-              .help("Answer this person’s questions without asking you each time")
+              .help("Your agent answers this person’s questions without asking you each time")
           }
         }
         if part != .first || !v.allow {
@@ -935,32 +1039,63 @@ struct RightSurfacePeopleView: View {
             .moButton(.quiet, size: .small)
             .focusable(false)
             .disabled(v.busy)
-          Button(e.person ? RightThreadConsentView.replyMyself : RightThreadConsentView.moreWord) { actions.card(e.taskId) }
+          if e.person {
+            Button(RightThreadConsentView.replyMyself) { actions.card(e.taskId) }
+              .moButton(.quiet, size: .small)
+              .focusable(false)
+          }
+        }
+      case .send where v.needsOwner:
+        // „Nie wiem”: pole „Answer yourself…” (klik otwiera pełną kartę z polem) i „Don’t send”; Send szkicu nie ma.
+        if part != .rest {
+          Button { actions.edit(e.taskId) } label: {
+            Text(verbatim: RightThread.answerYourself).font(WidgetUI.sans(13)).foregroundStyle(WidgetUI.dim)
+              .padding(.horizontal, 10).frame(minWidth: 160, minHeight: T.buttonRow, alignment: .leading)
+              .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(WidgetUI.option))
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .focusable(false)
+          .disabled(v.busy)
+          .accessibilityLabel(RightThread.answerYourself)
+        }
+        if part != .first {
+          Button(RightThreadConsentView.dontSendWord) { actions.decline(e.taskId) }
             .moButton(.quiet, size: .small)
             .focusable(false)
+            .disabled(v.busy)
         }
-      case .start where part != .rest:
-        Button(RightThreadConsentView.startWord) { actions.start(e.taskId) }
-          .moButton(.primary, size: .small, arrow: false)
-          .focusable(false)
-          .disabled(v.busy)
-        Button(RightThreadConsentView.declineWord) { actions.decline(e.taskId) }
-          .moButton(.quiet, size: .small)
-          .focusable(false)
-          .disabled(v.busy)
       case .reply where part != .rest:
         Button(RightThreadConsentView.replyWord) { actions.card(e.taskId) }
           .moButton(.primary, size: .small, arrow: false)
           .focusable(false)
-      case .send where part != .rest:
-        Button(RightThreadConsentView.sendWord) { actions.sendHeld(e.taskId) }
-          .moButton(.primary, size: .small, arrow: false)
-          .focusable(false)
-          .disabled(v.busy)
-        Button(RightThreadConsentView.declineWord) { actions.decline(e.taskId) }
-          .moButton(.quiet, size: .small)
-          .focusable(false)
-          .disabled(v.busy)
+      case .send:
+        if part != .rest, v.canRetryDraft {
+          Button("Try again") { actions.retryDraft(e.taskId) }
+            .moButton(.secondary, size: .small, arrow: false)
+            .focusable(false)
+            .disabled(v.busy)
+        }
+        if part != .rest, let draftID = v.draftID {
+          Button(RightThreadConsentView.sendWord) { actions.sendHeld(e.taskId, draftID) }
+            .moButton(.primary, size: .small, arrow: false)
+            .focusable(false)
+            .disabled(v.busy)
+        }
+        if part != .first, v.draftID != nil {
+          // WP-MP6: „Edit” otwiera pełną kartę od razu w edycji szkicu; „Send” tam wysyła wersję człowieka.
+          Button(RightThread.editWord) { actions.edit(e.taskId) }
+            .moButton(.secondary, size: .small, arrow: false)
+            .fullOutline()
+            .focusable(false)
+            .disabled(v.busy)
+        }
+        if part != .first {
+          Button(RightThreadConsentView.dontSendWord) { actions.decline(e.taskId) }
+            .moButton(.quiet, size: .small)
+            .focusable(false)
+            .disabled(v.busy)
+        }
       default:
         EmptyView()
       }
@@ -998,67 +1133,28 @@ struct RightSurfacePeopleView: View {
     return Swift.min(max, ceil(widest) + 1)
   }
 
-  /// Lista własnych sesji pod „Give to my agent”: bez wyboru domyślnego, klik w wiersz wpisuje tekst bez Entera.
-  private func giveList(_ g: RightThreadGive) -> some View {
-    VStack(alignment: .leading, spacing: 2) {
-      if let list = g.sessions {
-        Text(verbatim: list.isEmpty ? RightThread.noSessions : RightThread.pickSession).font(WidgetUI.sans(12))
-          .foregroundStyle(WidgetUI.dim).fixedSize(horizontal: false, vertical: true)
-          .padding(.bottom, 2)
-        ForEach(list, id: \.sid) { s in
-          Button { actions.giveTo(s.sid) } label: {
-            HStack(spacing: 8) {
-              Text(verbatim: s.name).font(WidgetUI.sans(13, .medium)).foregroundStyle(WidgetUI.tx).lineLimit(1)
-              if let p = s.project {
-                Text(verbatim: p).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim).lineLimit(1).truncationMode(.tail)
-              }
-              Spacer(minLength: 4)
-              if g.busy == s.sid { Text(verbatim: "Typing…").font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim).fixedSize() }
-            }
-            .padding(.horizontal, 6)
-            .frame(height: P.row)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-              .fill(hover == "g:" + s.sid ? WidgetUI.rowHover : .clear))
-            .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .focusable(false)
-          .disabled(g.busy != nil)
-          .onHover { h in hover = h ? "g:" + s.sid : (hover == "g:" + s.sid ? nil : hover) }
-          .help("Type the answer into \(s.name) without sending it")
-          .accessibilityLabel("Give to \(s.name)")
-        }
-      } else {
-        Text(verbatim: RightThread.readingSessions).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim)
-      }
-      if let f = g.failed {
-        Text(verbatim: f).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.amber).fixedSize(horizontal: false, vertical: true)
-      }
-    }
-    .padding(8)
-    .frame(width: room, alignment: .leading)
-    .background(RoundedRectangle(cornerRadius: P.radius, style: .continuous).fill(WidgetUI.card))
-  }
-
-  /// Jedno pole na dole rozmowy: tekst, kursor, strzałka wysyłki (klik, bez fokusu) i zdanie stanu pod nim.
+  /// Jedno pole na dole rozmowy: tekst, kursor, „Ask my agent” i „Send” (klik, bez fokusu, §1.2) i zdania stanu pod nim.
   @ViewBuilder private func threadField(_ t: RightThreadView) -> some View {
     let a = ask ?? RightPeopleAsk(peerId: t.peerId, name: t.name, text: "", placeholder: RightThread.placeholder(t.name),
                                   editable: false, canAsk: false)
     VStack(alignment: .leading, spacing: 6) {
       HStack(alignment: .center, spacing: 8) {
         fieldText(a)
-        Button { actions.ask() } label: {
-          Image(systemName: "arrow.up").font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(a.canAsk ? WidgetUI.stage : WidgetUI.dim)
-            .frame(width: T.arrow, height: T.arrow)
-            .background(Circle().fill(a.canAsk ? WidgetUI.tx : WidgetUI.line))
-            .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .focusable(RightQuestion.takesKeyboardFocus(.sendQuestion))
-        .disabled(!a.canAsk)
-        .help("Send to \(a.name)’s agent")
-        .accessibilityLabel("Send to \(a.name)’s agent")
+        Button(PeopleCompose.askMyAgent) { actions.askAgent() }
+          .moButton(.secondary, size: .small, arrow: false)
+          .fullOutline()
+          .fixedSize()
+          .focusable(false)
+          .disabled(!a.canAskAgent)
+          .help("Your Superagent works on this for \(a.name)")
+          .accessibilityLabel(PeopleCompose.askMyAgent)
+        Button(PeopleCompose.send) { actions.ask() }
+          .moButton(.primary, size: .small, arrow: false)
+          .fixedSize()
+          .focusable(RightQuestion.takesKeyboardFocus(.sendQuestion))
+          .disabled(!a.canAsk)
+          .help("Send to \(a.name)")
+          .accessibilityLabel("Send to \(a.name)")
       }
       .padding(.leading, T.fieldPadLeading)
       .padding(.trailing, T.fieldPadTrailing)
@@ -1069,6 +1165,22 @@ struct RightSurfacePeopleView: View {
       if let s = a.sentence {
         Text(verbatim: s).font(WidgetUI.sans(12)).foregroundStyle(tone(a.sentenceTone))
           .fixedSize(horizontal: false, vertical: true)
+      }
+      if let l = a.agentLine {
+        // „Sent to your Superagent · Open” (5 s) albo „Your Superagent is busy · Open” (tekst zostaje w polu).
+        HStack(spacing: 4) {
+          Text(verbatim: l.text).font(WidgetUI.sans(12)).foregroundStyle(tone(l.tone))
+            .fixedSize(horizontal: false, vertical: true)
+          if l.open {
+            Text(verbatim: "·").font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim)
+            Button { actions.openSuperagent() } label: {
+              Text(verbatim: PeopleCompose.open).font(WidgetUI.sans(12, .semibold)).foregroundStyle(WidgetUI.tx2)
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .help("Open your Superagent")
+          }
+        }
       }
     }
   }
@@ -1154,6 +1266,12 @@ private struct PeopleHeightKey: PreferenceKey {
 
 /// Wysokość dymków rozmowy (cała treść okna przewijanego).
 private struct ThreadContentKey: PreferenceKey {
+  static let defaultValue: CGFloat = 0
+  static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// Dolna krawędź pola rozmowy w układzie panelu.
+private struct ThreadFieldBottomKey: PreferenceKey {
   static let defaultValue: CGFloat = 0
   static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }

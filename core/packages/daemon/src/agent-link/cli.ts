@@ -25,6 +25,7 @@ export const AGENT_LINK_SCHEMA = 1;
 export interface AgentLinkArgs {
   command: LinkCommand;
   json: boolean;
+  codexOnly?: boolean;
   dryRun: boolean;
   expect: string | null;
   claudeDir: string | null;
@@ -40,19 +41,19 @@ export class AgentLinkUsageError extends Error {
 }
 
 const COMMANDS: ReadonlyArray<LinkCommand> = ["install", "uninstall", "status", "refresh"];
-const BOOL = new Set(["--json", "--dry-run"]);
+const BOOL = new Set(["--codex-only", "--json", "--dry-run"]);
 const VALUE = new Set(["--expect", "--claude-dir", "--app", "--client-dir"]);
 const ACCEPTS: Readonly<Record<LinkCommand, ReadonlySet<string>>> = {
-  install: new Set(["--json", "--dry-run", "--expect", "--claude-dir", "--app", "--client-dir"]),
+  install: new Set(["--codex-only", "--json", "--dry-run", "--expect", "--claude-dir", "--app", "--client-dir"]),
   uninstall: new Set(["--json", "--dry-run", "--expect", "--claude-dir", "--client-dir"]),
-  status: new Set(["--json", "--claude-dir", "--app", "--client-dir"]),
+  status: new Set(["--codex-only", "--json", "--claude-dir", "--app", "--client-dir"]),
   refresh: new Set(["--json", "--dry-run", "--claude-dir", "--app", "--client-dir"]),
 };
 
 export const AGENT_LINK_USAGE = [
-  "użycie: dockd agent-link install   [--json] [--dry-run] [--expect <sha>] [--claude-dir <abs>] [--app <abs>]",
+  "użycie: dockd agent-link install   [--json] [--codex-only] [--dry-run] [--expect <sha>] [--claude-dir <abs>] [--app <abs>]",
   "        dockd agent-link uninstall [--json] [--dry-run] [--expect <sha>] [--claude-dir <abs>]",
-  "        dockd agent-link status    [--json] [--claude-dir <abs>] [--app <abs>]",
+  "        dockd agent-link status    [--json] [--codex-only] [--claude-dir <abs>] [--app <abs>]",
   "        dockd agent-link refresh   [--json] [--dry-run] [--app <abs>]",
   "  deweloperskie: --client-dir <katalog>",
 ].join("\n") + "\n";
@@ -92,7 +93,7 @@ export function parseAgentLinkArgs(argv: ReadonlyArray<string>): AgentLinkArgs {
     const v = str(n);
     if (v !== null && (!v.startsWith("/") || v.includes("\0"))) throw new AgentLinkUsageError(`${n} musi być ścieżką absolutną`);
   }
-  return { command, json: seen.has("--json"), dryRun: seen.has("--dry-run"), expect, claudeDir: str("--claude-dir"),
+  return { command, ...(seen.has("--codex-only") ? { codexOnly: true } : {}), json: seen.has("--json"), dryRun: seen.has("--dry-run"), expect, claudeDir: str("--claude-dir"),
     app: str("--app"), clientDir: str("--client-dir") };
 }
 
@@ -145,9 +146,9 @@ export async function runAgentLinkCli(argv: ReadonlyArray<string>, io: AgentLink
     args = parseAgentLinkArgs(argv);
     const home = absolutePath(io.env.HOME || homedir(), { cwd: io.cwd });
     const clientDir = args.clientDir ?? resolveDockPaths({ env: { ...io.env }, home }).dir;
-    const claudeDir = await claudeConfigDir(args, io, home);
+    const claudeDir = args.codexOnly ? `${home}/.claude` : await claudeConfigDir(args, io, home);
     const app = args.app ?? (await locateDockd(io.script)).bundleApp;
-    const report = await runAgentLink({ command: args.command, dryRun: args.dryRun, expect: args.expect, home, claudeDir,
+    const report = await runAgentLink({ command: args.command, codexOnly: args.codexOnly, dryRun: args.dryRun, expect: args.expect, home, claudeDir,
       clientDir: absolutePath(clientDir, { home, cwd: io.cwd }), app }, deps);
     return { command: args.command, dryRun: args.dryRun, report, error: null };
   } catch (e) {

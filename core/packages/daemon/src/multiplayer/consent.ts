@@ -11,10 +11,17 @@
  *  otherwise). It is sealed (sealed cores) and written before the other side can read it: a failed write answers 503
  *  `not-saved` and changes nothing. A decline without a reason is written the same way (nothing runs for a question,
  *  so holding it before the write gains nothing). A stop holds at once (the turn is interrupted) and the other side
- *  reads it only once it is on disk; until then the card carries `declineSaved:false`. */
+ *  reads it only once it is on disk; until then the card carries `declineSaved:false`.
+ *
+ *  WP-SUPERAGENT-CC (2.10): a request of a person to this Mac's agent (`ask-agent`) has one executor, the agent that
+ *  answers (`superagent-exec.ts`): "Let my agent answer" / "Always for <name>" (`allow {executor:{kind:"superagent"}}`);
+ *  any other executor is refused (`executor-retired`), nothing of another person is typed into a session. Its answer
+ *  waits in `answer-ready`: stage `review` (Send / Edit / Don't send) or `needs-owner` (the agent did not know: only
+ *  "Answer yourself", `inbox/{id}/answer`; `send` answers 409 `needs-text`). A plain message (`ask-person`) has no
+ *  approval card and no answerer. */
 import { createHash } from "node:crypto";
-import { AGENT_RUN_MAX_MS, AGENT_START_WAIT_MS, ANSWER_MAX, ATTACHMENT_PREVIEW_MAX, CODEX_MINUTES, DECLINE_TEXT_MAX, ESC_CONFIRM_MS, OWN_TEXT_MAX, PLAN_NOTE,
-  PLAN_NOTE_CODEX, STOP_UNCONFIRMED_TEXT } from "./constants";
+import { ANSWER_MAX, ATTACHMENT_PREVIEW_MAX, CODEX_MINUTES, DECLINE_TEXT_MAX, ESC_CONFIRM_MS, OWN_TEXT_MAX, PLAN_NOTE,
+  STOP_UNCONFIRMED_TEXT } from "./constants";
 import { projectName, projectReal, type CodexRunner } from "./codex-exec";
 import type { MultiplayerCore } from "./core";
 import type { Executor } from "./executor";
@@ -24,10 +31,12 @@ import { maskForPeer } from "./mask";
 import { confirmHashOf, OutboundError } from "./outbound";
 import { canonicalHash } from "./request-handler";
 import { agentRequestScope, computeScope, executorScope, superagentScope } from "./scope";
+import { localDay } from "./superagent-context";
+import { nowOf, type AgentTrace } from "./agent-trace";
 import type { SuperagentRunner } from "./superagent-exec";
 import { isObj, safeText, SchemaError } from "./schema";
 import { keyWords } from "./signer";
-import { CODEX_MODES, INBOUND_TERMINAL, inboundWait, type CodexMode, type InboundTask, type LiveIn, type SessionPermissions } from "./types";
+import { INBOUND_TERMINAL, inboundWait, type AnswerSource, type InboundTask } from "./types";
 import type { FlowSession } from "./host";
 import { sessionTitle } from "../core/dock-model";
 
@@ -36,8 +45,8 @@ import { sessionTitle } from "../core/dock-model";
  *  two projects share it, the end of the shown path that tells them apart). */
 interface CardProject { id: string; real: string; name: string; path: string; label: string }
 
-/** What the person picks on the card, resolved by the service (never a path from the request or from the body). */
-type Pick = { kind: "claude-session"; session: FlowSession } | { kind: "codex-task"; project: CardProject; mode: CodexMode };
+/** WP-SUPERAGENT-CC §10.2: where the agent that answers is with a request, as the card and the board say it. */
+export type SuperagentStage = "queued" | "working" | "review" | "needs-owner" | "sent" | "failed";
 
 const PROJECT_ID_RE = /^prj_[A-Za-z0-9_-]{22}$/;
 
@@ -77,11 +86,21 @@ export class Consent {
   constructor(private readonly core: MultiplayerCore, private readonly exec: Executor, private readonly grants: GrantBook,
     private readonly host: FlowHost, private readonly now: () => number, private readonly codex: CodexRunner | null = null) {}
 
-  /** A ready draft of an answer exists for this request (set by the flow; none = never). */
-  draftReady: (id: string) => boolean = () => false;
 
   /** Etap 2: the agent that answers other people (set by the flow; null = none on this host). */
   superagent: SuperagentRunner | null = null;
+
+  /** Etap 6: the visible steps of the agent's runs (set by the flow; null = none). */
+  trace: AgentTrace | null = null;
+
+  /** Etap 6: the read scope of the agent that answers (`ReadScope`): empty = nothing to read, no Allow. */
+  scope: { emptyNow(): boolean; folders(): Promise<string[]> } | null = null;
+
+  /** The answers to this pair wait for the person here's Send (etap 6: the default; off = "Send without review"; an
+   *  old `reviewAnswers: true` adds review for everyone, see `MultiplayerFlow.review`). */
+  review(peerId: string): boolean {
+    return this.core.store.config().reviewAnswers === true || this.core.trust.byId(peerId)?.holdAnswers !== false;
+  }
 
   private get(id: string): InboundTask {
     const t = this.core.store.getInbound(id);
@@ -116,6 +135,8 @@ export class Consent {
     return { id: t.id, peerId: t.peerId, from: { displayName: from.displayName, login: from.login }, kind: t.kind, state: t.state,
       remainingMs: t.state === "received" || t.state === "answering" ? Math.max(0, t.decideBy - this.now()) : 0,
       quoteHead: maskForPeer(t.quote.slice(0, 160)).text, deliveredAt: t.deliveredAt, seenAt: t.seenAt, wait: inboundWait(t), ...this.unsavedMark(t),
+      // §10.2: the person here must act while the agent's answer waits (stage `review` or `needs-owner`).
+      ...(t.state === "answer-ready" && t.executor?.kind === "superagent" ? { ownerActionNeeded: true } : {}),
       ...noteOf(t) };
   }
 
@@ -140,10 +161,10 @@ export class Consent {
     const ex = t.executor ?? null;
     return {
       id: t.id, peerId: t.peerId, from, kind: t.kind,
-      scope: this.core.beta && t.kind === "ask-agent" ? this.chosenScope(t) ?? agentRequestScope(from.displayName)
-        : computeScope(t, { reviewAnswers: this.core.store.config().reviewAnswers, fromName: from.displayName, liveView: this.liveView(t)?.text ?? null }),
+      scope: this.core.beta && t.kind === "ask-agent" ? this.chosenScope(t) ?? agentRequestScope(from.displayName, this.review(t.peerId))
+        : computeScope(t, { reviewAnswers: this.review(t.peerId), fromName: from.displayName, liveView: this.liveView(t)?.text ?? null }),
       liveView: this.liveView(t), live: t.live ?? "off",
-      quote: maskForPeer(t.quote).text, attachment: att, plan: t.kind === "ask-person" ? null : ex?.kind === "codex-task" ? PLAN_NOTE_CODEX : PLAN_NOTE,
+      quote: maskForPeer(t.quote).text, attachment: att, plan: t.kind === "ask-person" ? null : PLAN_NOTE,
       // Who answers, as chosen (the names the card showed: a folder name, or the end of the shown path when two projects
       // share a name; never the home folder), and what a stop achieved: requested, confirmed, failed.
       executor: ex?.kind === "codex-task" ? { kind: ex.kind, project: ex.projectName, mode: ex.mode, session: null }
@@ -151,9 +172,8 @@ export class Consent {
         : ex?.kind === "superagent" ? { kind: ex.kind, project: null, mode: null, session: null } : null,
       // Etap 2: the agent that answers (offer before the decision, its stage, proposal and question after it).
       superagent: this.superagentView(t),
-      // Etap 2: "Start an agent" / "Start a new agent instead" (a busy session): the hash the start needs; null = none.
-      startHash: t.state === "allowed" && ((t.executor?.kind === "superagent" && t.agentStage?.stage === "needs-person")
-        || (t.executor?.kind === "claude-session" && !t.handedOffAt && !!t.execWait)) ? this.startHash(t) : null,
+      // Etap 6: where the draft answer came from (labels only); null = not named or no draft.
+      source: this.sourceOf(t),
       stop: this.stopOf(t),
       remainingMs: t.state === "received" || t.state === "answering" ? Math.max(0, t.decideBy - this.now()) : 0,
       state: t.state, reason: t.reason, contentHash: this.consentHash(t), agentSid: t.agentSid,
@@ -206,164 +226,103 @@ export class Consent {
   private chosenScope(t: InboundTask): string[] | null {
     const ex = t.executor;
     const fromName = this.fromOf(t).displayName;
-    if (ex?.kind === "codex-task") return executorScope({ kind: "codex-task", project: ex.projectName, mode: ex.mode, minutes: CODEX_MINUTES }, fromName);
+    const hold = this.review(t.peerId);
+    if (ex?.kind === "codex-task") return executorScope({ kind: "codex-task", project: ex.projectName, mode: ex.mode, minutes: CODEX_MINUTES }, fromName, hold);
     if (ex?.kind === "claude-session") {
       const s = this.host.sessions().find((x) => x.sid === t.agentSid);
       // The lines as approved: an approval recorded without the permission state says nothing is known about it.
       return executorScope({ kind: "claude-session", session: s ? sessionTitle(s.name, s.cwd).title : "the session", project: s?.cwd ? projectName(s.cwd) : null,
-        permissions: ex.permissions ?? "unknown" }, fromName);
+        permissions: ex.permissions ?? "unknown" }, fromName, hold);
     }
     return null;
   }
 
-  /** Projects a new Codex task may run in for this card: the board's projects and the folders of open sessions, each
-   *  an existing directory by its real path, never a forbidden place; the id is valid for this card only. */
-  projectsFor(t: InboundTask): CardProject[] {
-    const out: CardProject[] = [];
-    const paths = [...(this.host.projects?.() ?? []).map((p) => p.cwd), ...this.host.sessions().map((s) => s.cwd).filter((c): c is string => !!c)];
-    const where = { home: this.codex?.home ?? "/", dockDir: this.codex?.dockDir ?? this.core.store.dir };
-    for (const p of paths) {
-      const real = projectReal(p, where);
-      if (!real || out.some((x) => x.real === real)) continue;
-      const id = `prj_${createHash("sha256").update(`${t.id}\0${real}`).digest("base64url").slice(0, 22)}`;
-      const name = projectName(real);
-      out.push({ id, real, name, path: shownPath(real, where.home), label: name });
-    }
-    return projectLabels(out);
-  }
-
-  /** Scope lines and the hash the person approves for one choice: content, executor, project path, sandbox and the
-   *  lines (plan included). Another project, sandbox or session gives another hash. */
-  private pickView(t: InboundTask, p: Pick): { scope: string[]; contentHash: string } {
-    const fromName = this.fromOf(t).displayName;
-    const scope = p.kind === "codex-task"
-      ? executorScope({ kind: "codex-task", project: p.project.label, mode: p.mode, minutes: CODEX_MINUTES }, fromName)
-      : executorScope({ kind: "claude-session", session: sessionTitle(p.session.name, p.session.cwd).title, project: p.session.cwd ? projectName(p.session.cwd) : null,
-        permissions: Consent.permissionsOf(p.session) }, fromName);
-    const executor = p.kind === "codex-task" ? { kind: p.kind, project: p.project.real, mode: p.mode } : { kind: p.kind, sid: p.session.sid };
-    return { scope, contentHash: canonicalHash({ content: t.contentHash, executor, scope }) };
-  }
-
-  /** What a session that may answer does about permission questions: it asks only when its mode is known. */
-  private static permissionsOf(s: FlowSession): SessionPermissions {
-    return s.permissionMode && s.permissionMode !== "bypassPermissions" ? "asks" : "unknown";
-  }
-
-  /** Why a session cannot answer (null = it can): a Codex session (only a new Codex task answers), or one that skips
-   *  permission questions. */
-  private static sessionBar(s: FlowSession): "codex-session" | "bypass-session" | null {
-    if (s.agent === "codex") return "codex-session";
-    if (s.permissionMode === "bypassPermissions") return "bypass-session";
-    return null;
-  }
-
-  /** Who may answer, computed by code: Claude Code sessions (idle first; Codex sessions and sessions without permission
-   *  questions shown as unavailable) and, when Codex is installed, a new Codex task in a known project. Each choice
-   *  carries its scope lines and the hash its approval needs. Only an idle session known to ask is suggested: one whose
-   *  permission mode is not known is offered with its warning line, never picked in advance. */
-  async agents(id: string): Promise<object> {
-    // In the beta the sessions of this Mac are listed only for an agent request while the app shows them
-    // (`agentRequests`): never for a question to the person, never with agent requests off.
-    if (this.core.beta && !this.core.agentRequests) throw new OutboundError(409, "not-in-beta");
-    const t = this.get(id);
-    if (this.core.beta && t.kind !== "ask-agent") throw new OutboundError(409, "not-in-beta");
-    const beta = this.core.beta;
-    const rows = this.host.sessions().map((s) => {
-      const why = Consent.sessionBar(s);
-      const legacy = s.agent === "claude";
-      const supported = beta ? why === null : legacy;
+  /** Etap 6: the card's source of a draft answer (`answer-ready` / `answered` only): as the agent named it, or the
+   *  session or Codex task that answered. */
+  sourceOf(t: InboundTask): AnswerSource | null {
+    if (t.state !== "answer-ready" && t.state !== "answered") return null;
+    if (t.source !== undefined) return t.source ?? null;
+    const ex = t.executor;
+    if (ex?.kind === "codex-task") return { kind: "session", project: ex.projectName, session: null, at: t.answeredAt ?? t.updatedAt };
+    if ((ex?.kind === "claude-session" || !ex) && t.agentSid) {
+      const s = this.host.sessions().find((x) => x.sid === t.agentSid);
+      if (!s) return null;
       const named = sessionTitle(s.name, s.cwd);
-      return { sid: s.sid, name: named.title, project: named.project,
-        agent: s.agent, idle: s.idle, supported, why,
-        permissions: s.permissionMode === "bypassPermissions" ? "skips" : s.permissionMode ? "asks" : "unknown",
-        ...(beta && supported ? this.pickView(t, { kind: "claude-session", session: s }) : { scope: null, contentHash: null }) };
-    }).sort((a, b) => Number(b.supported) - Number(a.supported) || Number(b.idle) - Number(a.idle));
-    const installed = beta && this.codex ? !!(await this.host.codexBin?.()) : false;
-    const projects = installed ? this.projectsFor(t).map((p) => ({ id: p.id, name: p.name, path: p.path, label: p.label,
-      modes: CODEX_MODES.map((mode) => ({ mode, ...this.pickView(t, { kind: "codex-task", project: p, mode }) })) })) : [];
-    return { ok: true, agents: rows, suggested: rows.find((r) => r.supported && r.idle && r.permissions === "asks")?.sid ?? null, codex: { installed, projects } };
+      return { kind: "session", project: s.cwd ? projectName(s.cwd) : named.project, session: named.title, at: t.answeredAt ?? t.updatedAt };
+    }
+    return null;
   }
 
   // ── Etap 2: the agent that answers other people (Superagent) ──
 
-  /** The request may go to the agent that answers: a question or an agent request of a person (never a prompt from
-   *  another Mac of ours, never a request to update modularOS). */
+  /** The request may go to the agent that answers: a request of a person to this Mac's agent (WP-SUPERAGENT-CC §6.1;
+   *  a plain message `ask-person` never does), never a request to update modularOS, no chain, no file. */
   static superagentKind(t: InboundTask): boolean {
-    return (t.kind === "ask-agent" || t.kind === "ask-person") && t.note !== "update" && t.depth === 0 && !t.attachment;
+    return t.kind === "ask-agent" && t.note !== "update" && t.depth === 0 && !t.attachment;
   }
-
-  /** Etap 3: the shown labels of real project paths (the thread's session tag of the agent that answers). */
-  projectNames(projects: string[]): string[] {
-    return projectLabels(projects.map((real) => ({ name: projectName(real), path: shownPath(real, this.superagent?.home ?? "/"), label: "" }))).map((p) => p.label);
-  }
-
-  /** The ticked projects the agent may read now (real paths). */
-  agentProjects(): string[] { return this.superagent ? this.superagent.readable() : []; }
 
   /** Why the agent cannot take a request now (null = it can): requests to agents are off here (`agentRequests`), no
-   *  Claude Code, or no project ticked. */
-  superagentBar(): "not-in-beta" | "no-claude" | "no-projects" | null {
+   *  local agent (`no-claude`, retained for previous clients), or nothing to read: no open session, board project or recent
+   *  folder (`ReadScope.emptyNow`). No list of projects any more (`no-projects` is gone). */
+  superagentBar(): "not-in-beta" | "no-claude" | "no-scope" | null {
     if (!this.superagent) return "no-claude";
     if (this.core.beta && !this.core.agentRequests) return "not-in-beta";
     if (this.superagent.lastAvailable === false) return "no-claude";
-    if (!this.agentProjects().length) return "no-projects";
+    if (this.scope?.emptyNow() === true) return "no-scope";
     return null;
   }
 
-  /** The scope and the hash of approving the agent for this request with these projects. */
-  private superagentPick(t: InboundTask, projects: string[]): { scope: string[]; contentHash: string } {
-    const names = projectLabels(projects.map((real) => ({ name: projectName(real), path: shownPath(real, this.superagent?.home ?? "/"), label: "" }))).map((p) => p.label);
-    const hold = this.core.trust.byId(t.peerId)?.holdAnswers === true;
-    const scope = superagentScope({ projects: names, hold, minutes: Math.round(AGENT_RUN_MAX_MS / 60_000) }, this.fromOf(t).displayName);
-    return { scope, contentHash: canonicalHash({ content: t.contentHash, executor: { kind: "superagent", projects }, scope }) };
+  /** The scope and the hash of approving the agent for this request: the content, the executor and the lines (they
+   *  do not name folders, so a session opened meanwhile does not change the hash). */
+  private superagentPick(t: InboundTask): { scope: string[]; contentHash: string } {
+    const scope = superagentScope({ hold: this.review(t.peerId) }, this.fromOf(t).displayName);
+    return { scope, contentHash: canonicalHash({ content: t.contentHash, executor: { kind: "superagent" }, scope }) };
   }
 
-  /** What the card says about the agent that answers (null = not for this request). One shape before and after the
-   *  decision: `available`/`why`/`scope`/`contentHash` offer it on an open card; `auto`/`stage`/`proposal`/`ownerAsk`
-   *  say where it is once approved (null before). */
+  /** §10.2: where the agent is with this request (null before the decision and after a decline). */
+  superagentStage(t: InboundTask): SuperagentStage | null {
+    if (t.executor?.kind !== "superagent") return null;
+    if (t.state === "allowed") return t.agentStage?.stage === "working" ? "working" : t.agentStage?.stage === "queued" ? "queued" : null;
+    if (t.state === "answer-ready") return t.knows === false ? "needs-owner" : "review";
+    if (t.state === "answered") return "sent";
+    if (t.state === "failed") return "failed";
+    return null;
+  }
+
+  /** The card's label of a source (labels only, never a path): `api · 13.12`, a folder's label, `your notes`. */
+  private sourceLabel(src: AnswerSource | null): { kind: AnswerSource["kind"]; label: string } | null {
+    if (!src) return null;
+    if (src.kind === "past-session") {
+      const day = src.at ? localDay(src.at).slice(5).split("-").reverse().join(".") : null;
+      return { kind: src.kind, label: [src.project, day].filter((x) => !!x).join(" · ") || "a past session" };
+    }
+    if (src.kind === "notes") return { kind: src.kind, label: "your notes" };
+    if (src.kind === "files") return { kind: src.kind, label: src.project === "git" ? "git log" : src.project ?? "files" };
+    return { kind: src.kind, label: src.session ?? src.project ?? "a session" };
+  }
+
+  /** WP-SUPERAGENT-CC §10.2: what the card says about the agent that answers (null = not for this request). One shape
+   *  before and after the decision: `available`/`why`/`scope`/`contentHash` offer it on an open card; `auto`/`stage`/
+   *  `since`/`steps`/`answer` say where it is once approved (`answer` only at `review` and `needs-owner`). */
   private superagentView(t: InboundTask): object | null {
     if (!Consent.superagentKind(t)) return null;
     const ex = t.executor?.kind === "superagent" ? t.executor : null;
     const open = t.state === "received" || t.state === "answering";
     if (!open && !ex) return null;
     const bar = open ? this.superagentBar() : null;
-    const projects = ex ? ex.projects : this.agentProjects();
-    const names = projectLabels(projects.map((real) => ({ name: projectName(real), path: shownPath(real, this.superagent?.home ?? "/"), label: "" }))).map((p) => p.label);
-    const pick = open && bar === null ? this.superagentPick(t, projects) : null;
-    const p = t.proposal ?? null;
-    return { available: open ? bar === null : true, why: bar, projects: names, scope: pick?.scope ?? null, contentHash: pick?.contentHash ?? null,
-      alwaysAllow: this.core.trust.byId(t.peerId)?.alwaysOpenQuestions === true,
-      auto: ex ? ex.auto : null, stage: t.agentStage?.stage ?? null, since: t.agentStage?.since ?? null,
-      proposal: p ? { summary: p.summary, project: p.project, at: p.at, contentHash: this.startHash(t) } : null,
-      ownerAsk: t.ownerAsk ? { text: t.ownerAsk.text, askedAt: t.ownerAsk.askedAt, replied: t.ownerAsk.reply !== undefined } : null,
-      tries: t.agent?.tries ?? 0 };
-  }
-
-  /** The hash "Start an agent" needs: the request and the project the new agent starts in. */
-  startHash(t: InboundTask): string | null {
-    const cwd = this.startCwd(t);
-    return cwd ? canonicalHash({ content: t.contentHash, start: cwd }) : null;
-  }
-
-  /** Where a new agent for this request starts: the project of the agent's proposal, else the first approved one; for a
-   *  request waiting on a busy session, that session's folder. Only a project that still is one (`projectReal`). */
-  private startCwd(t: InboundTask): string | null {
-    const where = { home: this.codex?.home ?? this.superagent?.home ?? "/", dockDir: this.codex?.dockDir ?? this.superagent?.dockDir ?? this.core.store.dir };
-    if (t.executor?.kind === "superagent") {
-      const list = t.executor.projects;
-      const named = t.proposal?.project ? list.find((x) => projectName(x) === t.proposal!.project) : undefined;
-      for (const c of [named, ...list]) { if (c && projectReal(c, where) === c) return c; }
-      return null;
-    }
-    if (t.executor?.kind === "claude-session" && t.agentSid) {
-      const s = this.host.sessions().find((x) => x.sid === t.agentSid);
-      return s?.cwd ? projectReal(s.cwd, where) : null;
-    }
-    return null;
+    const pick = open && bar === null ? this.superagentPick(t) : null;
+    const stage = open ? null : this.superagentStage(t);
+    const since = stage === "queued" || stage === "working" ? t.agentStage?.since ?? null
+      : stage === "sent" ? t.answeredAt ?? t.updatedAt : stage ? t.updatedAt : null;
+    const answer = (stage === "review" || stage === "needs-owner") && t.answer
+      ? { text: t.answer.text, knows: stage === "review", source: this.sourceLabel(t.source ?? null) } : null;
+    return { available: open ? bar === null : true, why: bar, scope: pick?.scope ?? null, contentHash: pick?.contentHash ?? null,
+      alwaysAllow: this.core.trust.byId(t.peerId)?.alwaysOpenQuestions === true, auto: ex ? ex.auto : null,
+      holdAnswers: this.review(t.peerId), stage, since, steps: this.trace?.read(t.id, 0).lines.length ?? 0, answer };
   }
 
   /** Checks of an approval for the agent that answers (nothing is written; `allow` repeats them right before writing). */
-  checkSuperagent(id: string, body: Record<string, unknown>): { t: InboundTask; projects: string[] } {
+  checkSuperagent(id: string, body: Record<string, unknown>): { t: InboundTask } {
     if (!this.accepting()) throw new OutboundError(409, "not-accepting");
     if (Object.keys(body).some((k) => k !== "contentHash" && k !== "executor" && k !== "always")) throw new SchemaError("body");
     if (body.always !== undefined && body.always !== true) throw new SchemaError("always");
@@ -377,19 +336,21 @@ export class Consent {
     if (t.state !== "received" && t.state !== "answering") throw new OutboundError(409, "state-changed");
     const bar = this.superagentBar();
     if (bar) throw new OutboundError(409, bar);
-    const projects = this.agentProjects();
-    if (body.contentHash !== this.superagentPick(t, projects).contentHash) throw new OutboundError(409, "content-changed");
-    return { t, projects };
+    if (body.contentHash !== this.superagentPick(t).contentHash) throw new OutboundError(409, "content-changed");
+    return { t };
   }
 
   /** Approves the agent for one request (`auto`: by "Always allow", without a card). On disk before it counts; the
    *  runner starts it when a slot is free. */
-  async allowSuperagent(t: InboundTask, projects: string[], auto: boolean): Promise<InboundTask> {
+  async allowSuperagent(t: InboundTask, auto: boolean): Promise<InboundTask> {
+    const permitted = () => this.accepting() && (!auto || (this.core.trust.byId(t.peerId)?.alwaysOpenQuestions === true
+      && this.core.inboundPermitted(t) && (!this.core.beta || this.core.agentRequests)));
+    if (!permitted()) throw new OutboundError(409, "not-accepting");
     const u = await this.core.store.commitInbound(t.id, { state: "allowed", allowedAt: this.now(), live: "off",
-      executor: { kind: "superagent", auto, projects }, agentStage: { stage: "queued", since: this.now() } }, { expectState: t.state });
+      executor: { kind: "superagent", auto }, agentStage: { stage: "queued", since: this.now() } }, { expectState: t.state });
     void this.core.journal.append({ ev: "in.allowed", side: "in", taskId: t.id, kind: t.kind, peer: { login: t.owner, displayName: this.fromOf(t).displayName },
-      exec: { executor: "superagent", outcome: auto ? "always" : "once", code: null }, counts: { projects: projects.length } });
-    if (!this.accepting()) {
+      exec: { executor: "superagent", outcome: auto ? "always" : "once", code: null } });
+    if (!permitted()) {
       await this.stop(u.id).catch(() => undefined);
       throw new OutboundError(409, "not-accepting");
     }
@@ -405,68 +366,11 @@ export class Consent {
     if (!p || p.alwaysOpenQuestions !== true || !this.core.inboundPermitted(t)) return false;
     if (this.core.beta && !this.core.agentRequests) return false;
     if (!(await this.superagent.available())) return false;
-    const projects = this.agentProjects();
-    if (!projects.length) return false;
+    // Nothing to read here: the request stays a card that says so.
+    if (this.scope && (await this.scope.folders().catch(() => [])).length === 0) return false;
     const cur = this.core.store.getInbound(t.id);
     if (!cur || cur.state !== "received") return false;
-    try { await this.allowSuperagent(cur, projects, true); return true; } catch { return false; }
-  }
-
-  /** "Start an agent" (the agent proposed work that needs changes, or "Start a new agent instead" of a busy session):
-   *  a new Claude Code session starts in the project, and the request goes to it as one prompt, the way a chosen
-   *  session gets it. Only from the app process; the body carries the hash of the card the person saw. */
-  async startAgent(id: string, body: Record<string, unknown>): Promise<object> {
-    if (!this.accepting()) throw new OutboundError(409, "not-accepting");
-    if (Object.keys(body).some((k) => k !== "contentHash")) throw new SchemaError("body");
-    if (typeof body.contentHash !== "string" || !HASH_RE.test(body.contentHash)) throw new SchemaError("contentHash");
-    const t = this.get(id);
-    this.paired(t);
-    if (t.state !== "allowed") throw new OutboundError(409, "state-changed");
-    const proposal = t.executor?.kind === "superagent" && t.agentStage?.stage === "needs-person";
-    const busy = t.executor?.kind === "claude-session" && !t.handedOffAt && !!t.execWait;
-    if (!proposal && !busy) throw new OutboundError(409, "state-changed");
-    const cwd = this.startCwd(t);
-    if (!cwd) throw new OutboundError(409, "bad-project");
-    if (body.contentHash !== canonicalHash({ content: t.contentHash, start: cwd })) throw new OutboundError(409, "content-changed");
-    if (!this.host.spawn) throw new OutboundError(409, "no-spawn");
-    let sid: string | null;
-    try { sid = await this.host.spawn(cwd); } catch { sid = null; }
-    if (!sid) throw new OutboundError(409, "spawn-failed");
-    const s = await this.waitSession(sid);
-    if (!s) throw new OutboundError(409, "spawn-failed");
-    const cur = this.get(id);
-    if (cur.state !== "allowed" || (cur.handedOffAt && busy)) throw new OutboundError(409, "state-changed");
-    const u = await this.core.store.commitInbound(id, { agentSid: sid, executor: { kind: "claude-session", permissions: Consent.permissionsOf(s) },
-      agentStage: null, execWait: null }, { expectState: "allowed" });
-    void this.core.journal.append({ ev: "in.agent.started", side: "in", taskId: t.id, kind: t.kind, peer: { login: t.owner, displayName: this.fromOf(t).displayName },
-      exec: { executor: "claude-session", project: projectName(cwd), outcome: proposal ? "from-proposal" : "instead-of-busy", code: null } });
-    // A request that waited on a busy session goes on in the same hand-off (it reads the session again before each try).
-    this.exec.start(u.id);
-    return { ok: true, state: u.state, session: this.sessionName(sid) };
-  }
-
-  /** The new session shows on the board (up to AGENT_START_WAIT_MS). */
-  startWaitMs = AGENT_START_WAIT_MS;
-  private async waitSession(sid: string): Promise<FlowSession | null> {
-    const end = Date.now() + this.startWaitMs;
-    for (;;) {
-      const s = this.host.sessions().find((x) => x.sid === sid);
-      if (s) return s;
-      if (Date.now() >= end) return null;
-      await new Promise<void>((r) => { const x = setTimeout(r, 250); x.unref?.(); });
-    }
-  }
-
-  /** The person here answers the agent's question; the agent runs once more with the reply. */
-  async ownerReply(id: string, body: Record<string, unknown>): Promise<object> {
-    if (Object.keys(body).some((k) => k !== "text")) throw new SchemaError("body");
-    const text = safeText(body.text, OWN_TEXT_MAX, "text");
-    const t = this.get(id);
-    this.paired(t);
-    if (!this.superagent || t.state !== "allowed" || t.agentStage?.stage !== "asks-owner") throw new OutboundError(409, "state-changed");
-    const u = await this.superagent.ownerReply(id, text).catch((e) => { if (e instanceof Error && e.message === "state-changed") throw new OutboundError(409, "state-changed"); throw e; });
-    void this.core.journal.append({ ev: "in.agent.owner-reply", side: "in", taskId: t.id, kind: t.kind, peer: { login: t.owner, displayName: this.fromOf(t).displayName } });
-    return { ok: true, state: u.state };
+    try { await this.allowSuperagent(cur, true); return true; } catch { return false; }
   }
 
   /** Answers of the agent to one pair in the last 24 hours that left without a click ("Always allow"). */
@@ -484,109 +388,43 @@ export class Consent {
     return ids.length;
   }
 
-  /** The board's rows of the agent that answers (no text: the person's name, the stage and since when). */
-  runs(): { taskId: string; name: string; state: string; since: number; peerId: string }[] {
-    return this.core.store.listInbound().filter((t) => t.state === "allowed" && t.executor?.kind === "superagent" && t.agentStage)
-      .sort((a, b) => (a.allowedAt ?? 0) - (b.allowedAt ?? 0))
-      // Etap 3: `peerId` so a click on the board row opens that person's conversation.
-      .map((t) => ({ taskId: t.id, name: this.fromOf(t).displayName, state: t.agentStage!.stage, since: t.agentStage!.since, peerId: t.peerId }));
-  }
-
-  /** Checks run at once (a refusal throws before anything is written); the approval counts, and the agent gets the
-   *  request, only once it is on disk (PersistError otherwise: 503, the card stays as it was). In the beta an agent
-   *  request names its executor (`{kind:"claude-session", sid}` or `{kind:"codex-task", project, mode?}`, the project
-   *  by its id on this card); the older body (`agent`, `liveView`) is the whole protocol only. */
-  allow(id: string, body: Record<string, unknown>): Promise<object> {
-    // Requests from people no longer accepted here (or Multiplayer off): nothing more starts for them.
-    if (!this.accepting()) throw new OutboundError(409, "not-accepting");
-    if (this.core.beta || (isObj(body.executor) && body.executor.kind === "superagent")) return this.allowPick(id, body);
-    if (Object.keys(body).some((k) => k !== "contentHash" && k !== "agent" && k !== "liveView")) throw new SchemaError("body");
-    if (body.liveView !== undefined && body.liveView !== false) throw new SchemaError("liveView");
-    const t = this.get(id);
-    this.paired(t);
-    if (t.kind === "ask-person") throw new OutboundError(409, "answer-instead");
-    this.checkOpen(t, body);
-    if (typeof body.agent !== "string" || !SID_RE.test(body.agent)) throw new SchemaError("agent");
-    const sid = body.agent;
-    const s = this.host.sessions().find((x) => x.sid === sid);
-    if (!s) throw new OutboundError(404, "unknown-session");
-    const live: LiveIn = this.liveView(t) && body.liveView !== false ? "ready" : "off";
-    return this.core.store.commitInbound(t.id, { state: "allowed", allowedAt: this.now(), agentSid: sid, live }, { expectState: "received" }).then((u) => {
-      void this.core.journal.append({ ev: "in.allowed", side: "in", taskId: t.id, kind: t.kind, peer: { login: t.owner, displayName: this.fromOf(t).displayName },
-        content: { reason: live === "ready" ? "live view on" : "live view off" } });
-      this.exec.start(u.id);
-      return { ok: true, state: u.state, codex: s.agent === "codex" };
+  /** The board's rows of the agent that answers (no text: the person's name, the stage and since when). Etap 6:
+   *  `review` = a draft answer waits for Send (any executor); `now` = the agent's last step while it reads. */
+  runs(): { taskId: string; name: string; state: string; since: number; peerId: string; now?: string }[] {
+    // WP-SUPERAGENT-CC §10.2: `state` ∈ queued | working | review | needs-owner.
+    const rows = this.core.store.listInbound()
+      .filter((t) => (t.state === "allowed" && t.executor?.kind === "superagent" && (t.agentStage?.stage === "queued" || t.agentStage?.stage === "working"))
+        || (t.state === "answer-ready" && t.kind !== "own-prompt"))
+      .sort((a, b) => (a.allowedAt ?? 0) - (b.allowedAt ?? 0));
+    // Etap 3: `peerId` so a click on the board row opens that person's conversation.
+    return rows.map((t) => {
+      if (t.state === "answer-ready") {
+        return { taskId: t.id, name: this.fromOf(t).displayName, state: t.executor?.kind === "superagent" && t.knows === false ? "needs-owner" : "review",
+          since: t.updatedAt, peerId: t.peerId };
+      }
+      const now = t.agentStage!.stage === "working" ? nowOf(this.trace?.last(t.id) ?? null) : null;
+      return { taskId: t.id, name: this.fromOf(t).displayName, state: t.agentStage!.stage, since: t.agentStage!.since, peerId: t.peerId, ...(now ? { now } : {}) };
     });
   }
 
-  /** Codex approvals being written, by task: the pair they belong to (the valve counts them). */
-  private readonly approving = new Map<string, string>();
-
-  private async allowPick(id: string, body: Record<string, unknown>): Promise<object> {
-    // Etap 2: the agent that answers (a question or an agent request).
-    if (isObj(body.executor) && body.executor.kind === "superagent") {
-      const { t, projects } = this.checkSuperagent(id, body);
-      const u = await this.allowSuperagent(t, projects, false);
+  /** WP-SUPERAGENT-CC §6.1: the only executor of a request of a person is the agent that answers
+   *  (`{executor:{kind:"superagent"}, contentHash, always?}`). Any other executor is retired (`409 executor-retired`;
+   *  a plain message answers `answer-instead`); a body without an executor is malformed (400). The approval counts,
+   *  and the agent gets the request, only once it is on disk (PersistError otherwise: 503, the card stays). */
+  async allow(id: string, body: Record<string, unknown>): Promise<object> {
+    // Requests from people no longer accepted here (or Multiplayer off): nothing more starts for them.
+    if (!this.accepting()) throw new OutboundError(409, "not-accepting");
+    const ex = body.executor;
+    if (isObj(ex) && ex.kind === "superagent") {
+      const { t } = this.checkSuperagent(id, body);
+      const u = await this.allowSuperagent(t, false);
       return { ok: true, state: u.state, codex: false };
     }
-    if (!this.core.agentRequests) throw new OutboundError(409, "not-in-beta");
-    if (Object.keys(body).some((k) => k !== "contentHash" && k !== "executor")) throw new SchemaError("body");
-    if (typeof body.contentHash !== "string" || !HASH_RE.test(body.contentHash)) throw new SchemaError("contentHash");
-    const ex = body.executor;
-    if (!isObj(ex) || (ex.kind !== "claude-session" && ex.kind !== "codex-task")) throw new SchemaError("executor");
-    if (ex.kind === "claude-session" && (Object.keys(ex).some((k) => k !== "kind" && k !== "sid") || typeof ex.sid !== "string" || !SID_RE.test(ex.sid))) throw new SchemaError("executor.sid");
-    if (ex.kind === "codex-task") {
-      if (Object.keys(ex).some((k) => k !== "kind" && k !== "project" && k !== "mode")) throw new SchemaError("executor");
-      if (typeof ex.project !== "string" || ex.project.length > 512) throw new SchemaError("executor.project");
-      if (ex.mode !== undefined && !CODEX_MODES.includes(ex.mode as CodexMode)) throw new SchemaError("executor.mode");
-    }
+    if (!isObj(ex) || typeof ex.kind !== "string") throw new SchemaError("executor");
     const t = this.get(id);
     this.paired(t);
     if (t.kind === "ask-person") throw new OutboundError(409, "answer-instead");
-    if (t.state === "expired") throw new OutboundError(409, "expired");
-    if (t.state !== "received") throw new OutboundError(409, "state-changed");
-    let pick: Pick;
-    if (ex.kind === "claude-session") {
-      const s = this.host.sessions().find((x) => x.sid === ex.sid);
-      if (!s) throw new OutboundError(404, "unknown-session");
-      const bar = Consent.sessionBar(s);
-      if (bar) throw new OutboundError(409, bar);
-      pick = { kind: "claude-session", session: s };
-    } else {
-      // Only an id of this card's list: a path, an id of another card or of a project gone since is refused.
-      const project = PROJECT_ID_RE.test(ex.project as string) ? this.projectsFor(t).find((p) => p.id === ex.project) : undefined;
-      if (!project) throw new OutboundError(409, "bad-project");
-      if (!this.codex || !(await this.host.codexBin?.())) throw new OutboundError(409, "no-codex");
-      pick = { kind: "codex-task", project, mode: (ex.mode as CodexMode | undefined) ?? "read-only" };
-    }
-    if (body.contentHash !== this.pickView(t, pick).contentHash) throw new OutboundError(409, "content-changed");
-    if (pick.kind === "codex-task" && this.codex) {
-      // A valve for memory and processes (not a usage limit): the card stays open for another try. Approvals still
-      // being written count too: a task reads as allowed only once its approval is on disk.
-      const load = this.codex.load(t.peerId);
-      const writing = [...this.approving].filter(([id]) => id !== t.id).map(([, peer]) => peer);
-      const pair = load.pair + writing.filter((p) => p === t.peerId).length, mac = load.mac + writing.length;
-      if (pair >= this.codex.limits.perPair || mac >= this.codex.limits.perMac) throw new OutboundError(409, "busy");
-    }
-    const patch: Partial<InboundTask> = pick.kind === "codex-task"
-      ? { state: "allowed", allowedAt: this.now(), live: "off", executor: { kind: "codex-task", project: pick.project.real, projectName: pick.project.label, mode: pick.mode } }
-      : { state: "allowed", allowedAt: this.now(), live: "off", agentSid: pick.session.sid,
-        executor: { kind: "claude-session", permissions: Consent.permissionsOf(pick.session) } };
-    const counted = pick.kind === "codex-task" && !this.approving.has(t.id);
-    if (counted) this.approving.set(t.id, t.peerId);
-    let u: InboundTask;
-    try { u = await this.core.store.commitInbound(t.id, patch, { expectState: "received" }); } finally { if (counted) this.approving.delete(t.id); }
-    void this.core.journal.append({ ev: "in.allowed", side: "in", taskId: t.id, kind: t.kind, peer: { login: t.owner, displayName: this.fromOf(t).displayName },
-      exec: pick.kind === "codex-task" ? { executor: "codex-task", mode: pick.mode, project: pick.project.name } : { executor: "claude-session", project: pick.session.cwd ? projectName(pick.session.cwd) : null } });
-    if (!this.accepting()) {
-      // Lowered while the approval was being written: the lowering stopped what ran then, not this task, so it is
-      // stopped here before anything starts (nothing ran, so the stop is confirmed).
-      await this.stop(u.id).catch(() => undefined);
-      throw new OutboundError(409, "not-accepting");
-    }
-    if (pick.kind === "codex-task") this.codex!.start(u.id);
-    else this.exec.start(u.id);
-    return { ok: true, state: u.state, codex: false };
+    throw new OutboundError(409, "executor-retired");
   }
 
   /** The reason a decline carries, checked (empty = none). A secret of any kind blocks it: it is one short line. */
@@ -618,37 +456,52 @@ export class Consent {
     if (Object.keys(body).some((k) => k !== "contentHash" && k !== "text" && k !== "confirm")) throw new SchemaError("body");
     const t = this.get(id);
     this.paired(t);
-    // An agent request is answered by a text of the person only after a draft of it is ready (`draft.ts`): the person
-    // read the draft and sends this text; the agents of this Mac are not asked to answer.
-    if (t.kind !== "ask-person" && !(t.kind === "ask-agent" && this.draftReady(t.id))) throw new OutboundError(409, "not-a-question");
-    this.checkOpen(t, body);
+    // WP-SUPERAGENT-CC §10.2: "Answer yourself" to a draft of the agent that answers (`review`, `needs-owner`): the
+    // person's own text instead of the draft (`viaAgent:false`); no content hash (the card is past its decision).
+    const own = t.state === "answer-ready" && t.executor?.kind === "superagent";
+    // §16.5 (2.10.0): "Answer yourself" also on an open `ask-agent` card before Allow — the person's own text, the agents
+    // of this Mac are not asked (no draft any more, `draft.ts` is gone). Other kinds are not questions.
+    if (!own && t.kind !== "ask-person" && t.kind !== "ask-agent") throw new OutboundError(409, "not-a-question");
+    if (own) {
+      if (body.contentHash !== undefined && (typeof body.contentHash !== "string" || !HASH_RE.test(body.contentHash))) throw new SchemaError("contentHash");
+    } else this.checkOpen(t, body);
     const text = safeText(body.text, ANSWER_MAX, "text");
     const m = maskForPeer(text);
     if (m.strong > 0) throw new OutboundError(409, "strong-secret");
     if (m.hits > 0 && body.confirm !== confirmHashOf(m.text)) {
       throw new OutboundError(409, "reconfirm-required", { masked: { text: m.text, hits: m.hits }, confirm: confirmHashOf(m.text) });
     }
-    // Sent while a ready draft of the agent of this Mac existed: the answer carries the mark (the other side shows it).
-    const viaAgent = this.draftReady(t.id);
+    // The person's own words never carry `viaAgent` (only the answerer's answer sent from review does).
     const seal = await this.core.sealText(t.id, t.peerId, "answer", m.text);
-    const u = await this.core.store.commitInbound(t.id, { state: "answered", answer: { text: m.text, truncated: false, masked: m.hits, ...(viaAgent ? { viaAgent: true } : {}) },
+    const u = await this.core.store.commitInbound(t.id, { state: "answered", answer: { text: m.text, truncated: false, masked: m.hits },
       answeredAt: this.now(), ...(seal ? { answerSeal: seal } : {}) }, { expectState: t.state });
     void this.core.journal.append({ ev: "in.answer", side: "in", taskId: t.id, kind: t.kind, peer: { login: t.owner, displayName: this.fromOf(t).displayName },
       content: { answer: m.text } });
     return { ok: true, state: u.state, masked: m.hits };
   }
 
-  /** reviewAnswers: the person sends the agent's answer (optionally shortened); the other side reads it only once it is
-   *  on disk (PersistError otherwise). */
+  /** The person sends a draft answer waiting for review (of the agent that answers, a session or a Codex task), as it
+   *  is or as they edited it (`text`: masked; a strong secret = 409 `strong-secret`, nothing leaves). The other side
+   *  reads it only once it is on disk (PersistError otherwise). */
   async send(id: string, body: Record<string, unknown>): Promise<object> {
-    if (Object.keys(body).some((k) => k !== "text")) throw new SchemaError("body");
+    if (Object.keys(body).some((k) => k !== "text" && k !== "confirm")) throw new SchemaError("body");
     const t = this.get(id);
     this.paired(t);
+    if (t.state === "expired") throw new OutboundError(409, "expired");
     if (t.state !== "answer-ready" || !t.answer) throw new OutboundError(409, "state-changed");
+    // §10.2: the agent did not know; its sentence is for the person here, never sent (only "Answer yourself").
+    if (t.executor?.kind === "superagent" && t.knows === false) throw new OutboundError(409, "needs-text");
     let answer = t.answer;
     if (body.text !== undefined) {
-      const m = maskForPeer(safeText(body.text, ANSWER_MAX, "text"));
-      answer = { text: m.text, truncated: false, masked: m.hits };
+      const text = safeText(body.text, ANSWER_MAX, "text");
+      const m = maskForPeer(text);
+      if (m.strong > 0) throw new OutboundError(409, "strong-secret");
+      // The person's own text changed by masking goes out only once they read it masked (like `answer`): the masked
+      // text comes back, and sending it as it is passes (masking leaves it unchanged).
+      if (m.text !== text && body.confirm !== confirmHashOf(m.text)) {
+        throw new OutboundError(409, "reconfirm-required", { masked: { text: m.text, hits: m.hits }, confirm: confirmHashOf(m.text) });
+      }
+      if (m.text !== t.answer.text) answer = { text: m.text, truncated: false, masked: m.hits, ...(t.answer.viaAgent ? { viaAgent: true } : {}) };
     }
     const seal = await this.core.sealText(t.id, t.peerId, "answer", answer.text);
     const u = await this.core.store.commitInbound(t.id, { state: "answered", answer, answeredAt: this.now(), ...(seal ? { answerSeal: seal } : {}) },

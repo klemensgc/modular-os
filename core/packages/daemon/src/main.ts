@@ -12,7 +12,7 @@
  *    config     get|set ustawień demona (src/config-cli.ts; przed parseArgs — spec D5 v2 §8.3, K0-14),
  *    agent-link install|uninstall|status|refresh polecenia `modularos` w ~/.local/bin i notki dla Claude
  *               (src/agent-link/cli.ts; przed parseArgs, osobno od instalatora hooków).
- *    ask-link install|uninstall|status  polecenie /ask dla Claude Code: skill i hook PreSkillShellCommand
+ *    ask-link install|uninstall|status  polecenie /ask dla Codexa i Claude Code
  *               (src/ask-link/cli.ts, etap 4).
  *  Flaga --label tylko dla smoke/testów. Nigdy nie importowany przez index.ts. */
 import { request } from "node:http";
@@ -37,8 +37,8 @@ import { SHIM_FILE, locateDockd, readNodePathSetting, resolveHookNode } from "./
 const USAGE = "użycie: dockd <run|install|uninstall|status|doctor> [--dry-run] [--deep] [--label <etykieta>]\n"
   + "       dockd hooks <install|uninstall|status> [--json] [--dry-run] [--expect <sha>] [--node <abs>] [--only claude] [--codex] [--claude-settings <plik>]\n"
   + "       dockd config get [--json] | dockd config set <klucz>=<wartość>… [--json]\n"
-  + "       dockd agent-link <install|uninstall|status|refresh> [--json] [--dry-run] [--expect <sha>] [--claude-dir <abs>] [--app <abs>]\n"
-  + "       dockd ask-link <install|uninstall|status> [--json] [--claude-dir <abs>] [--claude-version <v>]\n"
+  + "       dockd agent-link <install|uninstall|status|refresh> [--json] [--codex-only] [--dry-run] [--expect <sha>] [--claude-dir <abs>] [--app <abs>]\n"
+  + "       dockd ask-link <install|uninstall|status> [--json] [--codex-only] [--codex-dir <abs>] [--claude-dir <abs>] [--claude-version <v>]\n"
   + "       dockd telemetry <status|off> [--json]\n";
 const BINS = ["claude", "codex", "whisper-cli", "ffmpeg"] as const;
 

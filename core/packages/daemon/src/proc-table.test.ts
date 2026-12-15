@@ -71,6 +71,19 @@ test("exeOf: spacje w paczkach .app, zwykłe ścieżki i nazwy gołe", () => {
   assert.equal(exeOf("-zsh"), "-zsh");
 });
 
+test("CodexCLI.app: podkomenda bez poprzedzających flag nie jest częścią nazwy pliku", () => {
+  const bin = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
+  const [server, session] = parsePsOutput([
+    "501 1 ?? S 01:00 " + bin + " app-server --analytics-default-enabled",
+    "502 1 ttys001 S 00:01 " + bin + " resume " + SID_CODEX,
+  ].join("\n"));
+  assert.equal(server.comm, "codex");
+  assert.equal(server.exe, bin);
+  assert.equal(agentOf(server), null);
+  assert.equal(agentOf(session)?.sessionId, SID_CODEX);
+  assert.equal(exeOf(bin + "Helper Service --type=renderer"), bin + "Helper Service");
+});
+
 test("parsePsOutput: tty ??→null, stat z flagami, args ze spacjami i cudzysłowami, comm", () => {
   const procs = parsePsOutput(FIXTURE);
   assert.equal(procs.length, 31);

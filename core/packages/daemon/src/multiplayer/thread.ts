@@ -15,12 +15,24 @@ import { inboundWait, type InboundTask, type LastTryWhy, type OutboundTask } fro
 export const THREAD_LIMIT_DEFAULT = 40;
 export const THREAD_LIMIT_MAX = 100;
 
-export interface ThreadAnswer { text: string; truncated: boolean; masked: number; at: number | null; viaAgent: boolean }
+/** `returned` (outgoing only, WP-SUPERAGENT-CC §10.4): the answer went back to the session that asked, through its
+ *  `ask --wait` (`superagent` = the Superagent's session of the day, `session` = another Claude Code or Codex
+ *  session); null = it stays a card in People. */
+export interface ThreadAnswer { text: string; truncated: boolean; masked: number; at: number | null; viaAgent: boolean; returned?: ThreadReturned | null }
+
+/** §10.4: who asked an outgoing request (`people` = the person in the app; `superagent` = the session with the
+ *  Superagent's `sid` of the day; `session` = another Claude Code session; `codex` = a Codex session). */
+export type ThreadVia = "people" | "superagent" | "session" | "codex";
+export type ThreadReturned = "superagent" | "session";
 
 export interface ThreadItem {
   id: string;
   dir: "out" | "in";
   kind: string;
+  /** Outgoing only (§10.4): who asked it. */
+  via?: ThreadVia;
+  /** Outgoing only (§10.4, §5.2): a question of an agent that went as a plain message to an older modularOS. */
+  asUpdate?: boolean;
   quote: string;
   at: number;
   state: string;
@@ -48,9 +60,11 @@ export interface ThreadItem {
    *  (the agent asks its own person), `send` (an answer held for review; outgoing: a request of an agent of this Mac
    *  that waits for "Send", `state: "needs-send"`); absent = nothing waits. */
   needs?: ThreadNeeds;
-  /** Etap 3, incoming: who answers here (`superagent` with the ticked projects' labels, a session by its name, a Codex
-   *  task). Names only, local only; absent before approval. */
-  executor?: { kind: string; session?: string; projects?: string[] };
+  /** Etap 3, incoming: who answers here (`superagent`, a session by its name and (etap 6) the label of its folder, a
+   *  Codex task). Names only, local only; absent before approval. */
+  executor?: { kind: string; session?: string; project?: string };
+  /** Etap 6, incoming: where the draft answer came from (as `card.source`, without `at`); absent = none. */
+  source?: { kind: string; project: string | null; session: string | null };
   /** Etap 3: since when it is worked on (incoming: `workingAt`; outgoing: the other side's `working`); absent = not. */
   workingAt?: number;
   /** Etap 4: asked by an agent session of this Mac (`/ask` typed by the person, or the agent's own request). A request
@@ -100,7 +114,7 @@ export function outDecideBy(t: OutboundTask): number | null {
   return DECIDING_OUT.has(t.state) && typeof t.remoteDecideBy === "number" ? t.remoteDecideBy : null;
 }
 
-/** `agentBar`: why the agent that answers people cannot run here (`no-claude`, `no-projects`, `not-in-beta`), given
+/** `agentBar`: why the agent that answers people cannot run here (`no-claude`, `not-in-beta`), given
  *  when the person has Always allow on or an open request in the thread waits for a decision; absent otherwise. */
 export interface ThreadView { peerId: string; displayName: string | null; items: ThreadItem[]; more: boolean; agentBar?: string }
 
@@ -121,10 +135,14 @@ export interface ThreadDeps {
   alwaysAllow?: (peerId: string) => boolean;
   /** Etap 3 (optional): the shown name of a session of this Mac, null when unknown. */
   sessionName?: (sid: string) => string | null;
-  /** Etap 3 (optional): the shown labels of real project paths. */
-  projectLabels?: (paths: string[]) => string[];
+  /** Etap 6 (optional): the label of the folder of a session of this Mac, null when unknown. */
+  projectOf?: (sid: string) => string | null;
+  /** Etap 6 (optional): where the draft answer of an incoming request came from. */
+  source?: (t: InboundTask) => { kind: string; project: string | null; session: string | null; at: number | null } | null;
   /** Etap 4: how an outgoing task was asked from a session of this Mac (null = in the app). */
   askOf?: (outId: string) => Omit<ThreadAsk, "masked" | "confirm"> | null;
+  /** §10.4: who asked an outgoing task and whether it went as a plain message to an older Mac (null = in the app). */
+  viaOf?: (outId: string) => { via: ThreadVia; asUpdate: boolean } | null;
   /** Etap 4: requests of agents of this Mac to this pair that wait for "Send". */
   waiting?: (peerId: string) => { id: string; quote: string; at: number; ask: ThreadAsk }[];
 }
@@ -153,10 +171,17 @@ function outItem(d: ThreadDeps, t: OutboundTask): ThreadItem {
   const wait = outWait(t), decideBy = outDecideBy(t);
   let ask: Omit<ThreadAsk, "masked" | "confirm"> | null = null;
   try { ask = d.askOf?.(t.id) ?? null; } catch { ask = null; }
-  return { id: t.id, dir: "out", kind: t.kind, quote: t.quote, at: t.createdAt, state: t.state, ladder: d.ladder(t),
-    declineText: t.declineText ?? null, remainingMs: null, answer: answerOf(t.answer, t.statusAt?.answer ?? null),
+  let via: { via: ThreadVia; asUpdate: boolean } | null = null;
+  try { via = d.viaOf?.(t.id) ?? null; } catch { via = null; }
+  const answer = answerOf(t.answer, t.statusAt?.answer ?? null);
+  const returned: ThreadReturned | null = ask?.returned ? (via?.via === "superagent" ? "superagent" : "session") : null;
+  return { id: t.id, dir: "out", kind: t.kind, via: via?.via ?? "people", ...(via?.asUpdate ? { asUpdate: true } : {}),
+    quote: t.quote, at: t.createdAt, state: t.state, ladder: d.ladder(t),
+    declineText: t.declineText ?? null, remainingMs: null, answer: answer ? { ...answer, returned } : null,
     ...(wait ? { wait } : {}), ...(decideBy !== null ? { decideBy } : {}), ...(t.note === "update" ? { note: "update" as const } : {}),
-    ...(t.executorKind === "superagent" ? { agent: { stage: t.state === "allowed" ? t.remoteAgent?.stage ?? null : null, since: t.state === "allowed" ? t.remoteAgent?.since ?? null : null } } : {}),
+    // Etap 6: also while `working` (the other person reviews the draft: `needs-person`), for any executor that says so.
+    ...(t.executorKind === "superagent" || t.remoteAgent ? { agent: { stage: t.state === "allowed" || t.state === "working" ? t.remoteAgent?.stage ?? null : null,
+      since: t.state === "allowed" || t.state === "working" ? t.remoteAgent?.since ?? null : null } } : {}),
     ...(typeof t.hidden === "number" && t.hidden > 0 ? { hidden: t.hidden } : {}),
     ...(typeof t.failReason === "string" && t.failReason ? { reason: t.failReason } : {}),
     ...(isTime(t.statusAt?.working) ? { workingAt: t.statusAt.working } : {}),
@@ -166,24 +191,20 @@ function outItem(d: ThreadDeps, t: OutboundTask): ThreadItem {
 /** The gesture that waits here on an incoming request (see `ThreadItem.needs`). */
 export function inNeeds(t: InboundTask): ThreadNeeds | null {
   if (OPEN.has(t.state)) return "decide";
+  // WP-SUPERAGENT-CC §10.2: the agent's answer waits here (`review` or `needs-owner`); `start` and `reply` are gone.
   if (t.state === "answer-ready") return "send";
-  if (t.state === "allowed" && t.executor?.kind === "superagent") {
-    if (t.agentStage?.stage === "needs-person") return "start";
-    if (t.agentStage?.stage === "asks-owner" && t.ownerAsk && t.ownerAsk.reply === undefined) return "reply";
-  }
   return null;
 }
 
 function inExecutor(d: ThreadDeps, t: InboundTask): ThreadItem["executor"] | null {
   const ex = t.executor;
-  if (ex?.kind === "superagent") {
-    const labels = (() => { try { return d.projectLabels ? d.projectLabels(ex.projects) : []; } catch { return []; } })();
-    return { kind: "superagent", projects: labels };
-  }
+  if (ex?.kind === "superagent") return { kind: "superagent" };
   if (ex?.kind === "codex-task") return { kind: "codex-task" };
   if ((ex?.kind === "claude-session" || (!ex && t.agentSid)) && t.agentSid) {
-    const name = (() => { try { return d.sessionName ? d.sessionName(t.agentSid) : null; } catch { return null; } })();
-    return { kind: "claude-session", ...(name ? { session: name } : {}) };
+    const sid = t.agentSid;
+    const name = (() => { try { return d.sessionName ? d.sessionName(sid) : null; } catch { return null; } })();
+    const project = (() => { try { return d.projectOf ? d.projectOf(sid) : null; } catch { return null; } })();
+    return { kind: "claude-session", ...(name ? { session: name } : {}), ...(project ? { project } : {}) };
   }
   return null;
 }
@@ -199,6 +220,11 @@ function inItem(d: ThreadDeps, raw: InboundTask): ThreadItem {
     ...(t.executor?.kind === "superagent" ? { agent: { stage: t.state === "allowed" ? t.agentStage?.stage ?? null : null, since: t.state === "allowed" ? t.agentStage?.since ?? null : null } } : {}),
     ...(() => { const n = inNeeds(t); return n ? { needs: n } : {}; })(),
     ...(() => { const e = inExecutor(d, t); return e ? { executor: e } : {}; })(),
+    ...(() => {
+      let src: ReturnType<NonNullable<ThreadDeps["source"]>> = null;
+      try { src = d.source ? d.source(t) : null; } catch { src = null; }
+      return src ? { source: { kind: src.kind, project: src.project, session: src.session } } : {};
+    })(),
     ...(typeof t.reason === "string" && t.reason ? { reason: t.reason } : {}),
     ...(isTime(t.workingAt) ? { workingAt: t.workingAt } : {}) };
 }

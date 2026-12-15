@@ -171,6 +171,19 @@ private final class Rig {
     #expect(cancel.service.calls.isEmpty)
   }
 
+  @Test func linkWygaslPodczasOczekiwaniaNaNasluch() {
+    let service = Service()
+    var now = Date(timeIntervalSince1970: Double(nowMs) / 1000)
+    let invite = MultiplayerInviteModel(client: MultiplayerClient(transport: service), copy: { _ in }, now: { now })
+    invite.paste { link(e: nowMs + 1_000) }
+    invite.connect(on: false, listening: false) {}
+    #expect(invite.waitingToJoin)
+    now.addTimeInterval(2)
+    invite.listening(true)
+    #expect(!invite.joining && !invite.waitingToJoin && invite.card == nil)
+    #expect(invite.sentence?.text == MultiplayerInviteModel.Copy.expired && service.calls.isEmpty)
+  }
+
   /// Consent: a waiting Connect belongs to the card it was clicked on. Another link in the field, Paste or Cancel
   /// while waiting ends the wait, and nothing is sent when the service starts listening.
   @Test func czekajaceConnectTylkoDlaKliknietejKarty() {
@@ -353,8 +366,8 @@ private func status() -> MultiplayerStatus {
     #expect(card.title == "Nora opened your invite")
     #expect(card.detail == "nora-mac.example.ts.net · nora@example.test · asks to connect with this Mac.")
     #expect(card.keys.map(\.action) == [.accept(p.peerId), .decline(p.peerId)])
-    // Connect is a raise of trust: only ⌘↵ or a click, never Enter or space.
-    #expect(card.keys[0].stroke == .cmdEnter && card.keys[1].keeps)
+    // Connect is a raise of trust: only a click, never a key (WP-SUPERAGENT-CC §7.2).
+    #expect(card.keys[0].stroke == .click && card.keys[1].keeps)
     #expect(keys == card.keys)
     #expect(sub.isEmpty)
     #expect(!card.detail.contains("maple") && !card.title.contains("code"))

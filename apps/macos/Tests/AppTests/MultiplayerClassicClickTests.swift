@@ -14,7 +14,9 @@ private final class MemSecrets: SecretStore {
   var items: [String: Data] = [:]
   /// The keychain refuses every write (turning on cannot be saved).
   var refuseWrites = false
-  func read(account: String) -> SecretRead { items[account].map { .found($0) } ?? .missing }
+  /// The keychain is locked: every read is unavailable (turning on refuses before any write).
+  var unavailable = false
+  func read(account: String) -> SecretRead { unavailable ? .unavailable(-25308) : items[account].map { .found($0) } ?? .missing }
   func replace(account: String, label: String, data: Data) -> Bool { if refuseWrites { return false }; items[account] = data; return true }
   func update(account: String, data: Data) -> Bool { if refuseWrites { return false }; items[account] = data; return true }
   func delete(account: String) -> Bool { items[account] = nil; return true }
@@ -31,11 +33,18 @@ private final class Frames: RemoteFrameSink {
 
 private final class Service: MultiplayerTransport {
   var replies: [String: MultiplayerCallResult] = [:]
+  var holdNext: String?
+  var held: (() -> Void)?
   var calls: [(method: String, path: String, body: [String: Any])] = []
   func call(method: String, path: String, body: Data?, done: @escaping (MultiplayerCallResult) -> Void) {
     let b = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
     calls.append((method, path, b))
-    done(replies["\(method) \(path)"] ?? .refused(status: 404, code: "not found"))
+    let route = "\(method) \(path)"
+    let reply = replies[route] ?? .refused(status: 404, code: "not found")
+    if route == holdNext {
+      holdNext = nil
+      held = { done(reply) }
+    } else { done(reply) }
   }
   func json(_ o: Any) -> MultiplayerCallResult { .ok(try! JSONSerialization.data(withJSONObject: o)) }
   var posts: [String] { calls.filter { $0.method == "POST" }.map(\.path) }
@@ -187,6 +196,193 @@ extension Rig {
   }
 }
 
+@MainActor @Test func inviteOpensInExactlyOneSurface() {
+  let r = Rig()
+  let settings = MultiplayerInviteBox(invite: r.inviteModel(), entrance: r.quietEntrance())
+  let people = MultiplayerInviteBox(invite: r.inviteModel(), entrance: r.quietEntrance(), forSettings: false)
+  var opened = 0
+  MultiplayerURLOpening.show(inviteLink(), box: settings, people: { text in
+    people.invite.paste { text }
+    return true
+  }, settings: { opened += 1 })
+  #expect(people.invite.cardName == "Sam" && !settings.invite.pending && opened == 0)
+  settings.invite.forget()
+  #expect(people.invite.cardName == "Sam")
+  people.invite.forget()
+  MultiplayerURLOpening.show(inviteLink("Nora"), box: settings, people: { _ in false }, settings: { opened += 1 })
+  #expect(settings.invite.cardName == "Nora" && !people.invite.pending && opened == 1)
+  #expect(r.secrets.items.isEmpty && r.service.posts.isEmpty)
+}
+
+/// Bez kotwicy link ląduje w Ustawieniach. Odpowiedź na poprzedni link nie może zmienić nowej karty.
+@MainActor @Test func settingsIgnoresThePreviousJoinAfterOpeningAnotherURL() throws {
+  let r = Rig()
+  r.controller.helloSent()
+  r.panel.opened()
+  r.panel.perform(.turnOn)
+  r.listening([])
+  r.panel.poll()
+  let box = MultiplayerInviteBox(invite: r.inviteModel(), entrance: r.quietEntrance())
+  func show(_ link: String) {
+    MultiplayerURLOpening.show(link, box: box, people: { _ in false }, settings: {})
+  }
+  r.service.replies["POST peers/join"] = r.service.json(["ok": true, "peer": ["peerId": nora, "state": "invited-out", "viaLink": true],
+                                                         "delivered": true])
+  let second = inviteLink("Nora")
+  show(inviteLink("Sam"))
+  r.service.holdNext = "POST peers/join"
+  MultiplayerClassicView.connect(box, r.panel.model, r.actions)
+  #expect(box.invite.joining)
+  let reply = try #require(r.service.held)
+  show(second)
+  #expect(!box.invite.joining && box.invite.cardName == "Nora")
+  reply()
+  #expect(box.invite.cardName == "Nora" && box.invite.asked == nil && box.invite.sentence == nil)
+  #expect(r.service.posts == ["peers/join"])
+  MultiplayerClassicView.connect(box, r.panel.model, r.actions)
+  #expect(box.invite.asked == "Nora" && r.service.posts == ["peers/join", "peers/join"])
+  #expect(r.service.calls.last(where: { $0.path == "peers/join" })?.body["link"] as? String == second)
+}
+
+/// Odczyt zapamiętany, a nawet uruchomiony przed Connect, nie kończy oczekiwania na świeży stan usługi.
+@MainActor @Test func peopleWaitsForANewStatusAfterFixingTailscale() throws {
+  for gate in ["no-address", "port-busy"] {
+    let r = Rig()
+    let invite = r.inviteModel()
+    let people = RightPeopleDriver(client: MultiplayerClient(transport: r.service), isOn: { true }, clock: { 0 })
+    r.service.replies["GET status"] = r.service.json(["ok": true, "enabled": true, "listening": false, "gate": gate,
+                                                      "acceptRequests": true, "ownControl": false])
+    r.service.replies["GET peers"] = r.service.json(["ok": true, "peers": []])
+    people.show()
+    #expect(people.model.status?.gate == gate)
+    if gate == "port-busy" {
+      r.service.holdNext = "GET status"
+      people.show()
+    }
+    invite.open(inviteLink())
+    RightSurfaceStore.connectLink(invite, on: true, status: people.model.status) { false }
+    let marker = people.statusRequest
+    people.changed = { [weak people] in
+      RightSurfaceStore.resumeLink(invite, on: true, status: people?.status(after: marker))
+    }
+    r.listening([])
+    r.service.replies["POST peers/join"] = r.service.json(["ok": true, "peer": ["peerId": nora, "state": "invited-out", "viaLink": true],
+                                                           "delivered": true])
+    r.service.holdNext = "GET status"
+    people.show()
+    if gate == "port-busy" {
+      let oldReply = try #require(r.service.held)
+      oldReply()
+      people.tick()
+    }
+    #expect(people.status(after: marker) == nil && invite.waitingToJoin && invite.sentence == nil)
+    #expect(r.service.posts.isEmpty)
+    let freshReply = try #require(r.service.held)
+    freshReply()
+    #expect(invite.asked == "Sam" && r.service.posts == ["peers/join"])
+    r.service.held = nil
+  }
+}
+
+@MainActor @Test func openTailscaleRecognizesBothDistributions() {
+  for bundle in ["io.tailscale.ipn.macsys", "io.tailscale.ipn.macos"] {
+    let app = URL(fileURLWithPath: "/Applications/Tailscale.app")
+    let resolved = RightSurfaceStore.tailscaleApp { $0 == bundle ? app : nil }
+    #expect(resolved == app)
+  }
+  #expect(RightSurfaceStore.tailscaleApp(resolve: { _ in nil }) == nil)
+}
+
+/// People na nowym Macu. Ta sama karta przez oba kroki Tailscale, zapis dopiero po Connect, jeden POST dopiero
+/// po nasłuchu. Nie otwieramy Settings ani nie wywołujemy MultiplayerClassicView.pageChanged.
+@MainActor @Test func peopleFirstLaunchKeepsTheIncomingLinkUntilConnect() throws {
+  let r = Rig()
+  r.controller.helloSent()
+  r.panel.opened()
+  let invite = r.inviteModel()
+  let link = inviteLink()
+  var setup = MultiplayerSetupFlow()
+  func card() -> RightPeopleConnectCard? {
+    RightPeopleConnectCard.make(invite, setup: setup, on: r.controller.shownOnThisMac)
+  }
+  #expect(card() == nil)
+  invite.paste { link }
+  #expect(card() == .link(name: "Sam", host: "sam-mbp.example.ts.net", text: setup.card?.text ?? "",
+                          action: .prerequisite(.getTailscale, "Get Tailscale")))
+  setup.handle(.tailscale(.needsLogin))
+  #expect(card() == .link(name: "Sam", host: "sam-mbp.example.ts.net", text: setup.card?.text ?? "",
+                          action: .prerequisite(.openTailscale, "Open Tailscale")))
+  setup.handle(.tailscale(.connected))
+  #expect(card() == .link(name: "Sam", host: "sam-mbp.example.ts.net", text: MultiplayerInviteModel.Copy.turnsOn("Sam"),
+                          action: .connect))
+  let ready = MultiplayerStatus(enabled: true, listening: true, gate: "listening")
+  RightSurfaceStore.resumeLink(invite, on: true, status: ready)
+  #expect(r.secrets.items.isEmpty && r.service.posts.isEmpty)
+  r.service.replies["POST peers/join"] = r.service.json(["ok": true, "peer": ["peerId": nora, "state": "invited-out", "viaLink": true],
+                                                         "delivered": true])
+  RightSurfaceStore.connectLink(invite, on: false, status: nil) { RightSurfaceStore.turnOnFromCard(r.panel) }
+  #expect(r.controller.shownOnThisMac && invite.waitingToJoin)
+  setup.handle(.multiplayer(on: true, listening: false))
+  #expect(card() == .link(name: "Sam", host: "sam-mbp.example.ts.net", text: "Starting Multiplayer…", action: .waiting))
+  RightSurfaceStore.resumeLink(invite, on: true, status: nil)
+  RightSurfaceStore.resumeLink(invite, on: false, status: ready)
+  #expect(r.service.posts.isEmpty)
+  setup.handle(.multiplayer(on: true, listening: true))
+  RightSurfaceStore.resumeLink(invite, on: true, status: ready)
+  RightSurfaceStore.resumeLink(invite, on: true, status: ready)
+  #expect(r.service.posts == ["peers/join"])
+  let request = try #require(r.service.calls.first { $0.path == "peers/join" })
+  #expect(request.body["link"] as? String == link)
+  #expect(card() == .result(MultiplayerInviteModel.Copy.sent))
+}
+
+@MainActor @Test func peopleListeningOffersConnectAndCancelRestoresRegularSetup() {
+  let r = Rig()
+  let invite = r.inviteModel()
+  var setup = MultiplayerSetupFlow()
+  setup.handle(.multiplayer(on: true, listening: true))
+  invite.paste { inviteLink() }
+  let expected = RightPeopleConnectCard.link(name: "Sam", host: "sam-mbp.example.ts.net",
+                                             text: MultiplayerInviteModel.Copy.cardSafe, action: .connect)
+  #expect(RightPeopleConnectCard.make(invite, setup: setup, on: true) == expected)
+  #expect(RightPeopleConnectCard.make(invite, setup: nil, on: true) == expected)
+  invite.cancelCard()
+  #expect(RightPeopleConnectCard.make(invite, setup: setup, on: true) == nil)
+  #expect(setup.card?.button == "Invite" && RightPeopleSetup.go(setup.step) == .invite)
+  #expect(r.service.posts.isEmpty)
+}
+
+@MainActor @Test func peopleDoesNotJoinAfterCancelReplacementOrFailure() {
+  let r = Rig()
+  let invite = r.inviteModel()
+  let ready = MultiplayerStatus(enabled: true, listening: true, gate: "listening")
+  func waitForService() {
+    invite.paste { inviteLink() }
+    RightSurfaceStore.connectLink(invite, on: true, status: nil) { Issue.record("already on"); return false }
+    #expect(invite.waitingToJoin)
+  }
+  waitForService()
+  invite.cancelCard()
+  RightSurfaceStore.resumeLink(invite, on: true, status: ready)
+  waitForService()
+  invite.paste { inviteLink("Nora") }
+  RightSurfaceStore.resumeLink(invite, on: true, status: ready)
+  #expect(invite.cardName == "Nora" && !invite.joining)
+  waitForService()
+  RightSurfaceStore.resumeLink(invite, on: true, status: MultiplayerStatus(enabled: true, listening: false, gate: "no-address"))
+  #expect(invite.sentence?.text == MultiplayerInviteModel.Copy.noTailscale && !invite.joining)
+  RightSurfaceStore.resumeLink(invite, on: true, status: ready)
+  waitForService()
+  RightSurfaceStore.resumeLink(invite, on: true, status: nil, timedOut: true)
+  #expect(invite.sentence?.text == MultiplayerInviteModel.Copy.noService && !invite.joining)
+  RightSurfaceStore.resumeLink(invite, on: true, status: ready)
+  invite.paste { inviteLink() }
+  RightSurfaceStore.connectLink(invite, on: false, status: nil) { false }
+  #expect(invite.sentence?.text == MultiplayerInviteModel.Copy.notOn && !invite.joining)
+  RightSurfaceStore.resumeLink(invite, on: true, status: ready)
+  #expect(r.service.posts.isEmpty)
+}
+
 /// Off: „Copy invite link” is the gesture that turns Multiplayer on (switch-v1); the link is made once it listens and
 /// goes to the clipboard at once (no separate Create step).
 @MainActor @Test func createInviteLinkByClickTurnsOnThenMakesTheLink() throws {
@@ -336,6 +532,34 @@ extension Rig {
   on.listening([])
   on.panel.poll()
   #expect(MultiplayerClassicView.cardSentence("Sam", on.panel.model) == MultiplayerInviteModel.Copy.cardSafe)
+}
+
+/// WP-MP6 S9: „Turn on” on the first-start card counts as on only when Multiplayer really turned on, so /ask is
+/// installed (into ~/.claude and ~/.codex) only then: a locked keychain and a save that failed leave it off.
+@MainActor @Test func turnOnFromCardIsOnOnlyWhenMultiplayerTurnedOn() {
+  let locked = Rig()
+  locked.secrets.unavailable = true
+  locked.controller.helloSent()
+  locked.panel.opened()
+  var ensured = 0
+  locked.panel.onEnabled = { ensured += 1 }
+  #expect(!RightSurfaceStore.turnOnFromCard(locked.panel))
+  #expect(!MultiplayerPane.isOn(locked.panel.input) && ensured == 0)
+
+  let failed = Rig()
+  failed.secrets.refuseWrites = true
+  failed.controller.helloSent()
+  failed.panel.opened()
+  #expect(!RightSurfaceStore.turnOnFromCard(failed.panel))
+
+  let on = Rig()
+  on.controller.helloSent()
+  on.panel.opened()
+  on.panel.onEnabled = { ensured += 1 }
+  #expect(RightSurfaceStore.turnOnFromCard(on.panel))
+  #expect(ensured == 1, "the panel's own onEnabled (superagent.md) still runs once")
+  on.panel.onEnabled()
+  #expect(ensured == 2, "the card's wrapper is gone after the click")
 }
 
 /// Strażnik wejścia na atrapie Tailscale, która odpowiada odczytom i zapisuje każde wywołanie; włączony tak jak
@@ -1017,17 +1241,13 @@ private func checklist(tailscale: TailscaleState?) -> HubChecklist {
     MultiplayerNearbyBox.shared = MultiplayerNearbyBox()
   }
   MultiplayerSettingsClassic.tailscaleIdentity = false
-  // Etap 2 w miejscu `agentRead`: dwa projekty (jeden zaznaczony), Ola z „Always allow”, Piotr pyta najpierw.
+  // WP-MP6 w miejscu `agentRead`: grupa „Your agent” (trzy wiersze); jedna osoba z „Always allow”, druga bez przeglądu.
   let agent = MultiplayerAgentAnswerBox.shared
-  defer { agent.projects = []; agent.people = [] }
-  agent.projects = try JSONDecoder().decode([MPAgentProject].self, from: JSONSerialization.data(withJSONObject: [
-    ["path": "/Users/you/Projects/clinic-site", "name": "clinic-site", "label": "clinic-site", "shown": "~/Projects/clinic-site",
-     "on": true, "known": true],
-    ["path": "/Users/you/Projects/notes", "name": "notes", "label": "notes", "shown": "~/Projects/notes", "on": false,
-     "known": true]]))
+  defer { agent.people = []; agent.knows = nil }
+  agent.knows = SuperagentFile.Status(state: .notes, bytes: 900, modified: Date())
   var olaAgent = ola; olaAgent["alwaysAllow"] = true; olaAgent["agentAnswers24h"] = 3
   var piotrAgent = pair("peer_0000000000000006", "Piotr", "active", login: "p@example.test", host: "piotr-mini")
-  piotrAgent["holdAnswers"] = true
+  piotrAgent["holdAnswers"] = false
   agent.people = try JSONDecoder().decode([MultiplayerPeer].self,
                                           from: JSONSerialization.data(withJSONObject: [olaAgent, piotrAgent]))
   try render("strona", r)
@@ -1044,31 +1264,35 @@ private func checklist(tailscale: TailscaleState?) -> HubChecklist {
   try render("osoba-agent", r)
 }
 
-/// Etap 2: część „Your agent” (projekty agenta, „Always allow”, „Hold answers for review”, od etapu 4 wiersz
-/// „/ask in Claude”) trzyma tę samą twardą linię: każdy przełącznik i przycisk odmawia fokusu klawiatury, żaden skrót
-/// ani przycisk domyślny.
+/// WP-MP6: grupa „Your agent” (trzy wiersze z przyciskami „Open in guide”, „Review answers for everyone”, „Install /ask”
+/// albo „Remove /ask”, plus „Turn off” i przełącznik „Send without review” osoby) trzyma tę samą twardą linię: każdy
+/// przełącznik i przycisk odmawia fokusu klawiatury, żaden skrót ani przycisk domyślny.
 @MainActor @Test func agentAnswerControlsNeverTakeKeyboardFocus() throws {
   let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
   let src = try String(contentsOf: root.appendingPathComponent("Sources/moduleONE/Settings/MultiplayerAgentAnswerView.swift"), encoding: .utf8)
   let code = src.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.joined(separator: "\n")
-  let re = try NSRegularExpression(pattern: #"\b(Toggle|Button)\("#)
+  let re = try NSRegularExpression(pattern: #"\b(Toggle|Button|SettingsMenuButton)\("#)
   let controls = re.numberOfMatches(in: code, range: NSRange(code.startIndex..., in: code))
-  // Etap 3: przełącznik projektu, menu „…”, „Turn off” i przełącznik „Hold answers for review” osoby; etap 4: przycisk
-  // wiersza „/ask in Claude”.
-  #expect(controls == 5)
+  // Wspólny przycisk wiersza, „Turn off” i przełącznik „Send without asking” osoby (wybór silnika odpowiedzi
+  // zniknął z WP-SUPERAGENT-CC: odpowiada Claude Code, §7.2).
+  #expect(controls == 3)
   #expect(code.components(separatedBy: ".focusable(false)").count - 1 == controls)
   #expect(!code.contains("keyboardShortcut") && !code.contains("defaultAction"))
 }
 
-/// Etap 4: wiersz „/ask in Claude” w Settings › Multiplayer — jedno zdanie i jeden przycisk na stan; stan nieznany
-/// (brak CLI usługi) = bez wiersza; po instalacji „Remove /ask” (ta sama etykieta co `ask.uninstall` w liście).
+/// Etap 4 / WP-MP6: wiersz „/ask” grupy „Your agent” — wartość i jeden przycisk na stan; stan nieznany (brak CLI
+/// usługi) = bez wiersza; po instalacji „Remove /ask” (ta sama etykieta co `ask.uninstall` w liście).
 @Test func askRowWSettingsJedenPrzyciskNaStan() {
   #expect(MultiplayerAgentAnswerSection.askLine(.unknown) == nil)
   #expect(MultiplayerAgentAnswerSection.askLine(.offer)?.button == AskCommandModel.button)
-  #expect(MultiplayerAgentAnswerSection.askLine(.offer)?.line == AskCommandModel.offerLine)
+  #expect(MultiplayerAgentAnswerSection.askLine(.offer)?.line == "Not installed")
+  #expect(MultiplayerAgentAnswerSection.askLine(.offer, claude: true)?.line == "Claude Code")
   #expect(MultiplayerAgentAnswerSection.askLine(.working)?.button == nil)
   for p in [AskCommandModel.Phase.done, .installed] {
     #expect(MultiplayerAgentAnswerSection.askLine(p)?.button == AgentOperations.spec(.askUninstall).label)
+    #expect(MultiplayerAgentAnswerSection.askLine(p, codex: "installed", claude: true)?.line == "Claude Code · Codex")
+    #expect(MultiplayerAgentAnswerSection.askLine(p, codex: "not-needed", claude: true)?.line == "Claude Code")
+    #expect(MultiplayerAgentAnswerSection.askLine(p, codex: "installed", claude: false)?.line == "Codex · $ask NAME question")
   }
   #expect(MultiplayerAgentAnswerSection.askLine(.failed("x"))?.button == AgentOperations.spec(.askInstall).label)
 }

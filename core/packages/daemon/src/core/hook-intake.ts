@@ -58,7 +58,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { ControlBridge, SettleHow } from "./control-bridge";
 import { autoReadAllowOutput, autoReadPrecheck, autoReadVerdict, type AutoReadEnv } from "./read-auto-approve";
-import { guideBashCandidate, guideBashVerdict, guideDenyOutput, guidePreToolDenyOutput, type GuideGuardEnv } from "./guide-bash-guard";
+import { guideBashCandidate, guideDenyOutput, guideGuardVerdict, guidePreToolDenyOutput, type GuardVerdict, type GuideGuardEnv } from "./guide-bash-guard";
 import { AGENT_HOOK_PIDS, type AgentTurns, type HookPids } from "./agent-verdict";
 import { BridgeError } from "./control-bridge";
 import { normalizeHook, type HookMeta } from "../hooks-ingest";
@@ -254,6 +254,28 @@ export interface HookSessionStart {
   transcriptPath: string | null;
 }
 
+/** What the hook intake tells about questions to other people (`AgentAskBridge` subset, §10.5). */
+export interface AskApprovalSink {
+  noteRequest?(sid: string, command: string, requestId: string | null, at: number): void;
+  noteWindow?(sid: string, requestId: string, at: number): void;
+  dropRequest?(sid: string, requestId: string | null, why: "disconnect" | "moved-on" | "stop"): void;
+}
+
+/** §10.8: the PreToolUse answer for a guard verdict `ask` (Claude Code shows its own window). Never `allow`. */
+export function guardAskOutput(): object {
+  return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: "modularOS: sending a question to another person" } };
+}
+
+/** §10.8: the PreToolUse answer for any guard verdict: `deny` (today's), `ask`, or `{}` for `none`. */
+export function guardPreToolOutput(v: GuardVerdict | null): object {
+  if (v?.kind === "deny") return guidePreToolDenyOutput();
+  if (v?.kind === "ask") return guardAskOutput();
+  return {};
+}
+
+/** Session events that end every approval of the session (§4.2 pkt 4). */
+const APPROVAL_ENDS = new Set(["Stop", "StopFailure", "SessionEnd"]);
+
 export interface HookIntakeOptions {
   /** Ktoś ma tablicę otwartą (lease widza). Brak = nikt (testy, demon bez strony). */
   viewerActive?: () => boolean;
@@ -286,6 +308,10 @@ export interface HookIntakeOptions {
    *  tylko przy zmianie stanu, więc zdarzenie, które stanu nie zmienia (np. drugie zdarzenie sesji w tej samej
    *  milisekundzie), idzie do tur stąd: każde dochodzi do nich raz. Tu też trafia poręczenie promptu. Brak = nic. */
   turns?: Pick<AgentTurns, "vouchEvent" | "onEvent">;
+  /** WP-SUPERAGENT-CC §4.2 (`AskApprovals` through the Multiplayer bridge): a `PermissionRequest` Bash of Claude Code is
+   *  noted as a candidate, the window evidence for it and the signs the person refused or moved on are passed on. It
+   *  only watches: nothing here changes an answer of a hook. */
+  askApprovals?: () => AskApprovalSink | null;
 }
 
 /** Uchwyt decyzji hostowanej dla runnera zadań. */
@@ -453,6 +479,7 @@ export class HookIntake {
   private readonly guideEnv: GuideGuardEnv;
   private readonly hookPids: Pick<HookPids, "note">;
   private readonly turns: Pick<AgentTurns, "vouchEvent" | "onEvent"> | null;
+  private readonly askApprovals: () => AskApprovalSink | null;
 
   constructor(private readonly bridge: ControlBridge, private readonly sessions: SessionStore | null,
     private readonly now: () => number = Date.now, options: HookIntakeOptions = {}) {
@@ -471,6 +498,7 @@ export class HookIntake {
     this.guideEnv = options.guideEnv ?? {};
     this.hookPids = options.hookPids ?? AGENT_HOOK_PIDS;
     this.turns = options.turns ?? null;
+    this.askApprovals = () => { try { return options.askApprovals?.() ?? null; } catch { return null; } };
     // Każde wyparcie z reduktora (prompt, Stop, koniec sesji/procesu — także z dispatchy
     // spoza serwera) rozstrzyga decyzję pustą odpowiedzią — poza hostowanymi.
     this.unsubscribe = sessions
@@ -497,11 +525,15 @@ export class HookIntake {
 
   /** Wynik: czy magazyn sesji zmienił stan (i rozgłosił zdarzenie subskrybentom). */
   dispatch(ev: AgentEvent): boolean {
-    if (this.graced.size && CODEX_GRACE_ENDS.has(ev.kind)) this.endCodexGrace(ev);
+    if (this.graced.size && CODEX_GRACE_ENDS.has(ev.kind) && !(ev.kind === "session.start" && ev.lateCodexStart)) this.endCodexGrace(ev);
     // Okno decyzji pokazane w terminalu: decyzje tej sesji czekają do limitu hooka.
     if (ev.kind === "notification" && WINDOW_NOTIFICATIONS.has(ev.type)) {
       // Zgoda Codexa ma własny limit trzymania (CODEX_HOLD_MS), którego notyfikacja nie wydłuża.
-      for (const entry of this.open.values()) if (entry.sid === ev.sid && entry.agent !== "codex") this.stopProbation(entry);
+      for (const entry of this.open.values()) if (entry.sid === ev.sid && entry.agent !== "codex") {
+        this.stopProbation(entry);
+        // §4.2 pkt 3: the window of this request is on the session's screen.
+        if (!entry.hosted) this.approvals((a) => a.noteWindow?.(entry.sid, entry.requestId, ev.at));
+      }
     }
     const result = this.sessions?.dispatch(ev);
     // Zdarzenie bez zmiany stanu nie doszło do tur przez subskrypcję magazynu.
@@ -562,6 +594,11 @@ export class HookIntake {
     }, this.codexGraceMs);
     g.timer.unref?.();
     return g;
+  }
+
+  /** The approval sink, never throwing (it only watches). */
+  private approvals(fn: (a: AskApprovalSink) => void): void {
+    try { const a = this.askApprovals(); if (a) fn(a); } catch { /* approvals are an extra: hooks work without them */ }
   }
 
   private stopProbation(entry: OpenDecision): void {
@@ -672,9 +709,10 @@ export class HookIntake {
   }
 
   /** Shim podaje proces, który uruchomił hook (`mc_ppid`): to proces agenta tej sesji (polecenie `modularos`). */
-  private notePid(raw: Record<string, unknown>, at: number): void {
-    if (!fromShim(raw)) return;
-    try { this.hookPids.note(raw.mc_ppid, raw.session_id, at); } catch { /* mapowanie jest dodatkiem */ }
+  private notePid(raw: Record<string, unknown>, at: number): boolean {
+    if (!fromShim(raw)) return false;
+    try { return this.hookPids.note(raw.mc_ppid, raw.session_id, at, agentOf(raw), raw.hook_event_name) === "late-start"; }
+    catch { return false; }
   }
 
   /** POST /hook/observe i /hook/observe-lite. Ciało jest już odczytane; odpowiedź poszła wcześniej. `vouchSid`:
@@ -699,7 +737,8 @@ export class HookIntake {
     const ev = normalizeHook(payload, { receivedAt: at, agent, terminal });
     if (!ev) { this.stats.rejected++; return; }
     this.stats.observed++;
-    if (!lite) this.notePid(raw, at);
+    const lateStart = !lite && this.notePid(raw, at);
+    if (lateStart && ev.kind === "session.start") ev.lateCodexStart = true;
     // Przed dispatch: zdarzenie sesji, której stan jeszcze nie zna, za chwilę ją utworzy.
     this.countChannel(raw, lite, at);
     try {
@@ -707,9 +746,11 @@ export class HookIntake {
       // (decision.resolved zdejmuje już tylko pending).
       if (vouchSid !== null && ev.kind === "prompt" && ev.sid.toLowerCase() === vouchSid.toLowerCase()) this.turns?.vouchEvent(ev);
       this.dispatch(ev);
+      const event = raw.hook_event_name, sidRaw = raw.session_id;
+      if (typeof event === "string" && APPROVAL_ENDS.has(event) && typeof sidRaw === "string") this.approvals((a) => a.dropRequest?.(sidRaw, null, "stop"));
       this.settleAnsweredInTerminal(raw);
       this.settleMovedOn(raw, at);
-      this.forgetTerminalAsk(raw);
+      if (!lateStart) this.forgetTerminalAsk(raw);
     } finally {
       // Rutyny po stanie i decyzjach; błąd reduktora nie gubi polecenia dla bramki.
       if (!lite) this.routineHooks(raw, at, agent);
@@ -795,11 +836,12 @@ export class HookIntake {
       const observe = () => { const ev = normalizeHook(raw, { receivedAt: at, agent, terminal }); if (ev) this.dispatch(ev); };
       if (!guideBashCandidate(raw)) { observe(); return answer({}); }
       let gone = false;
-      void guideBashVerdict(raw, this.guideEnv).then((v) => v, () => null).then((v) => {
+      void guideGuardVerdict(raw, this.guideEnv).then((v) => v, (): GuardVerdict | null => null).then((v) => {
         if (gone) return;
-        if (v === "deny") { answer(guidePreToolDenyOutput()); return; }
+        if (v?.kind === "deny") { answer(guidePreToolDenyOutput()); return; }
         try { observe(); } catch { /* stan jest pomocniczy */ }
-        answer({});
+        // WP-SUPERAGENT-CC §10.8: `ask` = Claude Code shows its own window for this command (never `allow`).
+        answer(guardPreToolOutput(v));
       });
       return () => { gone = true; };
     }
@@ -815,9 +857,9 @@ export class HookIntake {
       // zwykłą drogą do człowieka.
       let gone = false;
       let inner: (() => void) | null = null;
-      void guideBashVerdict(raw, this.guideEnv).then((v) => v, () => null).then((v) => {
+      void guideGuardVerdict(raw, this.guideEnv).then((v) => v, (): GuardVerdict | null => null).then((v) => {
         if (gone) return;
-        if (v === "deny") { this.guideDenied(raw, terminal, agent, at); answer(guideDenyOutput()); return; }
+        if (v?.kind === "deny") { this.guideDenied(raw, terminal, agent, at); answer(guideDenyOutput()); return; }
         try { inner = this.decideAfterGuide(raw, terminal, agent, finish, this.now()); }
         catch { this.stats.rejected++; finish({}); }
       });
@@ -970,6 +1012,19 @@ export class HookIntake {
       entry.probation.unref?.();
     }
     const meta: HookMeta = { receivedAt: at, agent, terminal, decision: true, requestId: pending.requestId };
+    // WP-SUPERAGENT-CC §4.2 pkt 1–3: a Bash request of Claude Code may be a question to another person; the card on
+    // the notch (a viewer of the board now) is the evidence that a person sees it.
+    if (agent === "claude" && raw.hook_event_name === "PermissionRequest" && raw.tool_name === "Bash") {
+      const input = obj(raw.tool_input) ? raw.tool_input : {};
+      const command = typeof input.command === "string" ? input.command : null;
+      if (command !== null) {
+        const sid = entry.sid, requestId = pending.requestId;
+        this.approvals((a) => {
+          a.noteRequest?.(sid, command, requestId, at);
+          if (this.viewerActive()) a.noteWindow?.(sid, requestId, at);
+        });
+      }
+    }
     const ev = normalizeHook(raw, meta);
     if (ev) this.dispatch(ev);
     return entry;
@@ -1035,6 +1090,12 @@ export class HookIntake {
     // Wyjątek czekającego (np. zapis na stdin zadania) nie przerywa rozstrzygnięcia ani timera mostka.
     for (const w of waiters) { try { w(output, how); } catch { /* czekający nie zmienia wyniku */ } }
     const answered = obj(output) && "hookSpecificOutput" in output;
+    // WP-SUPERAGENT-CC §4.2 pkt 4: an approval lives only while the person said yes (the card's `allow`, or the command
+    // ran after the terminal's window); any other end drops it.
+    if (!entry.hosted && entry.agent === "claude" && !(how === "terminal" || (answered && allowed(output)))) {
+      const why = how === "disconnect" ? "disconnect" : how === "moved-on" ? "moved-on" : "stop";
+      this.approvals((a) => a.dropRequest?.(entry.sid, entry.requestId, why));
+    }
     const base = { sid: entry.sid, agent: entry.agent, at, requestId: entry.requestId };
     // Rozstrzygnięte w terminalu: okna już nie ma — nie „dialog w terminalu” (passthrough jest dla
     // limitu i zwolnienia, gdy okno w terminalu nadal czeka).
@@ -1042,4 +1103,11 @@ export class HookIntake {
     else if (how === "terminal" || how === "disconnect" || how === "moved-on") this.dispatch({ kind: "decision.resolved", how, ...base });
     else this.dispatch({ kind: "decision.passthrough", ...base });
   }
+}
+
+/** A decision whose answer lets the tool run (`PermissionRequest` `allow`). */
+function allowed(output: object): boolean {
+  const h = (output as { hookSpecificOutput?: unknown }).hookSpecificOutput;
+  const d = obj(h) ? h.decision : null;
+  return obj(d) && d.behavior === "allow";
 }

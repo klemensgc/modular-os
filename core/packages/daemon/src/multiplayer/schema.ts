@@ -4,7 +4,7 @@
 import { sanitizeJwkP256, type JwkP256 } from "../remote/state-schema";
 import {
   ADDRESS_MAX, ATTACHMENT_MAX, ATTACHMENT_MEDIA_TYPES, CHAIN_DEPTH_MAX, DISPLAY_NAME_MAX, EXT_MP, EXT_OWN, EXT_SIG, FILENAME_MAX, ID_MAX, LINK_MAX, LINK_PREFIX,
-  AGENT_PROJECTS_MAX, LINK_TTL_MS, LOGIN_MAX, MP_PROTOCOL, MP_PROTOCOL_MAX, MP_PROTOCOL_MIN, OWN_TEXT_MAX, QUOTE_MAX, WIRE_FORMAT_SINCE,
+  LINK_TTL_MS, LOGIN_MAX, MP_PROTOCOL, MP_PROTOCOL_MAX, MP_PROTOCOL_MIN, OWN_TEXT_MAX, QUOTE_MAX, WIRE_FORMAT_SINCE,
 } from "./constants";
 import { sanitizeExpectSeal, sanitizeOwnControlSeal, sanitizeOwnGrant, sanitizeSeal } from "./own-seal";
 import { sha256hex } from "./signature";
@@ -310,8 +310,8 @@ export function sanitizePeerRecord(v: unknown, opts: { sandbox?: boolean } = {})
     candidateKey, candidateKeyId: typeof v.candidateKeyId === "string" ? v.candidateKeyId : null,
     keyChangedFrom: v.keyChangedFrom === "paused" ? "paused" : v.keyChangedFrom === "active" ? "active" : null,
     state: v.state as PeerRecord["state"], alwaysOpenQuestions: v.alwaysOpenQuestions === true,
-    // Etap 2: answers of the agent wait for review (a literal true only).
-    ...(v.holdAnswers === true ? { holdAnswers: true } : {}),
+    // Etap 6: answers wait for review unless the pair says otherwise (a literal false only = "Send without review").
+    ...(v.holdAnswers === false ? { holdAnswers: false } : {}),
     inviteId: typeof v.inviteId === "string" && INVITE_ID_RE.test(v.inviteId) ? v.inviteId : null,
     createdAt: Number(v.createdAt) || 0, updatedAt: Number(v.updatedAt) || 0, createdVia: v.createdVia === "human" ? "human" : "invite",
     // `own` survives a reload only on an active or paused pair with a pinned key (anything else is a person).
@@ -421,27 +421,13 @@ export function needsUpdate(p: Pick<PeerRecord, "key" | "state" | "peerProtocol"
 export function sanitizeConfig(v: unknown): MpConfig {
   const o = isObj(v) ? v : {};
   const seal = o.ownControl === true ? sanitizeOwnControlSeal(o.ownControlSeal) : null;
-  const projects = sanitizeAgentProjects(o.agentProjects);
-  const projectsSeal = projects && projects.length ? sanitizeOwnControlSeal(o.agentProjectsSeal) : null;
   return { v: 1, acceptRequests: o.acceptRequests !== false, reviewAnswers: o.reviewAnswers === true, ownControl: o.ownControl === true,
     ...(seal ? { ownControlSeal: seal } : {}),
-    // Etap 2: the list of projects the agent may read for others (absolute paths, no duplicates; anything else = none).
-    ...(projects && projects.length ? { agentProjects: projects } : {}), ...(projectsSeal ? { agentProjectsSeal: projectsSeal } : {}),
+    // Etap 6: the list "What my agent may read for others" (`agentProjects`, `agentProjectsSeal`) is gone; a file of an
+    // older build that still has it is read without it (and written without it next time).
     ...(o.agentV === 1 ? { agentV: 1 as const } : {}) };
 }
 
-/** The list "What my agent may read for others" as read from disk: absolute paths without `..`, control characters
- *  or duplicates, at most AGENT_PROJECTS_MAX; any other shape = null (the list reads as empty). */
-export function sanitizeAgentProjects(v: unknown): string[] | null {
-  if (!Array.isArray(v) || v.length > AGENT_PROJECTS_MAX) return null;
-  const out: string[] = [];
-  for (const x of v) {
-    if (typeof x !== "string" || x.length < 2 || x.length > 1024 || !x.startsWith("/") || /[\u0000-\u001f\u007f]/.test(x)) return null;
-    if (x.split("/").some((part) => part === "..")) return null;
-    if (!out.includes(x)) out.push(x);
-  }
-  return out;
-}
 
 // ── Local routes (R) ──
 

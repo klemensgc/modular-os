@@ -64,8 +64,6 @@ struct WidgetActions {
   var showMore: (_ agentId: String) -> Void = { _ in }
   /// Pinezka Follow pod kursorem (D5).
   var pin: (_ agentId: String) -> Void = { _ in }
-  /// „Set goal” na linii agenta z auto bez celu.
-  var setGoal: (_ agentId: String) -> Void = { _ in }
   /// „More · N” i „‹” w widoku „More”.
   var more: () -> Void = {}
   var back: () -> Void = {}
@@ -209,9 +207,7 @@ struct WidgetView: View {
   /// Wiersz głosu nagrywa dla tego agenta; częściowa transkrypcja albo notka mikrofonu.
   var voiceTarget: String?
   var voiceLine: String?
-  /// R3: obwódki auto (mostek W2), przesunięcie zegara demona, duch przeciąganej kropki.
-  var autoRings: [String: WidgetAutoRing] = [:]
-  var daemonOffsetMs: Double = 0
+  /// R3: duch przeciąganej kropki.
   var ghost: WidgetGhost?
   /// Jak treść pojawia się pod pasem (ROZWIJANIE, przełącznik `widget.reveal.style`).
   var reveal: WidgetRevealStyle = .curtain
@@ -273,13 +269,13 @@ struct WidgetView: View {
       // Skrzydła pasa poza przycięciem skorupy, w stałych punktach okna (D1): skorupa rośnie wokół nich.
       // `state.left/right` to strony FIZYCZNE; stronę śledzonych wskazuje `state.sides`.
       WidgetWingView(items: state.left, side: .left, pinned: false, animate: animate, mine: mine,
-                     leftKind: state.leftKind, followHere: state.sides.followOnLeft, autoRings: autoRings,
-                     daemonOffsetMs: daemonOffsetMs, plusVisible: state.plusVisible, actions: actions)
+                     leftKind: state.leftKind, followHere: state.sides.followOnLeft,
+                     plusVisible: state.plusVisible, actions: actions)
         .frame(width: canvas.leftWing, height: canvas.bandHeight, alignment: .trailing)
         .offset(x: leftX)
       WidgetWingView(items: state.right, side: .right, pinned: state.pinned && !mine, animate: animate, mine: mine,
-                     leftKind: state.leftKind, followHere: !state.sides.followOnLeft, autoRings: autoRings,
-                     daemonOffsetMs: daemonOffsetMs, plusVisible: state.plusVisible, actions: actions)
+                     leftKind: state.leftKind, followHere: !state.sides.followOnLeft,
+                     plusVisible: state.plusVisible, actions: actions)
         .frame(width: canvas.rightWing, height: canvas.bandHeight, alignment: .trailing)
         .offset(x: rightX)
       if let th = state.tabHover { tabLabel(th) }
@@ -389,12 +385,10 @@ final class WidgetStore: ObservableObject {
   /// Wiersz głosu nagrywa dla tego agenta; częściowa transkrypcja albo notka mikrofonu.
   @Published var voiceTarget: String?
   @Published var voiceLine: String?
-  /// R3: duch przeciąganej kropki, obwódki auto, zegar demona.
+  /// R3: duch przeciąganej kropki.
   @Published var ghost: WidgetGhost?
   /// Styl odsłaniania treści (ROZWIJANIE; kontroler czyta `widget.reveal.style` przy każdym rozwinięciu).
   @Published var reveal: WidgetRevealStyle = .curtain
-  @Published var autoRings: [String: WidgetAutoRing] = [:]
-  @Published var daemonOffsetMs: Double = 0
   /// WIDGET-R4: przycisk Glauki (nil = brak).
   @Published var glauka: WidgetGlaukaButtonState?
   /// „+”: stan pola i karty nowego agenta (nil = zamknięte).
@@ -415,7 +409,7 @@ struct WidgetHostRoot: View {
   var body: some View {
     WidgetView(state: store.state, canvas: store.canvas, micActive: store.micActive, micSlot: store.micSlot,
                dictation: store.dictation, actions: actions, voiceTarget: store.voiceTarget,
-               voiceLine: store.voiceLine, autoRings: store.autoRings, daemonOffsetMs: store.daemonOffsetMs,
+               voiceLine: store.voiceLine,
                ghost: store.ghost, reveal: store.reveal, glauka: store.glauka, plus: store.plus,
                plusRoom: store.plusRoom)
   }

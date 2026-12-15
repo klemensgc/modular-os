@@ -248,8 +248,8 @@ private final class PeopleSurfaceRig {
     #expect(r.standing(), "People i sowa stoją przy aktywnej parze z osobą")
     #expect(r.askOpen && r.panel.input.person?.peerId == nora, "pole wątku stoi")
 
-    // Enter (`RightPeopleKeys.route` → `.ask` → `askFlow.ask()`).
-    r.flow.ask()
+    // Enter (`RightPeopleKeys.route` → `.ask` → `askFlow.ask(byKey: true)`).
+    r.flow.ask(byKey: true)
 
     // Odczyt pęku po geście w toku (w aplikacji: kolejka w tle, systemowe okno pęku czeka).
     #expect(r.q.busy && r.c.awaitingKeychain && r.c.inboxHolds, "gest na ekranie osoby czyta pęk przed wysyłką")

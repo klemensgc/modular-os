@@ -166,31 +166,53 @@ private func data(_ o: Any) throws -> Data { try JSONSerialization.data(withJSON
     #expect(!open.blocked && open.token == ps["previewToken"] as? String)
   }
 
-  @Test func listaKtoOdpowieZWzorcaDekodujeSieTakzeZNullami() throws {
-    let p = try pattern("inbox-agents")
-    let a = try MultiplayerDecode.answerers(try data(p.sample))
-    let first = try #require((p.sample["agents"] as? [[String: Any]])?.first)
-    #expect(a.agents.first?.sid == first["sid"] as? String)
-    #expect(a.agents.first?.scope == first["scope"] as? [String])
-    #expect(a.agents.first?.contentHash == first["contentHash"] as? String)
-    #expect(a.suggested == p.sample["suggested"] as? String)
-    let codex = try #require(p.sample["codex"] as? [String: Any])
-    #expect(a.codex?.installed == codex["installed"] as? Bool)
-    let prj = try #require((codex["projects"] as? [[String: Any]])?.first)
-    #expect(a.codex?.projects.first?.id == prj["id"] as? String)
-    let mode = try #require((prj["modes"] as? [[String: Any]])?.first)
-    #expect(a.codex?.projects.first?.modes.first?.contentHash == mode["contentHash"] as? String)
-    #expect(a.codex?.projects.first?.modes.first?.mode == "read-only")
-    for n in p.nullable {
-      let d = try MultiplayerDecode.answerers(try data(edit(p.sample, n.components(separatedBy: "."), remove: false)))
-      // Wiersz bez zakresu albo skrótu nie daje zgody.
-      if n == "agents[].scope" || n == "agents[].contentHash" {
-        var st = MPAgentRequestState(id: "x")
-        st.answerers = d
-        st.focus = .session(d.agents[0].sid)
-        #expect(MultiplayerAgentRequestPane.pick(st) == nil)
-      }
+  /// WP-SUPERAGENT-CC §10.1: wyniki trasy sesji dnia ze wzorca (P3) dekodują się w „Ask my agent” i „Continue in
+  /// Superagent”: 200 = przyjęte (pole czyści się), każdy błąd ze wzorca `errors.json` dla tej trasy = tekst zostaje.
+  @Test func trasaSesjiDniaZWzorcowDekodujeSieWPeople() throws {
+    let d = try Data(contentsOf: contractDir.appendingPathComponent("superagent-session.json"))
+    let o = try #require(try JSONSerialization.jsonObject(with: d) as? [String: Any])
+    let answers = try #require(o["answers"] as? [[String: Any]])
+    var results: Set<String> = []
+    for a in answers where (a["route"] as? String) == "POST /api/superagent/session" {
+      let body = try data(try #require(a["answer"]))
+      let out = PeopleSuperagentOutcome.decode(.response(status: a["status"] as? Int ?? 0, body: body))
+      #expect(out.delivered, "\(a["name"] ?? "")")
+      if let r = out.result { results.insert(r) }
     }
+    #expect(results == ["started", "resumed", "focused", "sent"])
+    let e = try Data(contentsOf: contractDir.appendingPathComponent("errors.json"))
+    let eo = try #require(try JSONSerialization.jsonObject(with: e) as? [String: Any])
+    let errors = try #require(eo["errors"] as? [[String: Any]])
+    var seen: Set<String> = []
+    for x in errors where (x["route"] as? String)?.contains("/api/superagent/session") == true {
+      let out = PeopleSuperagentOutcome.decode(.response(status: x["status"] as? Int ?? 0, body: try data(try #require(x["answer"]))))
+      #expect(!out.delivered && out.error == x["name"] as? String)
+      seen.insert(x["name"] as? String ?? "")
+    }
+    // Kody, na które People ma własne zdanie, są we wzorcu.
+    #expect(["busy", "needs-you", "unsafe-mode", "answer-unknown"].allSatisfy(seen.contains))
+    // `needs-text` i `executor-retired` (trasy Multiplayera) mają zdania na karcie prośby.
+    let names = Set(errors.compactMap { $0["name"] as? String })
+    #expect(names.contains("needs-text") && names.contains("executor-retired"))
+    for n in ["needs-text", "executor-retired"] {
+      #expect(MultiplayerAgentRequestPane.refusalText(status: 409, code: n, name: "Nora")?.0.hasPrefix("refused") == false)
+    }
+  }
+
+  /// §10.4: `peers[].agentAnswers` true | false | null; brak pola (starsza usługa) = nil.
+  @Test func agentAnswersZWzorcaPar() throws {
+    let p = try pattern("peers")
+    var sample = p.sample
+    var peers = try #require(sample["peers"] as? [[String: Any]])
+    for v: Any in [true, false, NSNull()] {
+      peers[0]["agentAnswers"] = v
+      sample["peers"] = peers
+      let decoded = try MultiplayerDecode.peers(try data(sample))
+      #expect(decoded.first?.agentAnswers == (v as? Bool))
+    }
+    peers[0]["agentAnswers"] = nil
+    sample["peers"] = peers
+    #expect(try MultiplayerDecode.peers(try data(sample)).first?.agentAnswers == nil)
   }
 
   @Test func odmowaNiesieKodZCiala() {
@@ -232,6 +254,33 @@ private func data(_ o: Any) throws -> Data { try JSONSerialization.data(withJSON
     let rc = try #require(MultiplayerReconfirm.decode(try data(r.sample)))
     #expect(rc.masked.text == (r.sample["masked"] as? [String: Any])?["text"] as? String)
     #expect(rc.confirm == r.sample["confirm"] as? String)
+  }
+
+  /// WP-MP6: `agent-log` (kroki agenta) i `card.source` / `proposal.kind` ze wzorców; bez pól (starsza usługa) dekoder
+  /// daje wartości domyślne zamiast błędu.
+  @Test func etap6KrokiIZrodloSzkicuZWzorcow() throws {
+    let p = try pattern("agent-log")
+    let log = try MultiplayerDecode.agentLog(try data(p.sample))
+    let first = try #require((p.sample["lines"] as? [[String: Any]])?.first)
+    #expect(log.lines.first?.text == first["text"] as? String && log.lines.first?.n == first["n"] as? Int)
+    #expect(log.next == p.sample["next"] as? Int && log.done == p.sample["done"] as? Bool)
+    let bare = try MultiplayerDecode.agentLog(Data(#"{"ok":true}"#.utf8))
+    #expect(bare.lines.isEmpty && bare.next == 0 && bare.done)
+
+    let c = try pattern("inbox-card")
+    let card = try MultiplayerDecode.card(try data(c.sample))
+    let sc = try #require(c.sample["card"] as? [String: Any])
+    let src = sc["source"] as? [String: Any]
+    #expect(card.source?.kind == src?["kind"] as? String && card.source?.project == src?["project"] as? String)
+    // §10.2: `superagent.answer` (tekst, `knows`, źródło z etykietą) zamiast dawnych `proposal` / `ownerAsk`.
+    let sa = try #require(sc["superagent"] as? [String: Any])
+    let ans = try #require(sa["answer"] as? [String: Any])
+    #expect(card.superagent?.answer?.text == ans["text"] as? String && card.superagent?.answer?.knows == ans["knows"] as? Bool)
+    #expect(card.superagent?.answer?.source?.label == (ans["source"] as? [String: Any])?["label"] as? String)
+    #expect(card.superagent?.stage == sa["stage"] as? String && card.superagent?.holdAnswers == sa["holdAnswers"] as? Bool)
+    #expect(sa["proposal"] == nil && sa["ownerAsk"] == nil && sc["startHash"] == nil)
+    let none = try MultiplayerDecode.card(try data(edit(c.sample, ["card", "source"], remove: true)))
+    #expect(none.source == nil)
   }
 
   /// Etap 1: nowe pola (para: `protocol`, `needsUpdate`, `gone`, `repair`, `canReconnect`; wiadomość: `wait`, `decideBy`,

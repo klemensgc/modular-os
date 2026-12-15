@@ -26,40 +26,19 @@ public struct GlaukaKeyLine: Equatable, Sendable {
 // MARK: - Look (W8)
 
 public enum GlaukaLookRow {
-  /// Wiersz pytania w czasie Look: słowa na żywo albo podpowiedź (`GlaukaLookLineText`).
-  public static func words(phase: GlaukaLookPhase, heard: String, livePartials: Bool, spoke: Bool) -> (text: String, live: Bool) {
-    let t = GlaukaLookLineText.line(phase: phase, heard: heard, livePartials: livePartials, spoke: spoke)
-    let h = heard.trimmingCharacters(in: .whitespacesAndNewlines)
-    return (t, !h.isEmpty)
-  }
-
-  /// `lookKey` = klawisz z ustawień Look (np. „⌥V”); pusty = bez pozycji pobocznej.
-  public static func keys(phase: GlaukaLookPhase, lookKey: String) -> GlaukaKeyLine {
+  /// Linia przy Look. Pytanie o sekret: pozycje bez klawisza (odpowiada tylko kursor, WP-SUPERAGENT-CC §16.6),
+  /// jedyny klawisz to `esc` (anuluje, niczego nie wysyła).
+  public static func keys(phase: GlaukaLookPhase) -> GlaukaKeyLine {
     switch phase {
     case .askingSecret:
-      return GlaukaKeyLine([.init("↵", "send text only"), .init("", "send anyway"), .init("esc", "cancel")])
-    case .sent, .transcribing:
-      return GlaukaKeyLine([.init("esc", "stop")])
+      return GlaukaKeyLine([.init("", "send text only"), .init("", "send anyway"), .init("esc", "cancel")])
     default:
-      let right: [GlaukaSurface.Key] = lookKey.isEmpty ? [] : [.init(lookKey, "again sends")]
-      return GlaukaKeyLine([.init("↵", "send"), .init("esc", "cancel")], right)
+      return GlaukaKeyLine([.init("esc", "cancel")])
     }
   }
 
-  /// Po wysłaniu: `Looking…`, przy doradcy `Looking… · <name>`.
-  public static func looking(advisor: String?) -> String {
-    advisor.map { "Looking… · \($0)" } ?? "Looking…"
-  }
-}
-
-// MARK: - Thinking (W9)
-
-public enum GlaukaThinkingRow {
-  /// `since`, `now` w ms zegara aplikacji (`GlaukaAdvice.thinkingLine` liczy w sekundach).
-  public static func text(since: Double, now: Double) -> String {
-    GlaukaAdvice.thinkingLine(since: since / 1000, now: now / 1000)
-  }
-  public static let keys = GlaukaKeyLine([.init("esc", "stop")])
+  /// W trakcie zrzutu i po wysłaniu.
+  public static let looking = "Looking…"
 }
 
 // MARK: - kilka szkiców naraz (W10)
@@ -326,7 +305,7 @@ public enum GlaukaReplyRows {
     return GlaukaLeftCursor(own: mine, ask: true, draft: !askFocus)
   }
 
-  /// `⌘↵` (druga zgoda na zamaskowany tekst) działa tylko przy pokazanej masce: fokus na szkicu do innego Maca
+  /// Klik `send as shown` (druga zgoda na zamaskowany tekst) działa tylko przy pokazanej masce: fokus na szkicu do innego Maca
   /// i faza `masked`. Przy fokusie w szkicu Glauki albo w wierszu pytania maski nie widać, więc nic nie wychodzi.
   public static func sendAsShownEnabled(state: BubbleState, list: GlaukaDraftList, own: OwnDraft?, askFocus: Bool) -> Bool {
     own?.phase == .masked && ownFocused(state: state, list: list, own: own, askFocus: askFocus)
@@ -334,10 +313,16 @@ public enum GlaukaReplyRows {
 
   /// Klawisz albo klik w pozycję linii klawiszy szkicu do agenta na innym Macu (wykonuje `OwnDesk`). Zdanie stanu
   /// w miejscu klawisza nie jest przyciskiem.
+  /// Wysyłka szkicu (`send`, `try again`, `send as shown`) to wyłącznie klik w pozycję bez klawisza (D10 z 14.12:
+  /// żadnych `↵`/`⌘↵` na kartach zgody i wysyłki), więc `↵` i `⌘↵` przy szkicu nic nie robią.
   public static func ownAction(_ k: GlaukaSurface.Key) -> GlaukaReplyRoute.Own? {
     switch k.key {
-    case "↵": return .enter
-    case "⌘↵": return .sendAsShown
+    case "":
+      guard k.tone == nil else { return nil }
+      if k.word == OwnDraft.sendAsShownWord { return .sendAsShown }
+      if k.word == OwnDraft.tryAgainWord || k.word.hasSuffix(OwnDraft.enterWordTail) { return .enter }
+      return nil
+    case "↵", "⌘↵": return nil
     case "⌘C": return .copy
     case "⌘D": return .speak
     case "⇥": return .glauka
@@ -347,7 +332,7 @@ public enum GlaukaReplyRows {
   }
 
   /// Klawisz albo klik na powierzchni samego szkicu do agenta na innym Macu (bez odpowiedzi Glauki obok). Powtórzenie
-  /// przytrzymanego klawisza nic nie robi, jak w panelu (`MPKeyRoute`): ani `⌘↵`, `↵` i `esc`, ani `⌘C` i `⌘D`.
+  /// przytrzymanego klawisza nic nie robi, jak w panelu (`MPKeyRoute`): ani `esc`, ani `⌘C` i `⌘D`.
   /// Bez szkicu (zostały same linie po `↵`) `esc` zamyka powierzchnię, a `⌘D` mówi.
   public static func ownSurfaceRoute(_ k: GlaukaSurface.Key, hasDraft: Bool, isRepeat: Bool) -> GlaukaOwnSurfaceRoute {
     if isRepeat { return .none }

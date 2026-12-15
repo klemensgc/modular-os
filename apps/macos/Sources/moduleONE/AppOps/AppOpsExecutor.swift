@@ -653,7 +653,6 @@ struct AppOpsSnapshot {
   var language: String?
   var ownerName: String?
   var models: ModelsSnapshot?
-  var superagent: SuperagentSettings?
   var neverSendImages: Bool?
   var loginItem: Bool?
   var agentRow: Bool?
@@ -863,11 +862,9 @@ enum AppOpsValues {
     case .pluginsObsidian: return onOff(s.plugins[.obsidian])
     case .pluginsSecrets: return onOff(s.plugins[.secrets])
     case .pluginsGlauka: return onOff(s.plugins[.glauka])
-    case .glaukaLookShortcut: return hotkey(w.map { $0.lookHotkey }, .default)
     case .glaukaShowShortcut: return hotkey(w.map { $0.toggleHotkey }, .toggleDefault)
     case .glaukaWriteShortcut: return hotkey(w.map { $0.writeHotkey }, .writeDefault)
     case .glaukaNeverSendImages: return onOff(s.neverSendImages)
-    case .glaukaDrum: return onOff(w?.drumTab)
     case .glaukaHideFromSharing: return onOff(w?.hideGlaukaFromCapture)
     case .glaukaComments: return onOff(s.glaukaComments)
     case .voiceReadAloud: return onOff(w?.readAloud)
@@ -919,7 +916,6 @@ enum AppOpsValues {
       return AppOpsValues.setupWord(tailscale: s.tailscale, on: s.multiplayerOn, status: s.multiplayer, pairs: s.pairs,
                                     done: MultiplayerFlags.setupDone(UserDefaults.standard))
     // Etap 2: agent, który odpowiada innym — same liczby ze statusu usługi (nigdy imiona ani ścieżki).
-    case .multiplayerAgentProjects: return s.multiplayer?.agent.map { String($0.projects) }
     case .multiplayerPeopleAlwaysAllow: return s.multiplayer?.agent.map { String($0.alwaysAllow) }
     case .multiplayerAgentAnswersDay: return s.multiplayer?.agent.map { String($0.answersDay) }
     case .multiplayerAlwaysAllowRevokeAll, .multiplayerHoldAnswersAllOn: return nil
@@ -936,9 +932,6 @@ enum AppOpsValues {
     case .deviceDriver: return word(s.driverInstalled, "installed", "not installed")
     case .deviceInputMonitoring: return word(s.inputMonitoring, "allowed", "not allowed")
     case .deviceDisconnect: return nil
-    case .superagentMode: return s.superagent?.mode.rawValue
-    case .superagentChronicle: return onOff(s.superagent?.kronikaEnabled)
-    case .superagentChronicleFolder: return s.superagent.map { $0.dir == nil ? "default" : "chosen" }
     case .updateCheck, .updateInstall: return nil
     case .updateBackground: return onOff(s.updateBackground)
     case .updatePrevious: return word(s.previousAvailable, "available", "none")
@@ -1166,7 +1159,6 @@ final class AppOpsSettingsBackend: AppOpsBackend {
         }
       }
     }
-    if need.contains("superagent") { get(SuperagentRoute.settings.rawValue) { s.superagent = SuperagentSettings.decode($0) } }
     if need.contains("models"), !local {
       g.enter()
       apply.postToService("/api/glauka/models", Data(#"{"op":"get"}"#.utf8)) { status, data in
@@ -1219,7 +1211,7 @@ final class AppOpsSettingsBackend: AppOpsBackend {
     }
     // Nasłuch pyta usługę tylko przy włączonym dodatku i Multiplayerze na tym Macu (inaczej wartość `off` bez pytania).
     let listening = wants(.multiplayerListening, .multiplayerSetup) && s.plugins[.multiplayer] == true && s.multiplayerOn == true
-    if wants(.multiplayerOwnControl, .multiplayerAcceptRequests, .multiplayerAgentProjects, .multiplayerPeopleAlwaysAllow,
+    if wants(.multiplayerOwnControl, .multiplayerAcceptRequests, .multiplayerPeopleAlwaysAllow,
              .multiplayerAgentAnswersDay) || listening, !local {
       g.enter()
       mpClient.status { r in
@@ -1335,7 +1327,7 @@ final class AppOpsSettingsBackend: AppOpsBackend {
     switch k {
     case .notchDots, .notchInterruptAfter, .notchBanners, .notchWelcomeBack, .notchUnpinAll, .agentsTerminalApp,
          .modelsConversationModel, .modelsConversationEffort, .modelsReadingModel, .modelsReadingEffort, .glaukaComments,
-         .voiceJournal, .generalLanguage, .ownerName, .superagentChronicle, .multiplayerOwnControl,
+         .voiceJournal, .generalLanguage, .ownerName, .multiplayerOwnControl,
          .multiplayerAcceptRequests, .sessionPinned:
       return true
     default: return false
@@ -1406,11 +1398,9 @@ final class AppOpsSettingsBackend: AppOpsBackend {
     case .pluginsObsidian: plugin(.obsidian, on, done)
     case .pluginsSecrets: plugin(.secrets, on, done)
     case .pluginsGlauka: plugin(.glauka, on, done)
-    case .glaukaLookShortcut: a.setLookHotkey(v == "off" ? nil : .default); done(true)
     case .glaukaShowShortcut: a.setToggleHotkey(v == "off" ? nil : .toggleDefault); done(true)
     case .glaukaWriteShortcut: a.setWriteHotkey(v == "off" ? nil : .writeDefault); done(true)
     case .glaukaNeverSendImages: a.setNeverSendImages(on); done(true)
-    case .glaukaDrum: a.setDrumTab(on); done(true)
     case .glaukaHideFromSharing: a.setHideFromCapture(on); done(true)
     case .glaukaComments: a.setGlauka(on) { done($0 == on) }
     case .voiceReadAloud: a.setReadAloud(on); done(true)
@@ -1477,7 +1467,7 @@ final class AppOpsSettingsBackend: AppOpsBackend {
       let revoke = c.key == .multiplayerAlwaysAllowRevokeAll
       mpClient.peers { [mpClient] r in
         guard case let .success(peers) = r else { return DispatchQueue.main.async { done(false) } }
-        let people = peers.filter { $0.role != "own" && (revoke ? $0.alwaysAllow == true : $0.holdAnswers != true) }
+        let people = peers.filter { $0.role != "own" && (revoke ? $0.alwaysAllow == true : $0.holdAnswers == false) }
         let g = DispatchGroup()
         var ok = true
         let lock = NSLock()
@@ -1511,7 +1501,6 @@ final class AppOpsSettingsBackend: AppOpsBackend {
     case .deviceDisconnect:
       // Odłączenie modułu robi integrator okna (domknięcie `onDisconnectModule`); bez okna nie ma tej drogi.
       done(false)
-    case .superagentChronicle: a.setChronicle(on) { done($0.ok) }
     case .updateCheck:
       // Sprawdzenie bez okna z wynikiem (`manual: false`): wynik czyta `modularos get`.
       GitUpdater.shared.checkNow(manual: false); done(GitUpdater.shared.enabled)
@@ -1532,7 +1521,7 @@ final class AppOpsSettingsBackend: AppOpsBackend {
     case .agentsSetup, .agentsPastPrompts, .agentsHooks, .modelsCallsToday, .voiceKey,
          .remotePassword, .remoteAddress, .remoteApproveDevice, .remoteReset, .remoteStatus, .multiplayerInviteLink,
          .multiplayerPair, .multiplayerConfirm, .multiplayerReset, .deviceConnected, .deviceDriver,
-         .deviceInputMonitoring, .superagentMode, .superagentChronicleFolder, .updatePrevious, .reportsInstallId,
+         .deviceInputMonitoring, .updatePrevious, .reportsInstallId,
          .aboutReport, .sourcesFiles, .sessionPlace, .plusAddFolder, .macClaudeCode, .macCodex, .macObsidian,
          .macObsidianPlugin, .macTerminalControl, .macTerminal, .macIterm, .macWarp, .macGhostty, .macVscode, .macCursor,
          .macClaudeApp, .macCodexApp, .macSessionsTerminal, .macSessionsObsidian, .macSessionsClaudeApp,
@@ -1541,7 +1530,7 @@ final class AppOpsSettingsBackend: AppOpsBackend {
          .multiplayerMacsCompareCode, .multiplayerMacsWaitingForThem, .multiplayerMacsPaused, .multiplayerPeoplePaired,
          .multiplayerPeopleWaitingForYou, .multiplayerPeopleCompareCode, .multiplayerPeopleWaitingForThem,
          .multiplayerPeoplePaused, .multiplayerNearby, .multiplayerNewKey, .multiplayerTrustNewKey, .multiplayerSetup,
-         .multiplayerAgentProjects, .multiplayerPeopleAlwaysAllow, .multiplayerAgentAnswersDay, .askCommand:
+         .multiplayerPeopleAlwaysAllow, .multiplayerAgentAnswersDay, .askCommand:
       done(false)
     }
   }

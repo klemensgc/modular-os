@@ -521,15 +521,7 @@ struct RightSurfaceMessageCard: View {
     }
     HStack(spacing: 0) {
       if !incoming { Spacer(minLength: 0) }
-      if b.editable && !b.editing {
-        Button { actions.run(.editDraft) } label: { inner.contentShape(Rectangle()) }
-          .buttonStyle(.plain)
-          .focusable(RightQuestion.takesKeyboardFocus(message: .editDraft))
-          .help("Click to edit the draft")
-          .accessibilityLabel("Draft: \(b.text)")
-      } else {
-        inner
-      }
+      inner
       if incoming { Spacer(minLength: 0) }
     }
     .frame(width: room)
@@ -600,9 +592,9 @@ struct RightSurfaceMessageCard: View {
 
 // MARK: - prośba do Twojego agenta
 
-/// Przyciski karty prośby. Każdy idzie do `MultiplayerPanel.requestRun` albo `focus` (te same akcje i strażniki co
-/// ekran zgody w Ustawieniach); „Choose another” tylko rozwija listę w karcie, „Later” i „Done” zamykają kartę bez
-/// decyzji (prośba czeka w usłudze).
+/// Przyciski karty prośby. Każdy idzie do `MultiplayerPanel.requestRun` (te same akcje i strażniki co ekran zgody
+/// w Ustawieniach); „Later” i „Done” zamykają kartę bez decyzji (prośba czeka w usłudze). Wyboru sesji już nie ma
+/// (WP-SUPERAGENT-CC §7.1): `choose` i `toggleChoices` zostają w podpisie dla wołających i nic nie robią na karcie.
 struct RightSurfaceRequestActions {
   var run: (MPAction) -> Void = { _ in }
   /// Klik w sesję na liście „Choose another”: ta sesja staje się propozycją.
@@ -639,9 +631,9 @@ private enum RQ {
 }
 
 /// Karta prośby osoby do Twojego agenta (kadr „Nora asks you”): sowa, imię i czas, treść (zawijana, długa
-/// z „Show more”), wiersz „Answer from <sesja>” z jednym zdaniem o niej, zakres zgody tej propozycji drobnym krojem
-/// i przyciski: Allow i Choose another w pierwszym wierszu, Decline w drugim. Po decyzji jedno zdanie stanu. Paleta
-/// wcięcia, bez niebieskiej obwódki. W aplikacji stoi wewnątrz powierzchni People (`embedded`: sama karta, bez
+/// z „Show more”), „Your agent answers” z linią przeglądu, zakres zgody drobnym krojem i przyciski z §1.3:
+/// Let my agent answer · Always for <imię> · Decline (tylko kursor). Szkic: Send · Edit · Don’t send; „nie wiem”:
+/// Answer yourself · Don’t send. Po decyzji jedno zdanie stanu. Paleta wcięcia, bez niebieskiej obwódki. W aplikacji stoi wewnątrz powierzchni People (`embedded`: sama karta, bez
 /// własnej powierzchni; nagłówek i „In flight” rysuje `RightSurfacePeopleView`).
 struct RightSurfaceRequestCard: View {
   let card: RightRequestCard
@@ -674,16 +666,25 @@ struct RightSurfaceRequestCard: View {
         if !card.question.isEmpty { question }
         switch card.phase {
         case .loading:
-          Text(verbatim: "Opening…").font(WidgetUI.sans(13)).foregroundStyle(WidgetUI.dim)
+          if !card.canRetry {
+            Text(verbatim: "Opening…").font(WidgetUI.sans(13)).foregroundStyle(WidgetUI.dim)
+          }
         case .pending:
           pending
         case .reason:
           reason
-        case .ownerReply:
+        case .answerSelf:
           after
-          ownerReplyField
-        case .answering, .answered, .ended, .proposal, .ownerAsk, .held:
+          selfField
+        case .held where card.editing:
           after
+          draftField
+        case .answering, .answered, .ended, .held, .unknown:
+          after
+        }
+        if card.phase == .held, let src = card.source {
+          Text(verbatim: src).font(WidgetUI.sans(12)).foregroundStyle(tone(card.sourceTone))
+            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
         }
         if let s = card.sentence {
           Text(verbatim: s).font(WidgetUI.sans(12)).foregroundStyle(tone(card.sentenceTone))
@@ -727,25 +728,13 @@ struct RightSurfaceRequestCard: View {
     }
   }
 
-  /// Propozycja, zakres i (po „Choose another”) lista sesji. Etap 2: gdy Twój agent może odpowiedzieć, karta mówi
-  /// to jednym zdaniem, a sesje stoją dopiero pod „More”.
+  /// Odpowiadający i zakres; bez niego jedno zdanie, czemu nie może.
   @ViewBuilder private var pending: some View {
-    if card.canAllowAgent && !choosing {
+    if card.canAllowAgent {
       agentOffer
-    } else if let line = card.agentLine, !choosing {
+    } else if let line = card.agentLine {
       Text(verbatim: line).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx2).fixedSize(horizontal: false, vertical: true)
-      if card.answerFrom != nil { proposalOrNothing }
-    } else if let from = card.answerFrom {
-      proposal(from)
-    } else if card.noSession {
-      Text(verbatim: "No Claude Code session on this Mac can answer.").font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx2)
-        .fixedSize(horizontal: false, vertical: true)
-    } else if card.choices.isEmpty {
-      Text(verbatim: "Checking who can answer…").font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim)
-    } else {
-      Text(verbatim: "Choose the session that answers.").font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx2)
     }
-    if choosing || (card.answerFrom == nil && !card.choices.isEmpty) { choices }
     if !card.scope.isEmpty {
       Text(verbatim: card.scope.joined(separator: " ")).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim)
         .fixedSize(horizontal: false, vertical: true)
@@ -763,18 +752,12 @@ struct RightSurfaceRequestCard: View {
     }
   }
 
-  @ViewBuilder private var proposalOrNothing: some View {
-    if let from = card.answerFrom { proposal(from) }
-  }
-
-  /// Etap 2: „Your agent answers” i projekty, które przeczyta (bez ramki w ramce: jeden gęsty wiersz).
+  /// Etap 2: „Your agent answers” i jedna linia: tylko czyta, przegląd przed wysyłką (bez ramki w ramce).
   private var agentOffer: some View {
     VStack(alignment: .leading, spacing: 2) {
       Text(verbatim: "Your agent answers").font(WidgetUI.sans(13, .semibold)).foregroundStyle(WidgetUI.tx)
-      if !card.agentProjects.isEmpty {
-        Text(verbatim: "Reads \(card.agentProjects.joined(separator: ", ")) · only reads").font(WidgetUI.sans(12))
-          .foregroundStyle(WidgetUI.tx2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-      }
+      Text(verbatim: RightThreadConsentView.reviewLine(holdAnswers: card.holdAnswers)).font(WidgetUI.sans(12))
+        .foregroundStyle(WidgetUI.tx2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
     }
     .padding(.horizontal, 10)
     .padding(.vertical, 9)
@@ -783,12 +766,25 @@ struct RightSurfaceRequestCard: View {
     .accessibilityElement(children: .combine)
   }
 
-  /// Etap 2: pole odpowiedzi na pytanie agenta (pisanie idzie przez panel, jak powód odmowy).
-  private var ownerReplyField: some View {
+  /// WP-MP6: szkic w edycji („Edit”): tekst szkicu z kursorem, pisanie idzie przez panel (jak odpowiedź agentowi).
+  private var draftField: some View {
+    HStack(alignment: .firstTextBaseline, spacing: 0) {
+      (Text(verbatim: card.reply).foregroundColor(WidgetUI.tx) + Text(verbatim: "▏").foregroundColor(WidgetUI.tx))
+        .font(WidgetUI.sans(13)).fixedSize(horizontal: false, vertical: true)
+      Spacer(minLength: 0)
+    }
+    .padding(.horizontal, 10)
+    .padding(.vertical, 8)
+    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(WidgetUI.option))
+    .accessibilityLabel("Your answer")
+  }
+
+  /// „Answer yourself…” przy „nie wiem” (pisanie idzie przez panel, jak powód odmowy).
+  private var selfField: some View {
     HStack(alignment: .firstTextBaseline, spacing: 0) {
       if card.reply.isEmpty {
         Rectangle().fill(WidgetUI.tx).frame(width: 1.5, height: 15)
-        Text(verbatim: "Your reply").font(WidgetUI.sans(13)).foregroundStyle(WidgetUI.dim).padding(.leading, 2)
+        Text(verbatim: RightThread.answerYourself).font(WidgetUI.sans(13)).foregroundStyle(WidgetUI.dim).padding(.leading, 2)
       } else {
         (Text(verbatim: card.reply).foregroundColor(WidgetUI.tx) + Text(verbatim: "▏").foregroundColor(WidgetUI.tx))
           .font(WidgetUI.sans(13)).fixedSize(horizontal: false, vertical: true)
@@ -798,60 +794,7 @@ struct RightSurfaceRequestCard: View {
     .padding(.horizontal, 10)
     .padding(.vertical, 8)
     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(WidgetUI.option))
-  }
-
-  private func proposal(_ from: String) -> some View {
-    HStack(alignment: .firstTextBaseline, spacing: 8) {
-      Circle().fill(dot(card.choices.first { $0.selected }?.state ?? "unknown")).frame(width: 7, height: 7)
-      VStack(alignment: .leading, spacing: 2) {
-        Text(verbatim: "Answer from \(from)").font(WidgetUI.sans(13, .semibold)).foregroundStyle(WidgetUI.tx)
-          .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-        if let d = card.doing {
-          Text(verbatim: d).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx2).lineLimit(3)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-      }
-      Spacer(minLength: 0)
-    }
-    .padding(.horizontal, 10)
-    .padding(.vertical, 9)
-    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(WidgetUI.option))
-    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(WidgetUI.cardLine, lineWidth: 1))
-    .accessibilityElement(children: .combine)
-  }
-
-  /// Sesje z listy usługi: klik = propozycja (ta sama droga co klik w wiersz „who answers” w Ustawieniach).
-  private var choices: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      ForEach(card.choices, id: \.sid) { c in
-        Button { actions.choose(c.sid) } label: {
-          HStack(spacing: 8) {
-            Circle().fill(dot(c.state)).frame(width: 7, height: 7)
-            Text(verbatim: c.name).font(WidgetUI.sans(13, c.selected ? .semibold : .regular)).foregroundStyle(WidgetUI.tx)
-              .lineLimit(1)
-            if !c.project.isEmpty {
-              Text(verbatim: c.project).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx2).lineLimit(1).truncationMode(.tail)
-            }
-            Spacer(minLength: 4)
-            Text(verbatim: c.selected ? "selected" : c.state).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim).fixedSize()
-          }
-          .padding(.horizontal, 6)
-          .frame(height: RQ.row)
-          .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .fill(c.selected || hover == c.sid ? WidgetUI.rowHover : .clear))
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { h in hover = h ? c.sid : (hover == c.sid ? nil : hover) }
-        .accessibilityLabel("Answer from \(c.name)")
-      }
-      Button { actions.settings(card.id) } label: {
-        Text(verbatim: "More choices in Settings").font(WidgetUI.sans(12, .medium)).foregroundStyle(WidgetUI.tx2)
-          .padding(.horizontal, 6).frame(height: RQ.row, alignment: .leading)
-      }
-      .buttonStyle(.plain)
-      .help("A new Codex task and every other choice")
-    }
+    .accessibilityLabel(RightThread.answerYourself)
   }
 
   private var reason: some View {
@@ -885,8 +828,8 @@ struct RightSurfaceRequestCard: View {
           .fixedSize(horizontal: false, vertical: true)
       }
       if let n = card.statusNote {
-        // Etap 2: propozycja agenta, jego pytanie i trzymana odpowiedź to treść do przeczytania, nie przypis.
-        let content = [.proposal, .ownerAsk, .ownerReply, .held].contains(card.phase)
+        // Szkic odpowiadającego i jego zdanie „nie wiem” to treść do przeczytania, nie przypis.
+        let content = card.phase == .held || card.phase == .unknown || card.phase == .answerSelf
         Text(verbatim: n).font(WidgetUI.sans(content ? 13 : 12)).foregroundStyle(content ? WidgetUI.tx : WidgetUI.dim)
           .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
       }
@@ -922,46 +865,47 @@ struct RightSurfaceRequestCard: View {
     switch card.phase {
     case .loading:
       out = [Item(title: "Later", look: .secondary, act: .close)]
-    case .pending where card.canAllowAgent && !choosing:
-      // Etap 2: Allow (Twój agent odpowiada), Always allow (także następne prośby tej osoby), More (sesje), Decline.
-      out.append(Item(title: "Allow", look: .primary, enabled: card.agentReady, act: .run(.allowSuperagent),
-                      help: card.agentReady ? "Your agent reads and answers this one" : "Ready in a moment"))
-      out.append(Item(title: "Always allow", look: .secondary, enabled: card.agentReady, act: .run(.alwaysAllowSuperagent),
-                      help: "Your agent answers \(card.name) from now on, without asking you"))
-      if !card.choices.isEmpty { out.append(Item(title: "More", look: .quiet, act: .toggleChoices, help: "Pick a session instead")) }
-      out.append(Item(title: "Decline", look: .quiet, enabled: card.canDecline, act: .run(.armDecline)))
     case .pending:
-      out.append(Item(title: "Allow", look: .primary, enabled: card.canAllow, act: .run(.allowAgent),
-                      help: card.allowSoon ? "Ready in a moment" : (card.canAllow ? "Let this session answer" : "Choose a session first")))
-      if !card.choices.isEmpty {
-        out.append(Item(title: choosing ? "Keep this one" : "Choose another", look: .secondary, enabled: card.answerFrom != nil,
-                        act: .toggleChoices))
-      } else if card.noSession {
-        out.append(Item(title: "Open in Settings", look: .secondary, act: .settings))
+      // §1.3: Let my agent answer · Always for <imię> (gdy zgoda na osobę jeszcze nie stoi) · Decline. Tylko kursor.
+      if card.canAllowAgent {
+        out.append(Item(title: RightThreadConsentView.allowWord, look: .primary, enabled: card.agentReady,
+                        act: .run(.allowSuperagent),
+                        help: card.agentReady ? "Your agent reads and answers this one" : "Ready in a moment"))
+        if !card.alwaysOn {
+          out.append(Item(title: RightThreadConsentView.alwaysWord(card.name), look: .secondary, enabled: card.agentReady,
+                          act: .run(.alwaysAllowSuperagent),
+                          help: "Your agent answers \(card.name) from now on, without asking you first"))
+        }
       }
-      // Etap 2: agent nie ma projektów do czytania — droga do listy w Ustawieniach.
-      if card.agentLine != nil && !choosing && !card.noSession {
-        out.append(Item(title: "Choose projects…", look: .secondary, act: .settings))
+      // §16.2 (A-N4): „Answer yourself” także przed zgodą — bez agenta, wychodzi tylko Twój tekst.
+      if card.canAnswerSelf {
+        out.append(Item(title: "Answer yourself", look: .secondary, act: .run(.armSelfAnswer),
+                        help: "Write the answer yourself; your agent reads nothing"))
       }
       out.append(Item(title: "Decline", look: .quiet, enabled: card.canDecline, act: .run(.armDecline)))
     case .reason:
       out = [Item(title: "Decline", look: .primary, act: .run(.sendDecline)), Item(title: "Back", look: .secondary, act: .run(.back))]
     case .answering:
-      if card.canStart { out.append(Item(title: card.startTitle, look: .primary, act: .run(.startAgent))) }
       if card.canStop { out.append(Item(title: "Stop", look: .secondary, act: .run(.stopWork))) }
       out.append(Item(title: "Done", look: .quiet, act: .close))
-    case .proposal:
-      out.append(Item(title: "Start an agent", look: .primary, enabled: card.canStart, act: .run(.startAgent),
-                      help: "A new Claude Code session in the project gets this request"))
-      out.append(Item(title: "Decline", look: .quiet, act: .run(.stopWork)))
-    case .ownerAsk:
-      out.append(Item(title: "Reply", look: .primary, act: .run(.armOwnerReply)))
-      out.append(Item(title: "Stop", look: .quiet, act: .run(.stopWork)))
-    case .ownerReply:
-      out = [Item(title: "Send", look: .primary, enabled: !card.reply.trimmingCharacters(in: .whitespaces).isEmpty, act: .run(.sendOwnerReply)),
+    case .unknown:
+      // „Nie wiem”: bez „Send” szkicu; wychodzi tylko tekst człowieka (§1.3 pkt 4).
+      out = [Item(title: "Answer yourself", look: .primary, act: .run(.armSelfAnswer)),
+             Item(title: RightThread.dontSend, look: .quiet, act: .run(.dontSend))]
+    case .answerSelf:
+      out = [Item(title: "Send", look: .primary, enabled: !card.reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  act: .run(.sendSelfAnswer))]
+      if !card.selfAnswerOpen { out.append(Item(title: RightThread.dontSend, look: .quiet, act: .run(.dontSend))) }
+      out.append(Item(title: "Back", look: .secondary, act: .run(.back)))
+    case .held where card.editing:
+      // WP-MP6: wersja człowieka wychodzi trasą `send {text}`; „Back” wraca do szkicu agenta.
+      out = [Item(title: "Send", look: .primary, enabled: !card.reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  act: .run(.sendHeldAnswer)),
              Item(title: "Back", look: .secondary, act: .run(.back))]
     case .held:
-      out = [Item(title: "Send", look: .primary, act: .run(.sendHeldAnswer)), Item(title: "Later", look: .quiet, act: .close)]
+      out = [Item(title: "Send", look: .primary, act: .run(.sendHeldAnswer)),
+             Item(title: RightThread.editWord, look: .secondary, act: .run(.editHeldAnswer), help: "Change the answer before it goes"),
+             Item(title: RightThread.dontSend, look: .quiet, act: .run(.dontSend))]
     case .answered, .ended:
       out = [Item(title: "Done", look: .primary, act: .close)]
     }
@@ -983,12 +927,12 @@ struct RightSurfaceRequestCard: View {
     }
   }
 
-  /// Wiersze przycisków: przed decyzją „Decline” stoi w drugim wierszu, pod „Allow” i „Choose another”.
+  /// Wiersze przycisków: przed decyzją „Decline” stoi w drugim wierszu, pod zgodą.
   static func rows(_ card: RightRequestCard, choosing: Bool) -> [[Item]] {
     let all = items(card, choosing: choosing).filter { $0.look != .link }
     guard card.phase == .pending else { return [all] }
     let second = all.filter { $0.act == .run(.armDecline) }
-    let first = all.filter { $0.act != .run(.armDecline) }
+    let first = all.filter { !second.contains($0) }
     return second.isEmpty ? [first] : [first, second]
   }
 
@@ -1017,14 +961,6 @@ struct RightSurfaceRequestCard: View {
     .focusable(i.takesKeyboardFocus)
     .disabled(!i.enabled)
     .help(i.help ?? i.title)
-  }
-
-  private func dot(_ state: String) -> Color {
-    switch state {
-    case "idle": return WidgetUI.dim
-    case "working": return WidgetUI.cu
-    default: return WidgetUI.dim.opacity(0.5)
-    }
   }
 
   private func tone(_ t: MPTone) -> Color {

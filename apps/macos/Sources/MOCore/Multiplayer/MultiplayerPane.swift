@@ -59,10 +59,18 @@ public enum MPFocus: Hashable, Sendable {
 /// Klawisz naciśnięty w panelu (widok tłumaczy zdarzenia klawiatury na te wartości).
 public enum MPStroke: String, Equatable, Sendable {
   case space, enter, cmdEnter, cmdDelete, esc, up, down, cmdC, cmdR, cmdG, tab
+  /// `⌘E`: „Edit” szkicu odpowiedzi agenta (WP-MP6).
+  case cmdE
   /// `⇧↵`: nowy wiersz w polu odpowiedzi.
   case shiftEnter
   /// `⌘.`: zatrzymanie pracy agenta (hamulec w wierszu tytułu; nie stoi w linii klawiszy).
   case cmdPeriod
+  /// Tylko klik (WP-SUPERAGENT-CC §7.2, D10): pozycja bez klawisza. `MPKeyRoute` nigdy jej nie daje, więc zgoda,
+  /// wysyłka, odmowa i włączenie z taką pozycją nie reagują na Enter, spację, ⌘↵ ani ⌘G.
+  case click
+
+  /// Klawisze, które nigdy nie prowadzą do zgody, wysyłki ani włączenia (§7.2, test `ConsentKeysTests`).
+  public static let neverConsent: Set<MPStroke> = [.enter, .cmdEnter, .space, .cmdG]
 }
 
 public enum MPAction: Equatable, Sendable {
@@ -130,12 +138,29 @@ public enum MPAction: Equatable, Sendable {
   /// do drugiej osoby (zwykłe pytanie ze stałym zdaniem i `note: "update"`).
   case reconnect(String)
   case askUpdate(String)
-  /// Etap 2: agent, który odpowiada innym — zgoda na tę prośbę (`⌘↵` albo klik), zgoda z „Always allow” dla osoby
-  /// (`⌘G` albo klik), „Start an agent” (propozycja agenta albo zajęta sesja), krok odpowiedzi na pytanie agenta
-  /// i jej wysyłka.
-  case allowSuperagent, alwaysAllowSuperagent, startAgent, armOwnerReply, sendOwnerReply
-  /// Etap 2: wysyłka odpowiedzi agenta trzymanej do przejrzenia („Hold answers for review”).
+  /// Odpowiadający (WP-SUPERAGENT-CC §6): „Let my agent answer” i „Always for <imię>” (wyłącznie klik).
+  case allowSuperagent, alwaysAllowSuperagent
+  /// Wysyłka szkicu odpowiadającego (`review`, wyłącznie klik).
   case sendHeldAnswer
+  /// WP-MP6: „Edit” przy szkicu odpowiedzi — pole z tekstem szkicu; „Send” wysyła wersję człowieka (`send {text}`).
+  case editHeldAnswer
+  /// „Nie wiem” (`needs-owner`): pole „Answer yourself” i wysyłka własnego tekstu (`inbox/{id}/answer`, klik).
+  case armSelfAnswer, sendSelfAnswer
+  /// „Don’t send” przy szkicu albo „nie wiem” (`inbox/{id}/decline`, klik).
+  case dontSend
+
+  /// Akcje, które zgadzają się, wysyłają albo włączają (§7.2): nigdy na klawiszu z `MPStroke.neverConsent`.
+  public var consents: Bool {
+    switch self {
+    case .turnOn, .accept, .grantRole, .ownControl(true), .confirmKey, .confirmPair, .resume, .acceptRequests(true), .invite,
+         .invitePerson, .sendAnswer, .sendAsShown, .sendDecline, .decline, .sendQuestion, .sendQuestionAsShown, .askAgain,
+         .allowAgent, .chooseProject, .keepReadOnly, .allowChanges, .reconnect, .askUpdate, .allowSuperagent,
+         .alwaysAllowSuperagent, .sendHeldAnswer, .sendSelfAnswer, .dontSend:
+      return true
+    default:
+      return false
+    }
+  }
 }
 
 /// Tekst po prawej stronie linii klawiszy bez klawisza (`expires 8:42`).
@@ -147,6 +172,11 @@ public struct MPSide: Equatable, Sendable {
 
 /// Pozycja linii klawiszy: klawisz, słowo, akcja; każda jest też przyciskiem.
 public struct MPKey: Equatable, Sendable {
+  /// Pozycja tylko do kliknięcia (`MPStroke.click`): bez klawisza w linii, samo słowo.
+  public static func click(_ word: String, _ action: MPAction, keeps: Bool = false, side: Bool? = nil) -> MPKey {
+    MPKey(.click, "", word, action, keeps: keeps, side: side)
+  }
+
   public var stroke: MPStroke
   public var label: String
   public var word: String
@@ -332,10 +362,10 @@ public struct MultiplayerPaneModel: Equatable, Sendable {
     return s.text.count <= 44 ? [MPKey(.esc, "esc", "", .cancel)] : []
   }
 
-  /// Drugi klik w wiersz wyboru z fokusem robi to, co pierwsza pozycja linii klawiszy, ale nigdy pozycję `⌘↵`
-  /// (podniesienie zaufania, zgoda, wysyłka, zapis plików) ani `esc`: te idą tylko z klawisza albo z kliku w pozycję.
+  /// Drugi klik w wiersz wyboru z fokusem robi to, co pierwsza pozycja linii klawiszy, ale nigdy zgodę, wysyłkę,
+  /// włączenie (`consents`, pozycje tylko do kliknięcia) ani `esc`: te idą wyłącznie z kliku w samą pozycję.
   public var rowTapAction: MPAction? {
-    guard let k = keys.first, k.stroke != .esc, k.stroke != .cmdEnter else { return nil }
+    guard let k = keys.first, k.stroke != .esc, k.stroke != .cmdEnter, k.stroke != .click, !k.action.consents else { return nil }
     return k.action
   }
 
@@ -615,13 +645,13 @@ public enum MultiplayerPane {
         // Wyłączone w pęku; usługa jeszcze nie potwierdziła `enabled:false` w `GET status`.
         m.state = "off · service still on"; m.stateTone = .amber
         m.lines = [.text("turned off here · waiting for the service", .tx2), .text("to report it stopped listening", .tx2)]
-        m.keys = [MPKey(.space, "space", "turn on", .turnOn), MPKey(.cmdR, "⌘R", "check again", .checkAgain)]
+        m.keys = [MPKey.click("turn on", .turnOn), MPKey(.cmdR, "⌘R", "check again", .checkAgain)]
         return withRefusal(m, i)
       }
       m.state = "experimental · off"; m.stateTone = .dim
       m.lines = [.text("prompts for agents on your other Macs", .tx2), .text("over your Tailscale · off: nothing listens", .tx2),
                  .gap, .command(i.command), .text("you run this once in Terminal, on each Mac", .dim)]
-      m.keys = [MPKey(.space, "space", "turn on", .turnOn), copy]
+      m.keys = [MPKey.click("turn on", .turnOn), copy]
       return m
     }
 
@@ -673,7 +703,7 @@ public enum MultiplayerPane {
       // Zatwierdzenie stoi kilka wierszy niżej niż wiersz, który uzbroił: podwójny klik nie włącza.
       lines += [.text("prompts from your Macs that have a role", .tx2), .text("are typed straight into your agents’", .tx2),
                 .text("terminals here · no one is asked", .tx2),
-                .action("turn on prompts from your Macs", key: "⌘↵", action: .ownControl(true))]
+                .action("turn on prompts from your Macs", key: "", action: .ownControl(true))]
     }
     var keys: [MPKey] = []
     for p in macs {
@@ -706,12 +736,12 @@ public enum MultiplayerPane {
       if st.ownControl {
         keys = [MPKey(.space, "space", "turn off", .ownControl(false)), MPKey(.down, "↑↓", "Mac", .move(1))]
       } else if i.ownControlArmed {
-        keys = [MPKey(.cmdEnter, "⌘↵", "turn on", .ownControl(true)), MPKey(.esc, "esc", "cancel", .cancel)]
+        keys = [MPKey.click("turn on", .ownControl(true)), MPKey(.esc, "esc", "cancel", .cancel)]
       } else {
         keys = [MPKey(.space, "space", "turn on…", .armOwnControl), MPKey(.down, "↑↓", "Mac", .move(1))]
       }
     case .field:
-      keys = [MPKey(.enter, "↵", "invite", .invite), MPKey(.up, "↑↓", macs.isEmpty ? "row" : "Mac", .move(-1))]
+      keys = [MPKey.click("invite", .invite), MPKey(.up, "↑↓", macs.isEmpty ? "row" : "Mac", .move(-1))]
       if i.peers.isEmpty { keys.append(copy) }
       if !i.field.isEmpty, normalizeAddress(i.field) == nil {
         m.sentence = ("not a Tailscale address · name.tailnet.ts.net:8443", .red)
@@ -795,7 +825,7 @@ public enum MultiplayerPane {
   /// Szerokość linii klawiszy w znakach kroju 11 pt (332 pt = 50 znaków): zdanie, pozycje (klawisz, odstęp 6 pt
   /// liczony jako znak, słowo) i odstępy 16 pt między nimi.
   public static func lineChars(_ sentence: String?, _ keys: [MPKey]) -> Double {
-    let items = (sentence.map { [$0.count] } ?? []) + keys.map { $0.label.count + ($0.word.isEmpty ? 0 : 1 + $0.word.count) }
+    let items = (sentence.map { [$0.count] } ?? []) + keys.map { [$0.label, $0.word].filter { !$0.isEmpty }.joined(separator: " ").count }
     return Double(items.reduce(0, +)) + Double(max(0, items.count - 1)) * (16 / (332 / 50.0))
   }
 
@@ -824,7 +854,7 @@ public enum MultiplayerPane {
       row.state = "opened your invite"; row.tone = .amber
       sub = [.sub("same Tailscale login · \(p.login ?? "—")", right: nil, tone: .tx2, strong: false),
              .labeled("its code", words, right: nil, tone: .tx2, strong: false)]
-      keys = [MPKey(.cmdEnter, "⌘↵", "connect", .accept(p.peerId)),
+      keys = [MPKey.click("connect", .accept(p.peerId)),
               MPKey(.cmdDelete, "⌘⌫", "decline", .decline(p.peerId), keeps: true)]
     case "invited-in":
       // Zaproszenie innego loginu stoi w liście „people” (`personRow`); tu tylko własny Mac.
@@ -836,7 +866,7 @@ public enum MultiplayerPane {
                .sub("the whole code, words and digits, must", right: nil, tone: .tx2, strong: false),
                .sub("match the code shown on \(n)", right: nil, tone: .tx2, strong: false),
                .sub("if any part differs, decline", right: nil, tone: .tx2, strong: false)]
-        keys = [MPKey(.cmdEnter, "⌘↵", "code matches · pair", .accept(p.peerId)),
+        keys = [MPKey.click("code matches · pair", .accept(p.peerId)),
                 MPKey(.cmdDelete, "⌘⌫", "decline", .decline(p.peerId), keeps: true)]
       }
     case "unconfirmed":
@@ -856,20 +886,20 @@ public enum MultiplayerPane {
         if p.untrustedBy == "update" { head.append(.sub("then allow its prompts here again", right: nil, tone: .tx2, strong: false)) }
         sub.insert(contentsOf: head + addressSubRows(p.address), at: 0)
       }
-      keys = [MPKey(.cmdEnter, "⌘↵", "code matches · pair", .confirmPair(p.peerId)), remove]
+      keys = [MPKey.click("code matches · pair", .confirmPair(p.peerId)), remove]
     case "key-changed":
       row.state = "key changed"; row.tone = .amber
       sub = [.sub("old  \(words)", right: "don’t compare", tone: .dim, strong: false),
              .sub("new  \(p.candidateWords ?? "—")", right: "compare this", tone: .tx, strong: true),
              .sub("compare the whole new code with the code", right: nil, tone: .tx2, strong: false),
              .sub("on \(n) · its role is off until then", right: nil, tone: .tx2, strong: false)]
-      keys = [MPKey(.cmdEnter, "⌘↵", "confirm new key", .confirmKey(p.peerId)), remove]
+      keys = [MPKey.click("confirm new key", .confirmKey(p.peerId)), remove]
     case "paused":
       row.state = "paused"; row.tone = .dim
       sub = [.sub("its code  \(words)", right: nil, tone: .tx2, strong: false)]
       if let note = p.pauseNote { sub.insert(.sub(note, right: nil, tone: .tx, strong: false), at: 0) }
       // Wznowienie podnosi zaufanie: tylko `⌘↵`, jak u osoby. Rola (jeśli była) wraca razem z parą.
-      keys = [MPKey(.cmdEnter, "⌘↵", "resume", .resume(p.peerId)), remove, MPKey(.down, "↑↓", "Mac", .move(1))]
+      keys = [MPKey.click("resume", .resume(p.peerId)), remove, MPKey(.down, "↑↓", "Mac", .move(1))]
     case _ where !p.sameLogin:
       // Druga osoba: rola `own` istnieje tylko między Makami jednego loginu (usługa jej odmawia), więc wiersz nie
       // proponuje ani roli, ani jej oddania.
@@ -890,8 +920,8 @@ public enum MultiplayerPane {
         sub += [.sub("check this whole code on \(n) first", right: nil, tone: .tx2, strong: false),
                 .sub("its prompts are typed straight into your", right: nil, tone: .tx2, strong: false),
                 .sub("agents’ terminals here · no one is asked", right: nil, tone: .tx2, strong: false),
-                .action("allow \(n) to type prompts here", key: "⌘↵", action: .grantRole(p.peerId))]
-        keys = [MPKey(.cmdEnter, "⌘↵", "allow \(n)", .grantRole(p.peerId)), MPKey(.esc, "esc", "cancel", .cancel)]
+                .action("allow \(n) to type prompts here", key: "", action: .grantRole(p.peerId))]
+        keys = [MPKey.click("allow \(n)", .grantRole(p.peerId)), MPKey(.esc, "esc", "cancel", .cancel)]
       } else if own {
         keys = [MPKey(.space, "space", "turn off", .dropRole(p.peerId)), remove, giveUp]
       } else {

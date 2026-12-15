@@ -456,12 +456,10 @@ private func quoted(_ s: String) -> [String] {
   }
 
   /// Notka widgetu o brakującym modelu mowy nie odsyła do okna Health (menu do niego nie prowadzi, a przy notce nie ma
-  /// przycisku); podpowiedź plakietki modelu w rozmowie z Glauką idzie drogą paska Ustawień › strona › sekcja.
+  /// przycisku). Plakietka modelu w rozmowie z Glauką zniknęła w 2.10.0: odpowiada sesja dnia Superagenta.
   @Test func notkiWidgetuBezNieistniejacejDrogi() {
     let voice = WidgetVoiceNotice.modelMissing.text
     #expect(!voice.contains(HealthSummary.title) && !voice.contains("Health"), "\(voice)")
-    let help = GlaukaConversationSurface.modelHelp
-    #expect(help.contains("Settings › " + SettingsPage.agents.title + " › " + SettingsSection.models.title), "\(help)")
     #expect(SettingsSection.models.page == .agents && SettingsPage.sidebar.contains(.agents))
   }
 

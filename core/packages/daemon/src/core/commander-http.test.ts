@@ -108,53 +108,28 @@ test("HTTP two drafts for different agents: one sent by agentId, the other keeps
   } finally { commander.close(); server.close(); }
 });
 
-test("HTTP plan ze spawnFor: model zwraca close i watch, a trasa NIC nie wykonuje; ten sam model bez spawnFor wykonuje", async () => {
+test("WP-SUPERAGENT-CC §16.3: plan ze spawnFor = 410 retired dla człowieka i agenta, model nie jest pytany, nic się nie wykonuje; plan bez spawnFor jak dziś", async () => {
   const row = buildDockAgent(Date.now(), { id: "p:0:1", sid: "session-one", tr: null, workflows: [], cwd: "/tmp", vaultPath: "/tmp", seenAt: 0, where: "test" });
   row.canPrompt = true;
-  let executed = 0;
+  let asked = 0, executed = 0;
   const projects = [{ id: "p_0123abcd", label: "site", state: "working", open: 1, canSpawn: true }];
   const commander = new Commander({ bin: null, listAgents: () => [row], listProjects: () => projects, deliver: async () => { throw new Error("never send"); },
-    planner: async () => ({ reply: "Changelog", deliveries: [], actions: [{ kind: "close", ids: [row.id] }, { kind: "watch", id: row.id, on: true }],
-      spawn: { project: "p_0123abcd", prompt: "Write the changelog. Main is editing pricing-page.ts, read its diff first." } }) });
-  const server = await startDockServer(0, { listAgents: () => [row], focusAgent: () => "gone", master: () => ({ judge: false, nudges: false }), setMaster: async () => ({ judge: false, nudges: false }), nudgeAction: () => false, commander: () => commander,
-    commanderActions: async (actions) => { executed += actions.length; return { undo: null, results: [] }; } }, { peerGuard: PeerGuard.fixed("human") });
-  const base = `http://127.0.0.1:${server.port}`;
-  const headers = { "Content-Type": "application/json", "X-MC-Dock": "1", Origin: base };
-  try {
-    const r = await fetch(base + "/api/commander/plan", { method: "POST", headers, body: JSON.stringify({ message: "Write the changelog", mode: "model", spawnFor: "p_0123abcd" }) });
-    assert.equal(r.status, 200);
-    const j = await r.json();
-    assert.deepEqual([j.plan.deliveries, j.plan.actions], [[], []]);
-    assert.equal(j.plan.spawn.prompt, "Write the changelog. Main is editing pricing-page.ts, read its diff first.");
-    assert.equal("undo" in j || "actionResults" in j, false);
-    assert.equal(executed, 0, "przygotowanie nowego agenta nie wykonuje żadnej akcji");
-    // Kontrola czułości: ta sama atrapa bez spawnFor to zwykły planer, który akcje wykonuje od razu.
-    const plain = await (await fetch(base + "/api/commander/plan", { method: "POST", headers, body: JSON.stringify({ message: "close it", mode: "model" }) })).json();
-    assert.equal(plain.plan.actions.length, 2);
-    assert.equal(executed, 2);
-  } finally { commander.close(); server.close(); }
-});
-
-test("HTTP plan ze spawnFor: agent-klient z innej sesji dostaje 403 i model nie jest pytany; człowiek dostaje plan", async () => {
-  const row = buildDockAgent(Date.now(), { id: "p:0:1", sid: "session-one", tr: null, workflows: [], cwd: "/tmp", vaultPath: "/tmp", seenAt: 0, where: "test" });
-  row.canPrompt = true;
-  let asked = 0;
-  const projects = [{ id: "p_0123abcd", label: "site", state: "working", open: 1, canSpawn: true }];
-  const commander = new Commander({ bin: null, listAgents: () => [row], listProjects: () => projects, deliver: async () => { throw new Error("never send"); },
-    planner: async () => { asked++; return { reply: "Changelog", deliveries: [], spawn: { project: "p_0123abcd", prompt: "Write the changelog. Main is editing pricing-page.ts." } }; } });
-  const hooks = { listAgents: () => [row], focusAgent: () => "gone" as const, master: () => ({ judge: false, nudges: false }), setMaster: async () => ({ judge: false, nudges: false }), nudgeAction: () => false, commander: () => commander };
+    planner: async () => { asked++; return { reply: "Changelog", deliveries: [], actions: [{ kind: "close", ids: [row.id] }, { kind: "watch", id: row.id, on: true }] }; } });
+  const hooks = { listAgents: () => [row], focusAgent: () => "gone" as const, master: () => ({ judge: false, nudges: false }), setMaster: async () => ({ judge: false, nudges: false }), nudgeAction: () => false, commander: () => commander,
+    commanderActions: async (actions: unknown[]) => { executed += actions.length; return { undo: null, results: [] }; } };
   const agent = await startDockServer(0, hooks, { peerGuard: PeerGuard.fixed("agent") });
   const human = await startDockServer(0, hooks, { peerGuard: PeerGuard.fixed("human") });
-  const body = JSON.stringify({ message: "Write the changelog", mode: "model", spawnFor: "p_0123abcd" });
-  const post = (port: number) => fetch(`http://127.0.0.1:${port}/api/commander/plan`, { method: "POST", headers: { "Content-Type": "application/json", "X-MC-Dock": "1" }, body });
+  const post = (port: number, body: unknown) => fetch(`http://127.0.0.1:${port}/api/commander/plan`, { method: "POST", headers: { "Content-Type": "application/json", "X-MC-Dock": "1" }, body: JSON.stringify(body) });
   try {
-    const refused = await post(agent.port);
-    assert.equal(refused.status, 403);
-    assert.deepEqual(await refused.json(), { ok: false, error: "agent-caller" });
-    assert.equal(asked, 0, "model nie dostał prośby agenta");
-    const ok = await post(human.port);
-    assert.equal(ok.status, 200);
-    assert.equal((await ok.json()).plan.spawn.prompt, "Write the changelog. Main is editing pricing-page.ts.");
-    assert.equal(asked, 1);
+    for (const port of [human.port, agent.port]) {
+      const r = await post(port, { message: "Write the changelog", mode: "model", spawnFor: "p_0123abcd" });
+      assert.equal(r.status, 410);
+      assert.deepEqual(await r.json(), { ok: false, error: "retired", field: "spawnFor" });
+    }
+    assert.deepEqual([asked, executed], [0, 0], "model nie pytany, nic nie wykonane");
+    // Kontrola czułości: ta sama atrapa bez spawnFor to zwykły planer, który akcje wykonuje od razu.
+    const plain = await (await post(human.port, { message: "close it", mode: "model" })).json();
+    assert.equal(plain.plan.actions.length, 2);
+    assert.deepEqual([asked, executed], [1, 2]);
   } finally { commander.close(); agent.close(); human.close(); }
 });

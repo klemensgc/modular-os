@@ -22,8 +22,9 @@
 //     `false`, więc plik bez pola = wyłączona). Komentarze po zdarzeniach to osobny przełącznik w demonie,
 //   · `keyHints` — legendy klawiszy w interfejsie („Show keyboard hints” w Settings › General); domyślnie ukryte
 //     (zapis tylko `true`), skróty działają niezależnie,
-//   · `lookHotkey` (§4 „Skrót ⌥V”) — skrót „Look”: `opt+v` domyślnie, inna kombinacja z `GlaukaHotkey.choices`
-//     albo `off`,
+//   · `lookHotkey` i `drumTab` — dawny skrót Look i bęben perspektyw: usunięte (WP-SUPERAGENT-CC §16.2, §16.4: Look
+//     tylko kliknięciem, bębna nie ma); wartość ze starego pliku nic nie znaczy, ale zostaje na dysku przy każdym
+//     zapisie bez zmian (`retired`), żeby wycofanie do 2.9 odzyskało swój stan,
 //   · `elevenDay` + `elevenChars` (§7.2, G18) — licznik znaków wysłanych do ElevenLabs w dniu roboczym (data i liczba).
 // Plik `~/.modular-context/dock/widget-settings.json` (katalog demona, `DockPaths.dir`): wartości logiczne, tryb
 // (stała z listy) i numer wersji, bez treści (imion, nazw, tekstów). Przełącznik Glauki NIE jest tutaj: żyje w demonie
@@ -66,18 +67,18 @@ public struct WidgetSettings: Equatable, Sendable {
   public var glaukaCharacter = false
   /// Legendy klawiszy widoczne; domyślnie ukryte.
   public var keyHints = false
-  /// Skrót „Look”; nil = wyłączony.
-  public var lookHotkey: GlaukaHotkey? = .default
   /// Galeria 1A (projekt §3): skrót pokaż/schowaj Glaukę; nil = wyłączony. Domyślnie ⌥G.
   public var toggleHotkey: GlaukaHotkey? = .toggleDefault
   /// Runda 3 (K2): skrót „Write”; nil = wyłączony. Domyślnie ⌃⌥G.
   public var writeHotkey: GlaukaHotkey? = .writeDefault
-  /// Galeria 2A (projekt §5): Tab / ⇧Tab w polu Glauki obraca bęben perspektyw. Domyślnie włączone.
-  public var drumTab = true
   /// Okna Glauki (karta, sowa, narożniki, biurko) poza zrzutami i udostępnianiem ekranu. Domyślnie wyłączone = widać.
   public var hideGlaukaFromCapture = false
   /// Znaki wysłane do ElevenLabs w dniu roboczym (§7.2).
   public var eleven = ElevenLabsBudget()
+  /// Wycofane pola 2.9 (`lookHotkey` tekst, `drumTab` wartość logiczna) dokładnie tak, jak stały w pliku: nic ich nie
+  /// czyta, zapis je przepisuje bez zmian (WP-SUPERAGENT-CC §16.4, wycofanie do 2.9).
+  public private(set) var retiredLookHotkey: String?
+  public private(set) var retiredDrumTab: Bool?
 
   public init(widgetEnabled: Bool = true, readAloud: Bool = true, readRemarks: Bool = false, cloudVoice: Bool = true,
               appMode: AppMode = .default, soundsOn: Bool = false, sides: WidgetSides? = nil,
@@ -110,19 +111,17 @@ public struct WidgetSettings: Equatable, Sendable {
     if let v = o["keepListening"] as? Bool { s.keepListening = v }
     if let v = o["glaukaCharacter"] as? Bool { s.glaukaCharacter = v }
     if let v = o["keyHints"] as? Bool { s.keyHints = v }
-    if let v = o["lookHotkey"] as? String { s.lookHotkey = v == "off" ? nil : (GlaukaHotkey.parse(v) ?? .default) }
     if let v = o["toggleHotkey"] as? String {
       s.toggleHotkey = v == "off" ? nil : (GlaukaHotkey.parse(v) ?? .toggleDefault)
     }
     if let v = o["writeHotkey"] as? String {
       s.writeHotkey = v == "off" ? nil : (GlaukaHotkey.parse(v) ?? .writeDefault)
     }
-    if let v = o["drumTab"] as? Bool { s.drumTab = v }
     if let v = o["hideGlaukaFromCapture"] as? Bool { s.hideGlaukaFromCapture = v }
-    // Dwa skróty Glauki nie mogą być równe: przy kolizji w pliku wygrywa Look, Show/Hide jest wyłączony.
-    if s.toggleHotkey != nil, s.toggleHotkey == s.lookHotkey { s.toggleHotkey = nil }
-    // Write ustępuje Look i Show/Hide (np. Look ustawiony na ⌃⌥G).
-    if s.writeHotkey != nil, s.writeHotkey == s.lookHotkey || s.writeHotkey == s.toggleHotkey { s.writeHotkey = nil }
+    s.retiredLookHotkey = o["lookHotkey"] as? String
+    s.retiredDrumTab = o["drumTab"] as? Bool
+    // Dwa skróty Glauki nie mogą być równe: przy kolizji w pliku Write ustępuje Show/Hide.
+    if s.writeHotkey != nil, s.writeHotkey == s.toggleHotkey { s.writeHotkey = nil }
     if let d = o["elevenDay"] as? String, d.count == 10, let n = o["elevenChars"] as? Int, n >= 0 {
       s.eleven = ElevenLabsBudget(day: d, chars: n)
     }
@@ -140,12 +139,12 @@ public struct WidgetSettings: Equatable, Sendable {
     if keepListening { o["keepListening"] = true }
     if glaukaCharacter { o["glaukaCharacter"] = true }
     if keyHints { o["keyHints"] = true }
-    if lookHotkey != .default { o["lookHotkey"] = lookHotkey?.storage ?? "off" }
     if toggleHotkey != .toggleDefault { o["toggleHotkey"] = toggleHotkey?.storage ?? "off" }
     if writeHotkey != .writeDefault { o["writeHotkey"] = writeHotkey?.storage ?? "off" }
-    if !drumTab { o["drumTab"] = false }
     if hideGlaukaFromCapture { o["hideGlaukaFromCapture"] = true }
     if !eleven.day.isEmpty { o["elevenDay"] = eleven.day; o["elevenChars"] = eleven.chars }
+    if let v = retiredLookHotkey { o["lookHotkey"] = v }
+    if let v = retiredDrumTab { o["drumTab"] = v }
     var d = (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .prettyPrinted])) ?? Data()
     d.append(0x0a)
     return d

@@ -149,10 +149,13 @@ export class MultiplayerRequestHandler implements A2ARequestHandler {
     return this.expireIfDue(t);
   }
 
-  /** A task waiting for the person past `decideBy` becomes REJECTED/expired (checked on every read and by a timer). */
+  /** A task waiting for the person past `decideBy` becomes REJECTED/expired (checked on every read and by a timer).
+   *  Etap 6: a draft answer waiting for Send (`answer-ready`) expires DECIDE_MS after it became ready (`updatedAt`). */
   expireIfDue(t: InboundTask): InboundTask {
-    if ((t.state === "received" || t.state === "answering") && this.d.now() > t.decideBy) {
-      const u = this.d.store.updateInbound(t.id, { state: "expired", reason: "expired" }, { expectState: ["received", "answering"] });
+    const due = t.state === "received" || t.state === "answering" ? this.d.now() > t.decideBy
+      : t.state === "answer-ready" && this.d.now() > t.updatedAt + DECIDE_MS;
+    if (due) {
+      const u = this.d.store.updateInbound(t.id, { state: "expired", reason: "expired" }, { expectState: ["received", "answering", "answer-ready"] });
       void this.d.journal.append({ ev: "in.expired", side: "in", taskId: t.id, peer: { login: t.owner, displayName: "" }, kind: t.kind });
       return u;
     }

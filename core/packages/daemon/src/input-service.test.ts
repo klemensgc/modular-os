@@ -923,7 +923,7 @@ test("Multiplayer: callers peer/peer-answer need a one-time grant bound to sessi
   assert.equal(grants.size, 0);
 });
 
-test("Multiplayer N-1: another person's answer (caller peer-answer) is pasted into the prompt and never submitted; Terminal.app never gets it", async () => {
+test("WP-SUPERAGENT-CC P3-N7: caller peer-answer is always refused (no paste, no Enter, no osascript), even with a grant", async () => {
   const { GrantBook } = await import("./multiplayer/grants");
   const h0 = await ready();
   const grants = new GrantBook(() => h0.clock.now);
@@ -931,18 +931,79 @@ test("Multiplayer N-1: another person's answer (caller peer-answer) is pasted in
   const text = "[modularOS Multiplayer] Answer to your request mpo_1 from Nora's agent (verified).\n<<<MP-x answer\nPort 8080.\nMP-x answer>>>";
   const g = grants.issue("peer-answer", H1, text, "mpo_000000000000000000000001");
   const r = await h.send({ target: `c:${H1}`, caller: "peer-answer", mode: "commander", text, grant: g });
-  assert.deepEqual([r.outcome, r.reason], ["typed-not-submitted", "paste-only"]);
-  assert.equal(h.host.ops("type").length, 1, "pasted once");
-  assert.equal(h.host.ops("submit").length, 0, "no Enter");
-  assert.equal(h.host.ops("release").length, 1, "the host lock is released");
-  assert.equal(h.svc.status(`c:${H1}`)!.lastSend!.awaiting, false, "nothing waits for a prompt that was never sent");
-  // Another caller still submits (the peer test above); only the answer of another person is held back.
-  // Terminal.app sends Enter with the text (`do script`): an answer is refused before any osascript.
+  assert.deepEqual([r.outcome, r.reason], ["refused", "disabled"]);
   const line = "[modularOS Multiplayer MP-x] Answer from Nora to your request is in /tmp/answer.md.";
   const gt = grants.issue("peer-answer", T1, line, "mpo_000000000000000000000002");
   const t = await h.send({ target: `c:${T1}`, caller: "peer-answer", mode: "commander", text: line, grant: gt });
-  assert.deepEqual([t.outcome, t.reason], ["refused", "unsupported-terminal"]);
+  assert.deepEqual([t.outcome, t.reason], ["refused", "disabled"]);
+  assert.equal(h.host.ops("type").length + h.host.ops("submit").length, 0, "nothing typed in the host");
   assert.equal(h.ta.reads + h.ta.sends.length, 0, "no osascript");
+});
+
+/** Sesja T1 (Terminal.app) z trybem z hooka; `undefined` = hook bez pola `permission_mode`. */
+async function superReady(mode: string | null | undefined): Promise<H> {
+  const h = await harness();
+  h.store.dispatch({ kind: "session.start", sid: T1, agent: "claude", at: NOW - 5000, cwd: "/p", source: "startup",
+    ...(mode !== undefined ? { permissionMode: mode } : {}) } as never);
+  for (const sid of [T2, H1]) h.hook("session.start", sid, NOW - 5000);
+  return h;
+}
+const SUPER = (text: string) => ({ target: `c:${T1}`, caller: "superagent" as const, mode: "line" as const, text });
+
+test("WP-SUPERAGENT-CC §3.2: caller superagent types one line with Enter into a Terminal.app session in a safe mode", async () => {
+  for (const mode of ["default", "plan"]) {
+    const h = await superReady(mode);
+    const r = await h.send(SUPER("[from the owl] what is on today?"));
+    assert.equal(r.outcome, "sent", mode);
+    assert.equal(h.ta.sends.length, 1, mode);
+    assert.equal(h.ta.sends[0]!.text, "[from the owl] what is on today?");
+  }
+  // The fixed prompts of the closed list go without a prefix (they start with /).
+  const h = await superReady("default");
+  assert.equal((await h.send(SUPER("/modularos-notes"))).outcome, "sent");
+  // Any other text starting with / is refused by the usual text rules (no slash commands from a click).
+  h.clock.now += 6_000;
+  assert.equal((await h.send(SUPER("/clear"))).outcome, "refused");
+});
+
+test("WP-SUPERAGENT-CC §10.1: every fixed prompt of the session route is typed into a live safe session (one list)", async () => {
+  const { SESSION_PROMPTS } = await import("./core/superagent-session");
+  assert.ok(SESSION_PROMPTS.length >= 4);
+  for (const prompt of SESSION_PROMPTS) {
+    const h = await superReady("default");
+    const r = await h.send(SUPER(prompt));
+    assert.deepEqual([r.outcome, r.reason ?? null], ["sent", null], prompt);
+    assert.equal(h.ta.sends[0]!.text, prompt, prompt);
+  }
+});
+
+test("WP-SUPERAGENT-CC P3-N2: caller superagent never types into a session in an unsafe or unknown mode", async () => {
+  for (const [mode, reason] of [["bypassPermissions", "unsafe-mode"], ["dontAsk", "unsafe-mode"], ["acceptEdits", "unsafe-mode"],
+    [null, "mode-unknown"], [undefined, "mode-unknown"]] as const) {
+    const h = await superReady(mode);
+    const r = await h.send(SUPER("[from me in People · thread with Sam] hi"));
+    assert.deepEqual([r.outcome, r.reason], ["refused", reason], String(mode));
+    assert.equal(h.ta.sends.length, 0, String(mode));
+  }
+});
+
+test("WP-SUPERAGENT-CC §3.2: caller superagent only to Terminal.app, only mode line, never pinned; host terminals refused", async () => {
+  const h = await superReady("default");
+  for (const sid of [H1]) h.store.dispatch({ kind: "session.start", sid, agent: "claude", at: NOW - 4000, cwd: "/p", source: "startup", permissionMode: "default" } as never);
+  assert.equal((await h.send({ ...SUPER("[from the owl] x"), target: `c:${H1}` })).reason, "unsupported-terminal");
+  assert.equal((await h.send({ ...SUPER("[from the owl] x"), mode: "commander" })).reason, "bad-text");
+  assert.equal((await h.send({ ...SUPER("[from the owl] x"), pin: "1234" } as never)).reason, "bad-text");
+  assert.equal((await h.send(SUPER("[from the owl] line one\nline two"))).outcome, "refused", "multiline never typed");
+  assert.equal(h.ta.sends.length + h.host.ops("type").length, 0);
+});
+
+test("WP-SUPERAGENT-CC §3.2: caller superagent limits 1 per 5 s and 60 per hour", async () => {
+  const h = await superReady("default");
+  assert.equal((await h.send(SUPER("[from the owl] a"))).outcome, "sent");
+  h.clock.now += 1_000;
+  assert.equal((await h.send(SUPER("[from the owl] b"))).reason, "rate-limited");
+  h.clock.now += 5_000;
+  assert.equal((await h.send(SUPER("[from the owl] c"))).outcome, "sent");
 });
 
 test("Multiplayer 1c: caller own needs a one-time grant of its own caller and takes the phone bucket (≥ 3 s, 60/h shared)", async () => {

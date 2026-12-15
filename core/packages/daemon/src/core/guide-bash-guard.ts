@@ -1,34 +1,35 @@
-/** Folder przewodnika (`~/modularOS-guide`): sesja przewodnika uruchamia wyłącznie polecenie `modularos` i pomocnika
- *  notatek. Prośba Claude Code albo Codexa o zgodę na Bash (`PermissionRequest`) z sesji, której katalog leży
- *  w folderze przewodnika, dostaje odmowę, gdy polecenie nie jest jednym prostym wywołaniem `modularos …` albo
- *  `<dom>/.local/bin/modularos …` ani pomocnika notatek. Pomocnik (`.claude/skills/modularos-notes/scripts/notes …`
- *  względnie albo po pełnej ścieżce) przechodzi tylko wtedy, gdy katalog sesji po rozwinięciu dowiązań to dokładnie
- *  folder przewodnika, a ścieżka pomocnika po rozwinięciu dowiązań to dokładnie
- *  `<przewodnik po rozwinięciu>/.claude/skills/modularos-notes/scripts/notes` (plik musi istnieć; dowiązanie gdziekolwiek
- *  po drodze = odmowa). Proste = bez `;`, `&`, `|`, `$(`, `${`, odwróconych apostrofów, przekierowań i nowej linii.
- *  Jedyny wyjątek od „prostego”: zapis notatki `<pomocnik> write [--replace] <<'ZNACZNIK'` z cytowanym znacznikiem
- *  (bez rozwinięć w treści), po którym idą wyłącznie linie danych i jedna linia końca `ZNACZNIK` jako ostatnia; linia
- *  polecenia nie ma nic poza tym, a treść heredoc to dane. Ta postać przechodzi tylko dla pomocnika notatek.
- *  Polecenie `modularos` z podpoleceniem, które może przejść bez karty (wszystko poza `set`, `do`, `show`), przechodzi
- *  tylko w kształcie pozytywnym: proste argumenty `[A-Za-z0-9._-]` albo `report --kind <rodzaj> "<tekst>"` z tekstem
- *  bez znaków, które powłoka rozwija (`modularosArgsAllowed`); bez karty nic nie wynosi wartości zmiennej ani pliku.
+/** Folder Superagenta (`~/modularOS-guide`, ten sam co przewodnik; WP-SUPERAGENT-CC §2.4). Od 2.10.0 Superagent jest
+ *  zwykłą sesją Claude Code w trybie `manual` (okno człowieka przed każdym narzędziem spoza `allow`), więc strażnik nie
+ *  odrzuca już poleceń innych niż `modularos`. Pilnuje trzech rzeczy (`guideGuardVerdict`):
+ *   (a) `modularos ask NAME <<'Q'` … `Q` w `PreToolUse` dostaje `ask`: okno zgody Claude Code przed wysłaniem pytania do
+ *       innej osoby, także gdy człowiek ma regułę allow albo przełączył sesję na `auto`;
+ *   (b) polecenie `modularos` z podpoleceniem, które może przejść bez okna (wszystko poza `set`, `do`, `show`), przechodzi
+ *       tylko w kształcie pozytywnym: proste argumenty `[A-Za-z0-9._-]` albo `report --kind <rodzaj> "<tekst>"` z tekstem
+ *       bez znaków, które powłoka rozwija (`modularosArgsAllowed`); `modularos` wewnątrz polecenia złożonego = odmowa;
+ *   (c) pomocnik notatek (`.claude/skills/modularos-notes/scripts/notes …`) przechodzi tylko wtedy, gdy katalog sesji po
+ *       rozwinięciu dowiązań to dokładnie folder przewodnika, a ścieżka pomocnika po rozwinięciu dowiązań to dokładnie
+ *       `<przewodnik po rozwinięciu>/.claude/skills/modularos-notes/scripts/notes` (plik musi istnieć). Zapis notatki
+ *       `<pomocnik> write [--replace] <<'ZNACZNIK'` z cytowanym znacznikiem to jedyny inny heredoc, który przechodzi.
+ *  Proste = bez `;`, `&`, `|`, `$(`, `${`, odwróconych apostrofów, przekierowań i nowej linii.
  *
- *  Strażnik tylko odmawia: polecenie, które przechodzi, idzie zwykłą drogą (reguły folderu, karta Allow, człowiek).
- *  Niczego sam nie zatwierdza. Dysk (rozwinięcie dowiązań) wyłącznie asynchronicznie; `realpath` da się wstrzyknąć.
+ *  Strażnik zwraca `none`, `deny` albo `ask`, nigdy `allow`: niczego sam nie zatwierdza. Dysk (rozwinięcie dowiązań)
+ *  wyłącznie asynchronicznie; `realpath` da się wstrzyknąć.
  *
  *  Ten sam predykat działa na dwóch zdarzeniach: `PermissionRequest` (prośba o zgodę) i `PreToolUse` Claude Code
- *  (przed każdym wywołaniem Bash, w każdym trybie uprawnień, także w trybie auto, w którym klasyfikator Claude Code
- *  wykonuje polecenie bez prośby o zgodę). `PreToolUse` przychodzi z hooka w regułach samego folderu przewodnika
- *  (`.claude/settings.json`, matcher `Bash|Monitor`, trasa /hook/decide); sesje poza tym folderem go nie wysyłają. Odpowiedź
- *  odmowy ma kształt zdarzenia, które ją wywołało (`guideDenyOutput` / `guidePreToolDenyOutput`). */
+ *  (przed każdym wywołaniem Bash, w każdym trybie uprawnień). `PreToolUse` przychodzi z hooka w profilu `superagent`
+ *  (`<dockDir>/superagent/settings.json` podawany przez `--settings`, matcher `Bash|Monitor`, trasa /hook/decide); sesje
+ *  poza tym folderem go nie wysyłają. Odpowiedź odmowy ma kształt zdarzenia, które ją wywołało (`guideDenyOutput` /
+ *  `guidePreToolDenyOutput`), a odpowiedź `ask` buduje hook-intake (P1, §10.8). */
 import { realpath as fsRealpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, sep } from "node:path";
 import { REPORT_KINDS } from "../agent-ops/wire";
 
 export const GUIDE_FOLDER = "modularOS-guide";
-export const GUIDE_DENY_MESSAGE = "The guide only runs the modularos command, one plain command at a time, and a report text goes on one line in double quotes with only letters, digits, spaces and . , : - _ / % + @, other signs in words.";
+export const GUIDE_DENY_MESSAGE = "Run the modularos command alone, as one plain command at a time, and a report text goes on one line in double quotes with only letters, digits, spaces and . , : - _ / % + @, other signs in words.";
 const NOTES_HELPER = ".claude/skills/modularos-notes/scripts/notes";
+/** Fragment ścieżki pomocnika notatek: jego wystąpienie w poleceniu spoza kształtu pozytywnego = odmowa. */
+const NOTES_PATH_PART = "modularos-notes/scripts/notes";
 
 /** Podpolecenia `modularos`, o które Claude Code w folderze przewodnika zawsze pyta kartą (nie ma ich w `allowed-tools`
  *  skilla przewodnika): człowiek widzi na karcie dosłowne polecenie, więc strażnik ich argumentów nie zawęża. Każde
@@ -133,9 +134,46 @@ function isNotesHelper(first: string): boolean {
   return first === NOTES_HELPER || first === `./${NOTES_HELPER}` || first.endsWith(`/${NOTES_HELPER}`);
 }
 
-/** Wynik strażnika: `deny` = odmowa z `GUIDE_DENY_MESSAGE`; null = strażnik nie ma zdania (zwykła droga). */
-export async function guideBashVerdict(raw: unknown, env: GuideGuardEnv = {}): Promise<"deny" | null> {
-  if (!guideBashCandidate(raw)) return null;
+/** WP-SUPERAGENT-CC §2.4: wywołanie `modularos ask NAME <<'Q'` … `Q` (pytanie na stdin, nic przed ani po). NAME to prosty
+ *  argument `[\p{L}\p{N}._-]+` albo jeden argument w pojedynczym cudzysłowie; znacznik końca w cudzysłowie (bez rozwinięć
+ *  w treści); po linii końca co najwyżej puste linie. */
+const ASK_HEAD = /^[ \t]*(\S+)[ \t]+ask[ \t]+([\p{L}\p{N}._-]+|'[^'\n]{1,64}')[ \t]+<<[ \t]*(['"])([A-Za-z_][A-Za-z0-9_]*)\3[ \t]*$/u;
+
+/** Pierwsze słowo polecenia `ask` z heredoc, gdy to dokładnie ten kształt; null = inna postać. */
+export function askHeredocFirst(command: string): string | null {
+  if (typeof command !== "string") return null;
+  const lines = command.replace(/\r\n/g, "\n").split("\n");
+  const head = ASK_HEAD.exec(lines[0]!);
+  if (!head) return null;
+  const tag = head[4]!;
+  const end = lines.indexOf(tag, 1);
+  if (end < 1 || lines.slice(end + 1).some((l) => l !== "")) return null;
+  return head[1]!;
+}
+
+/** Podpolecenia `ask`, które tylko czekają albo sprawdzają (bez wysyłki): idą bez okna (`allow` profilu). */
+const ASK_QUIET = new Set(["--wait", "--wait --long", "--check", "--typed"]);
+
+/** Programy, które uruchamiają inne polecenie ze swoich argumentów. */
+const WRAPPERS = new Set(["env", "command", "exec", "builtin", "bash", "sh", "zsh", "dash", "ksh", "fish", "xargs", "nohup", "time",
+  "sudo", "doas", "nice", "timeout", "caffeinate", "script", "watch", "eval", "source", "."]);
+
+/** Słowo `modularos` jako polecenie gdziekolwiek w wierszu (także po ścieżce): wtedy polecenie złożone dostaje odmowę. */
+const MODULAROS_WORD = /(^|[\s;&|(`$'"=/])modularos(?=$|[\s;&|)`'"])/;
+
+/** Werdykt strażnika folderu Superagenta (WP-SUPERAGENT-CC §2.4, §10.8; typ = P0, logika = P3):
+ *   · `ask` — `PreToolUse` dla `modularos ask NAME <<'Q'` … `Q` (także pytanie w argv `modularos ask NAME tekst`): okno
+ *     zgody Claude Code przed wysłaniem pytania do innej osoby, także przy regule allow człowieka i w trybie `auto`.
+ *     Przy `PermissionRequest` to samo polecenie dostaje `none` (okno i tak stoi przed człowiekiem);
+ *   · `deny` — polecenie `modularos` (podpolecenie, które może przejść bez okna) w kształcie innym niż prosty
+ *     (`modularosArgsAllowed`), `modularos` wewnątrz polecenia złożonego, cudzy albo podmieniony pomocnik notatek oraz
+ *     Monitor z `modularos` albo z adresem usługi na tym Macu;
+ *   · `none` — każde inne polecenie: Superagent pracuje jak zwykła sesja Claude Code (tryb `manual`, okno człowieka).
+ *  Strażnik nigdy nie zwraca `allow`: niczego nie zatwierdza za człowieka. Poza folderem Superagenta zawsze `none`. */
+export async function guideGuardVerdict(raw: unknown, env: GuideGuardEnv = {}): Promise<GuardVerdict> {
+  const deny: GuardVerdict = { kind: "deny", reason: GUIDE_DENY_MESSAGE };
+  const none: GuardVerdict = { kind: "none" };
+  if (!guideBashCandidate(raw)) return none;
   const r = raw as Record<string, unknown>;
   const homeRaw = env.home ?? homedir();
   const home = (await real(homeRaw, env)) ?? homeRaw;
@@ -144,22 +182,76 @@ export async function guideBashVerdict(raw: unknown, env: GuideGuardEnv = {}): P
   const cwd = r.cwd as string;
   const cwdReal = (await real(cwd, env)) ?? cwd;
   // W folderze przewodnika po rozwinięciu dowiązań albo dosłownie (folder mógł zniknąć w trakcie).
-  const inGuide = within(guide, cwdReal) || within(guideRaw, cwd);
-  if (!inGuide) return null;
+  if (!(within(guide, cwdReal) || within(guideRaw, cwd))) return none;
   const strip = (p: string) => (p.length > 1 && p.endsWith(sep) ? p.slice(0, -1) : p);
   // Dokładnie folder przewodnika po rozwinięciu dowiązań (sam pomocnik notatek tego wymaga).
   const atGuide = strip(cwdReal) === strip(guide);
-  // Monitor uruchamia powłokę (albo połączenie sieciowe) poza Bash: w folderze przewodnika zawsze odmowa.
-  if (r.tool_name !== "Bash") return "deny";
   const input = r.tool_input as Record<string, unknown>;
+  if (r.tool_name !== "Bash") {
+    // Monitor uruchamia powłokę albo połączenie: `modularos` tylko przez Bash; adres usługi na tym Macu nigdy.
+    const text = JSON.stringify(input);
+    return MODULAROS_WORD.test(text) || /\b(127\.0\.0\.1|localhost|\[::1\])\b/i.test(text) ? deny : none;
+  }
   const command = input.command;
-  if (typeof command !== "string") return "deny";
-  if (!(guideCommandAllowed(command, home, guide, atGuide) || guideCommandAllowed(command, homeRaw, guideRaw, atGuide))) return "deny";
-  const first = commandFirst(command)!.first;
-  if (!isNotesHelper(first)) return null;
-  // Pomocnik notatek: plik po rozwinięciu dowiązań musi być dokładnie plikiem w folderze przewodnika.
-  const helper = await real(isAbsolute(first) ? first : join(cwdReal, first), env);
-  return helper !== null && helper === join(strip(guide), NOTES_HELPER) ? null : "deny";
+  if (typeof command !== "string") return deny;
+  const preTool = r.hook_event_name === "PreToolUse";
+  const homes: [string, string][] = [[home, guide], [homeRaw, guideRaw]];
+  const isModularos = (first: string) => homes.some(([h]) => {
+    const hh = h.endsWith(sep) ? h.slice(0, -1) : h;
+    return ["modularos", `${hh}/.local/bin/modularos`, "~/.local/bin/modularos"].includes(first);
+  });
+  // (a) Pytanie do innej osoby: okno Claude Code przed wysłaniem.
+  const askFirst = askHeredocFirst(command);
+  if (askFirst !== null) return isModularos(askFirst) ? (preTool ? { kind: "ask", reason: "modularos-ask" } : none) : deny;
+  const c = commandFirst(command);
+  if (c && !c.heredoc && isModularos(c.first)) {
+    const args = command.trim().slice(c.first.length).trim().replace(/ +/g, " ");
+    if (args === "ask" || args.startsWith("ask ")) {
+      const rest = args.slice(3).trim();
+      if (ASK_QUIET.has(rest)) return none;
+      // `ask NAME tekst` (pytanie w argv) albo inny kształt `ask`: zawsze okno przed wysłaniem, gdy to jedno proste
+      // polecenie; w innym razie odmowa.
+      return homes.some(([h, g]) => guideCommandAllowed(command, h, g, atGuide)) ? (preTool ? { kind: "ask", reason: "modularos-ask" } : none) : deny;
+    }
+    return homes.some(([h, g]) => guideCommandAllowed(command, h, g, atGuide)) ? none : deny;
+  }
+  if (c && isNotesHelper(c.first)) {
+    if (!homes.some(([h, g]) => guideCommandAllowed(command, h, g, atGuide))) return deny;
+    // Pomocnik notatek: plik po rozwinięciu dowiązań musi być dokładnie plikiem w folderze przewodnika.
+    const helper = await real(isAbsolute(c.first) ? c.first : join(cwdReal, c.first), env);
+    return helper !== null && helper === join(strip(guide), NOTES_HELPER) ? none : deny;
+  }
+  // Pomocnik notatek w innym kształcie (złożony, heredoc bez cytowanego znacznika, przez `bash -c`…): skill notatek ma
+  // go w `allowed-tools` po prefiksie, więc przeszedłby bez okna — odmowa.
+  if (command.includes(NOTES_PATH_PART)) return deny;
+  if (c && !c.heredoc) {
+    // `modularos` za zmienną środowiska albo przez program pośredni (`env`, `bash -c`, `xargs`…): reguły allow
+    // człowieka mogłyby go przepuścić bez okna w innym kształcie niż prosty — odmowa.
+    const indirect = /^[A-Za-z_][A-Za-z0-9_]*=/.test(c.first) || WRAPPERS.has(c.first.split("/").pop()!);
+    return indirect && MODULAROS_WORD.test(command) ? deny : none;
+  }
+  // Polecenie złożone albo heredoc innego programu: odmowa tylko wtedy, gdy gdzieś w nim stoi `modularos`.
+  return MODULAROS_WORD.test(command) ? deny : none;
+}
+
+/** Wynik strażnika w dawnym kształcie (`deny` albo null) dla dróg, które znają tylko odmowę: `ask` = null (zwykła droga). */
+export async function guideBashVerdict(raw: unknown, env: GuideGuardEnv = {}): Promise<"deny" | null> {
+  return (await guideGuardVerdict(raw, env)).kind === "deny" ? "deny" : null;
+}
+
+/** Werdykt strażnika w kształcie kontraktu (WP-SUPERAGENT-CC §10.8; typ = P0, logika = P3, odpowiedź hooka = P1):
+ *  `none` → hook dostaje `{}` (zwykła droga), `deny` → odmowa z powodem, `ask` → `PreToolUse` z
+ *  `permissionDecision: "ask"` (okno zgody Claude Code przed wysłaniem pytania do innej osoby). Strażnik nigdy nie
+ *  zwraca `allow`: niczego nie zatwierdza za człowieka. */
+export type GuardVerdict =
+  | { kind: "none" }
+  | { kind: "deny"; reason: string }
+  | { kind: "ask"; reason: "modularos-ask" };
+
+/** Odpowiedź hooka `PreToolUse` dla werdyktu `ask` (budowę w `hook-intake.ts` prowadzi P1; tu ten sam kształt dla testów
+ *  i jako wzór). */
+export function guidePreToolAskOutput(): object {
+  return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: "modularOS: sending a question to another person" } };
 }
 
 /** Zdarzenia hooka, które strażnik ogląda. */

@@ -15,7 +15,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createServer, request, type Server } from "node:http";
@@ -26,12 +26,17 @@ import { listenLocal } from "./testing/harness";
 import { HUMAN, delivered, pairNodes, pump, settle, startFlowRig, type FlowNode, type FlowRig } from "./testing/flow-rig";
 import { mintHumanApproval } from "./trust-store";
 import { localApi, peerAt as peerOf, restartCore, startPeopleRig } from "./testing/people";
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
+import { cmdAsk } from "../agent-cli/ask";
+import { writeFakeClaude } from "./testing/fake-claude";
 
 export interface Pattern { route: string; sample: unknown; nullable: string[]; optional: string[] }
 
 const PATTERN_NAMES = ["status", "peers", "own", "own-agents", "own-preview", "outbox", "outbox-task", "outbox-live",
-  "inbox", "inbox-card", "inbox-agents", "outbox-preview", "inbox-answer", "reconfirm", "thread"] as const;
+  "inbox", "inbox-card", "outbox-preview", "inbox-answer", "reconfirm", "thread", "agent-log"] as const;
+/** WP-SUPERAGENT-CC §10: files of exact examples (not patterns): the agent ask routes and lines, the error answers, and
+ *  the Superagent session. `inbox-agents.json` is gone with its route (§10.2). */
+const EXAMPLE_NAMES = ["states", "agent-ask", "errors", "superagent-session"] as const;
 
 function contractDir(): string {
   const root = process.env.MC_DAEMON_ROOT;
@@ -89,7 +94,7 @@ const assertShape = (actual: unknown, name: string): void => {
 
 test("contract patterns: the directory holds exactly the known patterns, each sample matches itself and names only real paths", () => {
   const files = readdirSync(contractDir()).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).sort();
-  assert.deepEqual(files, [...PATTERN_NAMES, "states"].sort());
+  assert.deepEqual(files, [...PATTERN_NAMES, ...EXAMPLE_NAMES].sort());
   for (const name of PATTERN_NAMES) {
     const p = loadPattern(name);
     assert.equal(typeof p.route, "string");
@@ -377,33 +382,90 @@ test("contract: person routes (inbox, card, preview, answer, the second consent)
   } finally { await apiN.close(); await apiS.close(); await r.close(); }
 });
 
-test("contract: an agent request (who may answer, the card after a Codex task was picked and stopped) has the shape of testing/contract/*.json", async () => {
+test("contract (§10.2): an agent request — the card offers the agent that answers, a retired executor and Send at needs-owner answer exactly as errors.json says, the card at review and at needs-owner has the shape of inbox-card.json", async () => {
   const r = await startPeopleRig(["n", "s"]);
   const { n, s } = r.n;
   const apiN = await localApi(r, n), apiS = await localApi(r, s);
+  const tmp = mkdtempSync(join(tmpdir(), "mp-contract-"));
   try {
-    await pairNodes(r, n, s);
-    n.host.addSession({ sid: SID_D, name: "api", cwd: n.dir });
-    n.host.addSession({ sid: "eeeeeeee-5555-4555-8555-555555555555", name: "codex-one", agent: "codex", cwd: null });
-    n.host.projectList = [{ cwd: mkdtempSync(join(tmpdir(), "mp-contract-")), name: "work" }];
-    n.host.codexPath = "/nonexistent/codex";
-    const pv = await get200(apiS, "POST", "outbox/preview", { to: peerOf(s, n).peerId, kind: "ask-agent", quote: "Which port?" });
-    const sent = await get200(apiS, "POST", "outbox/send", { previewToken: pv.preview.previewToken });
-    await delivered(s, sent.task.id);
-    const id = n.core.store.listInbound()[0].id;
-    const a = await get200(apiN, "GET", `inbox/${id}/agents`);
-    assertShape(a, "inbox-agents");
-    assert.deepEqual([a.codex.installed, a.codex.projects.length, a.codex.projects[0].modes.map((m: { mode: string }) => m.mode)], [true, 1, ["read-only", "workspace-write"]]);
-    assert.deepEqual(a.agents.map((x: { supported: boolean; why: string | null }) => [x.supported, x.why]), [[true, null], [false, "codex-session"]]);
+    await pairNodes(r, n, s, { review: true });
+    const fake = writeFakeClaude(join(tmp, "bin"));
+    n.host.answerer = () => ({ claudeBin: () => fake.bin, model: () => ({}) });
+    n.host.projectList = [{ cwd: tmp, name: "work" }];
+    n.flow.superagent.limits.sweepMs = 0;
+    await n.flow.superagent.available();
+    const errors = JSON.parse(readFileSync(join(contractDir(), "errors.json"), "utf8")) as { errors: { name: string; status: number; answer: unknown }[] };
+    const errorOf = (name: string) => errors.errors.find((e) => e.name === name)!;
+    const ask = async (quote: string) => {
+      const pv = await get200(apiS, "POST", "outbox/preview", { to: peerOf(s, n).peerId, kind: "ask-agent", quote });
+      const sent = await get200(apiS, "POST", "outbox/send", { previewToken: pv.preview.previewToken });
+      await delivered(s, sent.task.id);
+      return n.core.store.listInbound().find((x) => x.senderTaskId === sent.task.id)!.id;
+    };
+    const settled = async (id: string) => {
+      for (let i = 0; i < 500; i++) {
+        const t = n.core.store.getInbound(id)!;
+        if (t.state !== "allowed" && !n.flow.superagent.busy) return t;
+        await new Promise((x) => setTimeout(x, 20));
+      }
+      throw new Error("timeout");
+    };
+    const id = await ask("Which port?");
     const card = await get200(apiN, "GET", `inbox/${id}`);
     assertShape(card, "inbox-card");
-    assert.deepEqual([card.card.executor, card.card.stop, card.card.liveView], [null, null, null]);
-    const none = (n.host.codexPath = null, await get200(apiN, "GET", `inbox/${id}/agents`));
-    assertShape(none, "inbox-agents");
-  } finally { await apiN.close(); await apiS.close(); await r.close(); }
+    assert.equal(card.card.superagent.available, true);
+    assert.equal(card.card.superagent.scope.length, 3);
+    // A retired executor: exactly the answer of errors.json.
+    const retired = await apiN.call("POST", `inbox/${id}/allow`, { contentHash: card.card.contentHash, executor: { kind: "claude-session", sid: SID_D } });
+    assert.deepEqual([retired.status, retired.json], [errorOf("executor-retired").status, errorOf("executor-retired").answer]);
+    assert.equal((await apiN.call("GET", `inbox/${id}/agents`)).status, 404, "the list of sessions is gone");
+    // knows:false → needs-owner; Send is refused exactly as errors.json says.
+    fake.answer({ text: "I do not know which port.", knows: false, source: null });
+    await get200(apiN, "POST", `inbox/${id}/allow`, { contentHash: card.card.superagent.contentHash, executor: { kind: "superagent" } });
+    await settled(id);
+    const owner = await get200(apiN, "GET", `inbox/${id}`);
+    assertShape(owner, "inbox-card");
+    assert.equal(owner.card.superagent.stage, "needs-owner");
+    const needs = await apiN.call("POST", `inbox/${id}/send`, {});
+    assert.deepEqual([needs.status, needs.json], [errorOf("needs-text").status, errorOf("needs-text").answer]);
+    assertShape(await get200(apiN, "POST", `inbox/${id}/answer`, { text: "Port 8080." }), "inbox-answer");
+    // knows:true with a source → review.
+    fake.answer({ text: "Port 8080, see the README.", knows: true, source: "F1" });
+    const id2 = await ask("And the port of staging?");
+    const c2 = await get200(apiN, "GET", `inbox/${id2}`);
+    await get200(apiN, "POST", `inbox/${id2}/allow`, { contentHash: c2.card.superagent.contentHash, executor: { kind: "superagent" } });
+    await settled(id2);
+    const review = await get200(apiN, "GET", `inbox/${id2}`);
+    assertShape(review, "inbox-card");
+    // The source names the folder [F1] by its own name, never its path.
+    assert.deepEqual(review.card.superagent.answer, { text: "Port 8080, see the README.", knows: true, source: { kind: "files", label: basename(tmp) } });
+    assertShape(await get200(apiN, "GET", "inbox"), "inbox");
+    assert.equal((await get200(apiN, "GET", "inbox")).inbox.find((x: { id: string }) => x.id === id2).ownerActionNeeded, true);
+    assertShape(await get200(apiN, "GET", `thread/${peerOf(n, s).peerId}`), "thread");
+  } finally { await apiN.close(); await apiS.close(); await r.close(); rmSync(tmp, { recursive: true, force: true }); }
 });
 
-test("in the beta nothing outside it starts locally, not even from the app; reviewAnswers:true in the file reads as off; an answer stays a card", async () => {
+test("contract (§10.4): the lines of agent-ask.json are the lines `modularos ask` prints for those answers", async () => {
+  const ex = JSON.parse(readFileSync(join(contractDir(), "agent-ask.json"), "utf8")) as {
+    answers: { name: string; answer: Record<string, unknown> }[]; lines: Record<string, string> };
+  const by = (name: string) => ex.answers.find((a) => a.name === name)!.answer;
+  const run = async (args: string[], answer: Record<string, unknown>) => {
+    let out = "";
+    const io = { out: (x: string) => { out += x; }, err: () => undefined, stdin: async () => "Which port?",
+      call: async () => answer, stop: (): never => { throw new Error("stop"); } };
+    await cmdAsk(io, args);
+    return out.trim();
+  };
+  assert.equal(await run(["Sam"], by("sent-approved")), ex.lines.sent);
+  assert.equal(await run(["Sam"], by("sent-as-update")), ex.lines["sent-as-update"]);
+  assert.equal(await run(["Sam"], by("sent-as-plain")), ex.lines["sent-as-plain"]);
+  assert.equal(await run(["Sam"], by("waiting-no-approval")), ex.lines.waiting);
+  assert.equal(await run(["--wait"], { result: "answered-elsewhere", name: "Sam", reason: "permissions", ref: "A7" }), ex.lines["answered-not-returned"]);
+  assert.match(await run(["--check"], by("check-ready")), /replies in this session with --wait · questions go after you allow them in Claude Code$/);
+  assert.match(await run(["--check"], by("check-ready-unsafe-mode")), /replies in modularOS People only · questions wait for Send in modularOS People$/);
+});
+
+test("in the beta nothing outside it starts locally, not even from the app; reviewAnswers is retired (accepted, nothing changes); an answer stays a card", async () => {
   const r = await startPeopleRig(["n", "s"]);
   const { n, s } = r.n;
   const apiN = await localApi(r, n), apiS = await localApi(r, s);
@@ -422,7 +484,6 @@ test("in the beta nothing outside it starts locally, not even from the app; revi
       ["POST", "outbox/preview", { to: toS, kind: "review-attachment", quote: "q", attachment: { diff: "+a\n" } }],
       ["POST", "outbox/preview", { to: toS, kind: "ask-person", quote: "q", attachment: { diff: "+a\n" } }],
       ["POST", "outbox/preview", { to: toS, kind: "ask-person", quote: "q", returnTo: SID_D }],
-      ["POST", "settings", { reviewAnswers: true }],
       // Etap 2: "Always allow" (`peers/always-open`) and sending a held answer (`inbox/{id}/send`) are no longer beta-only.
       ["POST", "chain/propose", { parentTaskId: id, to: toS, kind: "ask-person", quote: "q" }],
       ["GET", "chain", undefined],
@@ -434,6 +495,12 @@ test("in the beta nothing outside it starts locally, not even from the app; revi
       assert.deepEqual([res.status, res.json?.error], [409, "not-in-beta"], `${m} ${path} ${JSON.stringify(body)}`);
     }
     assert.equal(n.core.store.listOutbound().length, 0);
+    // Etap 6: `reviewAnswers` is accepted and changes nothing (review is per pair, on by default).
+    for (const on of [true, false]) {
+      const st = await get200(apiN, "POST", "settings", { reviewAnswers: on });
+      assert.equal(st.settings.reviewAnswers, true);
+      assert.equal(n.core.store.config().reviewAnswers, false);
+    }
     // A request to the agent is in the beta now, but only with an executor picked on its card: the older body is
     // refused, and a question to the person is answered, never run.
     assert.equal((await apiN.call("POST", `inbox/${id}/allow`, { contentHash: hash, agent: SID_D })).status, 400);
@@ -449,13 +516,13 @@ test("in the beta nothing outside it starts locally, not even from the app; revi
     for (let i = 0; i < 5 && n.core.store.getOutbound(out.task.id)!.state !== "answered"; i++) { r.clock.advance(15_000); await n.core.tick(); }
     await settle(n);
     assert.equal(n.core.store.getOutbound(out.task.id)!.delivery, "card-only");
-    assert.equal(n.host.sends.filter((x) => x.caller === "peer-answer").length, 0, "nothing typed into a terminal");
-    // reviewAnswers:true written into the file is read as off.
+    assert.equal(n.host.sends.length, 0, "nothing typed into a terminal");
+    // reviewAnswers:true written into the file is read as off; the status always says review (etap 6).
     n.flow.stop();
     await n.core.close();
     writeFileSync(join(n.dir, "config.json"), JSON.stringify({ v: 1, acceptRequests: true, reviewAnswers: true, ownControl: false }), { mode: 0o600 });
     back = await restartCore(r, n);
-    assert.equal((back.status() as { reviewAnswers: boolean }).reviewAnswers, false);
+    assert.equal((back.status() as { reviewAnswers: boolean }).reviewAnswers, true);
     assert.equal(back.store.config().reviewAnswers, false);
   } finally { await back?.close(); await apiN.close(); await apiS.close(); await r.close(); }
 });
@@ -483,7 +550,7 @@ test("in the beta the other person's text reaches no terminal: an answer to a ta
     await settle(n);
     assert.equal(n.core.store.getOutbound(old.id)!.state, "answered");
     assert.equal(n.core.store.getOutbound(old.id)!.delivery, "card-only");
-    assert.equal(n.host.sends.filter((x) => x.caller === "peer-answer").length, 0, "nothing typed into a terminal");
+    assert.equal(n.host.sends.length, 0, "nothing typed into a terminal");
     // returnTo written into outbox.json for a task already delivered: the seal no longer matches, the task fails at start.
     const t = await n.core.createOutbound({ peerId: toS, kind: "ask-person", quote: "Tampered later?", attachment: null, returnTo: null });
     n.core.runner.poke(t.id);
@@ -509,6 +576,6 @@ test("in the beta the other person's text reaches no terminal: an answer to a ta
     for (let i = 0; i < 5; i++) { r.clock.advance(15_000); await back.tick(); }
     await new Promise((d) => setTimeout(d, 20));
     assert.equal(back.store.getOutbound(t.id)!.state, "failed");
-    assert.equal(host.sends.filter((x) => x.caller === "peer-answer").length, 0, "the answer is never typed into the session named in the file");
+    assert.equal(host.sends.length, 0, "the answer is never typed into the session named in the file");
   } finally { backFlow?.stop(); await back?.close(); await apiS.close(); await r.close(); }
 });

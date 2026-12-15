@@ -95,6 +95,91 @@ private final class AskFlowHarness {
 }
 
 @Suite struct RightPeopleTests {
+  @Test func szkiceWOsobnychWatkachDoZamknieciaPeople() {
+    let a = AskFlowHarness()
+    a.t.ok("GET peers", ["ok": true, "peers": [peer(nora, "Nora"), peer(sam, "Sam")]])
+    a.open()
+    func go(_ who: String) {
+      a.panel.closed(keepingAskDrafts: true)
+      a.panel.opened(refresh: false)
+      a.flow.request(who)
+      #expect(a.panel.input.person?.peerId == who)
+    }
+    a.type("one")
+    go(sam)
+    #expect(a.panel.input.person?.text == "")
+    a.type("two")
+    go(nora)
+    #expect(a.panel.input.person?.text == "one")
+    go(sam)
+    #expect(a.panel.input.person?.text == "two")
+    a.panel.closed()
+    a.panel.opened(refresh: false)
+    a.flow.request(nora)
+    #expect(a.panel.input.person?.text == "")
+    #expect(a.sends.isEmpty && a.previews.isEmpty)
+  }
+
+  @Test func poznyWynikNieDotykaNowegoSzkicu() {
+    for late in ["ok", "refused", "restore"] {
+      let a = AskFlowHarness()
+      a.open()
+      a.type("first")
+      a.t.ok("POST outbox/preview", preview("first"))
+      a.t.held = ["POST outbox/send"]
+      a.flow.ask()
+      #expect(a.sends.count == 1)
+      a.panel.closed(keepingAskDrafts: true)
+      a.panel.opened(refresh: false)
+      a.flow.request(nora)
+      #expect(a.panel.input.person?.text == "")
+      if late != "restore" { a.type("second") }
+      if late != "ok" { a.t.refuse("POST outbox/send", 503, "not-saved") }
+      a.t.release()
+      #expect(a.panel.input.person?.text == (late == "restore" ? "first" : "second"))
+      #expect(a.sends.count == 1)
+    }
+  }
+
+  @Test func brakPotwierdzeniaPoZmianieWatkuZostawiaTekstIOstrzezenie() {
+    let a = AskFlowHarness()
+    a.t.ok("GET peers", ["ok": true, "peers": [peer(nora, "Nora"), peer(sam, "Sam")]])
+    a.open()
+    a.type("one")
+    a.t.ok("POST outbox/preview", preview("one"))
+    a.t.held = ["POST outbox/send"]
+    a.flow.ask()
+    a.panel.closed(keepingAskDrafts: true)
+    a.panel.opened(refresh: false)
+    a.flow.request(sam)
+    a.type("two")
+    a.t.replies["POST outbox/send"] = (.failed, nil)
+    a.t.release()
+    #expect(a.panel.input.person?.text == "two" && a.panel.input.person?.sentence == nil)
+    a.panel.closed(keepingAskDrafts: true)
+    a.panel.opened(refresh: false)
+    a.flow.request(nora)
+    #expect(a.panel.input.person?.text == "one")
+    #expect(a.panel.input.person?.sentence?.contains("No confirmation") == true)
+    #expect(a.sends.count == 1 && a.panel.input.person?.preview == nil)
+  }
+
+  @Test func staryPodgladNieUzbrajaKolejnejWysylki() {
+    let a = AskFlowHarness()
+    a.open()
+    a.type("same")
+    a.t.ok("POST outbox/preview", preview("same"))
+    a.t.held = ["POST outbox/preview"]
+    a.flow.ask()
+    a.flow.disarm()
+    a.panel.closed(keepingAskDrafts: true)
+    a.panel.opened(refresh: false)
+    a.flow.request(nora)
+    #expect(a.panel.input.person?.text == "same")
+    a.t.release()
+    #expect(a.panel.input.person?.preview == nil && a.sends.isEmpty)
+  }
+
   // MARK: stan pary (etap 1)
 
   /// Osoba rozłączona, naprawiana albo do aktualizacji stoi pod osobami jednym zdaniem z jednym przyciskiem;
@@ -372,14 +457,39 @@ private final class AskFlowHarness {
     func r(_ k: UInt16, cmd: Bool = false, shift: Bool = false, opt: Bool = false, rep: Bool = false, field: Bool = true) -> RightPeopleKeys {
       RightPeopleKeys.route(keyCode: k, field: field, command: cmd, shift: shift, option: opt, control: false, isRepeat: rep)
     }
+    // P-3 = A (WP-SUPERAGENT-CC §16): Enter w polu wysyła wiadomość do osoby jak klik „Send”.
+    #expect(PeopleCompose.enterSends)
     #expect(r(36) == .ask && r(76) == .ask && r(36, cmd: true) == .ask)
-    #expect(r(36, rep: true) == .swallow, "powtórzenie Entera nic nie wysyła")
+    #expect(RightPeopleKeys.route(keyCode: 36, field: true, command: false, shift: false, option: false, control: false,
+                                  isRepeat: false, enterSends: false) == .swallow, "przełącznik P-3 wyłącza Enter")
+    #expect(r(36, rep: true) == .swallow && r(76, rep: true) == .swallow, "powtórzenie Entera nic nie wysyła")
+    for code: UInt16 in [36, 76] {
+      for cmd in [false, true] {
+        #expect(RightPeopleKeys.route(keyCode: code, field: true, command: cmd, shift: false, option: false, control: false,
+                                      isRepeat: false, composing: true) == .pass, "Enter w trakcie IME należy do metody wprowadzania")
+      }
+    }
     #expect(r(36, opt: true) == .swallow)
     #expect(r(36, shift: true) == .field, "⇧↵ = nowy wiersz")
     #expect(r(36, field: false) == .pass, "bez pola Enter nic nie robi")
     #expect(r(53) == .cancel && r(53, field: false) == .close)
     #expect(r(48) == .swallow, "⇥ nie zmienia rodzaju prośby ani sesji powrotu")
     #expect(r(0) == .field && r(0, field: false) == .pass)
+  }
+
+  @Test func nakladkaZaproszeniaNieWysylaSzkicu() {
+    func key(_ code: UInt16, command: Bool = false, shift: Bool = false, repeating: Bool = false,
+             open: Bool = true) -> RightPeopleKeys {
+      RightPeopleKeys.route(keyCode: code, field: true, command: command, shift: shift, option: false,
+                            control: false, inviteOpen: open, isRepeat: repeating)
+    }
+    for code: UInt16 in [36, 76] {
+      #expect(key(code) == .swallow && key(code, command: true) == .swallow)
+      #expect(key(code, shift: true) == .swallow && key(code, repeating: true) == .swallow)
+      #expect(key(code, open: false) == .ask, "bez nakładki Enter w polu wysyła wiadomość (P-3 A)")
+    }
+    #expect(key(53) == .closeInvite && key(53, repeating: true) == .swallow)
+    #expect(key(0) == .pass && key(0, open: false) == .field)
   }
 
   /// Karta zgody zapraszającego stoi (pole pytania zamknięte): Enter, Enter z klawiatury numerycznej i spacja, także
@@ -403,8 +513,8 @@ private final class AskFlowHarness {
 
   // MARK: pytanie do osoby
 
-  /// Etap 3: Enter w polu rozmowy wysyła do agenta tej osoby (`ask-agent`, bez `returnTo`), podglądem i tokenem
-  /// podglądu; wyboru „do osoby czy do agenta” w People nie ma. Pisanie niczego nie wysyła.
+  /// WP-SUPERAGENT-CC §5.1: „Send” w polu rozmowy to zwykła wiadomość do osoby (`ask-person`, bez `returnTo`), podglądem
+  /// i tokenem podglądu; placeholder „Message Nora…”. Pisanie niczego nie wysyła.
   @Test func askWysylaTylkoPoGescie() {
     let a = AskFlowHarness()
     a.open()
@@ -412,11 +522,11 @@ private final class AskFlowHarness {
     a.type("Did the client sign the Pro plan?")
     #expect(a.previews.isEmpty && a.sends.isEmpty, "pisanie nic nie wysyła")
     let ask = RightPeopleAsk.make(a.panel.askModel(notch: 320)!, peerId: nora, name: "Nora")
-    #expect(ask?.canAsk == true && ask?.text == "Did the client sign the Pro plan?" && ask?.placeholder == "Message Nora’s agent…")
+    #expect(ask?.canAsk == true && ask?.text == "Did the client sign the Pro plan?" && ask?.placeholder == "Message Nora…")
     a.flow.ask()
     #expect(a.previews.count == 1 && a.sends.count == 1)
-    #expect(a.previews[0]["kind"] as? String == "ask-agent" && a.previews[0]["returnTo"] == nil)
-    #expect(a.panel.input.person?.kind == .agent)
+    #expect(a.previews[0]["kind"] as? String == "ask-person" && a.previews[0]["returnTo"] == nil)
+    #expect(a.panel.input.person?.kind == .person)
     #expect(a.sends[0]["previewToken"] as? String == token && a.sends[0]["confirm"] == nil)
     #expect(!a.flow.armed)
   }
@@ -461,6 +571,39 @@ private final class AskFlowHarness {
     #expect(shown?.text.isEmpty == true, "pole puste po wysyłce")
   }
 
+  /// P-3 A: Enter w polu (`ask(byKey: true)`) wysyła zwykłą wiadomość tą samą drogą co klik „Send”.
+  @Test func enterWysylaJakKlik() {
+    let a = AskFlowHarness()
+    a.open()
+    a.t.ok("POST outbox/preview", preview("Is staging up?"))
+    a.type("Is staging up?")
+    a.flow.ask(byKey: true)
+    #expect(a.previews.count == 1 && a.sends.count == 1)
+    #expect(a.previews[0]["kind"] as? String == "ask-person" && a.sends[0]["confirm"] == nil)
+    #expect(!a.flow.armed && !a.flow.armedByKey)
+  }
+
+  /// Enter nigdy nie jest drugą zgodą: przy zakrytym fragmencie podgląd zostaje, a wiadomość wychodzi dopiero klikiem
+  /// „Send” (z `confirm`). Drugi Enter przy stojącym podglądzie z maską (jak po `reconfirm-required`) też nic nie wysyła.
+  @Test func enterPrzyMasceNieDajeDrugiejZgody() {
+    let a = AskFlowHarness()
+    a.open()
+    var sent: [(String, String?, Bool)] = []
+    a.flow.onSent = { id, _, original, hidden in sent.append((id, original, hidden)) }
+    a.t.ok("POST outbox/preview", preview("token [redacted:key]", hits: 1))
+    let typed = "token " + "sk-" + "live-0000"
+    a.type(typed)
+    a.flow.ask(byKey: true)
+    #expect(a.previews.count == 1 && a.sends.isEmpty, "Enter przy masce nic nie wysyła")
+    #expect(a.panel.input.person?.preview?.hits == 1, "podgląd z maską stoi")
+    a.flow.ask(byKey: true)
+    a.flow.ask(byKey: true)
+    #expect(a.sends.isEmpty && a.previews.count == 1, "kolejne Entery też nie dają drugiej zgody")
+    a.flow.ask()
+    #expect(a.sends.count == 1 && a.sends[0]["confirm"] as? String == confirmA, "druga zgoda tylko klikiem")
+    #expect(sent.count == 1 && sent[0].1 == typed && sent[0].2)
+  }
+
   /// Klawisze pisania przed staniem pola nie docierają do sekcji Multiplayera (połknięte, żadnego wywołania usługi).
   @Test func klawiszBezPolaPolkniety() {
     let a = AskFlowHarness()
@@ -477,8 +620,8 @@ private final class AskFlowHarness {
     #expect(a.panel.input.personField.isEmpty, "klawisz pisania nie dotarł do sekcji Multiplayera")
   }
 
-  /// Droga kliku w aplikacji: strzałka wysyłki w polu wątku woła `actions.ask`, a ta wyłącznie `RightPeopleAskFlow.ask()`;
-  /// klik w osobę otwiera wątek, „Give to my agent” i wybór sesji idą do sterownika People; widok People nie zna panelu
+  /// Droga kliku w aplikacji: „Send” w polu wątku woła `actions.ask`, a ta wyłącznie `RightPeopleAskFlow.ask()`;
+  /// „Ask my agent” i „Continue in Superagent” idą do trasy sesji dnia przez magazyn; klik w osobę otwiera wątek; widok People nie zna panelu
   /// ani tras usługi. Sowa idzie drogą kliku głowy osoby do `showPeople`.
   @Test func drogaKlikuWAplikacji() throws {
     let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -488,13 +631,14 @@ private final class AskFlowHarness {
         .components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
     }
     let view = try flat("Widget/RightSurfacePeopleView.swift")
-    #expect(view.contains("Button { actions.ask() } label: {"))
+    #expect(view.contains("Button(PeopleCompose.send) { actions.ask() }"))
+    #expect(view.contains("Button(PeopleCompose.askMyAgent) { actions.askAgent() }"))
     #expect(!view.contains("Send as shown") && !view.contains("IN FLIGHT") && !view.contains("Someone"), "etap 3: bez tych ekranów")
     #expect(view.contains("return Button { if !r.invited { actions.person(r.peerId) } } label: {"))
-    #expect(view.contains("Button(RightThread.give) { actions.give(id) }") && view.contains("Button(RightThread.copy) { actions.copy(answer) }"))
-    #expect(view.contains("Button { actions.giveTo(s.sid) } label: {"))
+    #expect(view.contains("Button(RightThread.continueWord) { actions.continueIn(id) }") && view.contains("Button(RightThread.copy) { actions.copy(answer) }"))
+    #expect(!view.contains("giveTo") && !view.contains("RightThread.give"))
     #expect(view.contains("Button(RightThreadConsentView.allowWord) { actions.allow(e.taskId, false) }"))
-    #expect(view.contains("Button(RightThreadConsentView.alwaysWord) { actions.allow(e.taskId, true) }"))
+    #expect(view.contains("Button(RightThreadConsentView.alwaysWord(v.asker)) { actions.allow(e.taskId, true) }"))
     #expect(view.contains("Button(RightThreadConsentView.declineWord) { actions.decline(e.taskId) }"))
     #expect(view.contains("Button { actions.undo(b.peerId) } label: {") && view.contains("Button { actions.invite() } label: {"))
     for forbidden in ["MultiplayerPanel", "MultiplayerClient", "perform(", "outbox", ".monospaced", "4f8cff"] {
@@ -502,8 +646,12 @@ private final class AskFlowHarness {
     }
     let panel = try flat("Widget/RightSurfacePanel.swift")
     #expect(panel.contains("ask: { s.askFlow?.ask() },"))
+    let keys = try flat("Widget/RightSurfaceKeyboard.swift")
+    #expect(keys.contains("func ask() { askFlow?.ask(byKey: true) }"), "Enter idzie drogą bez drugiej zgody")
+    #expect(keys.contains("composing: composing()"))
     #expect(panel.contains("person: { id in s.openThread(id, make: make) },"))
-    #expect(panel.contains("give: { id in s.people.openGive(id) }, giveTo: { sid in s.people.giveTo(sid) },"))
+    #expect(panel.contains("continueIn: { id in s.people.continueInSuperagent(id, session: s.superagentSession) },"))
+    #expect(panel.contains("askAgent: { s.askMyAgent() },"))
     #expect(panel.contains("allow: { id, always in s.consent.allow(id, always: always) },"))
     #expect(panel.contains("undo: { id in s.undo.undo(id) },"))
     #expect(!panel.contains("sendAsShown"))
@@ -530,11 +678,11 @@ private final class AskFlowHarness {
     a.memory.set([nora: sid], forKey: MultiplayerPeopleLook.returnKey)
     a.t.ok("GET outbox/sessions", list)
     a.open()
-    #expect(a.panel.input.person?.kind == .agent && a.panel.input.person?.returnTo == nil)
+    #expect(a.panel.input.person?.kind == .person && a.panel.input.person?.returnTo == nil)
     a.t.ok("POST outbox/preview", preview("Is staging up?"))
     a.type("Is staging up?")
     a.flow.ask()
-    #expect(a.previews.count == 1 && a.previews[0]["returnTo"] == nil && a.previews[0]["kind"] as? String == "ask-agent")
+    #expect(a.previews.count == 1 && a.previews[0]["returnTo"] == nil && a.previews[0]["kind"] as? String == "ask-person")
     // Pole pytania w karcie pod wcięciem: wiersz pola z rozkładem pola odpowiedzi.
     let b = AskFlowHarness()
     b.open()
@@ -573,7 +721,7 @@ private final class AskFlowHarness {
     }
     #expect(a.panel.openAsk(nora))
     #expect(!tripped && depth == 0)
-    #expect(a.panel.input.person?.peerId == nora && a.panel.input.person?.kind == .agent)
+    #expect(a.panel.input.person?.peerId == nora && a.panel.input.person?.kind == .person)
     // Niewysłany tekst i pokazany podgląd przeżywają ponowne otwarcie tego samego ekranu.
     a.t.ok("POST outbox/preview", preview("Is staging up?"))
     a.type("Is staging up?")

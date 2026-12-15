@@ -79,7 +79,6 @@ struct WidgetLinesView: View {
 
   private var lines: some View {
     VStack(spacing: 0) {
-      if let s = body_.superLine { SuperagentLineView(line: s, animate: animate) }
       ForEach(Array(body_.mpRuns.enumerated()), id: \.element.taskId) { i, r in
         MPRunLineView(run: r, more: i == body_.mpRuns.count - 1 ? body_.mpRunsMore : 0)
       }
@@ -122,9 +121,7 @@ struct WidgetLinesView: View {
 
   private var auto: some View {
     VStack(spacing: 0) {
-      if let s = body_.superLine, body_.auto == nil {
-        SuperagentLineView(line: s, animate: animate)
-      } else if let l = body_.auto {
+      if let l = body_.auto {
         LineRowView(line: l, hovered: body_.hoverId == l.id, animate: animate, actions: actions)
       }
     }
@@ -328,24 +325,19 @@ struct ListFilterTitleRow: View {
 // MARK: - wiersz
 
 /// Kropka wiersza 6 pt, 8 pt do nazwy; agent, który skończył, ma ją zieloną także po obejrzeniu (przygasa tylko
-/// bezczynny i zniknięty); agent z auto: niebieska obwódka (jedyny błękit). Pusta kropka bez `ring` to obwódka auto
-/// (niebieska); `ring` = obwódka w barwie wiersza (agent, który odpowiada innym: paleta wcięcia, bez błękitu).
+/// bezczynny i zniknięty). Pusta kropka: obwódka w barwie `ring` (agent, który odpowiada innym: paleta wcięcia).
 struct LineDot: View {
   let hue: WidgetHue
   var dimmed = false
-  var autoRing = false
   var hollow = false
   var ring: Color?
 
   var body: some View {
     ZStack {
       if hollow {
-        Circle().strokeBorder(ring ?? SuperagentUI.blue, lineWidth: 1.2).frame(width: L.dot + 2, height: L.dot + 2)
+        Circle().strokeBorder(ring ?? WidgetUI.dim, lineWidth: 1.2).frame(width: L.dot + 2, height: L.dot + 2)
       } else {
         Circle().fill(hue.color).frame(width: L.dot, height: L.dot).opacity(dimmed ? 0.4 : 1)
-        if autoRing {
-          Circle().strokeBorder(SuperagentUI.blue, lineWidth: 1.2).frame(width: L.dot + 5, height: L.dot + 5)
-        }
       }
     }
     .frame(width: L.dot + 5, height: L.dot + 5)
@@ -477,7 +469,7 @@ struct LineRowView: View {
     HStack(alignment: line.tall ? .top : .center, spacing: L.gap) {
       // Linia powrotu nie ma własnej kropki: kropki niosą jej liczniki.
       if line.kind != .back {
-        LineDot(hue: line.hue, dimmed: line.dimDot, autoRing: line.autoRing)
+        LineDot(hue: line.hue, dimmed: line.dimDot)
           .frame(width: L.dot)
           .padding(.top, line.tall ? LineRowView.tallDotTop : 0)
       }
@@ -492,13 +484,6 @@ struct LineRowView: View {
         flow
       }
       Spacer(minLength: 0)
-      if line.setGoal {
-        Button { actions.setGoal(line.agentId ?? line.id) } label: {
-          Text("set goal").font(SurfaceUI.body(.semibold)).foregroundStyle(SurfaceUI.working)
-        }
-        .buttonStyle(.plain)
-        .help("Give this agent a goal")
-      }
       // Pod kursorem pinezka przed licznikiem; zdanie ustępuje (ucina się wielokropkiem), licznik stoi.
       if showsPin, let id = line.agentId {
         RowPinToggle(pin: line.pin, animate: animate) { actions.pin(id) }

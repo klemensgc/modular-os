@@ -1,72 +1,30 @@
 // WP-GLAUKA-ROZMOWA, paczka A (§13.1): rozmowa z Glauką w widgecie — wątek, mowa `say`, nasłuch po odpowiedzi
-// (FOLLOW) z bezpiecznikami, auto-stop po ciszy, zgoda słowem z odliczaniem, akcje z `suggestions`, klik-stop garbu,
-// język mowy, głos odpowiedzi (ElevenLabs / Mac / cisza, limit dzienny), most `say` modułu, ustawienia.
+// (FOLLOW) z bezpiecznikami, auto-stop po ciszy, klik-stop garbu, język mowy, głos odpowiedzi (ElevenLabs / Mac /
+// cisza, limit dzienny), most `say` modułu, ustawienia. WP-SUPERAGENT-CC §16.2: odpowiedź przychodzi z sesji dnia
+// Superagenta („Sent to your Superagent.”, potem `lastReply`), jedyna pigułka to „Open”; plan z personą Glauki,
+// jego sugestie i zgoda słowem na akcje zniknęły (§16.3).
 // Dane wyłącznie demo (Docs, Deck, Invoices, Landing, Forms, Wave 12).
 import Foundation
 import Testing
 @testable import MOCore
 
-// MARK: - dane demo (kształt `plan.glauka` z demona, §5.1; treść z przebiegu A2 na danych demo)
+// MARK: - dane demo (migawka sesji dnia: `lastReply` + `lastReplyAt`)
 
 enum GlaukaDemo {
   static let cid = "c_0123456789ab"
 
-  static func plan(id: String = "pl_demo0001", reply: String, deliveries: [[String: Any]] = [],
-                   glauka: [String: Any]?) -> GlaukaPlanReply {
-    var p: [String: Any] = ["id": id, "source": "model", "reply": reply, "deliveries": deliveries, "actions": [],
-                            "expiresAt": 0]
-    if let g = glauka { p["glauka"] = g }
-    return try! GlaukaPlanReply.decode(["ok": true, "plan": p])
+  static func view(_ reply: String?, at: Double?) -> SuperagentSessionView {
+    SuperagentSessionView(day: "2030-01-01", sid: "s1", live: true, state: .idle, mode: "default", lastReply: reply,
+                          lastReplyAt: at)
   }
 
-  static func view(say: String, lang: String = "en", intent: String = "done", points: [String] = [],
-                   suggestions: [[String: Any]] = [], journal: String = "ok") -> [String: Any] {
-    ["v": 1, "conversationId": cid, "intent": intent, "lang": lang, "say": say, "points": points,
-     "suggestions": suggestions, "refs": [], "journal": journal]
-  }
-
-  /// Pytanie 1 („What did we do today?”).
-  static let q1 = plan(reply: "Today Deck built the Wave 12 pitch.", glauka: view(
-    say: "Today Deck built the Wave 12 pitch, Invoices fixed VAT rounding, and the Wave 12 checks workflow completed. Docs is waiting for you.",
-    points: ["09:40 Deck: 3-slide pitch ready, artifact \"Wave 12 pitch\"", "10:31 Invoices: VAT rounding fixed, tests green",
-             "10:31 Commit a1b2c3d \"Fix: VAT rounding\", PR #7", "11:00 Workflow \"Wave 12 checks\" done, 4/4 phases"],
-    suggestions: [["id": "s1", "kind": "ask", "label": "Tell me more", "text": "Tell me more about Docs.", "run": "tap"]]))
-
-  /// Pytanie 4 („What is Docs waiting for?”): dwie odpowiedzi do potwierdzenia + Open.
-  static let q4 = plan(reply: "Docs is waiting on your decision.", glauka: view(
-    say: "Docs is waiting on your decision: keep the v1 API section or remove it.", intent: "agent",
-    points: ["Question: \"Keep the v1 API section or remove it?\""],
-    suggestions: [
-      ["id": "s1", "kind": "answer", "agentId": "p:0:2", "agentName": "Docs", "label": "Keep v1", "requestId": "req_docs_v1",
-       "option": 0, "confirmText": "Answering Docs: Keep v1", "run": "confirm"],
-      ["id": "s2", "kind": "answer", "agentId": "p:0:2", "agentName": "Docs", "label": "Remove v1", "requestId": "req_docs_v1",
-       "option": 1, "confirmText": "Answering Docs: Remove v1", "run": "confirm"],
-      ["id": "s3", "kind": "open", "agentId": "p:0:2", "agentName": "Docs", "label": "Open Docs", "run": "tap"],
-    ]))
-
-  /// Pytanie 5 („Open it”): open z `run:"now"`.
-  static let q5 = plan(reply: "Opening Docs.", glauka: view(
-    say: "Opening the Docs terminal.", intent: "command",
-    suggestions: [["id": "s1", "kind": "open", "agentId": "p:0:2", "agentName": "Docs", "label": "Open Docs", "run": "now"]]))
-
-  /// Pytanie 10 („Tell Invoices to add a test for a zero VAT rate.”): jedna wysyłka do potwierdzenia.
-  static let q10 = plan(id: "pl_demo0010", reply: "I suggest asking Invoices to add a test.",
-                        deliveries: [["agentId": "p:0:3", "agentName": "Invoices",
-                                      "prompt": "Add a test for a zero VAT rate in invoice totals."]],
-                        glauka: view(say: "I suggest asking Invoices to add a test for a zero VAT rate. Confirm and I'll send it.",
-                                     intent: "command",
-                                     suggestions: [["id": "s1", "kind": "send", "agentId": "p:0:3", "agentName": "Invoices",
-                                                    "label": "Send to Invoices", "confirmText": "Sending to Invoices",
-                                                    "planId": "pl_demo0010", "run": "confirm"]]))
-
-  /// Pytanie 2 po polsku.
-  static let q2 = plan(reply: "Dziś Deck zbudował pitch.", glauka: view(
-    say: "Dziś Deck zbudował 3 slajdy pitchu, a Invoices poprawił zaokrąglanie VAT.", lang: "pl"))
+  static let q1 = "Today Deck built the Wave 12 pitch, Invoices fixed VAT rounding, and the Wave 12 checks workflow completed. Docs is waiting for you."
+  static let q2 = "Dziś Deck zbudował 3 slajdy pitchu, a Invoices poprawił zaokrąglanie VAT."
 }
 
-/// Rozmowa otwarta, pytanie wysłane, plan przyszedł (zegar `now`). Domyślnie pytanie głosem (autopilot etap 1:
-/// odpowiedź czytana tylko po pytaniu głosem); `voice: false` = pole tekstowe.
-private func answered(_ reply: GlaukaPlanReply, ask: String = "What did we do today?", now: Double = 1_000,
+/// Rozmowa otwarta, pytanie wysłane, trasa sesji przyjęła wiadomość, potem migawka z odpowiedzią (zegar `now`).
+/// Domyślnie pytanie głosem (odpowiedź czytana tylko po pytaniu głosem); `voice: false` = pole tekstowe.
+private func answered(_ reply: String, ask: String = "What did we do today?", now: Double = 1_000,
                       voice: Bool = true, into c: inout GlaukaConversation) -> [GlaukaCapsuleEffect] {
   if !c.isOpen { _ = c.tapOwl(now: now) }
   if voice {
@@ -78,52 +36,53 @@ private func answered(_ reply: GlaukaPlanReply, ask: String = "What did we do to
     c.draft = ask
     _ = c.submit(now: now)
   }
-  return c.planned(reply, name: { _ in nil }, now: now)
+  c.superagentSent(SuperagentSessionReply(result: .sent), now: now)
+  return c.superagentReply(GlaukaDemo.view(reply, at: now + 1), now: now + 1)
 }
 
 @Suite struct GlaukaRozmowaTests {
-  // MARK: plan i dekodowanie
+  // MARK: sesja dnia (§16.2)
 
-  @Test func planZPolemGlaukaIBez() throws {
-    let g = try #require(GlaukaDemo.q4.glauka)
-    #expect(g.lang == "en" && g.intent == "agent" && g.conversationId == GlaukaDemo.cid)
-    #expect(g.suggestions.map(\.label) == ["Keep v1", "Remove v1", "Open Docs"])
-    #expect(g.suggestions.map(\.run) == [.confirm, .confirm, .tap])
-    #expect(g.suggestions[1].option == 1 && g.suggestions[1].requestId == "req_docs_v1")
-    let old = GlaukaDemo.plan(reply: "Hi.", glauka: nil)
-    #expect(old.glauka == nil && old.plan.plan.reply == "Hi.")
-    // Zły kształt pola `glauka` = stary demon (plan zostaje).
-    let bad = GlaukaDemo.plan(reply: "Hi.", glauka: ["v": 2, "say": "x"])
-    #expect(bad.glauka == nil)
+  /// Pytanie idzie do sesji dnia jako `.superagent` (bez persony); „Sent to your Superagent.” z pigułką „Open”;
+  /// odpowiedź starsza niż wysłanie jest pomijana, nowsza zastępuje zdanie i mówi raz.
+  @Test func pytanieDoSesjiIOdpowiedz() {
+    var c = GlaukaConversation(conversationId: GlaukaDemo.cid)
+    _ = c.tapOwl(now: 1_000)
+    _ = c.wave()
+    _ = c.wave()
+    #expect(c.voiceText("What did we do today?", now: 1_000) == [.superagent(text: "What did we do today?", voice: true)])
+    #expect(c.phase == .thinking)
+    c.superagentSent(SuperagentSessionReply(result: .sent), now: 1_000)
+    #expect(c.reply == SuperagentSessionCopy.sent + "." && c.phase == .reply)
+    #expect(c.suggestions == [GlaukaConversation.superagentOpen] && c.suggestions.allSatisfy { $0.run == .tap })
+    #expect(c.superagentReply(GlaukaDemo.view("old", at: 900), now: 1_100).isEmpty && c.reply == SuperagentSessionCopy.sent + ".")
+    #expect(c.superagentReply(GlaukaDemo.view(GlaukaDemo.q1, at: 1_200), now: 1_200) == [.speak(text: GlaukaDemo.q1, lang: "en")])
+    #expect(c.reply == GlaukaDemo.q1)
+    #expect(c.superagentReply(GlaukaDemo.view("Later.", at: 2_000), now: 2_000).isEmpty, "raz na wysłanie")
+    // Klik w „Open” = otwarcie sesji dnia, nic więcej.
+    let fx = c.tapSuggestion(GlaukaConversation.superagentOpenId, now: 3_000)
+    #expect(fx == [.stopSpeaking, .runSuggestion(GlaukaConversation.superagentOpen)])
   }
 
-  @Test func sugestieBezWymaganychPolOdrzucone() {
-    #expect(GlaukaSuggestion.decode(["id": "s1", "kind": "answer", "agentId": "p:0:2", "label": "Keep v1", "run": "confirm"]) == nil,
-            "answer bez requestId/option")
-    #expect(GlaukaSuggestion.decode(["id": "s4", "kind": "open", "agentId": "p:0:2", "label": "Open", "run": "tap"]) == nil)
-    #expect(GlaukaSuggestion.decode(["id": "s1", "kind": "push", "agentId": "p:0:2", "label": "Push", "run": "now"]) == nil)
-    #expect(GlaukaSuggestion.decode(["id": "s1", "kind": "send", "agentId": "p:0:3", "label": "Send", "run": "tap"]) == nil,
-            "send bez planId")
-    // send/answer/stop zawsze czekają na potwierdzenie, nawet gdy przyszło `now`.
-    let s = GlaukaSuggestion.decode(["id": "s1", "kind": "stop", "agentId": "p:0:1", "label": "Stop Deck", "run": "now"])
-    #expect(s?.run == .confirm)
-    #expect(GlaukaSuggestion.decode(["id": "s1", "kind": "answer", "agentId": "p:0:2", "label": "Keep", "requestId": "r",
-                                     "option": true, "run": "confirm"]) == nil, "option logiczne to nie indeks")
+  /// Odmowa trasy: zdanie w szarej linii, pytanie wraca do pola, nic nie zostało wpisane.
+  @Test func odmowaTrasyWracaDoPola() {
+    var c = GlaukaConversation()
+    _ = c.tapOwl(now: 0)
+    _ = c.pencil()
+    c.draft = "Close Docs"
+    _ = c.submit(now: 10)
+    c.superagentFailed("Your Superagent is busy. Try again in a moment.")
+    #expect(c.phase == .typing && c.draft == "Close Docs" && c.note == "Your Superagent is busy. Try again in a moment.")
+    #expect(c.exchanges.isEmpty)
   }
 
-  @Test func cialaPlanuIDid() throws {
-    let b = try #require(try JSONSerialization.jsonObject(with: SuperagentCommands.glaukaPlan(
-      message: "What did we do today?", aboutId: nil, conversationId: GlaukaDemo.cid, surface: "widget")) as? [String: Any])
-    #expect(b["persona"] as? String == "glauka" && b["conversationId"] as? String == GlaukaDemo.cid)
-    #expect(b["surface"] as? String == "widget" && b["mode"] as? String == "model")
-    let bad = try #require(try JSONSerialization.jsonObject(with: SuperagentCommands.glaukaPlan(
-      message: "x", aboutId: nil, conversationId: "c_XYZ", surface: "capsule")) as? [String: Any])
-    #expect(bad["conversationId"] == nil && bad["surface"] == nil, "zły kształt = bez pola (demon dałby 400)")
-    let d = try #require(try JSONSerialization.jsonObject(with: SuperagentCommands.glaukaDid(GlaukaDid(
-      conversationId: GlaukaDemo.cid, suggestionId: "s1", kind: .answer, agentId: "p:0:2", ok: true,
-      label: String(repeating: "k", count: 120)))) as? [String: Any])
-    #expect(d["kind"] as? String == "answer" && d["ok"] as? Bool == true && (d["label"] as? String)?.count == 80)
-    #expect(SuperagentCommands.didPath == "/api/glauka/did")
+  /// §16.3: zgoda słowem nie ma już celu — „yes” po odpowiedzi to zwykła wiadomość do sesji, bez odliczania.
+  @Test func takPoOdpowiedziToZwyklaWiadomosc() {
+    var c = GlaukaConversation()
+    _ = answered(GlaukaDemo.q1, now: 10_000, into: &c)
+    _ = c.wave()
+    _ = c.wave()
+    #expect(c.voiceText("Yes.", now: 11_000) == [.superagent(text: "Yes.", voice: true)] && c.countdown == nil)
   }
 
   @Test func watekIdentyfikator() {
@@ -138,17 +97,13 @@ private func answered(_ reply: GlaukaPlanReply, ask: String = "What did we do to
   @Test func odpowiedzMowiSayWJezykuPytania() {
     var c = GlaukaConversation(conversationId: GlaukaDemo.cid)
     let fx = answered(GlaukaDemo.q1, into: &c)
-    #expect(fx == [.speak(text: GlaukaDemo.q1.glauka!.say, lang: "en")], "czytane tylko say, nie punkty")
-    #expect(c.reply == GlaukaDemo.q1.glauka!.say && c.points.count == 4 && c.phase == .reply)
+    #expect(fx == [.speak(text: GlaukaDemo.q1, lang: "en")])
+    #expect(c.reply == GlaukaDemo.q1 && c.phase == .reply)
     var p = GlaukaConversation()
-    #expect(answered(GlaukaDemo.q2, ask: "Co zrobiliśmy dzisiaj?", into: &p) ==
-            [.speak(text: GlaukaDemo.q2.glauka!.say, lang: "pl")])
-    // Stary demon: `reply` skrócone do 2 zdań, język z pytania.
-    var o = GlaukaConversation()
-    let old = GlaukaDemo.plan(reply: "Dziś Deck skończył pitch. Invoices poprawił VAT. Forms padł o 12:07.", glauka: nil)
-    #expect(answered(old, ask: "Co zrobiliśmy dzisiaj?", into: &o) ==
-            [.speak(text: "Dziś Deck skończył pitch. Invoices poprawił VAT.", lang: "pl")])
-    #expect(o.shown?.legacy == true && o.suggestions.isEmpty)
+    #expect(answered(GlaukaDemo.q2, ask: "Co zrobiliśmy dzisiaj?", into: &p) == [.speak(text: GlaukaDemo.q2, lang: "pl")])
+    // Pytanie pisane: odpowiedź bez głosu.
+    var t = GlaukaConversation()
+    #expect(answered(GlaukaDemo.q1, voice: false, into: &t).isEmpty && t.reply == GlaukaDemo.q1)
   }
 
   @Test func watekOsiemWymianHistoriaIDwadziesciaMinut() {
@@ -167,7 +122,7 @@ private func answered(_ reply: GlaukaPlanReply, ask: String = "What did we do to
     _ = c.tapOwl(now: 10_000 + 60_000)
     #expect(c.exchanges.count == 8 && c.conversationId == GlaukaDemo.cid && c.phase == .reply)
     _ = c.close()
-    _ = c.tapOwl(now: 10_000 + GlaukaThread.ttlMs + 1)
+    _ = c.tapOwl(now: 10_001 + GlaukaThread.ttlMs + 1)   // ostatnia odpowiedź o 10 001
     #expect(c.exchanges.isEmpty && c.conversationId != GlaukaDemo.cid && c.phase == .choose)
     // „New chat”: nowy identyfikator, pusty dymek.
     _ = answered(GlaukaDemo.q1, into: &c)
@@ -196,9 +151,10 @@ private func answered(_ reply: GlaukaPlanReply, ask: String = "What did we do to
     c.followHeard()
     #expect(c.phase == .recording)
     #expect(c.silenceStop() == [.stopRecording] && c.phase == .transcribing, "cisza po mowie = stop")
-    #expect(c.voiceText("And yesterday?", now: 3_000) == [.plan(message: "And yesterday?", aboutId: nil)])
+    #expect(c.voiceText("And yesterday?", now: 3_000) == [.superagent(text: "And yesterday?", voice: true)])
     #expect(c.loop.autoQuestions == 1)
-    _ = c.planned(GlaukaDemo.q1, name: { _ in nil }, now: 4_000)
+    c.superagentSent(SuperagentSessionReply(result: .sent), now: 4_000)
+    _ = c.superagentReply(GlaukaDemo.view(GlaukaDemo.q1, at: 4_001), now: 4_001)
     #expect(c.speechFinished(keepListening: true) == [.openFollowMic])
     let opened194 = c.followOpened()
     #expect(opened194)
@@ -231,7 +187,8 @@ private func answered(_ reply: GlaukaPlanReply, ask: String = "What did we do to
       c.followHeard()
       _ = c.silenceStop()
       _ = c.voiceText("And what about Docs?", now: 2_000 + Double(i))
-      _ = c.planned(GlaukaDemo.q1, name: { _ in nil }, now: 3_000 + Double(i))
+      c.superagentSent(SuperagentSessionReply(result: .sent), now: 3_000 + Double(i))
+      _ = c.superagentReply(GlaukaDemo.view(GlaukaDemo.q1, at: 3_500 + Double(i)), now: 3_500 + Double(i))
     }
     #expect(c.loop.autoQuestions == 3 && c.speechFinished(keepListening: true).isEmpty && c.loop.offReason == "cap")
   }
@@ -335,98 +292,6 @@ private func answered(_ reply: GlaukaPlanReply, ask: String = "What did we do to
     for t in ["Nie.", "cancel", "Stop!"] { #expect(GlaukaConfirm.classify(t) == .deny, "\(t)") }
   }
 
-  @Test func yesPoPytaniu10OdliczanieIWysylka() {
-    var c = GlaukaConversation(conversationId: GlaukaDemo.cid)
-    _ = answered(GlaukaDemo.q10, ask: "Tell Invoices to add a test for a zero VAT rate.", now: 10_000, into: &c)
-    #expect(c.suggestions.map(\.label) == ["Send to Invoices"])
-    #expect(c.outgoingShown.map(\.text) == ["Add a test for a zero VAT rate in invoice totals."], "treść nad pigułką")
-    // „ok” nie jest zgodą: idzie do Glauki jako zwykła wiadomość.
-    var o = c
-    _ = o.wave()
-    _ = o.wave()
-    #expect(o.voiceText("ok", now: 11_000) == [.plan(message: "ok", aboutId: nil)] && o.countdown == nil)
-    // „yes” (głosem): odliczanie 3 s, nic nie wychodzi od razu.
-    _ = c.wave()
-    _ = c.wave()
-    #expect(c.voiceText("Yes.", now: 12_000) == [.stopSpeaking])
-    #expect(c.countdown?.text == "Sending to Invoices" && c.countdown?.secondsLeft(now: 12_000) == 3)
-    #expect(c.tick(now: 14_999).isEmpty)
-    let fx = c.tick(now: 15_000)
-    #expect(fx.count == 1)
-    guard case let .runSuggestion(s)? = fx.first else { Issue.record("brak wysyłki"); return }
-    #expect(s.kind == .send && s.planId == "pl_demo0010" && c.busyProposal == "s1")
-    // Wynik: zdanie, sugestia znika, `did` do dziennika.
-    let done = c.suggestionDone("s1", ok: true, sentence: "Sent to Invoices.")
-    #expect(done == [.reportDid(GlaukaDid(conversationId: GlaukaDemo.cid, suggestionId: "s1", kind: .send,
-                                          agentId: "p:0:3", ok: true))])
-    #expect(c.note == "Sent to Invoices." && c.suggestions.isEmpty)
-  }
-
-  @Test func zgodaTekstemCancelOdmowaIOkno() {
-    var c = GlaukaConversation()
-    _ = answered(GlaukaDemo.q10, ask: "Tell Invoices to add a test.", now: 10_000, into: &c)
-    _ = c.pencil()
-    c.draft = "send it"
-    _ = c.submit(now: 11_000)
-    #expect(c.countdown != nil)
-    c.cancelCountdown()
-    #expect(c.countdown == nil && c.tick(now: 20_000).isEmpty, "Cancel = nic nie wychodzi")
-    // Odmowa porzuca sugestię.
-    _ = c.pencil()
-    c.draft = "nie"
-    _ = c.submit(now: 12_000)
-    #expect(c.suggestions.isEmpty && c.note == "Okay, nothing sent.")
-    // Po 2 min „yes” to zwykła wiadomość.
-    var late = GlaukaConversation()
-    _ = answered(GlaukaDemo.q10, ask: "Tell Invoices to add a test.", now: 10_000, into: &late)
-    _ = late.pencil()
-    late.draft = "yes"
-    #expect(late.submit(now: 10_000 + GlaukaConfirm.windowMs + 1) == [.releaseText, .plan(message: "yes", aboutId: nil)])
-    // Dwie sugestie confirm (pytanie 4): „yes” nie wie, którą — idzie do Glauki.
-    var two = GlaukaConversation()
-    _ = answered(GlaukaDemo.q4, ask: "What is Docs waiting for?", now: 10_000, into: &two)
-    _ = two.pencil()
-    two.draft = "yes"
-    #expect(two.submit(now: 11_000) == [.releaseText, .plan(message: "yes", aboutId: nil)])
-    #expect(GlaukaConfirm.expiredSentence == "That plan expired — ask again.")
-  }
-
-  // MARK: akcje
-
-  @Test func akcjeKlikWykonujeAskPytaOpenNow() {
-    var c = GlaukaConversation(conversationId: GlaukaDemo.cid)
-    _ = answered(GlaukaDemo.q4, ask: "What is Docs waiting for?", into: &c)
-    let fx = c.tapSuggestion("s1", now: 2_000)
-    guard case let .runSuggestion(s)? = fx.last else { Issue.record("klik nie wykonał"); return }
-    #expect(s.kind == .answer && s.option == 0 && fx.first == .stopSpeaking)
-    #expect(c.tapSuggestion("s3").isEmpty, "jedna akcja naraz")
-    _ = c.suggestionDone("s1", ok: true, sentence: "Answered Docs.", label: "Keep v1")
-    #expect(c.suggestions.map(\.label) == ["Open Docs"], "odpowiedź zużywa obie opcje pytania")
-    // ask = kolejne pytanie w tym samym wątku.
-    var q = GlaukaConversation()
-    _ = answered(GlaukaDemo.q1, into: &q)
-    #expect(q.tapSuggestion("s1", now: 3_000) == [.plan(message: "Tell me more about Docs.", aboutId: nil)])
-    // open z `run:"now"` (wprost wydane „Open it”) wykonuje się od razu po odpowiedzi.
-    var n = GlaukaConversation()
-    let nfx = answered(GlaukaDemo.q5, ask: "Open it", into: &n)
-    #expect(nfx.count == 2)
-    guard case let .runSuggestion(o)? = nfx.last else { Issue.record("open nie ruszył"); return }
-    #expect(o.kind == .open && o.agentId == "p:0:2" && n.busyProposal == "s1")
-  }
-
-  @Test func zdaniaWynikuWJezykuRozmowy() {
-    #expect(GlaukaSentences.done(.send, name: "Invoices", ok: true, lang: "en") == "Sent to Invoices.")
-    #expect(GlaukaSentences.done(.send, name: "Invoices", ok: false, lang: "en") == "Couldn't send — Invoices is busy. Open it?")
-    #expect(GlaukaSentences.done(.stop, name: "Forms", ok: true, lang: "pl") == "Zatrzymałam Forms.")
-    // rewizja 17.11: pierwsza osoba po polsku i opcja odpowiedzi w linii wyniku, spójnie ze stroną modułu
-    #expect(GlaukaSentences.done(.open, name: "Docs", ok: true, lang: "pl") == "Otworzyłam Docs.")
-    #expect(GlaukaSentences.done(.send, name: "Invoices", ok: true, lang: "pl") == "Wysłałam do Invoices.")
-    #expect(GlaukaSentences.done(.answer, name: "Docs", ok: true, lang: "pl", option: "Keep v1") == "Odpowiedziałam Docs: Keep v1.")
-    #expect(GlaukaSentences.done(.answer, name: "Docs", ok: true, lang: "en", option: "Keep v1") == "Answered Docs: Keep v1.")
-    #expect(GlaukaSentences.done(.answer, name: "Docs", ok: false, lang: "en", refusal: "Docs is no longer waiting.")
-            == "Docs is no longer waiting.")
-  }
-
   // MARK: klik-stop garbu (§9 P0)
 
   @Test func drugiKlikGarbuKonczyNagranieNieAnuluje() {
@@ -459,12 +324,6 @@ private func answered(_ reply: GlaukaPlanReply, ask: String = "What did we do to
     _ = c.speechFinished(keepListening: true)
     _ = c.followOpened()
     #expect(!GlaukaBubbleLife.shouldClose(c, speaking: false, lastHoverAt: 1_000, now: late), "nasłuch")
-    var cd = GlaukaConversation()
-    _ = answered(GlaukaDemo.q10, now: 1_000, into: &cd)
-    _ = cd.pencil()
-    cd.draft = "yes"
-    _ = cd.submit(now: 2_000)
-    #expect(!GlaukaBubbleLife.shouldClose(cd, speaking: false, lastHoverAt: 0, now: late), "odliczanie")
   }
 
   // MARK: język mowy (stary demon)

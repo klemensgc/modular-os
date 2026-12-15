@@ -10,13 +10,17 @@
  *
  *  `ask {typed:true}` (the skill's command): the text is the one the person typed, kept from `UserPromptSubmit`
  *  (`TypedAsks`); with the service's consent it is sent at once, otherwise it waits for "Send" in the app. `ask {to,
- *  text}` (an agent's own question, the name from argv and the text from stdin): always waits for "Send". */
+ *  text}` (an agent's own question, the name from argv and the text from stdin): WP-SUPERAGENT-CC §4.2, sent at once
+ *  (`via: "approved"`) only when the service saw the Claude Code window for exactly this command of this session
+ *  (`AskApprovals`); otherwise it waits for "Send" (`why: "no-approval"`). An answer of a session outside a safe mode
+ *  (`default`/`plan`) is never handed back as text (`answered-elsewhere`, `reason: "permissions"`, with `ref`). */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { TakenAsk } from "../multiplayer/ask-typed";
 import { ASK_FINAL, ASK_STAGES, safeAskName, type AskStage } from "../multiplayer/ask-line";
 
 export const AGENT_ASK_ROUTES = {
   people: "/api/agent/people",
+  check: "/api/agent/ask/check",
   ask: "/api/agent/ask",
   wait: "/api/agent/ask/wait",
   detach: "/api/agent/ask/detach",
@@ -29,20 +33,37 @@ const POLL_MS = 400;
 /** What the Multiplayer flow answers (`MultiplayerFlow.askBridge`). `off` = Multiplayer off or not started;
  *  `asks-off` = questions from agents are off (the person turns them on with "Install /ask"). */
 export interface AgentAskBridge {
+  check?(sid: string): Promise<"off" | "asks-off" | "no-session" | { agent: "claude" | "codex"; replies: "people" | "session";
+    approval?: "claude-dialog" | "people"; returns?: "text" | "people" }>;
   people(): Promise<{ name: string; state: string }[] | "off" | "asks-off">;
   /** A typed `/ask`: `consent` = the service's one-time consent for exactly this text and session. */
   typed(sid: string, taken: TakenAsk): Promise<AskReply>;
   /** `modularos ask PERSON` with the question on stdin: a request that waits for "Send". */
   propose(sid: string, person: string, text: string): Promise<AskReply>;
-  position(sid: string): Promise<{ stage: AskStage; minutes?: number; name: string; outId: string | null } | null | "off" | "asks-off">;
+  position(sid: string): Promise<{ askId?: string; stage: AskStage; minutes?: number; name: string; outId: string | null } | null | "off" | "asks-off">;
   answer(sid: string, outId: string): Promise<{ text: string; from: string; viaAgent: boolean } | "permissions" | "not-saved" | "returned" | null>;
-  detach(sid: string): Promise<"withdrawn" | "kept" | "none">;
+  detach(sid: string, askId?: string): Promise<"withdrawn" | "kept" | "none">;
+  // ── WP-SUPERAGENT-CC §10.5 (hook-intake and P3 call these; none of them changes an answer of a hook) ──
+  /** §4.2 pkt 1–2: a `PermissionRequest` Bash of a Claude Code session (a candidate when it is a question to a person). */
+  noteRequest?(sid: string, command: string, requestId: string | null, at: number): void;
+  /** §4.2 pkt 3: the window of that request was shown. */
+  noteWindow?(sid: string, requestId: string, at: number): void;
+  /** §4.2 pkt 4: the person refused or moved on (`requestId` null = every entry of the session). */
+  dropRequest?(sid: string, requestId: string | null, why: "disconnect" | "moved-on" | "stop"): void;
+  /** §4.5: "Continue in Superagent" pins an answer to the session of the day. */
+  bind?(sid: string, outId: string): Promise<"bound" | "unknown" | "not-answered" | "returned">;
+  /** §4.5 (S1 pkt 7 fallback): the fixed line for `UserPromptSubmit` of this session, or null. */
+  promptNote?(sid: string): Promise<string | null>;
+  /** §4.4: a short code of an answer (`A7`) for the line "Read it in modularOS People". */
+  answerRef?(sid: string, outId: string): Promise<string | null>;
 }
 
+/** WP-MP6 §8 p. 5: `candidates` (the safe names a name fits) with `ambiguous-person`, `people` (the safe names one may
+ *  ask) with `unknown-person`. */
 export type AskReply =
-  | { result: "sent"; name: string; masked: number }
-  | { result: "waiting"; name: string }
-  | { result: "refused"; code: string; retryAfter?: number; names?: string[] };
+  | { result: "sent"; name: string; masked: number; via?: "approved"; asUpdate?: boolean; updateAsked?: boolean }
+  | { result: "waiting"; name: string; why?: "no-approval" }
+  | { result: "refused"; code: string; retryAfter?: number; candidates?: string[]; people?: string[] };
 
 export interface AgentAskRouteDeps {
   bridge: AgentAskBridge | null;
@@ -54,11 +75,10 @@ export interface AgentAskRouteDeps {
 }
 
 const REFUSAL_CODE_RE = /^[a-z][a-z-]{1,40}$/;
+const REF_RE = /^A[0-9]{1,6}$/;
 const SID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{7,127}$/;
 const PERSON_MAX = 64;
 const TEXT_MAX = 4000;
-/** Names a refusal may carry (the people to ask, or the candidates of an ambiguous name), each a safe name. */
-const NAMES_MAX = 8;
 
 function send(res: ServerResponse, status: number, data: unknown): void {
   if (res.headersSent || res.writableEnded) return;
@@ -69,12 +89,22 @@ function send(res: ServerResponse, status: number, data: unknown): void {
 
 /** Only codes leave: a stage from the list, a whole number, safe names. */
 function cleanReply(r: AskReply): AskReply {
-  if (r.result === "sent") return { result: "sent", name: r.name, masked: Number.isInteger(r.masked) && r.masked >= 0 ? r.masked : 0 };
-  if (r.result === "waiting") return { result: "waiting", name: r.name };
-  const names = Array.isArray(r.names) ? [...new Set(r.names.map(safeAskName).filter(Boolean))].slice(0, NAMES_MAX) : [];
-  return { result: "refused", code: REFUSAL_CODE_RE.test(r.code) ? r.code : "failed", ...(typeof r.retryAfter === "number" ? { retryAfter: Math.ceil(r.retryAfter) } : {}),
-    ...(names.length ? { names } : {}) };
+  if (r.result === "sent") return { result: "sent", name: r.name, masked: Number.isInteger(r.masked) && r.masked >= 0 ? r.masked : 0,
+    ...(r.via === "approved" ? { via: "approved" as const } : {}), ...(r.asUpdate === true ? { asUpdate: true } : {}),
+    ...(r.asUpdate === true && r.updateAsked === true ? { updateAsked: true } : {}) };
+  if (r.result === "waiting") return { result: "waiting", name: r.name, ...(r.why === "no-approval" ? { why: "no-approval" as const } : {}) };
+  const code = REFUSAL_CODE_RE.test(r.code) ? r.code : "failed";
+  const candidates = code === "ambiguous-person" && Array.isArray(r.candidates) ? safeNames(r.candidates, CANDIDATES_MAX) : [];
+  const people = code === "unknown-person" && Array.isArray(r.people) ? safeNames(r.people, PEOPLE_MAX) : [];
+  return { result: "refused", code, ...(typeof r.retryAfter === "number" ? { retryAfter: Math.ceil(r.retryAfter) } : {}),
+    ...(candidates.length ? { candidates } : {}), ...(people.length ? { people } : {}) };
 }
+
+const CANDIDATES_MAX = 10;
+const PEOPLE_MAX = 20;
+
+/** Names leave only as safe names (`safeAskName`). */
+const safeNames = (raw: unknown[], max: number): string[] => raw.map((n) => safeAskName(n)).filter((n) => n).slice(0, max);
 
 /** One of the four routes (the verdict has passed). `sid` = the verdict's session of an agent caller (null = a person in
  *  Terminal or a caller without a session). */
@@ -91,6 +121,15 @@ export async function askRoute(req: IncomingMessage, res: ServerResponse, url: U
   if (!sid || !SID_RE.test(sid)) { send(res, 403, { ok: false, error: "no-session", sentence: "this works only from an agent session that modularOS knows.", next: "run it from your Claude or Codex session." }); return true; }
   if (!b) { send(res, 200, { result: "refused", code: "off" }); return true; }
   switch (route) {
+    // Readiness only. Do not list peers, retrieve questions, withdraw a pending request or consume a reply.
+    case "check": {
+      const status = await b.check?.(sid).catch(() => "off" as const) ?? "off";
+      send(res, 200, typeof status === "string" ? { result: "refused", code: status }
+        : { result: "ready", agent: status.agent, replies: status.replies,
+          ...(status.approval === "claude-dialog" || status.approval === "people" ? { approval: status.approval } : {}),
+          ...(status.returns === "text" || status.returns === "people" ? { returns: status.returns } : {}) });
+      return true;
+    }
     case "ask": {
       const keys = Object.keys(body);
       if (body.typed === true && keys.length === 1) {
@@ -106,7 +145,7 @@ export async function askRoute(req: IncomingMessage, res: ServerResponse, url: U
       if (keys.length === 2 && typeof body.to === "string" && typeof body.text === "string"
         && body.to.trim() && body.to.length <= PERSON_MAX && !/[\u0000-\u001f]/.test(body.to) && [...body.text].length <= TEXT_MAX) {
         const r = await b.propose(sid, body.to.trim(), body.text).catch((): AskReply => ({ result: "refused", code: "failed" }));
-        d.log?.("agent.ask", { how: "agent", result: r.result });
+        d.log?.("agent.ask", { how: r.result === "sent" && r.via === "approved" ? "approved" : "agent", result: r.result });
         send(res, 200, cleanReply(r));
         return true;
       }
@@ -115,6 +154,8 @@ export async function askRoute(req: IncomingMessage, res: ServerResponse, url: U
     }
     case "wait": {
       const after = url.searchParams.get("after") ?? "";
+      // A receipt only narrows this authenticated session's latest question. It is never a lookup key.
+      let askId = url.searchParams.get("askId") ?? undefined;
       const waitS = Math.min(ASK_WAIT_MAX_S, Math.max(0, Number(url.searchParams.get("wait") ?? "0") || 0));
       const deadline = Date.now() + waitS * 1000;
       let gone = false;
@@ -125,6 +166,9 @@ export async function askRoute(req: IncomingMessage, res: ServerResponse, url: U
           const p = await b.position(sid).catch(() => null);
           if (p === "off" || p === "asks-off") { send(res, 200, { result: p }); return true; }
           if (!p) { send(res, 200, { result: "none" }); return true; }
+          if (gone || req.socket.destroyed) return true;
+          if (askId !== undefined && askId !== p.askId) { send(res, 200, { result: "superseded" }); return true; }
+          askId = p.askId;
           const stage: AskStage = (ASK_STAGES as readonly string[]).includes(p.stage) ? p.stage : "failed";
           const minutes = Number.isInteger(p.minutes) && p.minutes! >= 0 ? p.minutes : undefined;
           if (stage === "answered" && p.outId) {
@@ -134,12 +178,14 @@ export async function askRoute(req: IncomingMessage, res: ServerResponse, url: U
               send(res, 200, { result: "answer", name: p.name, from: a.from, viaAgent: a.viaAgent, text: a.text });
               return true;
             }
-            send(res, 200, { result: "answered-elsewhere", name: p.name, reason: a ?? "returned" });
+            // §4.4: a code of the answer for the line "Read it in modularOS People" (never its text).
+            const ref = a === "permissions" ? await b.answerRef?.(sid, p.outId).catch(() => null) ?? null : null;
+            send(res, 200, { result: "answered-elsewhere", name: p.name, reason: a ?? "returned", ...(ref && REF_RE.test(ref) ? { ref } : {}) });
             return true;
           }
           const key = `${stage}:${minutes ?? ""}`;
-          if (key !== after || ASK_FINAL.has(stage) || gone || Date.now() >= deadline) {
-            send(res, 200, { result: "position", stage, ...(minutes !== undefined ? { minutes } : {}), name: p.name, key });
+          if (key !== after || ASK_FINAL.has(stage) || Date.now() >= deadline) {
+            send(res, 200, { result: "position", askId, stage, ...(minutes !== undefined ? { minutes } : {}), name: p.name, key });
             return true;
           }
           await new Promise<void>((r) => { const t = setTimeout(r, POLL_MS); t.unref?.(); });
@@ -147,7 +193,10 @@ export async function askRoute(req: IncomingMessage, res: ServerResponse, url: U
       } finally { req.socket.off("close", onClose); }
     }
     case "detach": {
-      const r = await b.detach(sid).catch(() => "none" as const);
+      if (body.askId !== undefined && (typeof body.askId !== "string" || !/^mpa_[0-9a-f]{24}$/.test(body.askId))) {
+        send(res, 400, { result: "none" }); return true;
+      }
+      const r = await b.detach(sid, body.askId).catch(() => "none" as const);
       send(res, 200, { result: r });
       return true;
     }

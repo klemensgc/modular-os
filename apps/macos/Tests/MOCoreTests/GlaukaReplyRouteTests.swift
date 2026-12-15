@@ -90,7 +90,9 @@ import Testing
     l = GlaukaReplyRows.moved(l, by: 1, state: s)
     #expect(GlaukaReplyRows.ownFocused(state: s, list: l, own: own, askFocus: false))
     #expect(GlaukaReplyRows.keys(state: s, now: 0, list: l, own: own) == own.keys(counter: "2/2"))
-    #expect(GlaukaReplyRows.route(K("↵", own.enterWord), state: s, list: l, own: own, askFocus: false) == .own(.enter))
+    #expect(GlaukaReplyRows.route(K("", own.enterWord), state: s, list: l, own: own, askFocus: false) == .own(.enter), "klik")
+    #expect(GlaukaReplyRows.route(K("↵", own.enterWord), state: s, list: l, own: own, askFocus: false) == GlaukaReplyRoute.none,
+            "D10: ↵ nie wysyła szkicu")
     #expect(GlaukaReplyRows.route(K("esc", ""), state: s, list: l, own: own, askFocus: false) == .own(.escape))
   }
 
@@ -100,9 +102,10 @@ import Testing
     let s = state(sendCard)
     let glauka = list(sendCard, own: own)
     let mine = selectingOwn(glauka)
-    for k in [K("↵", "send"), K("⌘C", "copy"), K("⌘D", "speak"), K("esc", "")] {
+    for k in [K("", own.enterWord), K("⌘C", "copy"), K("⌘D", "speak"), K("esc", "")] {
       #expect(GlaukaReplyRows.route(k, state: s, list: mine, own: own, askFocus: false) == GlaukaReplyRows.ownAction(k).map { .own($0) })
     }
+    #expect(GlaukaReplyRows.route(K("↵", "send"), state: s, list: mine, own: own, askFocus: false) == GlaukaReplyRoute.none, "D10")
     #expect(GlaukaReplyRows.route(K("↵", "send"), state: s, list: glauka, own: own, askFocus: false) == .glauka(.confirm))
     #expect(GlaukaReplyRows.route(K("esc", ""), state: s, list: glauka, own: own, askFocus: false) == .glauka(.park))
     #expect(GlaukaReplyRows.route(K("⌘C", "copy"), state: s, list: glauka, own: own, askFocus: false) == .glauka(.copy))
@@ -181,13 +184,15 @@ import Testing
 
   // MARK: maska i ⌘↵
 
-  /// `⌘↵` wysyła zamaskowany tekst tylko przy pokazanej masce: fokus na szkicu do mini i faza `masked`.
+  /// Klik `send as shown` wysyła zamaskowany tekst tylko przy pokazanej masce: fokus na szkicu do mini i faza `masked`.
+  /// `⌘↵` nie jest drugą zgodą nigdy (D10 z 14.12).
   @Test func sendAsShownOnlyWithMaskShown() {
     let s = state(sendCard)
     let mine = selectingOwn(list(sendCard, own: masked))
     let glauka = list(sendCard, own: masked)
     #expect(GlaukaReplyRows.sendAsShownEnabled(state: s, list: mine, own: masked, askFocus: false))
-    #expect(GlaukaReplyRows.route(K("⌘↵", "send as shown"), state: s, list: mine, own: masked, askFocus: false) == .own(.sendAsShown))
+    #expect(GlaukaReplyRows.route(K("", OwnDraft.sendAsShownWord), state: s, list: mine, own: masked, askFocus: false) == .own(.sendAsShown))
+    #expect(GlaukaReplyRows.route(K("⌘↵", "send as shown"), state: s, list: mine, own: masked, askFocus: false) == GlaukaReplyRoute.none)
     // Fokus w szkicu Glauki: szkic do mini jest zwiniętym wierszem bez maski.
     #expect(!GlaukaReplyRows.sendAsShownEnabled(state: s, list: glauka, own: masked, askFocus: false))
     #expect(GlaukaReplyRows.route(K("⌘↵", "send as shown"), state: s, list: glauka, own: masked, askFocus: false) == GlaukaReplyRoute.none)
@@ -209,8 +214,10 @@ import Testing
       #expect(GlaukaReplyRows.route(k, state: s, list: mine, own: masked, askFocus: false, isRepeat: true) == GlaukaReplyRoute.none,
               "\(k.key)")
     }
-    #expect(GlaukaReplyRows.route(K("⌘↵", "send as shown"), state: s, list: mine, own: masked, askFocus: false, isRepeat: false)
+    #expect(GlaukaReplyRows.route(K("", OwnDraft.sendAsShownWord), state: s, list: mine, own: masked, askFocus: false, isRepeat: false)
             == .own(.sendAsShown))
+    #expect(GlaukaReplyRows.route(K("", OwnDraft.sendAsShownWord), state: s, list: mine, own: masked, askFocus: false, isRepeat: true)
+            == GlaukaReplyRoute.none)
     let parked = state(sendCard, parked: true)
     for k in [K("esc", ""), K("⌘⌫", "discard"), K("↵", "open")] {
       #expect(GlaukaReplyRows.route(k, state: parked, list: list(sendCard, own: nil), own: nil, askFocus: false, isRepeat: true)
@@ -229,8 +236,13 @@ import Testing
       #expect(GlaukaReplyRows.ownSurfaceRoute(k, hasDraft: true, isRepeat: true) == GlaukaOwnSurfaceRoute.none, "\(k.key)")
       #expect(GlaukaReplyRows.ownSurfaceRoute(k, hasDraft: false, isRepeat: true) == GlaukaOwnSurfaceRoute.none, "\(k.key)")
     }
-    #expect(GlaukaReplyRows.ownSurfaceRoute(K("⌘↵", "send as shown"), hasDraft: true, isRepeat: false) == .own(.sendAsShown))
-    #expect(GlaukaReplyRows.ownSurfaceRoute(K("↵", "try again"), hasDraft: true, isRepeat: false) == .own(.enter))
+    // Wysyłka tylko klikiem w pozycję bez klawisza (D10); `⌘↵` i `↵` nic nie robią.
+    #expect(GlaukaReplyRows.ownSurfaceRoute(K("", OwnDraft.sendAsShownWord), hasDraft: true, isRepeat: false) == .own(.sendAsShown))
+    #expect(GlaukaReplyRows.ownSurfaceRoute(K("", OwnDraft.tryAgainWord), hasDraft: true, isRepeat: false) == .own(.enter))
+    #expect(GlaukaReplyRows.ownSurfaceRoute(K("", "run on mini · no one is asked"), hasDraft: true, isRepeat: false) == .own(.enter))
+    for k in [K("⌘↵", "send as shown"), K("↵", "try again"), K("↵", "run on mini · no one is asked")] {
+      #expect(GlaukaReplyRows.ownSurfaceRoute(k, hasDraft: true, isRepeat: false) == GlaukaOwnSurfaceRoute.none, "\(k.key)")
+    }
     #expect(GlaukaReplyRows.ownSurfaceRoute(K("⌘C", "copy"), hasDraft: true, isRepeat: false) == .own(.copy))
     #expect(GlaukaReplyRows.ownSurfaceRoute(K("esc", "edit"), hasDraft: true, isRepeat: false) == .own(.escape))
     #expect(GlaukaReplyRows.ownSurfaceRoute(K("", "could not send", tone: .failed), hasDraft: true, isRepeat: false)
@@ -251,18 +263,17 @@ import Testing
     let conv = try String(contentsOf: dir.appendingPathComponent("Widget/GlaukaConversationSurface.swift"), encoding: .utf8)
     let rows = try String(contentsOf: dir.appendingPathComponent("Widget/GlaukaLeftRows.swift"), encoding: .utf8)
     let store = try String(contentsOf: dir.appendingPathComponent("Multiplayer/OwnDraftStore.swift"), encoding: .utf8)
-    // Ukryte przyciski ⌘↵: dwa szkicu i jeden zgody na odczyt pliku; ten ostatni idzie przez trasę z powtórzeniem klawisza.
-    let cmdEnter = (conv + "\n" + rows).split(separator: "\n").filter { $0.contains(".keyboardShortcut(.return, modifiers: .command)") }
-    #expect(cmdEnter.count == 3)
-    #expect(conv.contains("Button(\"\") { press(\"⌘↵\") }.keyboardShortcut(.return, modifiers: .command)"))
-    #expect(conv.contains("Button(\"\") { run(.init(\"⌘↵\", \"read once\")) }.keyboardShortcut(.return, modifiers: .command)"))
-    #expect(conv.contains("switch GlaukaLinks.readRoute(k, isRepeat: isRepeat)"))
+    // D10 (14.12): żadnych ⌘↵/↵ na kartach zgody i wysyłki. Ukrytych przycisków ⌘↵ nie ma (szkic do własnego agenta
+    // wysyła tylko klik); zgoda na odczyt pliku z linku Glauki („read once”) zniknęła razem z linkami (§16.3).
+    let cmdEnter = (conv + "\n" + rows).split(separator: "\n").filter { $0.contains(".keyboardShortcut(.return") }
+    #expect(cmdEnter.isEmpty, "\(cmdEnter)")
+    #expect(!conv.contains("press(\"⌘↵\")") && !rows.contains("run(.init(\"⌘↵\""))
+    #expect(!conv.contains("read once") && !conv.contains("GlaukaLinks"))
     // Powierzchnia samego szkicu: każdy skrót i klik przez jedną trasę z powtórzeniem klawisza.
     #expect(conv.contains("switch GlaukaReplyRows.ownSurfaceRoute(k, hasDraft: hasDraft, isRepeat: isRepeat)"))
     let ownShortcuts = String(conv[try #require(conv.range(of: "struct GlaukaOwnShortcuts")).lowerBound...])
     let buttons = ownShortcuts.split(separator: "\n").filter { $0.contains("Button(\"\")") }
-    #expect(buttons.count == 4 && buttons.allSatisfy { $0.contains("{ press(\"") }, "\(buttons)")
-    #expect(rows.contains("Button(\"\") { run(.init(\"⌘↵\", \"send as shown\")) }.keyboardShortcut(.return, modifiers: .command)"))
+    #expect(buttons.count == 3 && buttons.allSatisfy { $0.contains("{ press(\"") }, "\(buttons)")
     #expect(rows.contains("let isRepeat = KeyGesture.isRepeat"))
     #expect(rows.contains("GlaukaReplyRows.route(k, state: state, list: list, own: own, askFocus: askFocus, isRepeat: isRepeat)"))
     // Każde wywołanie gestu szkicu w widokach niesie powtórzenie klawisza (od szkicu do innego Maca w rozmowie i od
@@ -281,7 +292,7 @@ import Testing
         }
       }
     }
-    #expect(conv.contains(".onSubmit { actions.enter(KeyGesture.isRepeat) }"))
+    #expect(!conv.contains(".onSubmit { actions.enter("), "Enter w polu szkicu nic nie wysyła (D10)")
     #expect(conv.contains("e.type == .keyDown || e.type == .keyUp else { return false }\n    return e.isARepeat"))
     #expect(store.contains("self?.driver.sendAsShown(isRepeat: $0)") && store.contains("self?.driver.enter(isRepeat: $0)")
             && store.contains("self?.driver.escape(isRepeat: $0)"))
@@ -406,12 +417,12 @@ import Testing
     #expect(send.shown(width: GlaukaSurface.maxWidth, yields: false).line == send)
   }
 
-  /// Strażnik źródeł: widok odpowiedzi kieruje klawisze, skróty, `⌘↵` i strzałki przez czyste funkcje z MOCore.
+  /// Strażnik źródeł: widok odpowiedzi kieruje klawisze, skróty i strzałki przez czyste funkcje z MOCore (`⌘↵` nie ma).
   @Test func replySurfaceRoutesThroughCore() throws {
     let src = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent().appendingPathComponent("Sources/moduleONE/Widget/GlaukaLeftRows.swift"), encoding: .utf8)
     #expect(src.contains("GlaukaReplyRows.route(k, state: state, list: list, own: own, askFocus: askFocus, isRepeat: isRepeat)"))
-    #expect(src.contains(".disabled(!GlaukaReplyRows.sendAsShownEnabled(state: state, list: list, own: own, askFocus: askFocus))"))
+    #expect(!src.contains(".keyboardShortcut(.return"), "D10: send as shown bez ⌘↵, tylko klik")
     #expect(src.contains("GlaukaReplyRows.ownFocused(state: state, list: list, own: own, askFocus: askFocus)"))
     #expect(src.contains("list = GlaukaReplyRows.moved(list, by: by, state: state)"))
     #expect(src.contains("GlaukaReplyRows.parkedItem(list)"))
@@ -423,7 +434,7 @@ import Testing
     let shortcuts = try #require(src.range(of: "private var shortcuts: some View {"))
     let block = String(src[shortcuts.upperBound...]).components(separatedBy: ".opacity(0)").first ?? ""
     let keyed = block.split(separator: "\n").filter { $0.contains(".keyboardShortcut(") }
-    #expect(keyed.count == 7)
+    #expect(keyed.count == 6)
     for line in keyed {
       #expect(line.contains("{ run(") || line.contains("{ once(") || line.contains("{ once {") || line.contains("{ move("),
               "\(line.trimmingCharacters(in: .whitespaces))")

@@ -1,21 +1,16 @@
-// Glauka-pet — sterownik (R3 W2, G1 + UI superagenta A1; kontrakt R3 §11): jedyny pisarz stanu peta
-// i tras superagenta. Dane wyłącznie z mostka W1 → W2 (`WidgetR3Bridge.onSnapshotData`, surowe bajty
-// `GET /api/agents?monitor=1`) — zero własnego odpytywania demona poza jednorazowym pobraniem arkusza (`/api/pets`,
-// `/assets/pet/glauka/sheet`) i trasami po kliknięciu. Kierunek A (WP-MINIMAL-A §4.9, §7, §8): do W1 oddaje przez
-// mostek `petActive`, `autoRings`, pole `superagent` (W1 rysuje z niego jedną linię), notki superagenta (linia, nie
-// dymek), akcje linii superagenta, stan i przełączenie „Auto” (menu prawego kliku), „Talk to Glauka” (przywołanie:
-// sowa + od razu kapsuła) i `conversationOpen`. Glauka w rozmowie nigdy nie wysyła sama (propozycje czekają na klik).
-// WP-GLAUKA-ROZMOWA §7, §9 (paczka A): wątek rozmowy (`conversationId`, 8 wymian, 20 min), `say` czytane głosem
-// (`WidgetVoice.speakGlauka`: ElevenLabs / Mac / cisza), nasłuch po odpowiedzi (FOLLOW: koniec mowy + 400 ms, 6 s,
-// bezpieczniki pętli), akcje z `suggestions` (open/follow/answer/send/stop/ask; zgoda słowem z odliczaniem 3 s),
-// `POST /api/glauka/did` po akcji, naprawa klik-stop garbu (klik w okno widgetu nie zamyka rozmowy), dymek gaśnie
-// sam dopiero po 2 min bez kursora (nigdy w trakcie mowy, nasłuchu ani odliczania).
+// Glauka-pet — sterownik (R3 W2, G1; kontrakt R3 §11): jedyny pisarz stanu peta. Dane wyłącznie z mostka W1 → W2
+// (`WidgetR3Bridge.onSnapshotData`, surowe bajty `GET /api/agents?monitor=1`) — zero własnego odpytywania demona poza
+// jednorazowym pobraniem arkusza (`/api/pets`, `/assets/pet/glauka/sheet`), możliwościami usługi i trasami po kliknięciu.
+// WP-SUPERAGENT-CC §16 (2.10.0, „jeden mózg”): rozmowa z sową, mikrofon widżetu, tryb celu, Look i pytanie do doradcy
+// idą wyłącznie do sesji dnia Superagenta (`SuperagentClient.openSession`, `POST /api/superagent/session`). Autopilotu
+// R3 (auto, odliczanie, cel), szkiców Glauki do agentów, pętli „patrzy i słucha”, skrótu Look, bębna perspektyw
+// i karty opinii doradcy już nie ma.
 // Autopilot etap 1 (F2-APP, projekt §3): sowa PŁYWA po pulpicie niezależnie od widgetu (`widgetLive` mówi już tylko,
 // gdzie jest skorupa do ominięcia i cel upuszczenia), przeciąganie z pamięcią miejsca per układ ekranów
 // (`GlaukaFloatPlacement`, `GlaukaFloatMemory`), najechanie = pigułka, prawy klik = menu, chowanie do pasa (Hide,
 // upuszczenie na wcięcie, menu, „Hide Glauka” w pasku stanu) z głową i bursztynową kropką w pasie (mostek:
 // `glaukaHidden`, `glaukaPending`, `showGlauka`), powrót 0,35 s na ostatnie miejsce.
-// Log tylko klasami (K0-32): nigdy tekst rozmowy, celu, promptu ani nazwy agenta. Wątek główny.
+// Log tylko klasami (K0-32): nigdy tekst rozmowy, promptu ani nazwy agenta. Wątek główny.
 import AppKit
 import Combine
 import CoreAudio
@@ -26,17 +21,22 @@ final class GlaukaPetController: @unchecked Sendable {   // wyłącznie wątek g
   static let shared = GlaukaPetController()
 
   let store = GlaukaPetStore()
-  let autoStore = AutoToggleStore()
-  /// Akcje superagenta w toku (id decyzji / agenta; „stop”) — drugi klik czeka na wynik pierwszego.
-  private var busy: Set<String> = []
-  private var clock = SuperagentClock()
   var port: () -> Int = { AppConfig.paths.port }
 
   private(set) var model = GlaukaPetModel()
   private var panel: GlaukaPetPanel?
   private var snapshot: GlaukaPetSnapshot?
-  private var superagent: SuperagentView?
-  lazy var client = SuperagentClient(poster: LocalDaemonPoster(port: port()))
+  lazy var client = SuperagentClient(poster: Self.defaultPoster(test: TestRun.isActive, port: port()))
+  /// Domyślny transport klienta sowy: w przebiegu testów odmowa bez sieci (nic nie idzie na prawdziwy port usługi,
+  /// także gdy test steruje `shared` bez podmiany `client`); poza testami `LocalDaemonPoster` na porcie usługi.
+  static func defaultPoster(test: Bool, port: Int) -> DaemonPoster {
+    test ? RefusingPoster() : LocalDaemonPoster(port: port)
+  }
+  struct RefusingPoster: DaemonPoster {
+    func postJSON(path: String, body: Data, timeoutMs: Int, completion: @escaping @Sendable (LocalHTTPResult) -> Void) {
+      completion(.failed(timeout: false))
+    }
+  }
   /// Pytanie do Glauki w drodze (zrywa je „esc stop”, Esc, × i „New chat”).
   private var planCancel = DaemonRequestCancel.none
   private var deadline: Timer?
@@ -62,12 +62,9 @@ final class GlaukaPetController: @unchecked Sendable {   // wyłącznie wątek g
   /// Lot do pasa / z pasa w toku (panel animuje ramkę).
   private var flying = false
   private var enabled = true
-  /// Runda 3: arkusze doradców po id (nil = brak albo błąd walidacji).
-  fileprivate var advisorSheets: [String: GlaukaSheet?] = [:]
   private var sheetState = 0   // 0 = nie pobrano, 1 = w toku, 2 = gotowe/porażka (raz na uruchomienie)
   /// Treść (sowa + dymek + kapsuła) w układzie panelu, y w dół.
   private var contentFrame = CGRect.zero
-  private var lastNotice: String?
   /// Takt odliczania zgody i życia dymku (250 ms, tylko gdy rozmowa otwarta).
   private var convTicker: Timer?
   private var lastHoverAt: Double = 0
@@ -76,7 +73,7 @@ final class GlaukaPetController: @unchecked Sendable {   // wyłącznie wątek g
   /// Nagranie kapsuły i wątek, w którym naprawdę wystartowało; tekst spoza tego nagrania albo po „New chat” odpada.
   private var voiceTake = GlaukaVoiceTake()
 
-  // F3-APP (projekt §2 stany 1b–9): pętla ⌥V — skrót, zrzut, linia „patrzy i słucha”, karta szkicu, trasy szkicu.
+  /// Skróty pokaż/schowaj i Write, Look z kliknięcia, możliwości usługi i lista doradców.
   let loop = GlaukaLoopState()
 
   private init() {}
@@ -115,10 +112,6 @@ final class GlaukaPetController: @unchecked Sendable {   // wyłącznie wątek g
             self.apply()
           }
           guard WidgetVoice.shared.capsuleTarget else { return }
-          if self.loop.micOwner != nil {
-            self.loopHeard(m.partial ?? "", levels: m.levels)
-            return
-          }
           self.store.levels = m.levels
           if self.store.heard != m.partial { self.store.heard = m.partial }
         }
@@ -126,8 +119,6 @@ final class GlaukaPetController: @unchecked Sendable {   // wyłącznie wątek g
       .store(in: &subs)
     NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil,
                                            queue: .main) { [weak self] _ in self?.apply() }
-    bridge.superActions = lineActions
-    bridge.toggleAuto = { [weak self] id in self?.toggleAuto(id) }
     bridge.talk = { [weak self] in self?.talk() }
     bridge.talkVoice = { [weak self] in self?.talkVoice() }
     bridge.showGlauka = { [weak self] in self?.show() }
@@ -162,31 +153,21 @@ final class GlaukaPetController: @unchecked Sendable {   // wyłącznie wątek g
   func wireCapsuleVoice(_ voice: WidgetVoice) {
     voice.onCapsuleText = { [weak self] text, rid in
       guard let self else { return }
-      if self.loop.micOwner != nil { self.loopMicText(text); return }
       guard self.voiceTake.accept(rid: rid, conversationId: self.store.conversation.conversationId) else {
         log("widget.voice text dropped (other recording or chat)")
         return
-      }
-      // Galeria 2A: pytanie głosem do wybranego doradcy (głosem odpowiada tylko na pytanie zadane głosem).
-      if self.store.perspective != nil, let t = self.store.conversation.isOpen ? self.mutateHandOff(voice: text) : nil {
-        self.askAdvisor(message: t, spoken: true); return
       }
       let now = self.nowMs()   // zgoda słowem liczy okno 2 min od odpowiedzi (§6.4)
       self.perform(self.mutateConversation { $0.voiceText(text, now: now) })
     }
     voice.onCapsuleFailed = { [weak self] s in
-      if self?.loop.micOwner != nil { self?.loopMicText(nil); return }
       self?.mutateConversation { $0.voiceFailed(s); return [] }
       self?.syncConversationMood()
     }
-    voice.onCapsuleEndpoint = { [weak self] d in
-      guard self?.loop.micOwner == nil else { return }
-      self?.endpoint(d)
-    }
+    voice.onCapsuleEndpoint = { [weak self] d in self?.endpoint(d) }
     voice.onCapsuleNotHearing = { [weak self] in
       // 3 s bez mowy od startu: zdanie z nazwą mikrofonu, nagranie trwa (projekt §4 w. 5).
       DispatchQueue.main.async {
-        guard self?.loop.micOwner == nil else { return }
         log("widget.voice not-hearing")
         let device = GlaukaPetController.inputDeviceName()
         self?.mutateConversation { $0.notHearing(device: device); return [] }
@@ -205,10 +186,7 @@ final class GlaukaPetController: @unchecked Sendable {   // wyłącznie wątek g
     widgetLive = true
     guard shellFrame != shell || !was else { return }
     shellFrame = shell
-    if !was {
-      log("widget.pet live")
-      if let s = snapshot { superagentChanged(s.superagent, snapshot: s) }
-    }
+    if !was { log("widget.pet live") }
     apply()
   }
 
@@ -228,127 +206,26 @@ final class GlaukaPetController: @unchecked Sendable {   // wyłącznie wątek g
     guard let s = GlaukaPetSnapshot.decode(data) else { return }
     let now = nowMs()
     snapshot = s
-    clock = SuperagentClock(daemonNow: s.now, localNowMs: now)
     // Autopilot etap 1 (projekt §4 w. 9): postać żyje według lokalnego ustawienia „Glauka”, nie według komentarzy
     // po zdarzeniach (`s.glauka` z usługi to tylko komentarze).
     enabled = WidgetSettingsStore.app.value.glaukaCharacter
     let events = model.observe(s, now: now, hour: Calendar.current.component(.hour, from: Date()))
     for e in events { log("widget.pet \(GlaukaPetController.eventClass(e))") }
     if sheetState == 0 { loadSheet() }
-    loopSnapshot(data)
-    superagentChanged(s.superagent, snapshot: s)
+    loopSnapshot()
+    if store.conversation.superagentSentAt != nil {
+      let v = SuperagentSessionClient.view(agentsJSON: data)
+      perform(mutateConversation { $0.superagentReply(v, now: now) })
+    }
     apply()
   }
 
   static func eventClass(_ e: GlaukaPetEvent) -> String {
     switch e {
     case let .workflowEnd(failed): return "wfend \(failed ? "failed" : "ok")"
-    case let .notice(kind, _): return "notice \(kind)"
     case .waiting: return "waiting"
     case .failure: return "failure"
     }
-  }
-
-  // MARK: superagent → mostek
-
-  private func superagentChanged(_ v: SuperagentView?, snapshot s: GlaukaPetSnapshot) {
-    superagent = v
-    let bridge = WidgetR3Bridge.shared
-    autoStore.sync(v, now: nowMs())
-    if bridge.superagent != v { bridge.superagent = v }
-    bridge.autoFor = v == nil ? nil : { [weak self] id in
-      WidgetAutoState(available: self?.autoAvailable(id) ?? false, on: self?.autoStore.isOn(id) ?? false)
-    }
-    guard let v else {
-      if !bridge.autoRings.isEmpty { bridge.autoRings = [:] }
-      return
-    }
-    var rings: [String: WidgetAutoRing] = [:]
-    for (tab, r) in v.rings(tabOf: { s.tabOf($0) }) { rings[tab] = WidgetAutoRing(fireAt: r.fireAt, startedAt: r.startedAt) }
-    if bridge.autoRings != rings { bridge.autoRings = rings }
-    // Nowa notka (`notice.id`): linia superagenta przez 4 s, w spoczynku linia samoczynna (W1). Bez dymka sowy.
-    if let n = v.notice, n.id != lastNotice, widgetLive {
-      lastNotice = n.id
-      bridge.superNotice = n
-    }
-  }
-
-  /// „Auto” w menu: wiersz `p:` z sesją, demon ma superagenta.
-  private func autoAvailable(_ id: String) -> Bool {
-    superagent != nil && id.hasPrefix("p:") && snapshot?.row(id)?.sessionId?.isEmpty == false
-  }
-
-  private var lineActions: SuperagentLineActions {
-    SuperagentLineActions(
-      stop: { [weak self] in self?.route(.stop, SuperagentCommands.stop(), busy: "stop") { o in
-        if case let .ok(j) = o, case let .number(n)? = j["stopped"] { return "Auto stopped for \(Int(n)) agent\(Int(n) == 1 ? "" : "s")." }
-        return nil
-      } },
-      cancel: { [weak self] d in self?.route(.cancel, SuperagentCommands.cancel(decisionId: d), busy: d) { _ in nil } },
-      send: { [weak self] d in self?.route(.send, SuperagentCommands.send(decisionId: d), busy: d) { _ in nil } },
-      extend: { [weak self] id in self?.route(.extend, SuperagentCommands.extend(id: id), busy: id) { _ in nil } },
-      setGoal: { [weak self] id, name in self?.askGoal(id: id, name: name) },
-      showLog: { [weak self] in self?.showAllLog() })
-  }
-
-  /// Trasa z linii superagenta: drugi klik czeka na wynik; odmowa = zdanie linii superagenta przez 4 s.
-  private func route(_ r: SuperagentRoute, _ body: Data, busy key: String,
-                     okSentence: @escaping (SuperagentOutcome) -> String?) {
-    guard !busy.contains(key) else { return }
-    busy.insert(key)
-    log("widget.superagent \(r.rawValue.split(separator: "/").last ?? "")")
-    client.call(r, body) { [weak self] o in
-      DispatchQueue.main.async {
-        guard let self else { return }
-        self.busy.remove(key)
-        if let s = o.sentence ?? okSentence(o) { WidgetR3Bridge.shared.superNote = s }
-      }
-    }
-  }
-
-  /// „Show log…” (menu linii superagenta): dymek sowy z ostatnimi wpisami na 15 s, poza skorupą.
-  private func showAllLog() {
-    client.fullLog(limit: 200) { [weak self] entries, refusal in
-      DispatchQueue.main.async {
-        guard let self else { return }
-        let lines = SuperagentLog.lines(entries ?? [], limit: 12).map(\.line)
-        self.say(lines.isEmpty ? (refusal ?? "No log yet.") : lines.joined(separator: "\n"), ms: 15_000)
-      }
-    }
-  }
-
-  // MARK: przełącznik auto
-
-  func toggleAuto(_ id: String) {
-    let on = !autoStore.isOn(id)
-    autoStore.override(id, on: on, now: nowMs())
-    log("widget.superagent auto \(on ? 1 : 0)")
-    client.call(.auto, SuperagentCommands.auto(id: id, on: on)) { [weak self] o in
-      DispatchQueue.main.async {
-        guard let self else { return }
-        switch o {
-        case let .refused(s):
-          self.autoStore.clear(id)
-          WidgetController.shared.showNoteText(s, agentId: id)
-        case let .ok(j):
-          guard on else { return }
-          var state: String?
-          var name = self.snapshot?.row(id)?.name ?? ""
-          if case let .object(a)? = j["agent"] {
-            state = a["state"]?.string
-            if let n = a["name"]?.string, !n.isEmpty { name = n }
-          }
-          if state == nil || state == "needs-goal" { self.askGoal(id: id, name: name.isEmpty ? "this agent" : name) }
-        }
-      }
-    }
-  }
-
-  func askGoal(id: String, name: String) {
-    let fx = mutateConversation { $0.askGoal(GlaukaGoalTarget(id: id, name: name)) }
-    setConversation(true)
-    perform(fx)
-    apply()
   }
 
   /// „Talk to Glauka” (menu prawego kliku pasa, MINIMAL-A §8.2): sowa się wysuwa i od razu otwiera kapsułę (faza
@@ -413,56 +290,24 @@ final class GlaukaPetController: @unchecked Sendable {   // wyłącznie wątek g
 
   // MARK: rozmowa
 
-  /// Odpowiedź planu (pytanie albo odczyt pliku po stuknięciu): rozmowa, szkic z odpowiedzi albo zdanie błędu. Odpowiedź
-  /// przerwanego pytania (inny numer) nie trafia do rozmowy ani do karty.
-  private func planArrived(_ r: Result<GlaukaPlanReply, CommanderFailure>, ticket: Int) {
-    guard store.conversation.ticket == ticket else {
-      // Pytanie przerwane, a usługa zdążyła założyć szkic: nikt go nie zobaczy, więc nie może blokować następnych.
-      if case let .success(reply) = r {
-        let fx = cardStore.card.skipped(reply)
-        if !fx.isEmpty { log("glauka.draft skipped-reply n=\(fx.count)") }
-        for e in fx { cardEffect(e) }
-      }
-      return
-    }
+  /// Wynik trasy sesji dla wiadomości z kapsuły. Odpowiedź przerwanego pytania (inny numer) pomijana.
+  private func superagentArrived(_ r: Result<SuperagentSessionReply, SuperagentSessionFailure>, ticket: Int) {
+    guard store.conversation.ticket == ticket else { return }
+    let now = nowMs()
     switch r {
     case let .success(reply):
-      let now = nowMs()
-      let lang = WidgetVoice.shared.speech.language
-      log("widget.pet reply \(reply.glauka == nil ? "legacy" : "glauka s=\(reply.glauka!.suggestions.count) l=\(reply.glauka!.links.count)")")
-      perform(mutateConversation {
-        $0.planned(reply, name: { self.snapshot?.row($0)?.name }, now: now, fallbackLang: lang)
-      })
-      // Prompt z odpowiedzi: ta sama karta szkicu co Look i „Draft this with Glauka”. Szkic z odpowiedzi
-      // (`fromReply`) nie zabiera klawiatury; wysyła klik w Send albo Enter po kliknięciu karty.
-      if let d = reply.glauka?.draft {
-        log("glauka.draft ready origin=talk rows=\(d.rows.count) to=\(d.to == nil ? 0 : 1)")
-        cardDo { $0.received(d, now: $1) }
-      } else if reply.glauka?.heldPrompt != nil {
-        // Prompt czeka w kolejce za szkicem pod wcięciem: karta dostaje liczbę czekających („+1 waiting”), a gdy nie
-        // pokazuje szkicu, który trzyma usługa, pokazuje go jako odłożony (linia z Open), żeby zdanie o kolejce nie
-        // mówiło o czymś niewidocznym.
-        loop.client.get { [weak self] g in
-          DispatchQueue.main.async {
-            guard let self, case let .success(found?) = g else { return }
-            self.cardDo { card, now in
-              if card.queueSeen(found, now: now) { log("glauka.draft queue seen waiting=\(found.waiting)") }
-              return []
-            }
-          }
-        }
-      }
+      log("widget.pet superagent \(reply.result.rawValue)")
+      perform(mutateConversation { $0.superagentSent(reply, now: now) })
     case let .failure(f):
-      Telemetry.noteError(site: .glaukaPlan, class: Telemetry.errorClass(f))
-      log("widget.pet failure \(f)")
-      perform(mutateConversation { $0.planFailed(GlaukaSentences.askFailure(f)) })
+      log("widget.pet superagent refused")
+      perform(mutateConversation { $0.superagentFailed(SuperagentSessionClient.sentence(f)) })
     }
     syncConversationMood()
   }
 
   private var actions: GlaukaPetActions {
     GlaukaPetActions(
-      togglePerspectiveMenu: { [weak self] in self?.togglePerspectiveMenu() },
+      tapFigure: { [weak self] in self?.typeToGlauka() },
       pencil: { [weak self] in self?.perform(self?.mutateConversation { $0.pencil() } ?? []) },
       wave: { [weak self] in
         guard let self else { return }
@@ -471,10 +316,6 @@ final class GlaukaPetController: @unchecked Sendable {   // wyłącznie wątek g
       },
       submit: { [weak self] in
         guard let self else { return }
-        // Galeria 2A: z wybranym doradcą pytanie (puste = domyślne) idzie do niego, nie do Glauki.
-        if self.store.perspective != nil, self.store.conversation.phase == .typing {
-          self.askAdvisorFromField(); return
-        }
         let now = self.nowMs()
         self.perform(self.mutateConversation { $0.submit(now: now) })
       },
@@ -495,7 +336,6 @@ final class GlaukaPetController: @unchecked Sendable {   // wyłącznie wątek g
         log("widget.pet stop")
         self.perform(self.mutateConversation { $0.stop() })
       },
-      tapProposal: { [weak self] id in self?.perform(self?.mutateConversation { $0.tapProposal(id) } ?? []) },
       tapSuggestion: { [weak self] id in
         guard let self else { return }
         let now = self.nowMs()
@@ -520,42 +360,21 @@ final class GlaukaPetController: @unchecked Sendable {   // wyłącznie wątek g
       },
       talk: { [weak self] in self?.speak() },
       type: { [weak self] in self?.typeToGlauka() },
-      look: { [weak self] in self?.lookPressed(source: "pill") },
+      look: { [weak self] in self?.lookPressed(source: "menu") },
+      eye: { [weak self] in self?.lookPressed(source: "eye") },
+      askAdvisor: { [weak self] id in self?.askAdvisor(id: id, source: "owl-menu") },
       hide: { [weak self] in self?.hide() },
       openDesk: { GalleryWindow.show() },                          // menu prawego kliku → „Agent Gallery…”
-      openGallery: { GlaukaDeskWindow.showAgents() },
       drag: { [weak self] on in self?.drag(on) },
       contentFrame: { [weak self] r in self?.contentFrame = r },
-      chooseAdvisor: { [weak self] id in self?.choosePerspective(id, source: "click") },
-      backToGlauka: { [weak self] in self?.choosePerspective(Advisor.hostId, source: "back") },
-      cylinderTick: { [weak self] t in self?.cylinderTick(t) },
-      stepPerspective: { [weak self] d in self?.stepPerspective(d) },
-      copyText: { t in
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(t, forType: .string)
-        log("widget.pet copy held-prompt")
-      },
-      advice: GlaukaAdviceActions(
-        draft: { [weak self] o in self?.draftFromAdvice(o) },
-        copy: { o in
-          NSPasteboard.general.clearContents()
-          NSPasteboard.general.setString(o.plain, forType: .string)
-          log("glauka.advice copy")
-        },
-        close: { [weak self] in self?.store.advice.dismiss() }),
-      askPill: { [weak self] in self?.askAdvisor(message: "", spoken: false) },
-      openLink: { link in
-        // Odnośnik pod odpowiedzią: okno Agent Gallery na wpisie (zakładka Work); rozmowa zostaje otwarta.
-        log("widget.pet open-link \(link.kind.rawValue)")
-        GlaukaDeskWindow.showWork(entry: link.kind == .work ? link.entry : nil)
-      },
-      approveRead: { [weak self] id in
-        guard let self else { return }
-        let now = self.nowMs()
-        self.perform(self.mutateConversation { $0.approveRead(id, now: now) })
-      },
-      denyRead: { [weak self] id in self?.perform(self?.mutateConversation { $0.denyRead(id) } ?? []) },
       installClaude: { [weak self] in self?.installClaude() })
+  }
+
+  /// Look na lewej powierzchni: odpowiedzi na pytanie o sekret (tylko kursor) i anulowanie.
+  private var lookActions: GlaukaLookActions {
+    GlaukaLookActions(
+      secret: { [weak self] c in self?.lookDo { $0.answerSecret(c) } },
+      cancel: { [weak self] in self?.lookDo { $0.cancel() } })
   }
 
   private func log2(_ s: String) { log(s) }
@@ -598,14 +417,6 @@ final class GlaukaPetController: @unchecked Sendable {   // wyłącznie wątek g
     AgentCardStore.shared.close()
     if store.conversation.isOpen, store.conversation.phase == .typing { return }
     typeToGlauka()
-  }
-
-  /// Runda 3 (K2): klik w postać otwiera i zamyka menu perspektyw — także w trakcie nagrania i Look; nic więcej.
-  private func togglePerspectiveMenu() {
-    log("widget.pet perspective-menu")
-    GlaukaOwlAnchor.toggleMenu(picker: store.picker,
-                               choose: { [weak self] id in self?.choosePerspective(id, source: "click") },
-                               openGallery: { GlaukaDeskWindow.showAgents() })
   }
 
   /// „Speak”: otwiera rozmowę i zawsze słucha (klik w postać już nie słucha; „Write” nigdy nie słucha).
@@ -734,49 +545,17 @@ final class GlaukaPetController: @unchecked Sendable {   // wyłącznie wątek g
     }
   }
 
-  /// Wykonanie akcji z rozmowy istniejącymi trasami (§5.3), potem zdanie wyniku i `did`.
+  /// Pigułka pod odpowiedzią: jedyna to „Open” pod wiadomością do Superagenta (§16.2) — ta sama droga co „Open
+  /// Superagent…” w menu paska. Innych akcji z rozmowy (wysyłka planu, odpowiedź agentowi) już nie ma.
   private func run(_ s: GlaukaSuggestion) {
-    let name = s.agentName ?? s.agentId.flatMap { snapshot?.row($0)?.name } ?? ""
-    let lang = store.conversation.lang
     log("widget.pet run \(s.kind.rawValue)")
-    let finish: (Bool, String?, String?) -> Void = { [weak self] ok, refusal, label in
-      guard let self else { return }
-      let sentence = GlaukaSentences.done(s.kind, name: name, ok: ok, lang: lang, refusal: refusal, option: label)
-      self.perform(self.mutateConversation { $0.suggestionDone(s.id, ok: ok, sentence: sentence, label: label) })
+    guard s.id == GlaukaConversation.superagentOpenId else {
+      mutateConversation { $0.suggestionDone(s.id, ok: false, sentence: nil); return [] }
+      return
     }
-    let wc = WidgetController.shared
-    switch s.kind {
-    case .open:
-      guard let id = s.agentId else { return finish(false, nil, nil) }
-      // „Opened X.” dopiero po wyniku skoku do terminala (wcześniej linia mówiła o sukcesie przed nim)
-      wc.focusAgent(id, ackKey: nil) { ok in finish(ok, nil, nil) }
-    case .follow:
-      guard let id = s.agentId, let c = wc.commands else { return finish(false, nil, nil) }
-      c.follow(id: id, on: true) { o in finish(o == .ok, WidgetCommands.text(o), nil) }
-    case .answer:
-      guard let id = s.agentId, let opt = s.option, let c = wc.commands else { return finish(false, nil, nil) }
-      c.answer(agentId: id, options: [opt], requestId: s.requestId) { o in finish(o == .ok, WidgetCommands.text(o), s.label) }
-    case .stop:
-      guard let id = s.agentId, let c = wc.commands else { return finish(false, nil, nil) }
-      c.interrupt(agentId: id) { o in finish(o == .ok, WidgetCommands.text(o), nil) }
-    case .send:
-      guard let planId = s.planId else { return finish(false, nil, nil) }
-      client.sendPlan(planId) { r in
-        DispatchQueue.main.async {
-          switch r {
-          case let .success(reply):
-            let ok = reply.ok && reply.results.allSatisfy(\.ok)
-            finish(ok, ok ? nil : GlaukaSentences.sent(r, names: [name]), nil)
-          case .failure(.expired): finish(false, GlaukaConfirm.expiredSentence, nil)
-          case let .failure(f):
-            Telemetry.noteError(site: .glaukaPlan, class: Telemetry.errorClass(f))
-            finish(false, GlaukaSentences.planFailure(f), nil)
-          }
-        }
-      }
-    case .ask:
-      break
-    }
+    HubController.askClaudeFromMenu()
+    mutateConversation { $0.suggestionDone(s.id, ok: true, sentence: nil); return [] }
+    syncConversationMood()
   }
 
   func perform(_ effects: [GlaukaCapsuleEffect]) {
@@ -824,8 +603,6 @@ final class GlaukaPetController: @unchecked Sendable {   // wyłącznie wątek g
         DispatchQueue.main.asyncAfter(deadline: .now() + Double(AutoEndpoint.speakerTailMs) / 1000, execute: w)
       case let .runSuggestion(s):
         run(s)
-      case let .reportDid(d):
-        client.did(d)
       case .focusText:
         guard let p = panel else { break }
         p.stageFrontRegardless()
@@ -836,62 +613,12 @@ final class GlaukaPetController: @unchecked Sendable {   // wyłącznie wątek g
         log("widget.pet ask cancelled")
         planCancel.cancel()
         planCancel = .none
-      case let .plan(message, aboutId):
-        // F3-APP (projekt §2 wejście 5): prośba „tell Docs to…” idzie do szkicu — ta sama karta pod wcięciem.
-        if aboutId == nil, loopDraftFromTalk(message) { continue }
-        log("widget.pet ask")
-        let cid = store.conversation.conversationId
-        // Odpowiedź przerwanego pytania (inny numer) nie trafia do rozmowy ani do karty.
+      case let .superagent(text, voice):
+        // WP-SUPERAGENT-CC §3.1: rozmowa z sową = sesja dnia Superagenta (bez planu Glauki i bez szkicu z rozmowy).
+        log("widget.pet superagent voice=\(voice ? 1 : 0)")
         let ticket = store.conversation.ticket
-        planCancel.cancel()
-        planCancel = client.plan(message, aboutId: aboutId, conversationId: cid, surface: "widget") { [weak self] r in
-          DispatchQueue.main.async { self?.planArrived(r, ticket: ticket) }
-        }
-      case let .readFile(id):
-        // Stuknięcie w kartę prośby: usługa czyta zatwierdzony plik i odpowiada na tę samą wiadomość.
-        log("widget.pet read-file")
-        let ticket = store.conversation.ticket
-        planCancel.cancel()
-        planCancel = client.readFile(id, conversationId: store.conversation.conversationId) { [weak self] r in
-          DispatchQueue.main.async { self?.planArrived(r, ticket: ticket) }
-        }
-      case let .denyRead(id):
-        log("widget.pet read-denied")
-        client.denyRead(id, conversationId: store.conversation.conversationId)
-      case let .setGoal(agentId, goal):
-        log("widget.superagent goal")
-        let proposal = store.conversation.busyProposal
-        client.call(.goal, SuperagentCommands.goal(id: agentId, goal: goal)) { [weak self] o in
-          DispatchQueue.main.async {
-            guard let self else { return }
-            if let p = proposal {
-              self.mutateConversation {
-                $0.proposalDone(p, sentence: o.sentence ?? "Auto is on. I'll keep you posted.", ok: o.isOK); return []
-              }
-            } else {
-              self.mutateConversation { $0.goalResult(o); return [] }
-              if !o.isOK, self.store.conversation.phase == .typing { self.perform([.focusText]) }
-            }
-            self.syncConversationMood()
-          }
-        }
-      case let .sendPlan(planId, names):
-        log("widget.pet send n=\(names.count)")
-        let proposal = store.conversation.busyProposal ?? ""
-        client.sendPlan(planId) { [weak self] r in
-          DispatchQueue.main.async {
-            guard let self else { return }
-            // Demon zużywa plan przy każdej odpowiedzi 200 (także częściowej) i przy wygaśnięciu: pigułka znika.
-            let consumed: Bool = {
-              switch r {
-              case .success, .failure(.expired): return true
-              default: return false
-              }
-            }()
-            self.mutateConversation {
-              $0.proposalDone(proposal, sentence: GlaukaSentences.sent(r, names: names), ok: consumed); return []
-            }
-          }
+        client.openSession(.owl(text, voice: voice)) { [weak self] r in
+          DispatchQueue.main.async { self?.superagentArrived(r, ticket: ticket) }
         }
       }
     }
@@ -1098,8 +825,7 @@ final class GlaukaPetController: @unchecked Sendable {   // wyłącznie wątek g
 
   private func ensurePanel() {
     guard panel == nil else { return }
-    panel = GlaukaPetPanel(root: GlaukaPetRootHost(store: store, actions: actions))
-    (panel?.contentView as? GlaukaPetHostingView)?.onScroll = { [weak self] e in self?.scrollOverOwl(e) ?? false }
+    panel = GlaukaPetPanel(root: GlaukaPetRootHost(store: store, actions: actions, lookActions: lookActions))
     // Karta agenta bierze klawiaturę przy otwarciu (esc, ⌘R, ↵).
     AgentCardStore.shared.onFocus = { [weak self] in
       guard let p = self?.panel else { return }
@@ -1225,10 +951,8 @@ final class GlaukaPetController: @unchecked Sendable {   // wyłącznie wątek g
         DispatchQueue.main.async {
           guard let self else { return }
           self.sheetState = 2
-          self.store.hostSheet = sheet
+          self.store.sheet = sheet
           GlaukaAdvisorLook.setOwl(sheet)
-          self.store.figureId = ""
-          self.applyPerspectiveFigure(wave: false)
           log("widget.pet sheet \(sheet == nil ? "fail" : "ok rows=\(sheet!.rows)")")
         }
       }
@@ -1263,131 +987,43 @@ final class GlaukaPetController: @unchecked Sendable {   // wyłącznie wątek g
   }
 }
 
-// MARK: - stan auto wierszy (menu prawego kliku)
+// MARK: - skróty, Look z kliknięcia, możliwości usługi
 
-/// Kto jest w auto (z `superagent.agents` + nadpisania kliknięciem na 4 s, jak `pinOverrides` R2): ✓ przy „Auto”
-/// w menu prawego kliku linii.
-final class AutoToggleStore {
-  private(set) var on: Set<String> = []
-  private var overrides: [String: (on: Bool, until: Double)] = [:]
-  private var server: Set<String> = []
-
-  func isOn(_ id: String) -> Bool { on.contains(id) }
-
-  func sync(_ v: SuperagentView?, now: Double) {
-    server = Set((v?.agents ?? []).filter { $0.state != .done }.map(\.id))
-    recompute(now: now)
-  }
-
-  func override(_ id: String, on o: Bool, now: Double) {
-    overrides[id] = (o, now + 4000)
-    recompute(now: now)
-  }
-
-  func clear(_ id: String) {
-    overrides[id] = nil
-    recompute(now: Date().timeIntervalSince1970 * 1000)
-  }
-
-  private func recompute(now: Double) {
-    overrides = overrides.filter { $0.value.until > now && server.contains($0.key) != $0.value.on }
-    var s = server
-    for (id, o) in overrides { if o.on { s.insert(id) } else { s.remove(id) } }
-    if s != on { on = s }
-  }
-}
-
-// MARK: - F3-APP: pętla ⌥V (projekt §2 stany 1b–9, §10, §13)
-
-/// Stan pętli ⌥V poza automatami (skrót, możliwości usługi, takt, zrzut w pamięci). Wątek główny.
+/// Stan poza automatami: skróty pokaż/schowaj i Write, Esc przy pytaniu o sekret, możliwości usługi, doradcy, zrzut
+/// Look w pamięci. Wątek główny. Look NIE ma skrótu (WP-SUPERAGENT-CC §16.2, A-N2).
 final class GlaukaLoopState {
-  let hotkeys = GlaukaHotkeyRegistrar(id: GlaukaHotkey.lookId)
-  var plan = GlaukaHotkeyPlan()
-  /// Galeria 1A: ⌥G pokaż/schowaj (drugi uchwyt, ten sam podpis).
+  /// Galeria 1A: ⌥G pokaż/schowaj.
   let toggleKeys = GlaukaHotkeyRegistrar(id: GlaukaHotkey.toggleId)
   var togglePlan = GlaukaHotkeyPlan()
-  /// Runda 3 (K2): ⌃⌥G „Write” (trzeci uchwyt, ten sam podpis).
+  /// Runda 3 (K2): ⌃⌥G „Write”.
   let writeKeys = GlaukaHotkeyRegistrar(id: GlaukaHotkey.writeId)
   var writePlan = GlaukaHotkeyPlan()
-  /// Esc na czas pytania o sekret na zrzucie (czwarty uchwyt), także gdy fokus jest w innym programie.
+  /// Esc na czas pytania o sekret na zrzucie, także gdy fokus jest w innym programie (anuluje, niczego nie wysyła).
   let escKeys = GlaukaHotkeyRegistrar(id: GlaukaHotkey.escapeId)
-  /// Śledzi fazę Look: skrót Esc stoi dokładnie tak długo jak pytanie o sekret (każda zmiana fazy, każdą drogą).
+  /// Śledzi fazę Look: skrót Esc stoi dokładnie tak długo jak pytanie o sekret.
   var escWatch: AnyCancellable?
-  var capability = GlaukaDraftCapability(draft: false, look: nil)
   var capabilityAt: Double = 0
   var capabilityLoading = false
-  /// Kto trzyma mikrofon kapsuły w pętli: `look` (linia po ⌥V) albo `edit` (poprawka w karcie); nil = rozmowa.
-  var micOwner: String?
-  /// Ostatni widziany znacznik szkicu usługi (`glaukaDraft` w migawce) i trwające pobranie po jego zmianie.
-  var remoteMark: GlaukaDraftMark?
-  var remoteFetching = false
-  /// Czekamy na końcowy tekst nagrania, żeby wysłać (⌥V / Enter / klik).
-  var finishing = false
-  var shotRect: CGRect?
-  var ticker: Timer?
-  var sentenceClear: DispatchWorkItem?
+  /// Usługa raz odpowiedziała na `/api/capabilities` z blokiem `glauka` (2.10.2).
+  var capabilityKnown = false
   var keyMonitor: Any?
-  /// Klik w panel karty — budzi kartę z rozmowy.
-  var wakeMonitor: Any?
   var settingsObserver: Any?
   var lastLookAt: Double = 0
   var lastShot: String?
-  /// Z16a: narożniki wokół okna zrzutu (leniwie, dopiero przy pierwszym Look).
-  lazy var corners = GlaukaCornersPanel()
   var lockObservers: [Any] = []
-  lazy var client = GlaukaDraftClient(poster: LocalDaemonPoster(port: AppConfig.paths.port))
-  /// Galeria 2A: doradcy (lista i opinia), obserwator zmian z Agent Gallery, monitor Tab w polu.
+  /// Doradcy do „Ask an advisor ›” (lista z `/api/glauka/advisors`), obserwator zmian z Agent Gallery.
   lazy var gallery = GalleryClient(poster: LocalDaemonPoster(port: AppConfig.paths.port))
   var galleryOn = false
-  var tabMonitor: Any?
 }
 
 extension GlaukaPetController {
-  private var cardStore: GlaukaCardStore { WidgetR3Bridge.shared.glaukaCard }
+  var lookStore: GlaukaLookStore { WidgetR3Bridge.shared.glaukaLook }
   private var lookDir: String { AppConfig.paths.captures }
 
   func installLoop() {
-    let bridge = WidgetR3Bridge.shared
     sweepLookShots()
     installLockObservers()
-    bridge.glaukaCardActions = GlaukaCardActions(
-      pick: { [weak self] id in self?.cardDo { $0.pick(id, now: $1) } },
-      send: { [weak self] in self?.cardDo { $0.send(now: $1) } },
-      copy: { [weak self] in self?.cardDo { $0.copy(now: $1) } },
-      escape: { [weak self] in self?.loopEscape() },
-      revise: { [weak self] t in
-        self?.cardDo { $0.revise(t, now: $1) }
-        self?.cardStore.edit = ""
-      },
-      undo: { [weak self] in self?.cardDo { $0.undo(now: $1) } },
-      micEdit: { [weak self] in self?.editMic() },
-      openTerminal: { [weak self] in self?.cardDo { c, _ in c.openTerminal() } },
-      reopen: { [weak self] in
-        guard let self else { return }
-        self.cardStore.card.reopen(now: self.nowMs())
-        self.loopSync()
-      },
-      discard: { [weak self] in self?.cardDo { $0.discard(now: $1) } },
-      dropShot: { [weak self] in self?.lookDo { $0.dropShot() } },
-      submitLook: { [weak self] in self?.lookSubmit() },
-      secret: { [weak self] c in self?.lookDo { $0.answerSecret(c) } },
-      openSettings: { [weak self] in
-        GlaukaLook.openScreenSettings()
-        self?.loopSentence(nil)
-      },
-      toggleLang: { [weak self] in
-        guard let self else { return }
-        self.cardStore.lang = self.cardStore.lang == "EN" ? "PL" : "EN"
-      },
-      setEdit: { [weak self] t in
-        guard let self else { return }
-        // Pierwszy znak z klawiatury kasuje nagranie poprawki (projekt §4).
-        if self.loop.micOwner == "edit", !t.isEmpty { self.loopStopMic(cancel: true) }
-        self.cardStore.edit = t
-      },
-      wake: { [weak self] in self?.cardDo { c, _ in c.wake(); return [] } })
-    loop.hotkeys.onPressed = { [weak self] in self?.lookPressed(source: "hotkey") }
-    loop.toggleKeys.onPressed = { [weak self] in
+    loop.toggleKeys.onPressed = {
       log("glauka.toggle hotkey")
       GlaukaStatusToggle.shared.toggle()
     }
@@ -1402,39 +1038,34 @@ extension GlaukaPetController {
     loop.settingsObserver = WidgetSettingsStore.app.observe { [weak self] _ in
       DispatchQueue.main.async { self?.syncHotkey() }
     }
-    // Karta z rozmowy nie bierze klawiatury sama, a po nowej wersji z rozmowy Enter nie wysyła; budzi ją i uzbraja
-    // wyłącznie klik w nią (klawiatura dana panelowi programowo nie).
-    loop.wakeMonitor = GlaukaLoopKeyRoute.installWake(isCard: { $0 is GlaukaCardPanel }) { [weak self] in
-      guard let self, !self.cardStore.card.enterArmed else { return }
-      log("glauka.draft card woken")
-      self.cardDo { c, _ in c.wake(); return [] }
+    // Esc przy trwającym Look (zrzut albo pytanie o sekret) anuluje i kasuje zrzut. Enter i spacja nic nie wybierają.
+    loop.keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+      guard let self else { return e }
+      let mods = !e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+      guard GlaukaLoopKeyPolicy.routes(keyCode: e.keyCode, modifiers: mods, source: e.window === self.panel ? .owl : .other,
+                                       lookActive: self.lookStore.look.active) else { return e }
+      self.lookDo { $0.cancel() }
+      return nil
     }
-    loop.keyMonitor = GlaukaLoopKeyRoute.install(
-      source: { [weak self] w in w is GlaukaCardPanel ? .card : (w != nil && w === self?.panel ? .owl : .other) },
-      state: { [weak self] in
-        guard let self else { return (false, false) }
-        // Otwarta karta agenta przykrywa pętlę: jej `esc` zamyka kartę, nie anuluje szkicu ani Look.
-        if AgentCardStore.shared.isOpen { return (false, false) }
-        return (GlaukaLoopRows.active(self.cardStore), self.cardStore.look.active)
-      },
-      handle: { [weak self] e in self?.loopKey(e) ?? false })
-    // Pytanie o sekret obiecuje `esc cancel` także wtedy, gdy klawiatura jest w innym programie.
-    loop.escWatch = cardStore.$look.map { GlaukaLoopKeyPolicy.escapeEverywhere($0.phase) }.removeDuplicates()
+    loop.escWatch = lookStore.$look.map { GlaukaLoopKeyPolicy.escapeEverywhere($0.phase) }.removeDuplicates()
       .sink { [weak self] on in
         guard let self else { return }
         if on { self.loop.escKeys.register(.escape) } else { self.loop.escKeys.unregister() }
       }
     loop.escKeys.onPressed = { [weak self] in
-      guard let self, case .askingSecret = self.cardStore.look.phase else { return }
+      guard let self, case .askingSecret = self.lookStore.look.phase else { return }
       log("glauka.look esc everywhere")
       self.lookDo { $0.cancel() }
     }
+    // Zmiana listy w Agent Gallery odświeża „Ask an advisor ›” niezależnie od tego, kiedy usługa podała możliwość
+    // (`refreshAdvisors` sam sprawdza `galleryOn`).
+    GlaukaDeskController.advisorsChanged = { [weak self] in self?.refreshAdvisors() }
     refreshCapability()
   }
 
-  // MARK: możliwości usługi i skrót
+  // MARK: możliwości usługi i skróty
 
-  /// `GET /api/capabilities` → `commander.glauka.draft`/`look`. Bez `draft` skrót nie jest rejestrowany (§13).
+  /// `GET /api/capabilities` → galeria doradców i brak Claude Code.
   func refreshCapability() {
     guard !loop.capabilityLoading else { return }
     loop.capabilityLoading = true
@@ -1444,14 +1075,14 @@ extension GlaukaPetController {
         guard let self else { return }
         self.loop.capabilityLoading = false
         if case let .response(200, body) = r {
-          let c = GlaukaDraftCapability.fromCapabilities(body)
-          if c != self.loop.capability { log("glauka.loop capability draft=\(c.draft ? 1 : 0) look=\(c.look ?? "-")") }
-          self.loop.capability = c
-          self.galleryCapability(GalleryCapability.gallery(fromCapabilities: body))
+          let gallery = GalleryCapability.state(fromCapabilities: body)
+          // Komendant bez bloku `glauka` jeszcze wstaje: pytamy dalej (`GlaukaCapabilityRetry`).
+          if gallery != .notReady { self.loop.capabilityKnown = true }
+          self.galleryCapability(gallery == .on)
           // nil (komendant jeszcze nie wstał albo zatrzymany) nie zmienia stanu: zostaje poprzedni fakt.
-          if let needs = NeedsClaude.fromCapabilities(body) {
-            if needs != self.store.needsClaude { log("glauka.needs-claude \(needs ? 1 : 0)") ; self.store.needsClaude = needs }
-            GlaukaPerspectiveMenu.shared.needsClaude = needs
+          if let needs = NeedsClaude.fromCapabilities(body), needs != self.store.needsClaude {
+            log("glauka.needs-claude \(needs ? 1 : 0)")
+            self.store.needsClaude = needs
           }
         }
         self.syncHotkey()
@@ -1459,23 +1090,18 @@ extension GlaukaPetController {
     }
   }
 
+  /// Migawka: do pierwszej odpowiedzi usługi co 5 s, potem bez Claude Code co minutę (`GlaukaCapabilityRetry`).
+  func loopSnapshot() {
+    if GlaukaCapabilityRetry.due(known: loop.capabilityKnown, needsClaude: store.needsClaude, lastAt: loop.capabilityAt, now: nowMs()) {
+      refreshCapability()
+    }
+  }
+
+  /// Skróty pokaż/schowaj i Write. Look jest zawsze w menu sowy i w kapsule (kliknięcie), bez skrótu (§16.2).
   func syncHotkey() {
     syncToggleHotkey()
     syncWriteHotkey()
-    let setting = WidgetSettingsStore.app.value.lookHotkey
-    // Szlif Z4a/b: Look w pigułce i menu tylko przy usłudze ze szkicem; skrót z ustawień (nil = Off).
-    if store.lookAvailable != loop.capability.draft { store.lookAvailable = loop.capability.draft }
-    if store.lookKey != setting?.display { store.lookKey = setting?.display }
-    switch loop.plan.update(setting: setting, draftAvailable: loop.capability.draft && enabledForLoop) {
-    case .none: break
-    case .unregister:
-      loop.hotkeys.unregister()
-      log("glauka.hotkey off")
-    case let .register(hk):
-      let st = loop.hotkeys.register(hk)
-      if case let .failed(code) = st { log("glauka.hotkey failed \(code)") } else { log("glauka.hotkey on") }
-      if let sentence = loop.plan.registered(hk, status: st) { loopSentence(sentence) }
-    }
+    if !store.lookAvailable { store.lookAvailable = true }
   }
 
   private var enabledForLoop: Bool { WidgetSettingsStore.app.value.glaukaCharacter }
@@ -1483,8 +1109,7 @@ extension GlaukaPetController {
   /// Galeria 1A (projekt §3): ⌥G nie zależy od usługi; postać wyłączona = skrót niezarejestrowany.
   func syncToggleHotkey() {
     let s = WidgetSettingsStore.app.value
-    let want = s.toggleHotkey == s.lookHotkey ? nil : s.toggleHotkey
-    switch loop.togglePlan.update(setting: want, draftAvailable: enabledForLoop) {
+    switch loop.togglePlan.update(setting: s.toggleHotkey, draftAvailable: enabledForLoop) {
     case .none: break
     case .unregister:
       loop.toggleKeys.unregister()
@@ -1494,18 +1119,18 @@ extension GlaukaPetController {
       if case let .failed(code) = st {
         log("glauka.toggle-hotkey failed \(code)")
         _ = loop.togglePlan.registered(hk, status: st)
-        loopSentence(hk.takenSentence())
+        say(hk.takenSentence())
       } else {
         log("glauka.toggle-hotkey on")
-        if let sentence = loop.togglePlan.registered(hk, status: st) { loopSentence(sentence) }
+        if let sentence = loop.togglePlan.registered(hk, status: st) { say(sentence) }
       }
     }
   }
 
-  /// Runda 3 (K2): ⌃⌥G otwiera pole pisania przy postaci (działa bez usługi szkicu; postać wyłączona = brak skrótu).
+  /// Runda 3 (K2): ⌃⌥G otwiera pole pisania przy postaci (postać wyłączona = brak skrótu).
   func syncWriteHotkey() {
     let s = WidgetSettingsStore.app.value
-    let want = (s.writeHotkey == s.lookHotkey || s.writeHotkey == s.toggleHotkey) ? nil : s.writeHotkey
+    let want = s.writeHotkey == s.toggleHotkey ? nil : s.writeHotkey
     let shown = want?.display
     if store.writeKey != shown { store.writeKey = shown }
     switch loop.writePlan.update(setting: want, draftAvailable: enabledForLoop) {
@@ -1520,451 +1145,129 @@ extension GlaukaPetController {
         log("glauka.write-hotkey failed \(code)")
         _ = loop.writePlan.registered(hk, status: st)
         store.writeKey = nil
-        loopSentence(hk.takenSentence())
+        say(hk.takenSentence())
       } else {
         log("glauka.write-hotkey on")
-        if let sentence = loop.writePlan.registered(hk, status: st) { loopSentence(sentence) }
+        if let sentence = loop.writePlan.registered(hk, status: st) { say(sentence) }
       }
     }
   }
 
-  // MARK: ⌥V i linia „patrzy i słucha”
+  // MARK: Look z kliknięcia → sesja dnia Superagenta (WP-SUPERAGENT-CC §16.2)
 
+  /// Jedyne wejścia: pozycja „Look at my screen” w menu sowy (`menu`) i oko w kapsule (`eye`). Bez skrótu, bez
+  /// nasłuchu: zrzut → reguły (menedżer haseł = zdanie, sekret = pytanie kursorem) → `openSession(.look)`.
   func lookPressed(source: String) {
     let now = nowMs()
     log("glauka.look press \(source)")
     if blockedByMissingClaude() { return }
-    guard loop.capability.draft else { refreshCapability(); return }
-    if cardStore.look.active {
-      // Drugie ⌥V = wyślij wcześniej (w trakcie zrzutu nic).
-      lookSubmit()
-      return
-    }
-    if now - loop.lastLookAt < 400 { return }       // podwójne wciśnięcie
+    // Zrzut w toku albo pytanie o sekret: kolejne kliknięcie nic nie robi (odpowiada tylko kursor na pytaniu).
+    if lookStore.look.active { return }
+    if now - loop.lastLookAt < 400 { return }       // podwójne kliknięcie
     loop.lastLookAt = now
-    // F4: pierwszy Look pokazuje arkusz zgód raz (prośba systemowa dopiero po „Allow”); potem pętla rusza sama.
+    // F4: pierwszy Look pokazuje arkusz zgód raz (prośba systemowa dopiero po „Allow”).
     if !GlaukaDeskPrefs.shared.consentShown {
       GlaukaPermissionsSheet.ifNeeded(.look) {}
     }
-    // ⌥V w trakcie rozmowy: rozmowa się zamyka, pętla „patrz” przejmuje mikrofon.
     if store.conversation.isOpen { closeConversation() }
-    // Odłożenie bez odrzucenia: szkic zostaje w usłudze i po Look wraca na początek kolejki.
-    if cardStore.card.isOpen { cardDo { $0.escape(now: $1, park: true) } }
-    cardStore.thumb = nil
-    cardStore.heard = ""
-    cardStore.lang = (BoardWebConfig.language == "pl") ? "PL" : "EN"
-    // F4: „Never send images” = Look jak przy usłudze tekstowej (sam tekst odczytany lokalnie, bez obrazu).
-    let serviceLook = GlaukaDeskPrefs.noImage(serviceLook: loop.capability.look,
-                                              neverSendImages: GlaukaDeskPrefs.shared.neverSendImages)
-      ? "text" : loop.capability.look
-    lookDo { $0.trigger(now: now, serviceLook: serviceLook) }
+    lookStore.thumb = nil
+    // „Never send images” = sam tekst odczytany lokalnie, bez obrazu.
+    let serviceLook: String? = GlaukaDeskPrefs.noImage(serviceLook: nil,
+                                                       neverSendImages: GlaukaDeskPrefs.shared.neverSendImages) ? "text" : nil
+    lookDo { $0.trigger(serviceLook: serviceLook) }
     GlaukaLook.capture(directory: lookDir) { [weak self] r in
       guard let self else { return }
-      let t = self.nowMs()
       switch r {
       case let .success(shot):
-        self.cardStore.thumb = shot.thumb
-        self.loop.shotRect = shot.rect
-        GlaukaShotLedgerStore.add(shot.name, at: t)
-        self.lookDo { $0.shotReady(name: shot.name, text: shot.text, frontApp: shot.frontApp, now: t) }
+        self.lookStore.thumb = shot.thumb
+        GlaukaShotLedgerStore.add(shot.name, at: self.nowMs())
+        self.lookDo { $0.shotReady(name: shot.name, text: shot.text, frontApp: shot.frontApp) }
       case let .failure(f):
-        self.cardStore.settingsButton = f == .noPermission
+        if f == .noPermission { GlaukaLook.openScreenSettings() }
         self.lookDo { $0.shotFailed(f.sentence) }
-        self.cardStore.settingsButton = f == .noPermission
       }
     }
   }
-
-  func lookSubmit() {
-    guard cardStore.look.phase == .listening else { return }
-    if loop.micOwner == "look", cardStore.look.livePartials,
-       !cardStore.heard.trimmingCharacters(in: .whitespaces).isEmpty {
-      // Silnik z wynikami częściowymi: czekamy na końcowy tekst nagrania, potem wysyłka (jak dotąd).
-      loop.finishing = true
-      _ = WidgetVoice.shared.micClickedForCapsule(lang: cardStore.lang.lowercased())
-      return
-    }
-    // Galeria 1A: po samym głosie (whisper) `requestSend` kończy nagranie i czeka na przepisanie, zamiast je kasować.
-    let now = nowMs()
-    lookDo { $0.requestSend(now: now) }
-  }
-
-  func loopHeard(_ partial: String, levels: [Double]) {
-    if loop.micOwner == "look" {
-      cardStore.levels = levels
-      if cardStore.heard != partial { cardStore.heard = partial }
-      let now = nowMs()
-      if let kind = VoiceBridge.shared.activeEngineKind, cardStore.look.livePartials != kind.partialResults {
-        cardStore.look.setEngine(livePartials: kind.partialResults)
-        log("glauka.look engine partials=\(kind.partialResults ? 1 : 0)")
-      }
-      // Galeria 1A: głos z poziomu dźwięku (ten sam próg co `AutoEndpoint`), nie tylko ze słów.
-      if let l = levels.last, l >= AutoEndpoint.speechLevel {
-        if cardStore.look.lastVoiceAt == nil { log("glauka.look voice") }
-        cardStore.look.voice(now: now)
-      }
-      cardStore.look.heard(partial, now: now)
-    } else if loop.micOwner == "edit" {
-      cardStore.editListening = true
-      if !partial.isEmpty { cardStore.edit = partial }
-    }
-  }
-
-  /// Końcowy tekst nagrania pętli (nil = nagranie padło).
-  func loopMicText(_ text: String?) {
-    let owner = loop.micOwner
-    loop.micOwner = nil
-    cardStore.editListening = false
-    if owner == "edit" {
-      if let t = text, !t.isEmpty { cardDo { $0.revise(t, now: $1) }; cardStore.edit = "" }
-      return
-    }
-    let now = nowMs()
-    if let t = text { cardStore.heard = t; cardStore.look.heard(t, now: now) }
-    if loop.finishing || text != nil || cardStore.look.phase == .transcribing {
-      loop.finishing = false
-      log("glauka.look text \(text == nil ? "none" : "words=\(text!.split(whereSeparator: { $0.isWhitespace }).count)")")
-      lookDo { $0.finalText(text, now: now) }
-    }
-  }
-
-  func editMic() {
-    if loop.micOwner == "edit" {
-      _ = WidgetVoice.shared.micClickedForCapsule(lang: cardStore.lang.lowercased())   // drugi klik = koniec
-      return
-    }
-    guard loop.micOwner == nil, cardStore.card.phase == .ready else { return }
-    if WidgetVoice.shared.micClickedForCapsule(lang: cardStore.lang.lowercased()) {
-      loop.micOwner = "edit"
-      cardStore.editListening = true
-    }
-  }
-
-  func loopStopMic(cancel: Bool) {
-    guard loop.micOwner != nil else { return }
-    loop.micOwner = nil
-    loop.finishing = false
-    cardStore.editListening = false
-    if cancel { WidgetVoice.shared.cancelCapsuleRecording() }
-  }
-
-  // MARK: efekty
 
   private func lookDo(_ f: (inout GlaukaLookSession) -> [GlaukaLookEffect]) {
-    var s = cardStore.look
+    var s = lookStore.look
     let fx = f(&s)
-    cardStore.look = s
+    lookStore.look = s
     for e in fx {
       switch e {
-      case .startListening:
-        if WidgetVoice.shared.micClickedForCapsule(lang: cardStore.lang.lowercased()) { loop.micOwner = "look" }
-      case .stopListening:
-        if loop.micOwner == "look", !loop.finishing {
-          // Strażnik klasy błędu (projekt §1.1 iii): kasowanie nagrania, w którym był głos, gubi słowa.
-          if s.spoke, s.phase == .sent { log("look.words-dropped") }
-          loopStopMic(cancel: true)
-        }
-      case .finishListening:
-        if loop.micOwner == "look" {
-          loop.finishing = true
-          log("voice.finish look")
-          _ = WidgetVoice.shared.micClickedForCapsule(lang: cardStore.lang.lowercased())   // drugi klik = stop i tekst
-        } else {
-          // Mikrofon już oddał nagranie: przepisanie się nie zacznie, wysyłka po limicie czasu w takcie.
-          log("voice.finish look no-mic")
-        }
       case .deleteShot:
-        let name = cardStore.look.shot ?? s.shot ?? lastShot
+        let name = s.shot ?? loop.lastShot
         GlaukaLook.discard(name, directory: lookDir)
         GlaukaShotLedgerStore.remove(name)
-        lastShot = nil
-        cardStore.thumb = nil
+        loop.lastShot = nil
+        lookStore.thumb = nil
       case let .say(text):
-        loopSentence(text)
-      case let .submit(message, look):
-        lastShot = look.shot
-        // Szlif 11: Look z wybranym doradcą daje opinię (z obrazem), nie szkic.
-        switch GlaukaLookRoute.pick(perspectiveId: store.perspective?.id) {
-        case .draft: loopRequestDraft(message: message, look: look)
-        case .opinion:
-          log("glauka.look route=opinion")
-          cardStore.look.finish()
-          askAdvisor(message: message, spoken: s.spoke, look: look)
-        }
+        say(text)
+      case let .submit(look):
+        // §16.2: jeden mózg — zrzut (albo sam tekst po masce) idzie do sesji dnia; bez szkicu i bez doradcy.
+        lookToSession(look)
       }
     }
-    if let n = cardStore.look.shot { lastShot = n }
-    loopSync()
-  }
-
-  /// Nazwa pliku zrzutu do skasowania po odpowiedzi modelu albo porzuceniu szkicu.
-  private var lastShot: String? {
-    get { loop.lastShot }
-    set { loop.lastShot = newValue }
-  }
-
-  private func loopRequestDraft(message: String, look: GlaukaLookPayload?, conversationId: String? = nil) {
-    let request = cardStore.card.begin(now: nowMs())
-    let words = message.split(whereSeparator: { $0.isWhitespace }).count
-    log("glauka.draft ask origin=\(look == nil ? "talk" : "look") image=\(look?.noImage == false ? 1 : 0) words=\(words)")
-    loop.client.draft(message: message, conversationId: conversationId, look: look) { [weak self] r in
-      DispatchQueue.main.async { self?.draftReply(r, request: request) }
-    }
-    loopSync()
-  }
-
-  /// Odpowiedź na prośbę `request`. Spóźniona (karta zamknięta Esc w „Looking…” albo jest już nowsza prośba) nie
-  /// otwiera karty, nie kończy cudzego Look i nie pokazuje zdania błędu. Gdy nowsza prośba odbiła się jako zajęta,
-  /// szkic spóźnionej staje jako odłożony (`GlaukaDraftCard.received(_:now:request:)`).
-  private func draftReply(_ r: Result<GlaukaDraft, GlaukaDraftFailure>, request: Int) {
-    if cardStore.card.stale(request) {
-      log("glauka.draft late reply")
-      if case let .success(d) = r { cardDo { $0.received(d, now: $1, request: request) } }
-      return
-    }
-    cardStore.look.finish()
-    switch r {
-    case let .success(d):
-      log("glauka.draft ready rev=\(d.rev) rows=\(d.rows.count) to=\(d.to == nil ? 0 : 1)")
-      cardDo { $0.received(d, now: $1, request: request) }
-    case let .failure(f):
-      log("glauka.draft fail \(f)")
-      cardDo { $0.failed(f, now: $1, request: request) }
-      if !cardStore.card.isOpen { loopSentence(f.sentence) }
-    }
-  }
-
-  private func cardDo(_ f: (inout GlaukaDraftCard, Double) -> [GlaukaCardEffect]) {
-    var c = cardStore.card
-    let fx = f(&c, nowMs())
-    cardStore.card = c
-    for e in fx { cardEffect(e) }
-    loopSync()
-  }
-
-  private func cardEffect(_ e: GlaukaCardEffect) {
-    let client = loop.client
-    let back: @Sendable (Result<GlaukaDraft, GlaukaDraftFailure>) -> Void = { [weak self] r in
-      DispatchQueue.main.async {
-        guard let self else { return }
-        switch r {
-        case let .success(d): self.cardDo { $0.received(d, now: $1) }
-        case let .failure(f): self.cardFailed(f)
-        }
-      }
-    }
-    switch e {
-    case let .target(id, agentId):
-      log("glauka.draft target")
-      client.target(draftId: id, agentId: agentId, completion: back)
-    case let .revise(id, message):
-      log("glauka.draft revise")
-      client.draft(message: message, draftId: id, completion: back)
-    case let .undo(id):
-      log("glauka.draft undo")
-      client.undo(draftId: id, completion: back)
-    case let .send(id, rev, sig):
-      log("glauka.draft send")
-      client.send(draftId: id, rev: rev, sig: sig) { [weak self] r in
-        DispatchQueue.main.async {
-          guard let self else { return }
-          switch r {
-          case let .success(o):
-            log("glauka.draft send \(o.sent ? "sent" : "refused \(o.reason ?? "-")")")
-            self.cardDo { $0.sendResult(sent: o.sent, text: o.text, next: o.next, now: $1) }
-          case let .failure(f):
-            log("glauka.draft send fail \(f)")
-            self.cardFailed(f)
-          }
-        }
-      }
-    case let .close(id, why):
-      log("glauka.draft close \(why)")
-      client.close(draftId: id, why: why) { [weak self] r in
-        DispatchQueue.main.async { self?.nextFromQueue(r, after: id) }
-      }
-    case let .copy(text):
-      NSPasteboard.general.clearContents()
-      NSPasteboard.general.setString(text, forType: .string)
-      log("glauka.draft copy")
-    case let .openTerminal(agentId):
-      WidgetController.shared.focusAgent(agentId, ackKey: nil) { _ in }
-    case .dropShot:
-      GlaukaLook.discard(lastShot, directory: lookDir)
-      GlaukaShotLedgerStore.remove(lastShot)
-      lastShot = nil
-    }
-  }
-
-  /// Błąd trasy szkicu. Szkic, którego usługa już nie ma (wygasł), mógł ustąpić miejsca następnemu z kolejki: karta
-  /// pyta o widoczny szkic i pokazuje go jako nową kartę.
-  private func cardFailed(_ f: GlaukaDraftFailure) {
-    cardDo { $0.failed(f, now: $1) }
-    guard f == .gone else { return }
-    loop.client.get { [weak self] r in DispatchQueue.main.async { self?.nextFromQueue(r, after: nil) } }
-  }
-
-  /// Usługa pokazała następny szkic z kolejki w miejsce zamkniętego: nowa karta (cicha, Enter rozbrojony). W trakcie
-  /// Look karta należy do pętli; szkic z Look i tak weźmie miejsce widocznego, a ten wróci na początek kolejki.
-  private func nextFromQueue(_ r: Result<GlaukaDraft?, GlaukaDraftFailure>, after closedId: String?) {
-    guard case let .success(next?) = r, !cardStore.look.active else { return }
-    var shown = false
-    cardDo { card, now in
-      shown = card.arrive(next, after: closedId, now: now)
-      return []
-    }
-    if shown { freshCard(next) }
-  }
-
-  /// Widoczny szkic usługi zmienił się poza kartą (Send albo Discard z telefonu, szkic z rozmowy na telefonie): ta sama
-  /// kolejka, ten sam stan. Jedno pobranie naraz i jedno na znacznik; w trakcie Look karta należy do pętli.
-  private func remoteDraft(_ mark: GlaukaDraftMark) {
-    guard !cardStore.look.active, mark != loop.remoteMark, !loop.remoteFetching else { return }
-    var step = GlaukaDraftCard.RemoteStep.none
-    cardDo { card, now in step = card.remote(mark, now: now); return [] }
-    loop.remoteMark = mark
-    guard step == .fetch else { return }
-    loop.remoteFetching = true
-    loop.client.get { [weak self] r in
-      DispatchQueue.main.async {
-        guard let self else { return }
-        self.loop.remoteFetching = false
-        // Pobranie nie wyszło: następna migawka z tym samym znacznikiem spróbuje jeszcze raz.
-        guard case let .success(d?) = r else { if case .failure = r { self.loop.remoteMark = nil }; return }
-        if self.cardStore.card.notchDraftId == d.id { self.cardDo { $0.received(d, now: $1) } }
-        else { self.nextFromQueue(.success(d), after: nil) }
-      }
-    }
-  }
-
-  /// Nowa karta z kolejki nie dziedziczy notatki poprawki ani nagrywania poprzedniej.
-  private func freshCard(_ d: GlaukaDraft) {
-    log("glauka.draft next from queue waiting=\(d.waiting)")
-    if loop.micOwner == "edit" { loopStopMic(cancel: true) }
-    cardStore.edit = ""
-  }
-
-  // MARK: migawka, klawisze, takt
-
-  func loopSnapshot(_ data: Data) {
-    // Bez szkicu albo bez Claude Code co minutę od nowa: po instalacji Claude Code sowa wraca do pracy sama.
-    if !loop.capability.draft || store.needsClaude, nowMs() - loop.capabilityAt > 60_000 { refreshCapability() }
-    if loop.capability.draft, let mark = GlaukaDraftMark.decode(data) { remoteDraft(mark) }
-    guard cardStore.card.draft != nil, let s = GlaukaReachSnapshot.decode(data) else { return }
-    cardStore.card.snapshot(s)
-  }
-
-  /// Enter, ↑↓, ⌘C, ⌘Z, Esc w karcie i w linii. true = obsłużone.
-  func loopKey(_ e: NSEvent) -> Bool {
-    if cardStore.look.active {
-      switch e.keyCode {
-      case 53: lookDo { $0.cancel() }; return true
-      case 36, 76:
-        // Z17d: przy pytaniu o sekret Enter wybiera domyślne „Send text only”.
-        if case .askingSecret = cardStore.look.phase { lookDo { $0.enter(isRepeat: e.isARepeat, now: nowMs()) } }
-        else { lookSubmit() }
-        return true
-      default: return false
-      }
-    }
-    return GlaukaLoopKeyRoute.cardRoute(e, edit: cardStore.edit, escape: { loopEscape() },
-                                        apply: { k in cardDo { $0.key(k, now: $1) } })
-  }
-
-  func loopEscape() {
-    if cardStore.look.active { lookDo { $0.cancel() }; return }
-    loopStopMic(cancel: true)
-    cardDo { $0.escape(now: $1) }
-  }
-
-  /// Zdanie pod wcięciem na 4 s (nil = zdejmij).
-  func loopSentence(_ text: String?) {
-    loop.sentenceClear?.cancel()
-    cardStore.sentence = text
-    if text == nil { cardStore.settingsButton = false }
-    if text != nil {
-      let w = DispatchWorkItem { [weak self] in self?.loopSentence(nil) }
-      loop.sentenceClear = w
-      DispatchQueue.main.asyncAfter(deadline: .now() + (cardStore.settingsButton ? 8 : 4), execute: w)
-    }
-    loopSync()
-  }
-
-  /// Prośba „tell Docs to…” z rozmowy przy sowie → szkic w tej samej karcie. true = przejęte.
-  func loopDraftFromTalk(_ message: String) -> Bool {
-    guard loop.capability.draft, GlaukaDraftIntent.matches(message) else { return false }
-    let cid = store.conversation.conversationId
-    closeConversation()
-    loopRequestDraft(message: message, look: nil, conversationId: cid)
-    return true
-  }
-
-  /// Widoczność, klawiatura, bursztynowa kropka i takt (250 ms; 40 ms przy biegnącym punkcie).
-  func loopSync() {
-    let bridge = WidgetR3Bridge.shared
-    cardStore.now = nowMs()
-    // W8, W9: Look i „Thinking…” stoją na lewej powierzchni przy postaci; panel pod wcięciem ich nie rysuje.
-    let leftScene = GlaukaLoopRows.active(cardStore)
-    let visible = cardStore.visible && !leftScene
-    if bridge.glaukaCardVisible != visible { bridge.glaukaCardVisible = visible }
-    if leftScene, let p = panel, !p.isKeyWindow {
+    if let n = lookStore.look.shot { loop.lastShot = n }
+    if !lookStore.look.active { lookStore.thumb = nil }
+    if lookStore.look.active, let p = panel, !p.isKeyWindow {
+      // Esc anuluje Look także przy klawiaturze w panelu sowy.
       p.stageFrontRegardless()
       p.makeKey()
     }
+    apply()
+  }
 
-    // Z2: klawiatura przez całą pętlę (patrzy i słucha, Looking…, karta); po „Sent”, Esc i zamknięciu — oddana.
-    var cardOpen = cardStore.card.isOpen
-    if case .sent = cardStore.card.phase { cardOpen = false }
-    let wantsKey = !leftScene && GlaukaLoopKeyPolicy.wantsKey(lookActive: cardStore.look.active, cardOpen: cardOpen,
-                                                               quiet: cardStore.card.quiet)
-    if bridge.glaukaCardKey != wantsKey {
-      bridge.glaukaCardKey = wantsKey
-      log(wantsKey ? "glauka.loop key on" : "glauka.loop key off")
-    }
-    let parked = cardStore.card.phase == .parked
-    if model.userHidden, bridge.glaukaPending != parked { bridge.glaukaPending = parked }
-    // Z16a: narożniki wokół zrzutu tylko w „patrzy i słucha”; znikają po wysyłce, Esc i ×.
-    let look = cardStore.look
-    loop.corners.show(around: GlaukaCorners.visible(phase: look.phase, shotDropped: look.shotDropped, shotRect: loop.shotRect)
-      ? loop.shotRect : nil)
-    if !contentOnScreen.isEmpty { bridge.glaukaAnchor = CGPoint(x: contentOnScreen.midX, y: contentOnScreen.minY) }
-    let needs = cardStore.look.active || cardStore.card.phase == .parked || cardStore.card.isOpen
-    // Runda 3 (ruch): punkt wysyłki i przesuw kresek liczy `TimelineView(.animation)` w karcie — zegar stanu zostaje
-    // jeden, 0,25 s (bez osobnego zegara 40 ms przy wysyłce).
-    if needs {
-      if loop.ticker == nil {
-        loop.ticker = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-          self?.loopTick()
+  /// `POST /api/superagent/session {from:"look", shot | lookText, noImage}`. Udany wpis: usługa przenosi plik zrzutu do
+  /// `.modularos/look/` (oryginał kasuje), rozmowa pokazuje „Sent to your Superagent · Open”. Odmowa: zrzut kasowany
+  /// tu, jedno zdanie w rozmowie.
+  static func lookRequest(message: String, look: GlaukaLookPayload) -> SuperagentSessionRequest {
+    let t = message.trimmingCharacters(in: .whitespacesAndNewlines)
+    let shot = look.noImage ? nil : look.shot
+    let text = look.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    return .look(shot: shot, lookText: shot == nil && !text.isEmpty ? look.text : nil, noImage: shot == nil,
+                 text: t.isEmpty ? nil : t)
+  }
+
+  private func lookToSession(_ look: GlaukaLookPayload) {
+    let name = look.shot
+    let req = Self.lookRequest(message: "", look: look)
+    log("glauka.look session image=\(req.shot == nil ? 0 : 1)")
+    let ticket = openForSession()
+    client.openSession(req) { [weak self] r in
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.lookStore.look.finish()
+        self.lookStore.thumb = nil
+        switch r {
+        case let .success(reply):
+          log("glauka.look session \(reply.result.rawValue)")
+          if req.shot != nil { GlaukaShotLedgerStore.remove(name) }
+        case .failure:
+          log("glauka.look session refused")
+          GlaukaLook.discard(name, directory: self.lookDir)
+          GlaukaShotLedgerStore.remove(name)
         }
+        if self.loop.lastShot == name { self.loop.lastShot = nil }
+        self.superagentArrived(r, ticket: ticket)
       }
-    } else {
-      loop.ticker?.invalidate()
-      loop.ticker = nil
     }
   }
 
-  private func loopTick() {
+  /// Rozmowa przy sowie otwarta (jeśli była zamknięta) i w „Thinking” pod nowym numerem — miejsce na wynik trasy sesji.
+  func openForSession(_ text: String = "") -> Int {
     let now = nowMs()
-    cardStore.now = now
-    if (cardStore.look.phase == .listening && !loop.finishing) || cardStore.look.phase == .transcribing {
-      lookDo { $0.tick(now: now) }
+    AgentCardStore.shared.close()
+    if model.userHidden { show() }
+    if !store.conversation.isOpen {
+      mutateConversation { $0.setInputLang(BoardWebConfig.language); return [] }
+      perform(mutateConversation { $0.tapOwl(now: now, listen: false) })
+      setConversation(true)
     }
-    let before = cardStore.card.phase
-    let waited = cardStore.card.phase == .parked ? cardStore.card.draft.map { ($0.id, $0.waiting) } : nil
-    var c = cardStore.card
-    let fx = c.tick(now: now)
-    if c != cardStore.card { cardStore.card = c }
-    for e in fx { cardEffect(e) }
-    if before != cardStore.card.phase || !fx.isEmpty { loopSync() }
-    if case .sent = before, cardStore.card.phase == .ready, let d = cardStore.card.draft { freshCard(d) }
-    // Odłożony szkic wygasł, a za nim coś czekało: usługa pokaże następny po swoim terminie (chwilę później niż karta).
-    if let (id, n) = waited, n > 0, cardStore.card.phase == .closed {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-        self?.loop.client.get { r in
-          DispatchQueue.main.async { self?.nextFromQueue(r, after: id) }
-        }
-      }
-    }
+    var ticket = 0
+    mutateConversation { c in ticket = c.advisorSending(text, now: now); return [] }
+    syncConversationMood()
+    return ticket
   }
 }
 
@@ -1983,35 +1286,31 @@ extension GlaukaPetController {
       })
   }
 
-  /// Pętla Look gaśnie bez wysyłki, zrzut znika, mikrofon stop, rozmowa zamknięta; otwarta karta → odłożona.
+  /// Look gaśnie bez wysyłki, zrzut znika, rozmowa zamknięta.
   func screenLocked(_ why: String) {
-    let card = WidgetR3Bridge.shared.glaukaCard
-    let steps = GlaukaLockReaction.steps(lookActive: card.look.active, micOn: loop.micOwner != nil,
-                                         hasShot: card.look.shot != nil || loop.lastShot != nil,
-                                         conversationOpen: store.conversation.isOpen, cardOpen: card.card.isOpen)
+    let look = lookStore
+    let steps = GlaukaLockReaction.steps(lookActive: look.look.active, hasShot: look.look.shot != nil || loop.lastShot != nil,
+                                         conversationOpen: store.conversation.isOpen)
     for st in steps {
       switch st {
       case .cancelLook:
-        var s = card.look
+        var s = look.look
         let fx = s.lock()
-        card.look = s
+        look.look = s
         if fx.contains(.deleteShot) { discardLockShot(s.shot) }
-      case .stopMic: loopStopMic(cancel: true)
       case .deleteShot: discardLockShot(nil)
       case .closeConversation: closeConversation()
-      case .parkCard: loopEscape()
       }
     }
-    card.thumb = nil
-    loop.shotRect = nil
-    loopSync()
+    look.thumb = nil
+    apply()
     log("glauka.loop \(why) steps=\(steps.count)")
   }
 
 
   private func discardLockShot(_ name: String?) {
     let dir = AppConfig.paths.captures
-    for n in Set([name, WidgetR3Bridge.shared.glaukaCard.look.shot, loop.lastShot].compactMap { $0 }) {
+    for n in Set([name, lookStore.look.shot, loop.lastShot].compactMap { $0 }) {
       GlaukaLook.discard(n, directory: dir)
       GlaukaShotLedgerStore.remove(n)
     }
@@ -2056,41 +1355,18 @@ enum GlaukaShotLedgerStore {
   }
 }
 
-// MARK: - Galeria 2A: bęben perspektyw i opinia doradcy (projekt §5)
+// MARK: - Doradcy: „Ask an advisor ›” w menu sowy (WP-SUPERAGENT-CC §16.2)
 
 extension GlaukaPetController {
-  private var nowS: Double { Date().timeIntervalSince1970 }
-
-  /// Usługa umie doradców: lista komór z `/api/glauka/advisors`, obserwator zmian z okna, Tab w polu.
+  /// Usługa umie doradców: lista włączonych (stan `ready`) z `/api/glauka/advisors`, obserwator zmian z okna galerii.
   fileprivate func galleryCapability(_ on: Bool) {
     guard on != loop.galleryOn else { if on { refreshAdvisors() }; return }
     loop.galleryOn = on
     log("glauka.gallery capability \(on ? 1 : 0)")
     if on {
       refreshAdvisors()
-      GlaukaDeskController.advisorsChanged = { [weak self] in self?.refreshAdvisors() }
-      GlaukaStatusToggle.shared.choose = { [weak self] name in
-        guard let id = GlaukaPerspectiveMenu.shared.id(forName: name) else { return }
-        self?.choosePerspective(id, source: "menu")
-      }
-      if loop.tabMonitor == nil {
-        loop.tabMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-          guard let self, e.window === self.panel, self.store.conversation.isOpen, self.store.cylinder.count > 1 else { return e }
-          // ⌥↑ / ⌥↓ w polu — poprzednia / następna perspektywa, bez menu (⌃ ze strzałkami to Mission Control).
-          let f = e.modifierFlags
-          if let d = GlaukaPerspectivePicker.stepKey(keyCode: e.keyCode, option: f.contains(.option),
-                                                     control: f.contains(.control), command: f.contains(.command)) {
-            self.stepPerspective(d)
-            return nil
-          }
-          guard e.keyCode == 48, WidgetSettingsStore.app.value.drumTab else { return e }
-          self.stepPerspective(e.modifierFlags.contains(.shift) ? -1 : 1)
-          return nil
-        }
-      }
     } else {
-      store.cylinder = GlaukaCylinder()
-      store.advisors = [Advisor.hostId: .host]
+      store.advisors = []
     }
   }
 
@@ -2099,225 +1375,23 @@ extension GlaukaPetController {
     loop.gallery.list { [weak self] r in
       DispatchQueue.main.async {
         guard let self, case let .success(l) = r else { return }
-        var map: [String: Advisor] = [Advisor.hostId: l.advisors.first(where: \.isHost) ?? .host]
         let on = l.advisors.filter { $0.enabled && !$0.isHost && $0.state == .ready }
           .sorted { ($0.order ?? 99) < ($1.order ?? 99) }
-        for a in on { map[a.id] = a }
-        self.store.advisors = map
-        var c = self.store.cylinder
-        c.setIds([Advisor.hostId] + on.map(\.id))
-        if l.active != c.selectedId, map[l.active] != nil { c.choose(l.active, now: self.nowS) }
-        c.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        self.store.cylinder = c
-        GlaukaPerspectiveMenu.shared.update(advisors: [map[Advisor.hostId]!] + on, active: c.selectedId)
-        self.applyPerspectiveFigure(wave: false)
+        if self.store.advisors != on { self.store.advisors = on }
       }
     }
   }
 
-  /// Przewinięcie nad sową (albo nad bębnem): obrót z zatrzaskiem. `true` = zdarzenie przejęte.
-  fileprivate func scrollOverOwl(_ e: NSEvent) -> Bool {
-    guard loop.galleryOn, store.cylinder.count > 1, let p = panel else { return false }
-    let at = e.locationInWindow
-    let y = p.frame.height - at.y
-    let L = GlaukaPetLayout.self
-    let owl = CGRect(x: store.owlX - L.owl.width / 2, y: store.owlTop, width: L.owl.width, height: L.owl.height)
-    // Otwarty bęben: obrót działa nad postacią i nad całym bębnem (stoi na postaci albo pod nią).
-    let area = store.cylinder.visible
-      ? owl.union(GlaukaCylinderLayout.frame(owlLeft: owl.minX, owlTop: store.owlTop).rect) : owl.insetBy(dx: -4, dy: -4)
-    guard area.contains(CGPoint(x: at.x, y: y)) else { return false }
-    let dy = Double(e.hasPreciseScrollingDeltas ? -e.scrollingDeltaY : -e.scrollingDeltaY * 10)
-    let momentum = e.momentumPhase != []
-    var c = store.cylinder
-    c.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    let clicks = c.scroll(dy: dy, momentum: momentum, now: nowS)
-    if e.phase == .ended || e.phase == .cancelled || e.momentumPhase == .ended || (!e.hasPreciseScrollingDeltas) {
-      c.release(now: nowS)
-    }
-    store.cylinder = c
-    if clicks > 0 { detent(clicks) }
-    return true
-  }
-
-  private func detent(_ clicks: Int) {
-    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-    if WidgetSettingsStore.app.value.soundsOn { TestRun.play(NSSound(named: "Tink")) }
-    persistPerspective()
-  }
-
-  func stepPerspective(_ dir: Int) {
-    guard store.cylinder.count > 1 else { return }
-    var c = store.cylinder
-    c.step(dir, now: nowS)
-    store.cylinder = c
-    detent(1)
-    applyPerspectiveFigure(wave: false)
-    // Runda 3 (K3): nazwa przy postaci na 1,2 s, tylko przy zamkniętej rozmowie.
-    if !store.conversation.isOpen {
-      let short = store.picker.shortName
-      let name = store.needsClaude && store.perspective != nil ? NeedsClaude.advisorName(short) : short
-      store.switchName = name
-      DispatchQueue.main.asyncAfter(deadline: .now() + GlaukaPerspectiveFigure.nameSeconds) { [weak self] in
-        if self?.store.switchName == name { self?.store.switchName = nil }
-      }
-    }
-  }
-
-  func choosePerspective(_ id: String, source: String) {
-    var c = store.cylinder
-    c.choose(id, now: nowS)
-    store.cylinder = c
-    log("glauka.perspective \(id == Advisor.hostId ? "glauka" : "advisor") src=\(source)")
-    persistPerspective()
-    applyPerspectiveFigure(wave: source == "click" || source == "menu")
-  }
-
-  /// Runda 3 (K3): przy widgecie stoi zwierzak aktywnej perspektywy. Doradca bez arkusza (albo z błędem walidacji)
-  /// — zostaje Glauka; nazwę niesie pole i menu. Po wyborze z menu raz machanie (bez Reduce Motion).
-  func applyPerspectiveFigure(wave: Bool) {
-    let advisor = store.perspective
-    let pick = GlaukaPerspectiveFigure.pick(advisorId: advisor?.id, advisorSheet: advisor.flatMap { a in
-      if let s = advisorSheets[a.id] { return s }
-      let s = GlaukaAdvisorLook.sheet(a, pixelWidth: Int(GlaukaPetLayout.owl.width * 2.5))
-      if s == nil { log("widget.pet sheet advisor-invalid") }
-      advisorSheets[a.id] = s
-      return s
-    } ?? nil, hostSheet: store.hostSheet)
-    if store.figureId != pick.id {
-      store.figureId = pick.id
-      store.sheet = pick.sheet
-    } else if store.sheet == nil {
-      store.sheet = pick.sheet
-    }
-    if wave, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-      model.waveOnce(now: nowMs())
-      apply()
-    }
-  }
-
-  /// Wybór trwały: usługa pamięta aktywną perspektywę (`select`); menu paska idzie za nią.
-  private func persistPerspective() {
-    let id = store.cylinder.selectedId
-    GlaukaPerspectiveMenu.shared.active = id
-    loop.gallery.select(id: id) { _ in }
-  }
-
-  fileprivate func cylinderTick(_ t: Double) {
-    var c = store.cylinder
-    if c.tick(now: t) { store.cylinder = c }
-  }
-
-  fileprivate func mutateHandOff(voice: String?) -> String? {
-    var out: String?
-    mutateConversation { c in out = c.handToAdvisor(voice: voice); return [] }
-    return out
-  }
-
-  fileprivate func askAdvisorFromField() {
-    guard let t = mutateHandOff(voice: nil) else { return }
-    askAdvisor(message: t, spoken: false)
-  }
-
-  func askAdvisor(message: String, spoken: Bool, look: GlaukaLookPayload? = nil) {
-    guard let a = store.perspective else { return }
+  /// Pytanie do doradcy idzie do sesji dnia (`from:"advisor", advisorId`) — sesja czyta plik doradcy u siebie; wynik
+  /// jak w rozmowie z sową („Sent to your Superagent · Open”, potem pierwsza linia). Wstrzymany albo nieznany doradca
+  /// = jedno zdanie (409 `advisor-paused|advisor-unknown`).
+  func askAdvisor(id: String, source: String) {
+    guard id != Advisor.hostId else { return }
     if blockedByMissingClaude() { return }
-    guard store.advice.ask(advisorId: a.id, name: a.name, now: nowMs(), fromLook: look != nil) else { return }
-    let question = store.advice.question
-    let words = message.split(whereSeparator: { $0.isWhitespace }).count
-    log("glauka.advice ask voice=\(spoken ? 1 : 0) look=\(look == nil ? 0 : 1) words=\(words)")
-    let body = GlaukaAdvice.askBody(advisorId: a.id, message: message, spoken: spoken,
-                                    lang: store.conversation.inputLang, look: look)
-    loop.gallery.ask(body) { [weak self] r in
-      DispatchQueue.main.async {
-        guard let self else { return }
-        switch r {
-        case let .success(o):
-          log("glauka.advice ready questions=\(o.questions.count) files=\(o.files) recent=\(o.recent)")
-          // Karta zamknięta albo inne pytanie w drodze: opinia nie otwiera karty i nie jest czytana na głos.
-          guard self.store.advice.answered(o, question: question) else { log("glauka.advice late dropped"); return }
-          if spoken, !o.say.isEmpty { _ = WidgetVoice.shared.speakGlauka(o.say, lang: self.store.conversation.inputLang) }
-        case let .failure(f):
-          log("glauka.advice fail \(f)")
-          self.store.advice.failed(f, question: question)
-        }
-      }
+    log("glauka.advisor session src=\(source)")
+    let ticket = openForSession()
+    client.openSession(.advisor(id: id, text: nil)) { [weak self] r in
+      DispatchQueue.main.async { self?.superagentArrived(r, ticket: ticket) }
     }
-  }
-
-  /// „Draft this with Glauka”: opinia jako materiał → istniejąca karta szkicu pod wcięciem; wysyła człowiek.
-  fileprivate func draftFromAdvice(_ o: AdvisorOpinion) {
-    log("glauka.draft ask origin=advice")
-    store.advice.dismiss()
-    let request = cardStore.card.begin(now: nowMs())
-    loop.client.adviceDraft(opinionId: o.id, message: GlaukaAdvice.draftMessage(o),
-                            conversationId: store.conversation.conversationId) { [weak self] r in
-      DispatchQueue.main.async { self?.draftReply(r, request: request) }
-    }
-    loopSync()
-  }
-}
-
-/// Galeria 2A: „Perspective ▸” w menu paska — włączeni doradcy (nazwy) i aktywna perspektywa.
-final class GlaukaPerspectiveMenu {
-  static let shared = GlaukaPerspectiveMenu()
-  private(set) var advisors: [Advisor] = []
-  var active: String = Advisor.hostId
-  /// Brak Claude Code (z `GET /api/capabilities`): doradcy w menu paska są wyszarzeni.
-  var needsClaude = false
-
-  func update(advisors: [Advisor], active: String) { self.advisors = advisors; self.active = active }
-  /// Nazwy doradców bez Glauki (układ menu dokłada „Glauka” sam); puste = brak pozycji.
-  var names: [String] { advisors.filter { !$0.isHost }.map(\.name) }
-  var activeName: String { advisors.first { $0.id == active }?.name ?? "Glauka" }
-  func id(forName n: String) -> String? { n == "Glauka" ? Advisor.hostId : advisors.first { $0.name == n }?.id }
-}
-
-/// Klawisze pętli Look i szkicu: lokalny monitor aplikacji. Co przechodzi, rozstrzyga `GlaukaLoopKeyPolicy.routes`
-/// (karta: wszystko; postać: przy pętli; inne okno: tylko Esc przy trwającym Look). Jedno spięcie dla aplikacji
-/// i uprzęży (droga zdarzeń sprawdzana na prawdziwych `NSEvent`).
-enum GlaukaLoopKeyRoute {
-  static func install(source: @escaping (NSWindow?) -> GlaukaLoopKeyPolicy.Source,
-                      state: @escaping () -> (loopShown: Bool, lookActive: Bool),
-                      handle: @escaping (NSEvent) -> Bool) -> Any? {
-    NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
-      let st = state()
-      let mods = !e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
-      guard GlaukaLoopKeyPolicy.routes(keyCode: e.keyCode, modifiers: mods, source: source(e.window),
-                                       loopShown: st.loopShown, lookActive: st.lookActive) else { return e }
-      return handle(e) ? nil : e
-    }
-  }
-
-  /// Budzenie karty z odpowiedzi rozmowy: co budzi, rozstrzyga `GlaukaLoopKeyPolicy.wakes` (wyłącznie lewy przycisk myszy
-  /// w oknie karty). Klawiatura dana panelowi karty programowo (Look, oddanie klawiatury przez rozmowę) karty nie budzi.
-  /// Zdarzenie idzie dalej.
-  static func installWake(isCard: @escaping (NSWindow?) -> Bool, wake: @escaping () -> Void) -> Any? {
-    NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { e in
-      if let kind = wakeEvent(e.type), GlaukaLoopKeyPolicy.wakes(kind, inCard: isCard(e.window)) { wake() }
-      return e
-    }
-  }
-
-  static func wakeEvent(_ type: NSEvent.EventType) -> GlaukaLoopKeyPolicy.WakeEvent? {
-    type == .leftMouseDown ? .leftMouseDown : nil
-  }
-
-  /// Klawisz z `NSEvent` dla karty szkicu.
-  static func cardKey(_ e: NSEvent, editEmpty: Bool) -> GlaukaCardKey {
-    GlaukaCardKey(keyCode: e.keyCode, isRepeat: e.isARepeat, command: e.modifierFlags.contains(.command), editEmpty: editEmpty)
-  }
-
-  /// Klawisz poza Look (część `loopKey`): Esc → `escape`, klawisz należący do karty → `apply`. true = obsłużone. Ta sama
-  /// funkcja w aplikacji i w uprzęży, więc droga Entera do karty jest sprawdzana na prawdziwych `NSEvent`.
-  static func cardRoute(_ e: NSEvent, edit: String, escape: () -> Void, apply: (GlaukaCardKey) -> Void) -> Bool {
-    cardRoute(e, editEmpty: GlaukaCardKey.editEmpty(keyCode: e.keyCode, edit: edit), escape: escape, apply: apply)
-  }
-
-  static func cardRoute(_ e: NSEvent, editEmpty: Bool, escape: () -> Void, apply: (GlaukaCardKey) -> Void) -> Bool {
-    if e.keyCode == 53 { escape(); return true }
-    let k = cardKey(e, editEmpty: editEmpty)
-    guard GlaukaDraftCard.owns(k) else { return false }
-    apply(k)
-    return true
   }
 }

@@ -1,6 +1,7 @@
 /** Test stand-in for the `claude` binary of the agent that answers other people (Superagent): a small shell script
  *  that records what it was given (arguments, environment, working directory, stdin, and the data file of past
- *  sessions with its mode) in its own folder and prints a recorded `--output-format json` result. It never runs a
+ *  sessions with its mode) in its own folder and prints a recorded result event (etap 6: `stream-json`; the events of
+ *  `stream.jsonl` first, when a test wrote them). It never runs a
  *  model or a real Claude Code. Its behaviour comes from files next to it: `result.json` is printed (or
  *  `result-<n>.json` for the n-th run, counted from 1); `mode` = `replay` (default), `sleep` (a 30 s sleep in the
  *  process group), `big` (400 kB of output) or `fail` (exit code 3, nothing printed).
@@ -14,8 +15,11 @@ export interface FakeClaude {
   dir: string;
   bin: string;
   mode(m: "replay" | "sleep" | "big" | "fail"): void;
-  /** The structured output of every run (or only of run `n`). */
-  answer(out: { verdict: string; text: string; project?: string }, n?: number): void;
+  /** The structured output of every run (or only of run `n`): WP-SUPERAGENT-CC §6.2 `{text, knows, source}` (any
+   *  other object is printed as it is, for tests of a malformed answer). */
+  answer(out: { text: string; knows: boolean; source?: string | null } | Record<string, unknown>, n?: number): void;
+  /** Etap 6: events printed before the result of every run (`stream-json` lines; none by default). */
+  stream(events: object[] | string): void;
   runs(): FakeClaudeRun[];
 }
 
@@ -42,16 +46,18 @@ export function writeFakeClaude(dir: string): FakeClaude {
     "  sleep) /bin/sleep 30 ;;",
     "  big) /usr/bin/yes xxxxxxxxxxxxxxx | /usr/bin/head -c 400000 ;;",
     "  fail) exit 3 ;;",
-    '  *) if [ -f "$D/result-$N.json" ]; then /bin/cat "$D/result-$N.json"; else /bin/cat "$D/result.json"; fi ;;',
+    '  *) if [ -f "$D/stream.jsonl" ]; then /bin/cat "$D/stream.jsonl"; fi',
+    '     if [ -f "$D/result-$N.json" ]; then /bin/cat "$D/result-$N.json"; else /bin/cat "$D/result.json"; fi ;;',
     "esac",
     "",
   ].join("\n"));
   chmodSync(bin, 0o755);
-  writeFileSync(join(dir, "result.json"), resultOf({ verdict: "answer", text: "It is a small README." }));
+  writeFileSync(join(dir, "result.json"), resultOf({ text: "It is a small README.", knows: true, source: null }));
   return {
     dir, bin,
     mode: (m) => writeFileSync(join(dir, "mode"), m),
     answer: (out, n) => writeFileSync(join(dir, n ? `result-${n}.json` : "result.json"), resultOf(out)),
+    stream: (events) => writeFileSync(join(dir, "stream.jsonl"), typeof events === "string" ? events : events.map((e) => `${JSON.stringify(e)}\n`).join("")),
     runs: () => readdirSync(dir).filter((f) => f.startsWith("run-")).map((f) => {
       const r = join(dir, f);
       const read = (n: string) => (existsSync(join(r, n)) ? readFileSync(join(r, n), "utf8") : "");

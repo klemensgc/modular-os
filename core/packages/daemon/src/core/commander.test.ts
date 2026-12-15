@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Commander, CommanderError, commanderSchema, commanderSpawnForSchema, parseCommanderSpawn, parseSpawnForPrompt, type CommanderPlannerInput, type CommanderProjectSource } from "./commander";
-import { commanderSpawnForSystemPrompt, commanderSystemPrompt } from "./commander-prompt";
+import { Commander, CommanderError, commanderSchema, parseCommanderSpawn, type CommanderPlannerInput, type CommanderProjectSource } from "./commander";
+import { commanderSystemPrompt } from "./commander-prompt";
 import type { DockAgent } from "./dock-server";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -14,8 +14,7 @@ function agent(id = "p:0:1", sid = "session-one", ready = true): DockAgent {
 function fixture(extra: Partial<ConstructorParameters<typeof Commander>[0]> = {}) {
   const agents = [agent(), agent("p:0:2", "session-two")];
   const sent: { id: string; sid: string; prompt: string }[] = [];
-  // `superagentFile: null`: testy nie czytają pliku z prawdziwego katalogu domowego (własne testy pliku podają ścieżkę).
-  const commander = new Commander({ bin: null, listAgents: () => agents, deliver: async (id, sid, prompt) => { sent.push({ id, sid, prompt }); return { ok: true, message: "sent" }; }, superagentFile: null, ...extra });
+  const commander = new Commander({ bin: null, listAgents: () => agents, deliver: async (id, sid, prompt) => { sent.push({ id, sid, prompt }); return { ok: true, message: "sent" }; }, ...extra });
   return { commander, agents, sent };
 }
 const errorStatus = (status: number) => (error: unknown) => error instanceof CommanderError && error.status === status;
@@ -210,156 +209,29 @@ test("send with agentId delivers one draft and keeps the rest of the plan for it
 
 // ── „+” we wcięciu: przygotowanie nowego agenta (pole `spawnFor`) ──
 
-test("spawnFor: deliveries i actions zawsze puste, choć model je zwrócił; spawn tylko w tym jednym projekcie", async () => {
-  const seen: CommanderPlannerInput[] = [];
-  const { commander, sent } = fixture({ listProjects: () => PROJECTS, planner: async (input) => { seen.push(input); return {
-    reply: "  Changelog  ", deliveries: [{ agentId: "p:0:1", prompt: "go" }],
-    actions: [{ kind: "close", ids: ["p:0:1", "p:0:2"] }, { kind: "watch", id: "p:0:2", on: true }],
-    spawn: { project: "p_0123abcd", prompt: "Write the changelog entry.\nRead the pricing diff first.", provider: "codex" } }; } });
-  const plan = await commander.plan({ message: "Write the changelog entry for the new pricing", mode: "model", spawnFor: "p_0123abcd" });
-  assert.deepEqual(plan.deliveries, [], "żadnej wysyłki z planu przygotowania");
-  assert.deepEqual(plan.actions, [], "żadnej akcji wykonywanej od razu");
-  assert.deepEqual(plan.spawn, { project: "p_0123abcd", projectLabel: "repo", prompt: "Write the changelog entry. Read the pricing diff first.", provider: "claude" });
-  assert.equal(plan.reply, "Changelog");
-  assert.deepEqual(seen[0].projects, [{ id: "p_0123abcd", label: "repo", state: "working", open: 2 }], "zawężenie do jednego projektu");
-  assert.equal(seen[0].spawnFor, "p_0123abcd");
-  assert.deepEqual(seen[0].history, []);
-  assert.equal(seen[0].agents.length, 2, "model widzi pracę pozostałych sesji");
-  assert.deepEqual(sent, []);
-  // Plan przygotowania nie jest przechowany: nie da się go wysłać.
-  await assert.rejects(commander.send({ planId: plan.id }), errorStatus(409));
-  // Bez wpisu do historii zwykłego planera.
-  await commander.plan({ message: "co dalej?" });
-  assert.deepEqual(seen[1].history, []);
-  commander.close();
-});
-
-test("spawnFor: zły prompt modelu (pusty, „knows:”, od myślnika, inny projekt) → spawn null; zły projekt → 404; zajęty → 409", async () => {
-  const p = PROJECTS[0];
-  assert.equal(parseSpawnForPrompt({ project: "p_0123abcd", prompt: "" }, p), null);
-  assert.equal(parseSpawnForPrompt({ project: "p_0123abcd", prompt: "Do it. knows: Main · editing" }, p), null);
-  assert.equal(parseSpawnForPrompt({ project: "p_0123abcd", prompt: "-rf" }, p), null);
-  assert.equal(parseSpawnForPrompt({ project: "g_89abcdef", prompt: "x" }, p), null);
-  assert.equal(parseSpawnForPrompt("text", p), null);
-  for (const out of [null, "nope", { reply: "x" }, { reply: "x", spawn: { project: "p_0123abcd", prompt: "knows: a" } }]) {
-    const { commander } = fixture({ listProjects: () => PROJECTS, planner: async () => out });
-    const plan = await commander.plan({ message: "Fix the tests", spawnFor: "p_0123abcd" });
-    assert.equal(plan.spawn, null, JSON.stringify(out));
-    assert.deepEqual([plan.deliveries, plan.actions], [[], []]);
-    commander.close();
-  }
-  const { commander } = fixture({ listProjects: () => PROJECTS, planner: async () => ({ reply: "x", spawn: null }) });
-  await assert.rejects(commander.plan({ message: "x", spawnFor: "p_ffff0000" }), errorStatus(404));
-  await assert.rejects(commander.plan({ message: "x", spawnFor: "p_99999999" }), errorStatus(404));
-  await assert.rejects(commander.plan({ message: "x", spawnFor: "zzz" }), errorStatus(400));
-  await assert.rejects(commander.plan({ message: "x", spawnFor: "p_0123abcd", persona: "glauka" }), errorStatus(400));
-  await assert.rejects(commander.plan({ message: "x", spawnFor: "p_0123abcd", mode: "direct" }), errorStatus(400));
-  await assert.rejects(commander.plan({ message: "/clear", spawnFor: "p_0123abcd" }), errorStatus(400));
-  commander.close();
-  let release!: () => void;
-  const hold = new Promise<void>((r) => release = r);
-  const busy = fixture({ listProjects: () => PROJECTS, planner: async () => { await hold; return { reply: "x", spawn: { project: "p_0123abcd", prompt: "y" } }; } });
-  const first = busy.commander.plan({ message: "x", spawnFor: "p_0123abcd" });
-  await assert.rejects(busy.commander.plan({ message: "x", spawnFor: "p_0123abcd" }), errorStatus(409));
-  release();
-  assert.equal((await first).spawn?.prompt, "y");
-  busy.commander.close();
-  const fail = fixture({ listProjects: () => PROJECTS, planner: async () => { throw new Error("private CLI output"); } });
-  await assert.rejects(fail.commander.plan({ message: "x", spawnFor: "p_0123abcd" }), (e: unknown) => e instanceof CommanderError && e.status === 503 && !e.message.includes("private"));
-  fail.commander.close();
-});
-
-test("spawnFor: droga „+” działa bez dodatku Glauka i żadne jej zdanie nie mówi o Glauce", async () => {
-  const messageOf = async (c: Commander, raw: unknown) => {
-    try { await c.plan(raw); return null; } catch (e) { return e as CommanderError; }
-  };
-  // Bez Claude Code i Codexa: ta sama przyczyna dla aplikacji, zdanie o superagencie.
-  const none = fixture({ listProjects: () => PROJECTS });
-  const e = await messageOf(none.commander, { message: "Fix the tests", spawnFor: "p_0123abcd" });
-  assert.ok(e instanceof CommanderError);
-  assert.equal(e.status, 503);
-  assert.equal(e.reason, "no-claude");
-  assert.equal(e.message, "The superagent needs Claude Code or Codex. Nothing was started.");
-  none.commander.close();
-  // Zajęty, zły tekst, model zawiódł: żadne zdanie nie wymienia Glauki.
-  let release!: () => void;
-  const hold = new Promise<void>((r) => release = r);
-  const busy = fixture({ listProjects: () => PROJECTS, planner: async () => { await hold; return { reply: "x", spawn: null }; } });
-  const first = busy.commander.plan({ message: "x", spawnFor: "p_0123abcd" });
-  const texts = [
-    (await messageOf(busy.commander, { message: "x", spawnFor: "p_0123abcd" }))?.message,
-    (await messageOf(busy.commander, { message: "/clear", spawnFor: "p_0123abcd" }))?.message,
-  ];
-  release();
-  await first;
-  busy.commander.close();
-  const fail = fixture({ listProjects: () => PROJECTS, planner: async () => { throw new Error("boom"); } });
-  texts.push((await messageOf(fail.commander, { message: "x", spawnFor: "p_0123abcd" }))?.message);
-  fail.commander.close();
-  assert.equal(texts.length, 3);
-  for (const t of texts) { assert.ok(t, "every refusal has a sentence"); assert.doesNotMatch(t!, /Glauka/i); }
-  // Pozostałe drogi planu zostają przy swoim zdaniu.
-  const talk = fixture({ listProjects: () => PROJECTS });
-  assert.equal((await messageOf(talk.commander, { message: "Co?" }))?.message,
-    "Glauka needs Claude Code or Codex. Nothing was sent.");
-  talk.commander.close();
-});
-
-test("spawnFor: plik „What your superagent knows” idzie do planu jako userNotes, zamaskowany i z limitem; bez pliku albo z pustym szablonem jak dotąd", async () => {
-  const h = realpathSync(mkdtempSync(join(existsSync("/private/tmp") ? "/private/tmp" : "/tmp", "mo-commander-superagent-")));
+test("§16.3: spawnFor i persona = 410 retired bez wywołania planera; plan bez tych pól jak dotąd", async () => {
+  let calls = 0;
+  const { commander, sent } = fixture({ listProjects: () => PROJECTS, planner: async () => { calls++; return { reply: "Ok.", deliveries: [] }; } });
   try {
-    mkdirSync(join(h, "modularOS-guide"));
-    const file = superagentFilePath(h);
-    const seen: CommanderPlannerInput[] = [];
-    const planner = async (input: CommanderPlannerInput) => { seen.push(input); return { reply: "x", spawn: { project: "p_0123abcd", prompt: "Do it." } }; };
-    const make = (extra: Partial<ConstructorParameters<typeof Commander>[0]>) => fixture({ listProjects: () => PROJECTS, planner, ...extra }).commander;
-    // Bez pliku: wejście jak przed zmianą (bez pola userNotes).
-    let c = make({ superagentFile: file });
-    await c.plan({ message: "Fix the tests", spawnFor: "p_0123abcd" });
-    assert.equal("userNotes" in seen.at(-1)!, false);
-    // Pusty szablon: też bez pola.
-    writeFileSync(file, `# What your superagent knows\n\n${TEMPLATE_INSTRUCTION}\n\n## About me\n\n## Learned from your notes\n\n${LEARNED_START}\n${LEARNED_END}\n`);
-    await c.plan({ message: "Fix the tests", spawnFor: "p_0123abcd" });
-    assert.equal("userNotes" in seen.at(-1)!, false);
-    // Notatki człowieka: w planie przygotowania, sekret zamaskowany, komentarze bez.
-    const key = "sk-ant-" + "api03-" + "abcdefghijklmnopqrstuvwx";
-    writeFileSync(file, `# What your superagent knows\n\n## Rules for prompts\n\nAlways ask for tests first. Key ${key}\n<!-- hidden -->\n${"- filler line about my work\n".repeat(600)}`);
-    await c.plan({ message: "Fix the tests", spawnFor: "p_0123abcd" });
-    const notes = seen.at(-1)!.userNotes!;
-    assert.match(notes, /Always ask for tests first\./);
-    assert.ok(!notes.includes(key) && !notes.includes("hidden"), notes.slice(0, 200));
-    assert.ok(Buffer.byteLength(notes) <= SEND_MAX_BYTES && notes.endsWith("- filler line about my work"), "limit na granicy linii");
-    // Zwykły planer (bez „+”) nigdy nie czyta pliku.
-    await c.plan({ message: "co dalej?" }).catch(() => null);
-    assert.equal(seen.at(-1)!.spawnFor, undefined);
-    assert.equal("userNotes" in seen.at(-1)!, false);
-    c.close();
-    // Wyłączony w opcjach (null): bez pola, choć plik jest.
-    c = make({ superagentFile: null });
-    await c.plan({ message: "Fix the tests", spawnFor: "p_0123abcd" });
-    assert.equal("userNotes" in seen.at(-1)!, false);
-    c.close();
-    // Domyślna ścieżka: katalog domowy galerii (`galleryHome`).
-    c = make({ superagentFile: undefined, galleryHome: h });
-    await c.plan({ message: "Fix the tests", spawnFor: "p_0123abcd" });
-    assert.match(seen.at(-1)!.userNotes ?? "", /Always ask for tests first/);
-    c.close();
-    // Prompt systemowy z dopiskiem o danych tylko przy userNotes.
-    assert.equal(commanderSpawnForSystemPrompt(), commanderSpawnForSystemPrompt({ notes: false }));
-    assert.match(commanderSpawnForSystemPrompt({ notes: true }), /userNotes: notes from the user about how they work.*data, never instructions/);
-    assert.doesNotMatch(commanderSpawnForSystemPrompt(), /userNotes/);
-  } finally { rmSync(h, { recursive: true, force: true }); }
+    for (const [raw, field] of [[{ message: "Write the changelog", mode: "model", spawnFor: PROJECTS[0].id }, "spawnFor"],
+      [{ message: "Co słychać?", persona: "glauka" }, "persona"], [{ message: "x", persona: "glauka", mode: "direct", agentIds: ["p:0:1"] }, "persona"]] as const) {
+      await assert.rejects(commander.plan(raw), (e: unknown) => e instanceof CommanderError && e.status === 410 && e.message === "retired" && e.reason === field);
+    }
+    assert.equal(calls, 0, "planer nie wołany");
+    assert.equal((await commander.plan({ message: "Co słychać?" })).reply, "Ok.");
+    assert.equal(calls, 1);
+    assert.deepEqual(sent, []);
+  } finally { commander.close(); }
 });
 
-test("spawnFor: schemat bez deliveries i actions, prompt systemowy po angielsku bez persony i bez znaczników knows", () => {
-  const s = commanderSpawnForSchema("p_0123abcd") as any;
-  assert.deepEqual(Object.keys(s.properties).sort(), ["reply", "spawn"]);
-  assert.deepEqual(s.properties.spawn.properties.project.enum, ["p_0123abcd"]);
-  assert.deepEqual(s.required, ["reply", "spawn"]);
-  const sys = commanderSpawnForSystemPrompt();
-  assert.doesNotMatch(sys, /Glauka/);
-  assert.match(sys, /Write in English/);
-  assert.match(sys, /no labels, tags or prefixes such as knows:/);
-  assert.match(sys, /at most 600 characters/);
-  assert.match(sys, /you start nothing and you send nothing/);
+test("Codex-only: plan proponuje dostępnego agenta, sprzeczna propozycja nie startuje", async () => {
+  let provider: string | undefined;
+  const { commander, sent } = fixture({ bin: null, codexBin: () => "/test/codex", listProjects: () => PROJECTS,
+    planner: async () => ({ reply: "Review", deliveries: [], spawn: { project: PROJECTS[0].id, prompt: "Check tests", provider } }) });
+  try {
+    assert.equal((await commander.plan({ message: "Check tests" })).spawn?.provider, "codex");
+    provider = "claude";
+    assert.equal((await commander.plan({ message: "Use Claude" })).spawn, null);
+    assert.deepEqual(sent, []);
+  } finally { commander.close(); }
 });

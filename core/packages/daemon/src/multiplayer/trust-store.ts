@@ -8,9 +8,10 @@
  *
  *  `FileTrustStore` keeps `peers.json` (0600) next to the service; the file is read once at start and only written by
  *  the service afterwards. With seals a record added by hand is read as untrusted, and the seal of a pair also binds its
- *  trust state and `alwaysOpenQuestions`: a pair whose seal is over another state (a pause edited back to active), or
- *  from before states were sealed, is read as paused with questions closed and sealed again that way. A lowering takes
- *  effect at once and is sealed right after; until then the file reads as paused after a restart. */
+ *  trust state, `alwaysOpenQuestions` and "Send without review": a pair whose seal is over another state (a pause
+ *  edited back to active), or from before states were sealed, is read as paused with questions closed and sealed again
+ *  that way; "Send without review" without a seal over it is read as review. A lowering takes effect at once and is
+ *  sealed right after; until then the file reads as paused after a restart (review turned back on keeps the pair). */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import type { PeerInfo } from "../core/peer-guard";
@@ -201,7 +202,9 @@ export class FileTrustStore implements TrustStore {
    *  waiting for the code comparison; `untrustedBy` says why); one whose seal proves the pair but not its state is read
    *  as paused with questions closed (a changed key keeps waiting, and goes back to paused) and sealed again that way
    *  before `load` resolves (written in the background). Only fields the old seal covered are sealed again: the new
-   *  seal changes the state and `alwaysOpenQuestions` only, and only towards less trust. */
+   *  seal changes the state and `alwaysOpenQuestions` only, and only towards less trust. Etap 6: `holdAnswers: false`
+   *  without a seal over it is dropped (the pair reviews again); a seal over it on a pair that reviews again is
+   *  sealed anew without it. */
   async load(ownValid?: (p: PeerRecord) => boolean): Promise<void> {
     const raw = await readJsonFile(this.file.path, this.now) as { v?: number; peers?: unknown[]; removed?: unknown[] } | null;
     const opts = { sandbox: this.sandbox };
@@ -211,9 +214,23 @@ export class FileTrustStore implements TrustStore {
     if (ownValid) for (const p of this.peers) if (p.role === "own" && !ownValid(p)) { p.role = "person"; delete p.ownGrant; }
     if (this.sealer) {
       const reseal: PeerRecord[] = [];
+      let reviewBack = false;
       for (const p of this.peers) {
         if (!TRUSTED_STATES.has(p.state)) continue;
-        const c = this.sealer.check(p);
+        let c = this.sealer.check(p);
+        if (c !== "state") {
+          // Etap 6: "Send without review" counts only under the pair's seal. Without it (a file edited by hand) the pair
+          // reviews again, and nothing else about it changes.
+          if (p.holdAnswers === false) {
+            delete p.holdAnswers;
+            reviewBack = true;
+            c = this.sealer.check(p);
+          } else if (this.sealer.check({ ...p, holdAnswers: false }) === "state") {
+            // Review turned back on (a lowering) before its new seal reached the file: kept as is, sealed again.
+            reseal.push(p);
+            continue;
+          }
+        }
         if (c === "state") continue;
         if (c === "pair") {
           // The pause gets its reason only when this read made it (a pair already paused by a human keeps none).
@@ -234,7 +251,7 @@ export class FileTrustStore implements TrustStore {
         delete p.ownGrant;
       }
       for (const p of reseal) p.pairSeal = await this.sealer.seal({ ...p });
-      if (reseal.length) void this.file.write(this.snapshot);
+      if (reseal.length || reviewBack) void this.file.write(this.snapshot);
     }
     this.restoreExpected();
     this.pruneInvites();
@@ -541,7 +558,9 @@ export class FileTrustStore implements TrustStore {
     return this.touch(p, { alwaysOpenQuestions: false });
   }
 
-  /** On (the agent's answers wait for the person here) lowers and needs nothing; off raises and needs the approval. */
+  /** On (answers to this person wait for the person here: the default) lowers and needs nothing; off ("Send without
+   *  review") raises and needs the approval. Etap 6: off is the only value written (`holdAnswers: false`, sealed with
+   *  the pair when committed); on drops the field, so a pair without it is reviewed. */
   planHold(a: HumanApproval | null, peerId: string, on: boolean): PeerChange {
     if (!on) {
       if (!a) throw new TrustError("no-approval");
@@ -549,7 +568,7 @@ export class FileTrustStore implements TrustStore {
     }
     const p = this.get(peerId);
     const { holdAnswers: _h, ...rest } = p;
-    return this.change(p, on ? { ...rest, holdAnswers: true } : rest);
+    return this.change(p, on ? rest : { ...rest, holdAnswers: false });
   }
 
   /** A pairing message owed to the other Mac (null clears it); written in the background, retried after a restart. */

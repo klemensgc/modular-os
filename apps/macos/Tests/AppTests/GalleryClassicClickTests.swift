@@ -43,7 +43,6 @@ private final class Service: DaemonPoster, @unchecked Sendable {
         return (200, ["ok": true, "advisor": advisors[i]])
       default: return (200, list())
       }
-    case GalleryClient.contextPath: return (200, ["ok": true, "files": [], "skipped": [], "chars": 0, "max": 24000])
     case GlaukaDeskController.workPath: return (200, ["ok": true, "entries": [], "total": 0, "bytes": 0, "projects": []])
     default: return (404, ["ok": false, "error": "old-service"])
     }
@@ -144,5 +143,47 @@ struct GalleryClassicClickTests {
     let (_, h) = rig()
     let ids = Set(h.rows.map(\.id))
     #expect(ids.isDisjoint(with: ["s:prompts", "s:vault", "s:sent"]))
+  }
+
+  /// 2.10.2 P1a: the capabilities of a 2.10.x service (gallery and advisors, no `prompt`) load the list; before, the
+  /// window waited for `prompt` forever („Asking the background service…”, no Try again).
+  @Test func capabilitiesWithoutPromptLoadTheList() throws {
+    let s = Service()
+    s.advisors = [glauka, advisor("offer", "Value", enabled: true)]
+    let c = GlaukaDeskController(port: 47_963, poster: s)
+    let caps = try JSONSerialization.data(withJSONObject: ["commander": ["glauka": ["v": 1, "journal": "on", "gallery": 1, "advisors": 1,
+                                                                                    "prompts": 1, "recent": 1, "vault": 1]]])
+    c.applyCapabilities(.response(status: 200, body: caps))
+    settle { c.gallery.availability == .ready }
+    #expect(c.gallery.availability == .ready)
+    #expect(c.gallery.advisorRows.map(\.id) == ["offer"])
+    #expect(s.count("list") == 1)
+    // The service does not answer: Try again, not an endless wait.
+    let quiet = GlaukaDeskController(port: 47_963, poster: Service())
+    quiet.applyCapabilities(.failed(timeout: true))
+    #expect(quiet.gallery.availability == .unreachable)
+    #expect(GalleryHost(controller: quiet).rows.contains { $0.kind == .retry })
+    // The commander is still starting (no `glauka` block): Try again as well.
+    let starting = GlaukaDeskController(port: 47_963, poster: Service())
+    starting.applyCapabilities(.response(status: 200, body: try JSONSerialization.data(withJSONObject: ["commander": ["name": "Glauka"]])))
+    #expect(starting.gallery.availability == .unreachable)
+  }
+
+  /// 2.10.2 P2: the first row is „Superagent” and its Open (a click) opens the day session; Glauka is no row.
+  @Test func superagentRowOpensTheDaySessionOnClick() {
+    let (_, h) = rig()
+    var opened = 0
+    let saved = GalleryHost.openSuperagent
+    GalleryHost.openSuperagent = { opened += 1 }
+    defer { GalleryHost.openSuperagent = saved }
+    #expect(h.rows.first?.kind == .superagent)
+    #expect(!h.rows.contains { $0.kind == .agent(Advisor.hostId) })
+    h.nav.focus = "superagent"
+    h.key(.enter, isRepeat: false, editing: false)
+    h.key(.space, isRepeat: false, editing: false)
+    #expect(opened == 0, "Enter and space do not start the agent")
+    h.click(.openSuperagent)
+    #expect(opened == 1)
+    #expect(h.nav.screen == .list)
   }
 }

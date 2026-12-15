@@ -1,10 +1,11 @@
 /** GLAUKA-AUTOPILOT etap 1 (projekt §7, §13): prompt Glauki w plikach i licznik wywołań modelu.
  *
  *  Katalog autopilota = `<dirname(journalDir)>/autopilot` (`~/.modular-context/autopilot`, przy MC_DOCK_DIR
- *  `<MC_DOCK_DIR>/autopilot`). Katalogi 0700, pliki 0600. Przy pierwszym użyciu zakłada:
- *  `characters/glauka/persona.md`, `style/style.md` (startery: same komentarze = pusta warstwa),
- *  `rules/rules.en.md` (kopia warstwy 1 z kodu, nadpisywana za każdym razem), `README.md`. Poza `rules/`
- *  niczego nie nadpisuje.
+ *  `<MC_DOCK_DIR>/autopilot`). Katalogi 0700, pliki 0600. Przy pierwszym użyciu zakłada `rules/rules.en.md`
+ *  (notka z kodu, nadpisywana za każdym razem) i `README.md`. Poza `rules/` niczego nie nadpisuje.
+ *  WP-SUPERAGENT-CC §16.4 (2.10.0): warstw 2 i 3 nic w usłudze nie czyta (sowa nie ma własnego promptu), więc
+ *  usługa nie zakłada już ich starterów; pliki z 2.9 zostają nietknięte. Poniższy opis warstw dotyczy API biurka,
+ *  które zostało tylko dla zgodności i testów.
  *
  *  Warstwy 2 (character, ≤ 8 KB) i 3 (style, ≤ 16 KB) są czytane przy każdym wywołaniu: tylko zwykły plik
  *  (lstat + O_NOFOLLOW + porównanie dev/ino, jak `captures.ts`), UTF-8, bez znaków sterujących poza \n i \t.
@@ -144,41 +145,41 @@ export const README = [
   "",
   "Written by modularOS and refreshed on start. If you replace this file with your own text, modularOS leaves it alone.",
   "",
+  "Since modularOS 2.10.0 the owl has no prompt of her own. Talking with Glauka, Look, Prepare, advisor questions and the",
+  "phone go to your Superagent's session of the day; its rules are in ~/modularOS-guide/CLAUDE.md.",
+  "",
   "## Map",
   "",
   "| Path | What | Who changes it |",
   "|---|---|---|",
-  "| `rules/rules.en.md` | Layer 1: the rules from the app's code. A copy to read; overwritten on start, editing it changes nothing. | nobody |",
-  "| `characters/glauka/persona.md` | Layer 2: how Glauka talks to you. Up to 8 KB. | you |",
-  "| `style/style.md` | Layer 3: how you brief agents. Up to 16 KB. | you |",
-  "| `versions/` | Earlier versions of layers 2 and 3 and of advisors (the last 50 each). Restore them in the Agent Gallery. | modularOS |",
-  "| `log/sent-YYYY-MM.jsonl` | Prompts Glauka sent or tried to send after your click. One file per month, the last 12 months, secrets masked, no screenshots. | modularOS |",
-  "| `calls.json` | Model call counter: hourly buckets by kind (talk, drafts, advisors, notes, agent cards, quick checks), last 7 days, and per-agent reads today. | modularOS |",
-  "| `cards/` | What Glauka knows about each agent: one small card per session, secrets masked. | modularOS |",
-  "| `calls.bad-*.json` | A damaged counter moved aside. Safe to delete. | modularOS |",
-  "| `seals.json` | Fingerprints of layers 2 and 3 as last saved in the Agent Gallery. A file edited elsewhere shows \"changed outside the Gallery\". | modularOS |",
+  "| `rules/rules.en.md` | A note that the owl's own rules are retired. Overwritten on start; editing it changes nothing. | nobody |",
   "| `characters/<id>/persona.md` | An advisor: a short header (name, perspective, color, look, vault, recent, context paths) and its first prompt, up to 8 KB. | you |",
   "| `characters/<id>/look/` | Optional advisor art: `sheet.webp`, `card.png`. | you |",
   "| `characters/.trash/` | Deleted advisors. Safe to delete. | modularOS |",
-  "| `gallery.json` | Advisors on the drum, their order, the active one, confirmed prompts and paths, the Recent window. | modularOS |",
+  "| `gallery.json` | Your advisors, their order, the active one, confirmed prompts and paths, the Recent window. | modularOS |",
+  "| `versions/` | Earlier versions of advisors (the last 50 each). Restore them in the Agent Gallery. | modularOS |",
+  "| `cards/` | What modularOS knows about each agent: one small card per session, secrets masked. | modularOS |",
+  "| `calls.json` | Model call counter: hourly buckets by kind (agent cards, quick checks, notes; older kinds stay from earlier versions), last 7 days, and per-agent reads today. | modularOS |",
+  "| `calls.bad-*.json` | A damaged counter moved aside. Safe to delete. | modularOS |",
   "",
-  "## Rules for layers 2 and 3",
+  "## Retired in 2.10.0 (left on disk, never read)",
   "",
-  "- Plain UTF-8 text. Text inside `<!-- -->` is ignored.",
-  "- A file that is too large, has control characters or is a link is ignored, and Glauka uses the built-in version (\"fallback\" in the Agent Gallery).",
+  "- `characters/glauka/persona.md` and `style/style.md`: the old layers 2 and 3 (how Glauka talked, how you briefed agents). Nothing reads them; modularOS does not create them any more. Put what still matters into ~/modularOS-guide/superagent.md.",
+  "- `seals.json`: fingerprints of those two layers.",
+  "- `log/sent-YYYY-MM.jsonl`: prompts Glauka sent in earlier versions.",
+  "- Going back to an older version finds all of them as they were.",
   "",
   "## Rules for advisors",
   "",
-  "- An advisor only advises: it never gets the list of agents and never sends anything. \"Draft this with Glauka\" turns its opinion into a card you send yourself.",
+  "- An advisor only advises: it never gets the list of agents and never sends anything. Its question goes to your Superagent's session of the day after your click.",
   "- A prompt or a path changed outside the Gallery waits until you confirm it there. A new path is never read before that.",
   "- Context paths: text files under your home folder only. Never read: ~/.ssh, ~/.aws, ~/.gnupg, ~/.config, ~/.claude, ~/.codex, ~/Library, .env files, keys, databases, links that lead elsewhere. Keys, e-mails and phone numbers are masked before the model sees anything.",
-  "- Layers 2 and 3 are data under the rules. They never change the rules, the recipients or the answer format.",
   "",
   "## For the workshop",
   "",
-  "- Edit layers 2 and 3 and advisors here or in the Agent Gallery; both read the same files on every model call. No restart needed.",
-  "- The service API (owner only, POST with `X-MC-Dock: 1`): `/api/glauka/prompt` (layers, versions, counter), `/api/glauka/sent` (sent log), `/api/glauka/draft*` (drafts), `/api/glauka/advisors`, `/api/glauka/advisors/context`, `/api/glauka/advisor/ask` (advisors).",
-  "- Screenshots never land here. They live in the capture folder and are deleted right after the model answers or when the service stops.",
+  "- Edit advisors here or in the Agent Gallery; both read the same files. No restart needed.",
+  "- The service API (owner only, POST with `X-MC-Dock: 1`): `/api/glauka/advisors` (advisors).",
+  "- Screenshots never land here. Look puts a copy in the Superagent's folder (`~/modularOS-guide/.modularos/look/`), deletes the original at once and the copy after an hour.",
   "- Test with a sandbox copy (`MC_DOCK_DIR=/private/tmp/...` puts this folder in `<MC_DOCK_DIR>/autopilot`).",
   "",
 ].join("\n");
@@ -264,10 +265,9 @@ export class GlaukaFiles {
     await this.dirSafe(this.dir);
     for (const d of ["characters", "characters/glauka", "style", "rules", "versions"]) await this.dirSafe(join(this.dir, d));
     if (!this.ensured) {
-      // Raz na proces: reguły z kodu (nadpisywane), startery i README tylko gdy ich nie ma.
+      // Raz na proces: reguły z kodu (nadpisywane) i README. WP-SUPERAGENT-CC §16.4 (2.10.0): warstw 2 i 3 nic już nie
+      // czyta, więc usługa nie zakłada ich starterów; pliki z 2.9 zostają nietknięte (wycofanie do 2.9 je odzyska).
       await this.writeAtomic(this.rulesPath(), this.options.rules());
-      await this.createIfMissing(this.path("character"), PERSONA_STARTER);
-      await this.createIfMissing(this.path("style"), STYLE_STARTER);
       await this.refreshReadme();
       this.ensured = true;
     }
@@ -297,7 +297,7 @@ export class GlaukaFiles {
       changedOutside: { character: changedOutside("character", c, seals), style: changedOutside("style", s, seals) } };
   }
 
-  /** Widok okna „Glauka's desk” (§13 `/api/glauka/prompt`). */
+  /** Widok warstw (dawne okno „Glauka's desk”; trasa `/api/glauka/prompt` usunięta w 2.10.0, §16.3). */
   async snapshot(): Promise<{ layers: GlaukaLayerView[]; versions: GlaukaVersionView[]; calls: GlaukaCallsView; dir: string }> {
     await this.serial(() => this.ensure());
     const layers: GlaukaLayerView[] = [];
@@ -581,11 +581,6 @@ export class GlaukaFiles {
     try { st = await lstat(d); } catch { throw new GlaukaFilesError(500, "io"); }
     if (!st.isDirectory()) throw new GlaukaFilesError(500, "not-dir");
     if ((st.mode & 0o777) !== 0o700) { try { await chmod(d, 0o700); } catch { throw new GlaukaFilesError(500, "io"); } }
-  }
-
-  private async createIfMissing(path: string, text: string): Promise<void> {
-    try { await lstat(path); return; } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") return; }
-    await this.writeAtomic(path, text);
   }
 
   /** tmp (O_EXCL, O_NOFOLLOW, 0600) w tym samym katalogu → rename. Rename podmienia też dowiązanie (nie idzie za nim). */

@@ -2,8 +2,9 @@
 //   · mikrofon (DT-8): klik → `WidgetVoiceModel` → `VoiceBridge.widgetStart/Stop` (widget = trzeci właściciel jedynego
 //     nagrania, `VoiceOwner.widget`; te same zgody, silniki i limit `maxMs`, `.deny` mikrofonu `WKWebView` bez zmian);
 //     zdarzenia nagrania wracają tu przez `VoiceWidgetSink` zamiast do strony;
-//   · Glauka (DT-9): tekst nagrania → `CommanderClient.plan` (`X-MC-Dock: 1`, bez `Origin`, bez ponawiania); akcje
-//     close/watch wykonał już demon (Undo 5 s), `deliveries` i `spawn` czekają na klik w karcie;
+//   · Glauka (DT-9 → WP-SUPERAGENT-CC §16.2, A-T5): tekst nagrania → sesja dnia Superagenta
+//     (`POST /api/superagent/session {from:"owl", text, voice:true}`), dymek „Sent to your Superagent.”; bez planu
+//     komendanta i bez persony (karty send/start zostają tylko dla odpowiedzi sprzed zmiany);
 //   · czytanie (DT-10): odpowiedź → `SpeechCoordinator` (`SpeechReader`); start nagrania ucisza syntezator i blokuje
 //     mówienie do końca nagrania (R4); wyłącznik `speechEnabled` (Ustawienia, DT-19); komentarze Glauki nieczytane;
 //   · dymek i karty (DT-11): `BubbleModel` + takt 250 ms, gdy dymek odlicza albo czeka na schowanie;
@@ -97,10 +98,6 @@ final class WidgetVoice: ObservableObject, VoiceWidgetSink, @unchecked Sendable 
   private var testing = false
   private var port = AppConfig.paths.port
   private var client = CommanderClient(poster: LocalDaemonPoster(port: AppConfig.paths.port))
-  /// Autopilot etap 1 (projekt §4 w. 8): pytania z mikrofonu wiersza dyktowania też idą rozmową Glauki — własny wątek
-  /// (`conversationId`, 20 min bez pytania = nowy), `persona:"glauka"`, `surface:"widget"`.
-  private var dictationThread = GlaukaThread.newId()
-  private var dictationAt: Double = 0
   private var ticker: Timer?
   private var installed = false
 
@@ -414,23 +411,25 @@ final class WidgetVoice: ObservableObject, VoiceWidgetSink, @unchecked Sendable 
   private func ask(_ text: String, cutAtLimit: Bool) {
     bubble.asking(now: Touch.now(), text: text)
     log("widget.ask\(cutAtLimit ? " too-long" : "")")
-    let t0 = Touch.now()
-    if dictationAt > 0, t0 - dictationAt > GlaukaThread.ttlMs { dictationThread = GlaukaThread.newId() }
-    dictationAt = t0
-    client.plan(text, conversationId: dictationThread, surface: "widget") { [weak self] r in
+    SuperagentSessionClient.open(.owl(text, voice: true), poster: client.poster) { [weak self] r in
       DispatchQueue.main.async {
         guard let self else { return }
         self.mic.answered()
         let t = Touch.now()
         switch r {
-        case let .success(reply): self.apply(self.bubble.planned(reply, now: t))
-        case let .failure(f):
-          Telemetry.noteError(site: .glaukaPlan, class: Telemetry.errorClass(f))
-          self.apply(self.bubble.planFailed(f, now: t))
+        case .success: self.apply(self.bubble.superagentSent(now: t, at: Date().timeIntervalSince1970 * 1000))
+        case let .failure(f): self.apply(self.bubble.superagentFailed(f, now: t))
         }
         self.syncTicker()
       }
     }
+  }
+
+  /// A-T5: migawka `/api/agents` (pole sesji dnia) po wysłaniu głosu — odpowiedź Superagenta w dymku i na głos.
+  func superagentSnapshot(_ data: Data) {
+    guard bubble.superagentSentAt != nil else { return }
+    apply(bubble.superagentReply(SuperagentSessionClient.view(agentsJSON: data), now: Touch.now()))
+    syncTicker()
   }
 
   // MARK: dymek i karty (DT-11)
@@ -447,11 +446,12 @@ final class WidgetVoice: ObservableObject, VoiceWidgetSink, @unchecked Sendable 
     syncTicker()
   }
 
-  /// Poprawka słowami do wybranego szkicu (`⇥` → wiersz pytania → `↵ tell Glauka`): nowe pytanie do Glauki.
-  func tellGlauka(_ text: String, about name: String?) {
+  /// Słowa z wiersza pytania (`⇥` → `↵ tell Glauka`): tura sesji dnia Superagenta, jak każde pytanie do sowy
+  /// (2.10.0: szkiców Glauki już nie ma, więc tekst idzie bez dopisku o szkicu).
+  func tellGlauka(_ text: String) {
     let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !t.isEmpty else { return }
-    ask(name.map { "About the draft for \($0): \(t)" } ?? t, cutAtLimit: false)
+    ask(t, cutAtLimit: false)
   }
 
   func cancelCard() {

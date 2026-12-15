@@ -53,6 +53,7 @@ private final class Touches: @unchecked Sendable {
 /// Usługa w pamięci: `/api/onboarding` odpowiada stanem Learn i podglądem z dwoma plikami promptów.
 private final class Service: DaemonPoster, @unchecked Sendable {
   let t: Touches
+  var claudeAvailable = true
   var learn: [String: Any] = ["phase": "idle", "consented": false]
   init(_ t: Touches) { self.t = t }
 
@@ -60,7 +61,7 @@ private final class Service: DaemonPoster, @unchecked Sendable {
     let b = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
     let op = b["op"] as? String ?? ""
     t.hit("op " + op)
-    var out: [String: Any] = ["ok": true, "learn": learn, "claude": ["available": true]]
+    var out: [String: Any] = ["ok": true, "learn": learn, "claude": ["available": claudeAvailable]]
     if op == "learn-preview" {
       out["empty"] = false
       out["sources"] = [["id": "claude", "path": "/tmp/atrapa", "files": 2, "bytes": 2048]]
@@ -125,6 +126,11 @@ private func hooksDoc(_ call: HooksCall) -> HooksDocument {
     if case let .uninstall(dry, _) = call { t.hit(dry ? "hooks undo preview" : "hooks undo") }
     return .success(hooksDoc(call))
   } }
+  cs.linkCli = { { call in
+    guard case let .install(dry, _) = call else { return .failure(.timeout) }
+    return .success(HooksDocument(command: .install, dryRun: dry, result: dry ? .preview : .installed, exitCode: 0,
+                                  expect: String(repeating: "b", count: 64)))
+  } }
   cs.recheck = {}
   cs.get = { _, _, done in DispatchQueue.main.async { done(.response(status: 404, body: Data())) } }
   cs.codexDir = { codex }
@@ -184,6 +190,37 @@ private let forbidden = ["start service", "hooks write", "hooks undo", "terminal
                          "open tailscale", "set up", "quit", "plus", "guide field", "choose"]
 
 extension HubAddFolderTests {
+  /// Bez ~/.codex i bez Claude usługa najpierw proponuje instalację. Odpowiedź PATH z kroku Connect
+  /// natychmiast aktualizuje listę Huba, także gdy nie było kolejnego odczytu stanu usługi.
+  @MainActor @Test func codexTylkoWPathAktualizujePierwszaListe() async {
+    let savedHub = HubController.sources
+    let savedConnect = ConnectController.sources
+    let t = Touches()
+    let svc = Service(t)
+    svc.claudeAvailable = false
+    let c = controller(t, svc, Mem(), codex: false)
+    defer {
+      c.connect.stop()
+      ConnectController.sources = savedConnect
+      HubController.sources = savedHub
+    }
+    c.classic = true
+    HubController.sources.claudeInstalled = { false }
+    HubController.sources.service = { _ in .running }
+    c.poll()
+    #expect(await waitFor { c.facts.claude == false })
+    func step(_ id: FirstLaunchStep) -> FirstLaunchRow? { c.first.steps.first { $0.id == id.rawValue } }
+    #expect(c.first.requirement == HubCopy.claudeRequired && step(.connect)?.button?.label == HubCopy.installClaude)
+    ConnectController.sources.detectCodex = { done in done(true) }
+    c.connect.start()
+    #expect(c.facts.codexOnly && c.connect.flow.codexFound && c.first.requirement == HubCopy.claudeMissingCodex)
+    #expect(step(.connect)?.button?.label == HubCopy.connectAction)
+    HubController.sources.hooks = { .current }
+    c.serviceChanged()
+    #expect(step(.firstAgent)?.button?.action == .showMe && step(.firstAgent)?.button?.enabled == true)
+    #expect(t.log.allSatisfy { !forbidden.contains($0) })
+  }
+
   /// Prawdziwe okno „Get started”: na każdym ekranie z przyciskiem zgody albo zmiany na Macu klawisze nie dają żadnej
   /// akcji. Pada po przywróceniu `.keyboardShortcut(.defaultAction)` na stopce ekranu kroku (Learn) albo Connect.
   @Test func klawiszeNieWyrazajaZgodyAniZmianyWOknieGetStarted() async throws {

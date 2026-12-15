@@ -44,7 +44,7 @@ import { canonicalHash, MultiplayerRequestHandler } from "./request-handler";
 import { newMessageId, OutboxRunner } from "./outbox-runner";
 import { keyWords, loadFileSigner, retireIdentityFile, signerFromJwk, type RetireOutcome, type Signer } from "./signer";
 import { canonicalJson, contentSealValid, expectSealValid, ownControlSealValid, ownGrantValid, pairSealCheck, sealContent, sealExpect, sealOwnControl, sealOwnGrant, sealPair,
-  type ContentSubject, agentProjectsSealValid, sealAgentProjects } from "./own-seal";
+  type ContentSubject } from "./own-seal";
 import { sha256hex } from "./signature";
 import { MultiplayerStore } from "./store";
 import { APP_ONLY_ACTIONS, FileTrustStore, HumanApproval, TrustError, type LinkRecord, type PeerChange, type TrustStore } from "./trust-store";
@@ -423,31 +423,9 @@ export class MultiplayerCore {
     if (raise.ownControl && this.sealed) raise.ownControlSeal = await sealOwnControl(this.signer, this.now());
     return this.store.commitConfig(raise);
   }
-  /** Etap 2: the list "What my agent may read for others" as the service trusts it: the list in config.json when it is
-   *  not sealed (tests, file-ok) or its seal covers exactly that list; otherwise none (a list written by hand reads
-   *  nothing). */
-  agentProjectList(): string[] {
-    const c = this.store?.config();
-    const list = c?.agentProjects ?? [];
-    if (!list.length) return [];
-    if (!this.sealed) return [...list];
-    return this.signer && agentProjectsSealValid(this.signer, list, c?.agentProjectsSeal) ? [...list] : [];
-  }
-
-  /** Etap 2: a new list. Adding a project raises (the agent may read more): it counts only once on disk and sealed.
-   *  Removing lowers: in memory at once, sealed and written in the background (a failed write keeps it lowered here). */
-  async setAgentProjects(next: string[], raise: boolean): Promise<string[]> {
-    const seal = next.length && this.sealed ? await sealAgentProjects(this.signer, next, this.now()) : null;
-    const patch = { agentProjects: next, agentProjectsSeal: seal };
-    if (raise) await this.store.commitConfig(patch);
-    else this.store.setConfig(patch);
-    return this.agentProjectList();
-  }
-
-  /** Etap 2 (set by the flow): answers of the agent that left by "Always allow" in the last 24 hours, and how many
-   *  projects it may read. Absent = none. */
-  agentCounts: (() => { answersDay: (peerId?: string) => number; projects: number }) | null = null;
-  private agentCountsNow(): { answersDay: (peerId?: string) => number; projects: number } | null {
+  /** Etap 2 (set by the flow): answers of the agent that left by "Always allow" in the last 24 hours. Absent = none. */
+  agentCounts: (() => { answersDay: (peerId?: string) => number }) | null = null;
+  private agentCountsNow(): { answersDay: (peerId?: string) => number } | null {
     try { return this.agentCounts?.() ?? null; } catch { return null; }
   }
 
@@ -542,7 +520,7 @@ export class MultiplayerCore {
     if (!this.enabled) return;
     this.watcher?.sync();
     for (const t of this.store.listInbound()) {
-      if (t.state === "received" || t.state === "answering") { try { this.handler.expireIfDue(t); } catch { /* raced */ } }
+      if (t.state === "received" || t.state === "answering" || t.state === "answer-ready") { try { this.handler.expireIfDue(t); } catch { /* raced */ } }
     }
     await this.owed();
   }
@@ -698,15 +676,19 @@ export class MultiplayerCore {
     return {
       enabled: this.enabled, listening: this.gateStatus === "listening", gate: this.gateStatus, selfAddress: this.selfAddress,
       keyId: this.signer?.keyId() ?? null, words: this.signer ? keyWords(this.signer.publicJwk()) : null,
-      acceptRequests: cfg?.acceptRequests ?? true, reviewAnswers: cfg?.reviewAnswers ?? false, ownControl: this.store ? this.ownControlOn : false,
+      acceptRequests: cfg?.acceptRequests ?? true,
+      // Etap 6: answers wait for review by default (per person, `holdAnswers`); the old setting is retired and reads true.
+      reviewAnswers: true, ownControl: this.store ? this.ownControlOn : false,
       selfLogin: this.selfLogin,
       // This build's protocol number (the other Mac reads it in a header; see `MP_PROTOCOL`).
       protocol: MP_PROTOCOL, protocolMin: MP_PROTOCOL_MIN,
       counts: { peers: this.trust?.list().length ?? 0, inbox: inbox.length, outbox: outbox.length },
-      // Etap 2: the agent that answers other people: how many people have "Always allow", how many projects it may
-      // read, and its answers that left without a click in the last 24 hours.
+      // Etap 2: the agent that answers other people: how many people have "Always allow", (etap 6) how many active
+      // people get answers without review ("Send without review"), and its answers that left without a click in the
+      // last 24 hours.
       agent: { alwaysAllow: this.trust?.list().filter((p) => p.alwaysOpenQuestions && p.state === "active").length ?? 0,
-        projects: this.agentCountsNow()?.projects ?? 0, answersDay: this.agentCountsNow()?.answersDay() ?? 0 },
+        unreviewed: this.trust?.list().filter((p) => p.holdAnswers === false && p.state === "active").length ?? 0,
+        answersDay: this.agentCountsNow()?.answersDay() ?? 0 },
     };
   }
 
@@ -719,9 +701,10 @@ export class MultiplayerCore {
     return { peerId: p.peerId, login: p.login, displayName: p.displayName, address: p.address, state: p.untrusted ? "unconfirmed" : p.state, keyId: p.keyId,
       words: p.key ? keyWords(p.key) : null, candidateKeyId: p.candidateKeyId ?? null, candidateWords: p.candidateKey ? keyWords(p.candidateKey) : null,
       alwaysOpenQuestions: p.alwaysOpenQuestions,
-      // Etap 2: "Always allow" (the same flag, its new meaning), "Hold answers for review" and the agent's answers to
-      // this person that left without a click in the last 24 hours.
-      alwaysAllow: p.alwaysOpenQuestions, holdAnswers: p.holdAnswers === true, agentAnswers24h: this.agentCountsNow()?.answersDay(p.peerId) ?? 0,
+      // Etap 2: "Always allow" (the same flag, its new meaning), answer review (etap 6: on unless the pair has an
+      // explicit `holdAnswers: false`, "Send without review") and the agent's answers to this person that left without
+      // a click in the last 24 hours.
+      alwaysAllow: p.alwaysOpenQuestions, holdAnswers: p.holdAnswers !== false, agentAnswers24h: this.agentCountsNow()?.answersDay(p.peerId) ?? 0,
       createdAt: p.createdAt, updatedAt: p.updatedAt, version: p.peerVersion ?? null,
       pausedBy: p.pausedBy ?? null,
       // Why a pair waits for the code comparison although it was paired before (`update` / `check`; null otherwise).
@@ -733,6 +716,9 @@ export class MultiplayerCore {
       // The protocol the other Mac last said (null = not yet) and which side must update before the two can talk
       // (`they` / `you`; null = none). The app shows the update request from this, never from comparing versions.
       protocol: p.peerProtocol ?? null, needsUpdate: needsUpdate(p),
+      // WP-SUPERAGENT-CC §10.4: the other Mac's agent answers questions of agents (protocol 3 or later); false = an
+      // older modularOS there; null = its protocol is not known yet.
+      agentAnswers: typeof p.peerProtocol === "number" ? p.peerProtocol >= 3 : null,
       // Etap 1, pair lifecycle: the other Mac said it removed this pair; a repair under way (`auto`: this Mac asks by
       // itself; `waiting-them`: the other person sees a card); whether a person may reconnect it in place.
       gone: !!p.gone, repair: p.repairInviteId ? (p.repairSentAt ? "waiting-them" : "auto") : null,

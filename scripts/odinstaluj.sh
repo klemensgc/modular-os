@@ -296,20 +296,27 @@ zdejmij_polecenie_usluga() {
   esac
 }
 
-# Polecenie /ask dla Claude Code (etap 4): skill skills/ask/SKILL.md i hook PreSkillShellCommand w settings.json.
-# Z usługą: `ask-link uninstall --json` (settings.json wraca bajt w bajt, póki nikt go nie zmienił). Bez usługi: tylko
-# skill ze znacznikiem i treścią równą SKILL_TEXT z ask-link/texts.ts; wpis hooka (adres /ask/typed) zostaje ze
-# zdaniem dla osoby (bez usługi hook i tak niczego nie blokuje).
+# Polecenie /ask dla Claude Code (etap 4): skill skills/ask/SKILL.md i hook PreSkillShellCommand w settings.json;
+# etap 6: także skill Codexa <CODEX_HOME albo ~/.codex>/skills/ask/SKILL.md (własny znacznik, bez hooka).
+# Z usługą: `ask-link uninstall --json` (settings.json wraca bajt w bajt, póki nikt go nie zmienił; zdejmuje oba skille).
+# Bez usługi: tylko skille ze znacznikiem i treścią równą SKILL_TEXT / CODEX_SKILL_TEXT z ask-link/texts.ts; wpis hooka
+# (adres /ask/typed) zostaje ze zdaniem dla osoby (bez usługi hook i tak niczego nie blokuje).
 SKILL_ASK="$CLAUDE_DIR/skills/ask/SKILL.md"
+KATALOG_ASK_CODEX="${CODEX_HOME:-$HOME/.codex}"
+if [ "$KATALOG_ASK_CODEX" = "$HOME/.codex" ] && [ -f "$HOME/.agents/skills/ask/SKILL.md" ]; then
+  KATALOG_ASK_CODEX="$HOME/.agents"
+fi
+SKILL_ASK_CODEX="$KATALOG_ASK_CODEX/skills/ask/SKILL.md"
 TEKSTY_ASK="$ROOT/core/packages/daemon/src/ask-link/texts.ts"
+# $1: nazwa tablicy (SKILL_TEXT albo CODEX_SKILL_TEXT), $2: nazwa jej znacznika (SKILL_MARKER albo CODEX_SKILL_MARKER).
 szablon_ask() {
   [ -f "$TEKSTY_ASK" ] || return 1
-  local znacznik
-  znacznik=$(sed -n 's/^export const SKILL_MARKER = "\(.*\)";$/\1/p' "$TEKSTY_ASK")
-  awk -v znacznik="$znacznik" '$0 == "export const SKILL_TEXT = [" { on = 1; next }
+  local tablica="${1:-SKILL_TEXT}" nazwa="${2:-SKILL_MARKER}" znacznik
+  znacznik=$(sed -n "s/^export const $nazwa = \"\(.*\)\";\$/\1/p" "$TEKSTY_ASK")
+  awk -v znacznik="$znacznik" -v tablica="export const $tablica = [" -v nazwa="$nazwa" '$0 == tablica { on = 1; next }
     on && /^\]\.join\(/ { exit }
     on { s = $0; sub(/^ +/, "", s); sub(/,$/, "", s)
-         if (s == "SKILL_MARKER") s = znacznik
+         if (s == nazwa) s = znacznik
          else { sub(/^"/, "", s); sub(/"$/, "", s); gsub(/\\"/, "\"", s) }
          printf "%s%s", (n++ ? "\n" : ""), s }' "$TEKSTY_ASK"
 }
@@ -320,6 +327,14 @@ zdejmij_ask_po_znaczniku() {
       rmdir -- "$(dirname "$SKILL_ASK")" 2>/dev/null || true
     else
       zmieniony_zostaje "$SKILL_ASK"
+    fi
+  fi
+  if [ ! -L "$KATALOG_ASK_CODEX" ] && [ ! -L "$KATALOG_ASK_CODEX/skills" ] && [ -f "$SKILL_ASK_CODEX" ] && [ ! -L "$SKILL_ASK_CODEX" ] && [ ! -L "$(dirname "$SKILL_ASK_CODEX")" ] && grep -q 'modularOS \$ask: installed by modularOS' "$SKILL_ASK_CODEX"; then
+    if [ -n "$(szablon_ask CODEX_SKILL_TEXT CODEX_SKILL_MARKER)" ] && cmp -s <(szablon_ask CODEX_SKILL_TEXT CODEX_SKILL_MARKER) "$SKILL_ASK_CODEX"; then
+      rm -f -- "$SKILL_ASK_CODEX" && ok "the /ask command for Codex is gone"
+      rmdir -- "$(dirname "$SKILL_ASK_CODEX")" 2>/dev/null || true
+    else
+      zmieniony_zostaje "$SKILL_ASK_CODEX"
     fi
   fi
   if [ -f "$CLAUDE_DIR/settings.json" ] && grep -q '127.0.0.1:[0-9]*/ask/typed' "$CLAUDE_DIR/settings.json"; then
@@ -341,7 +356,7 @@ zdejmij_ask_usluga() {
     case "$linia" in edited*) zmieniony_zostaje "${linia#*	}" ;; esac
   done <<< "$(sed 1d <<< "$wynik")"
   case "$(head -n 1 <<< "$wynik")" in
-    uninstalled) ok "the /ask command for Claude is gone" ;;
+    uninstalled) ok "the /ask command is gone" ;;
     nothing-to-remove) ;;
     *) zdejmij_ask_po_znaczniku ;;
   esac

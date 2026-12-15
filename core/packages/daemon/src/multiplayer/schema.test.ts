@@ -64,7 +64,9 @@ test("needsUpdate: a protocol said wins; without one, a version older than 1.1.0
   assert.equal(needsUpdate(pair({ peerVersion: "1.1.0-beta.1", peerProtocol: 1 })), null);
   assert.equal(needsUpdate(pair({ peerVersion: "2.6.1", peerProtocol: 2 })), null);
   assert.equal(needsUpdate(pair({ peerVersion: "9.0.0", peerProtocol: 3, peerProtocolMin: MP_PROTOCOL + 1 })), "you");
-  assert.equal(needsUpdate(pair({ peerVersion: "9.0.0", peerProtocol: 3, peerProtocolMin: 3 })), "you");
+  assert.equal(needsUpdate(pair({ peerVersion: "9.0.0", peerProtocol: 4, peerProtocolMin: 4 })), "you");
+  // 2.10 speaks 3 (WP-SUPERAGENT-CC §5.1); MP_PROTOCOL_MIN stays 1, so a pair on protocol 1 is never held.
+  assert.equal(needsUpdate(pair({ peerVersion: "9.0.0", peerProtocol: 3, peerProtocolMin: 3 })), null);
   assert.equal(needsUpdate(pair({ peerVersion: "9.0.0", peerProtocol: 3, peerProtocolMin: MP_PROTOCOL })), null);
   // Not a pair yet: nothing to say.
   assert.equal(needsUpdate({ key: null, state: "invited-out" }), null);
