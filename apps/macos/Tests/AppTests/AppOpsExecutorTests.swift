@@ -902,7 +902,6 @@ private let exposesOps = AgentOpKey.allCases.map(AgentOperations.spec).filter { 
                            apps: Dictionary(uniqueKeysWithValues: AgentWorkplace.App.allCases.map { ($0, $0 == .iterm) }))
     s.sessions = AgentWorkplace.sessionCounts(clients: ["terminal", "obsidian", nil])
     s.tailscale = .needsLogin
-    s.addContext = true
     s.addFolder = .cancelled
     s.superagentFile = AppOpsSuperagentFile(SuperagentFile.Status(state: .notes, bytes: 10, modified: Date()), now: Date())
     s.askCommand = AskLinkState(result: "partial", skill: "edited", hook: "installed").commandWord

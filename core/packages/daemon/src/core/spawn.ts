@@ -2,15 +2,35 @@
  *  i limit przesuwny 3/min, 20/h. Samo uruchomienie (host z caps `spawn` albo Terminal.app) robi DockCore.
  *  Czyste funkcje i klasa bez I/O.
  *
- *  Tryb uprawnień startu: od 2.10.0 (WP-SUPERAGENT-CC §2.4, §7.3, B3) żadna sesja startowana przez `POST /api/spawn`
- *  nie dostaje flagi trybu, także w folderze przewodnika: sesję Superagenta w tym folderze otwiera wyłącznie trasa
- *  `POST /api/superagent/session` (`superagent-session.ts`), zawsze z `--permission-mode manual`. Pole `permissionMode`
- *  w żądaniu nie ma żadnej dozwolonej wartości: każda wartość poza null = 400 `bad-request` z `field`. Trybów, które
- *  pomijają uprawnienia, nie ma na żadnej drodze. */
+ *  Tryb uprawnień startu (2.11.0, WP-SUPERAGENT-CC §21): tryb wybiera wyłącznie usługa. Pole `permissionMode` w żądaniu
+ *  nie ma żadnej dozwolonej wartości (każda wartość poza null = 400 `bad-request` z `field`). Start z „+” niesie
+ *  `from: "plus"` (jedyna wartość) i dostaje tryb z `plusLaunchMode`: claude `auto` od `GUIDE_AUTO_MIN_CLAUDE` (starszy
+ *  albo nieznany Claude Code = bez flagi), codex preset piaskownicy (`CODEX_AUTO_FLAGS`). Start bez `from` (tablica,
+ *  głos, budowniczy) jak dotąd bez flagi. Sesję Superagenta w folderze przewodnika otwiera wyłącznie trasa
+ *  `POST /api/superagent/session`; start z „+” i `modularos start` w tym folderze = 409 `superagent-folder`. Trybów,
+ *  które pomijają uprawnienia, nie ma na żadnej drodze. */
 import {
   ANY_PROJECT_ID_RE, SPAWN_RATE, normalizeProjectName, normalizeSpawnPrompt,
   type SpawnRequest,
 } from "@mc/shared";
+import { claudeVersionAtLeast } from "./claude-cli";
+import type { LaunchMode } from "../terminal-app";
+
+/** Najstarszy Claude Code z trybem `auto` (ta sama wartość co `AgentGuideSkill.autoModeMinClaude` w aplikacji; test
+ *  pilnuje zgodności). Starsza albo nieznana wersja = Superagent w `manual`, agent z „+” bez flagi trybu. */
+export const GUIDE_AUTO_MIN_CLAUDE = "2.1.329";
+
+/** Czy znany Claude Code ma tryb `auto` (nieznana albo zła wersja = nie). */
+export function autoModeSupported(claudeVersion: string | null | undefined): boolean {
+  return claudeVersionAtLeast(claudeVersion, GUIDE_AUTO_MIN_CLAUDE) === true;
+}
+
+/** Tryb startu agenta z „+” albo `modularos start` (2.11.0): claude `auto` przy wspieranej wersji (inaczej null = bez
+ *  flagi, tryb użytkownika), codex zawsze `auto` (preset piaskownicy, nie pominięcie zgód). */
+export function plusLaunchMode(provider: "claude" | "codex", claudeVersion: string | null | undefined): LaunchMode | null {
+  if (provider === "codex") return "auto";
+  return autoModeSupported(claudeVersion) ? "auto" : null;
+}
 
 /** hostId jak w host-socket.ts (HOST_ID_RE). */
 const HOST_ID_RE = /^[\w:.-]{1,128}$/;
@@ -35,8 +55,11 @@ export function parseSpawnRequest(o: Record<string, unknown>): SpawnParse {
   if (o.hostId !== undefined && o.hostId !== null && (typeof o.hostId !== "string" || !HOST_ID_RE.test(o.hostId))) return bad("hostId");
   // Żaden tryb uprawnień z żądania (2.10.0, §7.3): klucz tylko pusty albo null.
   if (o.permissionMode !== undefined && o.permissionMode !== null) return bad("permissionMode");
+  // 2.11.0: pochodzenie startu (tylko „+”); tryb wybiera z niego usługa.
+  if (o.from !== undefined && o.from !== null && o.from !== "plus") return bad("from");
   if (o.confirm !== true) return { ok: false, status: 400, body: { error: "needs-confirm" } };
-  return { ok: true, req: { project: o.project, prompt: prompt.value, provider, name: name.value, target, hostId: typeof o.hostId === "string" ? o.hostId : null } };
+  return { ok: true, req: { project: o.project, prompt: prompt.value, provider, name: name.value, target, hostId: typeof o.hostId === "string" ? o.hostId : null,
+    ...(o.from === "plus" ? { from: "plus" as const } : {}) } };
 }
 
 /** Adres hooka strażnika (profil sesji Superagenta, `superagent-session.ts`). */

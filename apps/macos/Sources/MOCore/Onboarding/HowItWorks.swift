@@ -5,11 +5,13 @@
 //
 // Zasada: pokaz niczego nie uruchamia i niczego nie zmienia na Macu — żadnej usługi, agenta, pęku kluczy ani sieci.
 // Jedyny zapis to znacznik obejrzenia (`HowItWorksSeen`). Klatki liczą się z czasu pętli i nie mają efektów; pole „+”
-// w demo przechodzi wyłącznie przez stany pola i karty, nigdy przez `start()`.
+// w demo przechodzi wyłącznie przez stany pola, nigdy przez `start()` ani `send()`.
 //
 // Każde zdanie plansz jest prawdziwe wobec aplikacji: kolory kropek (`WidgetTabState.hue`), „+” widoczny po najechaniu
 // (`WidgetPlus.visible`), przypięcie przeciągnięciem kropki na stronę śledzonych (`WidgetSides.default`: kropki po lewej,
-// przypięte po prawej), napis pola wyboru (`WidgetPlusCopy.assist`). Testy porównują teksty z tymi stałymi.
+// przypięte po prawej), pierwsza pozycja wyboru celu w „+” (`WidgetPlusCopy.superagent`). Testy porównują teksty z tymi
+// stałymi. Plansza Superagenta nie obiecuje wiedzy o dawnych sesjach (tę Superagent czyta dopiero po zgodzie „Learn how
+// you work”).
 import Foundation
 
 /// Plansza pokazu.
@@ -23,7 +25,7 @@ public enum HowItWorksSlide: Int, CaseIterable, Equatable, Sendable {
     case .plus: return "Start a new agent in one sentence."
     case .pin: return "Pin the ones that matter."
     case .people: return "Ask someone else, from the notch."
-    case .superagent: return "Let your other agents fill in the context."
+    case .superagent: return "Ask your Superagent from +."
     }
   }
 
@@ -34,7 +36,7 @@ public enum HowItWorksSlide: Int, CaseIterable, Equatable, Sendable {
     case .plus: return "Move the pointer to the notch and press +."
     case .pin: return "Drag a dot to the right to pin it and watch its progress."
     case .people: return "Set it up first: it needs Tailscale, under More. Then invite one person, and their questions land on your notch."
-    case .superagent: return "Tick \u{201C}\(WidgetPlusCopy.assist)\u{201D} and modularOS drafts the prompt for you to approve. Only then it sends what your other agents do and your file \u{201C}\(SuperagentFile.title)\u{201D} to the model."
+    case .superagent: return "Press +, keep \u{201C}\(WidgetPlusCopy.superagent)\u{201D} and type. Your message goes to your Superagent in its Terminal window. Pick a folder instead to start a new agent there."
     }
   }
 }
@@ -125,12 +127,8 @@ public enum HowItWorksAnchor: Equatable, Sendable {
   case plusButton
   /// „Allow” na karcie zgody.
   case allow
-  /// Pole wyboru „Add context from my other agents” w polu „+”.
-  case assist
-  /// Główny przycisk pola „+” („Start” albo „Prepare”).
+  /// Główny przycisk pola „+” („Start” albo „Send”).
   case fieldPrimary
-  /// „Start” na karcie przygotowanej przez superagenta.
-  case cardStart
 }
 
 public struct HowItWorksCursor: Equatable, Sendable {
@@ -201,7 +199,7 @@ public enum HowItWorksDemo {
     switch s {
     case .dots, .allow, .pin, .people: return 4_200
     case .plus: return 4_600
-    case .superagent: return 5_400
+    case .superagent: return 4_600
     }
   }
 
@@ -215,10 +213,8 @@ public enum HowItWorksDemo {
   /// Folder demo pola „+”.
   public static let folder = WidgetPlusFolder(id: "demo-site", label: "~/site")
   public static let plusText = "Fix the signup form"
-  public static let assistText = "Write the changelog for this release"
-  /// Prompt „przygotowany przez superagenta” (wiedza o pozostałych agentach w treści, bez znaczników).
-  public static let assistPrompt = "Write the changelog for this release. Landing copy is still writing the homepage, "
-    + "so leave that part out and check the new checkout flow."
+  /// Wiadomość do Superagenta w demo.
+  public static let askText = "What is left before the release?"
   public static let question = HowItWorksPersonQuestion(
     name: "Nora", text: "Is the pricing page ready for me to review today?")
 
@@ -272,14 +268,14 @@ public enum HowItWorksDemo {
   /// Kropka agenta w pasie (grupa jednego agenta).
   public static func groupId(_ agentId: String) -> String { "agent:" + agentId }
 
-  /// Pole „+” w demo: otwarte, folder demo, bez Codexa, bez okna Terminala.
-  static func field(_ text: String, assist: Bool = false) -> WidgetPlus {
+  /// Pole „+” w demo: otwarte, bez Codexa, bez okna Terminala; cel = folder demo albo (`superagent`) domyślny
+  /// „Superagent”.
+  static func field(_ text: String, superagent: Bool = false) -> WidgetPlus {
     var p = WidgetPlus()
     p.update(folders: [folder], defaultId: folder.id, codex: false, opensTerminal: false)
-    p.restoreAssist(false)
     _ = p.toggle()
+    if !superagent { p.pickFolder(folder.id) }
     p.type(text)
-    if assist { _ = p.toggleAssist() }
     return p
   }
 
@@ -380,32 +376,26 @@ public enum HowItWorksDemo {
     return f
   }
 
-  // 6 · superagent: pole „+” z tekstem → zaznaczenie pola wyboru → „Prepare” → niebieska karta → „Start” → nowy
-  // agent na liście (kadr końcowy).
+  // 6 · Superagent: „+” → pole z domyślnym celem „Superagent” → pisanie → „Send” → pole się zamyka (odpowiedź przychodzi
+  // w oknie Terminala Superagenta, poza wcięciem; demo jej nie rysuje).
   static func superagent(_ e: Int) -> HowItWorksFrame {
-    let started = e >= 4_250
-    var agents = [agent("landing", "Landing copy", "working", last: 2_000, detail: "Writing the homepage")]
-    if started { agents.insert(agent("changelog", "Changelog", "working", last: 0, detail: "Reading recent changes"), at: 0) }
-    var f = HowItWorksFrame(snapshot: snapshot(agents))
-    f.reason = .hover
-    f.plusShown = true
-    if !started {
-      var p = field(assistText, assist: e >= 1_000)
-      if e >= 1_850 {
-        _ = p.prepare()
-        if e >= 2_700 {
-          _ = p.prepared(token: 1, .ready(assistPrompt))
-        }
-      }
-      f.plus = p
+    let sent = e >= 3_150
+    var f = HowItWorksFrame(snapshot: snapshot([
+      agent("main", "Main", "working", last: 1_000, detail: "Editing checkout.ts"),
+      agent("landing", "Landing copy", "working", last: 2_000, detail: "Writing the homepage"),
+    ]))
+    let hover = e >= 300
+    f.reason = hover ? .hover : nil
+    f.plusShown = hover
+    if e >= 1_150 && !sent {
+      let n = Int((Double(askText.count) * progress(e, 1_300, 2_300)).rounded(.down))
+      f.plus = field(String(askText.prefix(n)), superagent: true)
     }
-    if e < 1_100 {
-      f.cursor = HowItWorksCursor(from: .offstage, to: .assist, t: progress(e, 200, 900), pressed: e >= 950)
-    } else if e < 1_900 {
-      f.cursor = HowItWorksCursor(from: .assist, to: .fieldPrimary, t: progress(e, 1_150, 1_700), pressed: e >= 1_750)
-    } else if e < 4_250 {
-      f.cursor = HowItWorksCursor(from: .fieldPrimary, to: .cardStart, t: progress(e, 3_100, 3_900),
-                                  pressed: e >= 4_050)
+    if e >= 300 && e < 1_150 {
+      f.cursor = HowItWorksCursor(from: .offstage, to: .plusButton, t: progress(e, 300, 1_000), pressed: e >= 1_000)
+    } else if e >= 1_150 && e < 3_150 {
+      f.cursor = HowItWorksCursor(from: .plusButton, to: .fieldPrimary, t: progress(e, 2_300, 2_900),
+                                  pressed: e >= 3_000)
     }
     return f
   }

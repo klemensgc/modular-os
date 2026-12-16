@@ -417,21 +417,6 @@
       "value": "plain"
     },
     {
-      "key": "plus.add-context",
-      "kind": "set",
-      "type": "enum",
-      "values": [
-        "on",
-        "off"
-      ],
-      "page": "plus",
-      "label": "Add context from my other agents",
-      "what": "The superagent: the tick box next to + that adds what your other agents work on, and the file What your superagent knows, to a new agent's prompt. Nothing is sent to the model until the person clicks Prepare, and no agent starts until they click Start.",
-      "class": "local",
-      "value": "plain",
-      "rows": []
-    },
-    {
       "key": "plus.add-folder",
       "kind": "status",
       "type": "enum",
@@ -521,7 +506,7 @@
       ],
       "page": "agents",
       "label": "What your superagent knows",
-      "what": "The file of notes about the person that the superagent sends to the model with the prompt it prepares (only with Add context from my other agents ticked), and that the agent answering people in Multiplayer reads; after each answer the person sends, the service adds one line about where such questions go. Only its state: missing, empty (the template), has notes, or skipped (a link, too large or not plain text). Never its text. The person opens the file from its row on the Agents page; in the guide's folder, read superagent.md directly.",
+      "what": "The file of notes about the person that the Superagent reads at the start of each day, and that the agent answering people in Multiplayer reads; after each answer the person sends, the service adds one line about where such questions go. Only its state: missing, empty (the template), has notes, or skipped (a link, too large or not plain text). Never its text. The person opens the file from its row on the Agents page; in the guide's folder, read superagent.md directly.",
       "class": "person-only",
       "show": "agents",
       "value": "plain",

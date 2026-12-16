@@ -563,7 +563,25 @@ final class WidgetController {
     a.answerVoice = { [weak self] id, rid in
       guard let self, self.armed(id, action: "voice") else { return }
       self.adoptAutoOpen(id)
+      // Pytanie wieloczęściowe: tekst z dyktowania należy do części, która stała na karcie przy starcie nagrania.
+      if let q = self.model.rows[id]?.question, q.multiPart {
+        self.voicePart[id] = WidgetLines.shownQuestion(q, draft: self.interaction.drafts[id]).step
+      } else {
+        self.voicePart[id] = nil
+      }
       self.onAnswerMic?(id, rid)
+    }
+    a.answerBack = { [weak self] id, rid in
+      guard let self, self.armed(id, action: "back") else { return }
+      self.answerBack(id, requestId: rid)
+    }
+    a.answerPart = { [weak self] id, opts, rid, step in
+      guard let self, self.armed(id, action: "option"), let q = self.multiPartQuestion(id) else { return }
+      self.answerPart(id, q, requestId: rid, at: step, send: true) { WidgetAnswerValue.choice(opts, part: $0) }
+    }
+    a.answerSend = { [weak self] id, rid, step in
+      guard let self, self.armed(id, action: "send"), let q = self.multiPartQuestion(id) else { return }
+      self.applyPart(id, q, WidgetQuestionDraft.submit(q, draft: self.interaction.drafts[id], requestId: rid, at: step))
     }
     a.permission = { [weak self] id, allow, rid in
       guard let self, self.armed(id, action: allow ? "allow" : "deny") else { return }
@@ -576,16 +594,13 @@ final class WidgetController {
     a.moreChips = { [weak self] in self?.showMoreChips() }
     a.chipFrames = { [weak self] f in self?.chipFrames = f }
     a.glauka = { [weak self] in self?.glaukaTapped() }
-    // „+”: wszystko przez sterownik; uruchamia wyłącznie `plusStart` („Start”).
+    // „+”: wszystko przez sterownik; uruchamia wyłącznie `plusStart` (kliknięcie „Start”).
     a.plus = { [weak self] in self?.plus.toggle() }
     a.plusOpen = { [weak self] in self?.plus.state.open ?? false }
     a.plusType = { [weak self] t in self?.plus.type(t) }
     a.plusMenu = { [weak self] folders in self?.showPlusMenu(folders: folders) }
-    a.plusPrepare = { [weak self] in self?.plus.prepare() }
-    a.plusAssist = { [weak self] in self?.plus.toggleAssist() }
+    a.plusSend = { [weak self] in self?.plus.send() }
     a.plusSubmit = { [weak self] in self?.plus.submit() }
-    a.plusEdit = { [weak self] in self?.plus.edit() }
-    a.plusShowMore = { [weak self] in self?.plus.showMore() }
     a.plusCancel = { [weak self] in self?.plus.cancel() }
     a.plusStart = { [weak self] in self?.plus.start() }
     return a
@@ -1228,7 +1243,9 @@ final class WidgetController {
   /// Karta R2: pytanie krojem zwykłym 15 pt, tytuły kafli 14 pt, opisy 13 pt, w szerokościach z `R2CardLayout`.
   @discardableResult
   private func measureCard(_ id: String) -> Bool {
-    guard let a = model.rows[id], let g = geometry, let q = a.question else { return false }
+    guard let a = model.rows[id], let g = geometry, let raw = a.question else { return false }
+    // Pytanie wieloczęściowe: mierzy się część, która stoi na karcie.
+    let q = WidgetLines.shownQuestion(raw, draft: interaction.drafts[id])
     let key = WidgetCardMeasure.key(agentId: id, question: q)
     guard cardMeasures[key] == nil else { return false }
     let w = g.expandedWidth(left: g.wingWidth(viewState.leftWing), right: g.wingWidth(viewState.rightWing))
@@ -1533,6 +1550,8 @@ final class WidgetController {
   private func rebuildModel() {
     guard let s = lastSnapshot else { return }
     model = rawModel.applying(pins: interaction.pinOverrides, snapshot: s)
+    // Szkic pytania wieloczęściowego żyje tylko z decyzją, do której należy.
+    interaction.drafts = interaction.drafts.filter { id, d in model.rows[id]?.question.map(d.matches) ?? false }
     refresh()
     onUpdate?()
   }
@@ -1735,9 +1754,87 @@ final class WidgetController {
     }
   }
 
+  /// Pytanie wieloczęściowe: część, która stała na karcie przy starcie dyktowania (po id wiersza).
+  private var voicePart: [String: Int] = [:]
+
+  /// Pytanie wieloczęściowe tego wiersza, na które karta odpowiada sama (usługa trzyma decyzję, są wszystkie części).
+  private func multiPartQuestion(_ id: String) -> WidgetAgentQuestion? {
+    guard let q = model.rows[id]?.question, q.multiPart else { return nil }
+    return q
+  }
+
+  /// Odpowiedź na część pytania wieloczęściowego (`at` = część na karcie w chwili kliknięcia albo startu dyktowania):
+  /// zapis w szkicu i następna część. Komplet idzie jedną decyzją tylko z kliknięcia (`send`); dyktowanie w ostatniej
+  /// części zapisuje tekst i karta czeka na „Send”. Decyzja: `WidgetQuestionDraft.step` (MOCore, testowana).
+  private func answerPart(_ id: String, _ q: WidgetAgentQuestion, requestId rid: String?, at: Int, send: Bool,
+                          _ value: (WidgetQuestionPart) -> WidgetAnswerValue?) {
+    applyPart(id, q, WidgetQuestionDraft.step(q, draft: interaction.drafts[id], requestId: rid, at: at, send: send,
+                                              value: value), voice: !send)
+  }
+
+  /// Wykonanie decyzji o części: szkic, przejście, wysyłka kompletu albo krótka linia na karcie.
+  private func applyPart(_ id: String, _ q: WidgetAgentQuestion, _ d: WidgetQuestionDraft.Step, voice: Bool = false) {
+    switch interaction.sends[id] {
+    case .sending?, .sent?: return
+    default: break
+    }
+    switch d {
+    case .stale:
+      setSend(id, .failed(WidgetCommands.staleText))
+    case .moved:
+      log("widget.answer part moved")
+      // Kliknięcie z poprzedniej części (podwójny klik) nie zostawia śladu; dyktowanie po „Back” mówi, że przepadło.
+      if voice { setSend(id, .failed(WidgetQuestionDraft.otherPartText)) }
+    case .invalid:
+      log("widget.answer part invalid")
+    case let .keep(next):
+      interaction.drafts[id] = next
+      log("widget.answer part \(next.step)/\(q.steps)")
+      showMoreIds.remove(id)
+      refresh()
+    case let .send(next, all):
+      interaction.drafts[id] = next
+      guard let rid = q.requestId else { return }
+      sendAnswers(id, all, requestId: rid)
+    }
+  }
+
+  /// „Back” w pytaniu wieloczęściowym: poprzednia część tej samej decyzji (jej odpowiedź zostaje zaznaczona).
+  private func answerBack(_ id: String, requestId rid: String?) {
+    if case .sending = interaction.sends[id] { return }
+    guard let q = multiPartQuestion(id), rid == q.requestId, var d = interaction.drafts[id], d.matches(q), d.back() else { return }
+    interaction.drafts[id] = d
+    showMoreIds.remove(id)
+    refresh()
+  }
+
+  /// Komplet odpowiedzi pytania wieloczęściowego (`POST /api/answer {id, requestId, answers}`). Po porażce szkic zostaje
+  /// (karta na ostatniej części); nieaktualną decyzję usługa odrzuca bez wpisu.
+  private func sendAnswers(_ id: String, _ all: [WidgetAnswerValue], requestId rid: String) {
+    guard let c = commands else {
+      showNote(AgentFocus.unreachableText, agentId: id)
+      return
+    }
+    setSend(id, .sending(option: nil))
+    c.answer(agentId: id, answers: all, requestId: rid) { [weak self] o in
+      guard let self else { return }
+      log("widget.answer parts \(WidgetController.outcomeClass(o))")
+      if o == .ok {
+        // Szkic zostaje do następnej migawki (karta stoi na ostatniej części do zamknięcia, bez błysku części 1);
+        // `rebuildModel` zdejmuje go, gdy decyzji już nie ma.
+        self.setSend(id, .sent(option: nil))
+        self.answered(id, text: "✓ Answer sent")
+      } else {
+        self.setSend(id, .failed(WidgetCommands.text(o, codex: self.model.rows[id]?.provider == "codex") ?? WidgetCommands.failedText))
+      }
+    }
+  }
+
   /// D2: wybór opcji (`POST /api/answer {id, option}`).
   private func answer(_ id: String, options: [Int], requestId: String?) {
     guard let c = commands, !options.isEmpty else { return }
+    // Pytanie wieloczęściowe idzie wyłącznie przez `answerPart` z numerem części z kliknięcia (karta tu nie trafia).
+    if multiPartQuestion(id) != nil { return }
     if case .sending = interaction.sends[id] { return }
     let one = options.count == 1 ? options[0] : nil
     setSend(id, .sending(option: one))
@@ -1780,8 +1877,18 @@ final class WidgetController {
   /// gdy w międzyczasie przyszło inne pytanie, usługa odpowiada „changed” zamiast przypisać tekst nowemu.
   func answerText(_ id: String, requestId rid: String?, _ text: String) {
     setVoiceTarget(nil)
+    let part = voicePart.removeValue(forKey: id)
     guard let c = commands else {
       showNote(AgentFocus.unreachableText, agentId: id)
+      return
+    }
+    // Pytanie wieloczęściowe: własne słowa są odpowiedzią na część z chwili startu nagrania (inna część = nic).
+    if let q = multiPartQuestion(id) {
+      guard let part else {
+        setSend(id, .failed(WidgetQuestionDraft.otherPartText))
+        return
+      }
+      answerPart(id, q, requestId: rid, at: part, send: false) { _ in WidgetAnswerValue.words(text) }
       return
     }
     setSend(id, .sending(option: nil))
@@ -2534,15 +2641,18 @@ final class WidgetController {
     return max(1, n)
   }
 
-  /// Menu wyboru „+”: foldery z `canSpawn` i na końcu „Choose folder…” (systemowy wybór i `projects/add`) albo
-  /// Claude Code / Codex (Codex tylko z włączonym i wykrytym dodatkiem). Wybór niczego nie uruchamia.
+  /// Menu wyboru „+”: najpierw „Superagent” (domyślny cel), potem foldery z `canSpawn` (bez folderu przewodnika) i na
+  /// końcu „Choose folder…” (systemowy wybór i `projects/add`) albo Claude Code / Codex (Codex tylko z włączonym
+  /// i wykrytym dodatkiem). Wybór niczego nie wysyła ani nie uruchamia.
   func plusMenu(folders: Bool) -> NSMenu {
     let menu = NSMenu()
     menu.autoenablesItems = false
     let st = plus.state
     if folders {
+      add(menu, WidgetPlusCopy.superagent) { [weak self] in self?.plus.pickSuperagent() }.state = st.toSuperagent ? .on : .off
+      menu.addItem(.separator())
       for f in st.folders {
-        add(menu, f.label) { [weak self] in self?.plus.pickFolderId(f.id) }.state = f.id == st.folder?.id ? .on : .off
+        add(menu, f.label) { [weak self] in self?.plus.pickFolderId(f.id) }.state = !st.toSuperagent && f.id == st.folder?.id ? .on : .off
       }
       if !st.folders.isEmpty { menu.addItem(.separator()) }
       add(menu, WidgetPlusCopy.chooseFolder) { [weak self] in self?.plus.chooseFolder() }

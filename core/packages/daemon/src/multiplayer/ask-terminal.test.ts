@@ -214,6 +214,43 @@ test("§4.4 (P-1 = A): only default and plan get the text back; auto, acceptEdit
   } finally { await close(c); }
 });
 
+test("WP-SUPERAGENT-CC §21: the Superagent's day session in auto (opened so by the service) gets the text back and its turn turns foreign; another auto session stays a card", async () => {
+  const c = await rig();
+  try {
+    const day = "eeeeeeee-5555-4555-8555-55555555555a", other = "eeeeeeee-5555-4555-8555-55555555555b";
+    const marked: string[] = [];
+    c.n.flow.autoOfDay = (sid) => sid === day;
+    c.n.flow.agentAsks.markData = (sid) => { marked.push(sid); };
+    for (const [sid, name] of [[day, "superagent"], [other, "nora-auto"]] as const) {
+      c.n.host.addSession({ sid, name, permissionMode: "auto" });
+      c.sid.v = sid;
+      // ask --check: the day session in auto has the window and gets the text back; any other auto session does not.
+      const chk = askIo(c);
+      assert.equal(await cmdAsk(chk.io, ["--check"]), 0, name);
+      assert.equal(chk.out.join(""), sid === day
+        ? "Ready · Claude Code · replies in this session with --wait · questions go after you allow them in Claude Code\n"
+        : "Ready · Claude Code · replies in modularOS People only · questions wait for Send in modularOS People\n", name);
+      assert.equal(typeAsk(c, `S which port for ${name}?`), null, name);
+      assert.equal(await cmdAsk(askIo(c).io, ["--typed"]), 0, name);
+      const out = c.n.core.store.listOutbound().find((t) => t.quote === `which port for ${name}?`)!;
+      c.n.core.store.updateOutbound(out.id, { state: "delivered", statusAt: { ...out.statusAt, delivered: c.r.clock.now() } });
+      answer(c, out.id, `Port for ${name}.`);
+      const w = askIo(c);
+      assert.equal(await cmdAsk(w.io, ["--wait"]), 0, name);
+      const text = w.out.join("");
+      if (sid === day) {
+        assert.ok(text.includes(`Port for ${name}.`), `${name}: ${text}`);
+        assert.equal(c.n.core.store.getOutbound(out.id)!.deliveryNote, "returned");
+        assert.deepEqual(marked, [day], "the rest of the turn is foreign");
+      } else {
+        assert.equal(text.includes(`Port for ${name}.`), false, `${name}: no text`);
+        assert.equal(c.n.core.store.getOutbound(out.id)!.delivery, "card-only", `${name}: stays a card`);
+        assert.deepEqual(marked, [day], "no mark for a card");
+      }
+    }
+  } finally { await close(c); }
+});
+
 test("2.7.3: /ask names a pair by a word of its Mac's name, in any case; a generic word alone stops with the people to ask", async () => {
   const c = await rig();
   try {

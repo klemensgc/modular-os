@@ -40,6 +40,9 @@ struct OpenLineView: View {
         if hints && !inList { keyLine.padding(.horizontal, SurfaceTokens.rowEdge - R2CardLayout.inset) }
       }
     }
+    // Pytanie wieloczęściowe: nowa część zaczyna z zaznaczeniem z jej szkicu (po „Back”), inaczej pusto.
+    .onChange(of: Self.partKey(open)) { _, key in if key != nil { picked = Self.partPicked(open) } }
+    .onAppear { if Self.partKey(open) != nil { picked = Self.partPicked(open) } }
     .padding(.top, inList ? L.inlineCardGap : L.cardPadTop)
     .padding(.bottom, inList ? L.inlineCardGap : L.cardPadBottom)
     .padding(.horizontal, R2CardLayout.inset)
@@ -55,14 +58,32 @@ struct OpenLineView: View {
     switch (a, open.content) {
     case (.terminal, _): actions.focus(row.id)
     case (.later, _): actions.openHeader()
+    // Pytanie wieloczęściowe: wybór niesie numer części z karty (drugi klik podwójnego kliknięcia nie trafi w następną).
+    case let (.option(i), .question(q)) where q.multiPart: actions.answerPart(row.id, [i], q.requestId, q.step)
+    case let (.sendPicked, .question(q)) where q.multiPart && !picked.isEmpty:
+      actions.answerPart(row.id, picked, q.requestId, q.step)
+    case let (.sendParts, .question(q)) where q.multiPart: actions.answerSend(row.id, q.requestId, q.step)
     case let (.option(i), .question(q)): actions.answerOption(row.id, [i], q.requestId)
     case let (.sendPicked, .question(q)) where !picked.isEmpty: actions.answerOption(row.id, picked, q.requestId)
     // Dyktowanie odpowiedzi tylko z dodatkiem dyktowania (karta bez niego nie ma mikrofonu, klawisz nic nie robi).
     case let (.speak, .question(q)) where open.card.dictation: actions.answerVoice(row.id, q.requestId)
+    case let (.back, .question(q)) where q.multiPart: actions.answerBack(row.id, q.requestId)
     case let (.allow, .permission(p)): actions.permission(row.id, true, p.requestId)
     case let (.deny, .permission(p)): actions.permission(row.id, false, p.requestId)
     default: break
     }
+  }
+
+  /// Część pytania wieloczęściowego na karcie (decyzja i numer części); nil = inna karta.
+  static func partKey(_ open: WidgetOpenLine) -> String? {
+    guard case let .question(q) = open.content, q.multiPart else { return nil }
+    return "\(open.row.id)|\(q.requestId ?? "")|\(q.step)"
+  }
+
+  /// Zaznaczenie, z którym staje część z wyborem wielokrotnym: jej odpowiedź ze szkicu, inaczej pusto.
+  static func partPicked(_ open: WidgetOpenLine) -> Set<Int> {
+    guard case let .question(q) = open.content, q.multiPart, q.multi else { return [] }
+    return q.stepAnswer?.picked ?? []
   }
 
   /// Polecenie zgody tak, jak stoi na karcie: wiersze z MOCore po pomiarze krojem treści (`WidgetOpenCard.verified`).

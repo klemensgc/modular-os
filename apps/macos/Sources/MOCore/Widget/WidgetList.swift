@@ -131,6 +131,8 @@ public struct WidgetInteraction: Equatable, Sendable {
   /// Element strony śledzonych pod kursorem w spoczynku: etykieta „co się dzieje” pod pasem.
   public var wingHover: WidgetWingHover?
   public var sends: [String: WidgetSendState] = [:]
+  /// Szkice odpowiedzi na pytania wieloczęściowe po id wiersza (`WidgetQuestionDraft`): karta pokazuje część szkicu.
+  public var drafts: [String: WidgetQuestionDraft] = [:]
   /// Przypięcie/dzwonek ustawione kliknięciem, zanim demon je potwierdzi (D6: wiersz od razu wjeżdża na górę).
   public var pinOverrides: [String: WidgetPin] = [:]
   /// „Skończył” obejrzany (klik w lewe skrzydło): klucz `id@lastActive` (D5: gaśnie po wejściu).

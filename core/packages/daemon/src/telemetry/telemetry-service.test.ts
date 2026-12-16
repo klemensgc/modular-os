@@ -168,6 +168,15 @@ test("podsłuch: linia błędu z listy → błąd syntetyczny z nazwą linii i k
   assert.deepEqual(mapLogLine("atlas.write-error", { code: "ENOENT" }), [], "nazwa spoza listy ze źródeł");
   assert.deepEqual(mapLogLine("tel.queue.write-error", {}), []);
   assert.deepEqual(mapLogLine("daemon.start", { custom: "x" }), []);
+  for (const stage of ["launch", "process", "cli", "no-result", "format", "empty", "save", "signed-out", "claude-old"]) {
+    const line = "mp.agent." + stage + ".failed";
+    assert.deepEqual(mapLogLine(line, { stderr: "KANAREK-N4", peerId: "KANAREK-N4" }),
+      [{ kind: "error", line, errorClass: "other" }]);
+  }
+  assert.deepEqual(mapLogLine("mp.agent.declined.failed"), []);
+  assert.deepEqual(mapLogLine("mp.in.agent.end", { outcome: "failed" }), []);
+  // 2.10.5: the exit code and the stderr class stay in the local journal and log line, never in telemetry.
+  assert.deepEqual(mapLogLine("mp.in.agent.end", { outcome: "failed", code: "process", exit: 3, stderr: "not-logged-in", env: "login" }), []);
   assert.deepEqual(mapLogLine("spawn.start", { provider: "codex", projectId: "KANAREK" }), [{ kind: "count", counter: "sessions_codex" }]);
   assert.deepEqual(mapLogLine("spawn.start", { provider: "KANAREK" }), []);
   assert.deepEqual(mapLogLine("remote.passkey.refused", { why: "KANAREK" }), [{ kind: "event", event: "phone_passkey_changed", properties: { action: "refused" } }]);

@@ -6,7 +6,7 @@ allowed-tools: Bash(.claude/skills/modularos-notes/scripts/notes:*), AskUserQues
 
 # modularOS notes, written together
 
-You help the owner write short notes about how they work: topics, preferences and decisions, plus two fixed notes: their work model (how they work with agents) and their routing model (who should be asked about what, and where). Glauka and the advisors in modularOS read these notes. After each note, the helper also copies the notes into the part between the two markers of the owner's file "What your superagent knows" (`~/modularOS-guide/superagent.md`). The owner's Superagent (the Claude Code session in `~/modularOS-guide`) reads that file every day; the superagent in + sends it to the model only when the owner ticks "Add context from my other agents" and clicks Prepare. Everything else in that file is the owner's own text and stays as it is. The owner decides every note.
+You help the owner write short notes about how they work: topics, preferences and decisions, plus two fixed notes: their work model (how they work with agents) and their routing model (who should be asked about what, and where). Glauka and the advisors in modularOS read these notes. After each note, the helper also copies the notes into the part between the two markers of the owner's file "What your superagent knows" (`~/modularOS-guide/superagent.md`). The owner's Superagent (the Claude Code session in `~/modularOS-guide`) reads that file every day. Everything else in that file is the owner's own text and stays as it is. The owner decides every note.
 
 Talk in the owner's language (match the language they write in). Keep messages short.
 

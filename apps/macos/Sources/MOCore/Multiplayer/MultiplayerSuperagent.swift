@@ -123,6 +123,9 @@ public enum MPSuperagentText {
     case "no-agent"?: return "Your agent couldn’t start"
     case "timeout"?: return "Your agent took too long"
     case "too-much-output"?: return "Your agent wrote too much"
+    // 2.10.5: Claude Code tutaj nie przeszedł kontroli przed startem (albo przebieg powiedział to samo).
+    case "agent-signed-out"?: return "Your agent couldn’t answer: Claude Code is signed out. Open Terminal, run claude and sign in."
+    case "agent-claude-old"?: return "Your agent couldn’t answer: Claude Code is too old. Run claude update in Terminal."
     default: return nil
     }
   }

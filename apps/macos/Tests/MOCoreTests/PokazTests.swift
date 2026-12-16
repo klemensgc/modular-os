@@ -50,8 +50,12 @@ struct PokazTests {
     // Przypinanie: w układzie domyślnym przypięte stoją po prawej; słowo aplikacji to „Pin”.
     #expect(WidgetSides.default.followSide == .right && WidgetSides.default.dotsSide == .left)
     #expect(HowItWorksSlide.pin.text.contains("to the right") && HowItWorksSlide.pin.title.hasPrefix(WidgetFollowCopy.follow))
-    // Superagent: napis pola wyboru dosłownie.
-    #expect(HowItWorksSlide.superagent.text.contains(WidgetPlusCopy.assist))
+    // Superagent: pierwsza pozycja wyboru celu w „+” dosłownie; bez obietnic o dawnych sesjach i bez pola wyboru.
+    let sa = HowItWorksSlide.superagent
+    #expect(sa.text.contains(WidgetPlusCopy.superagent) && sa.text.contains("+"))
+    for w in ["Tick", "Add context", "Prepare", "past sessions", "remembers"] {
+      #expect(!(sa.title + " " + sa.text).contains(w), "\(w)")
+    }
     // Współpraca: Multiplayer nic nie robi, dopóki człowiek go nie ustawi, a potrzebny jest Tailscale (to samo mówi
     // wiersz „Work with someone” na liście: „First you need Tailscale, under More”).
     let people = HowItWorksSlide.people.text
@@ -81,12 +85,17 @@ struct PokazTests {
     // Sowa People i pytanie od osoby.
     let people = HowItWorksDemo.frame(.people, ms: HowItWorksDemo.endMs(.people))
     #expect(people.owl?.count == 1 && people.question?.name == "Nora")
-    // Superagent: karta przygotowana (niebieska obwódka) przed „Start”.
-    let card = HowItWorksDemo.frame(.superagent, ms: 3_500).plus
-    #expect(card?.phase == .card && card?.card?.bySuperagent == true)
+    // Superagent: pole z domyślnym celem „Superagent” i „Send”, bez narzędzia; po „Send” pole znika.
+    let field = HowItWorksDemo.frame(.superagent, ms: 2_600).plus
+    #expect(field?.toSuperagent == true && field?.primary == .send && field?.showsProvider == false)
+    #expect(field?.draft.isEmpty == false)
+    #expect(HowItWorksDemo.frame(.superagent, ms: HowItWorksDemo.endMs(.superagent)).plus == nil)
+    // Plansza „+”: cel = folder demo, „Start”.
+    let plus = HowItWorksDemo.frame(.plus, ms: 2_600).plus
+    #expect(plus?.toSuperagent == false && plus?.primary == .start && plus?.folder == HowItWorksDemo.folder)
   }
 
-  /// Pole „+” w demo nigdy nie przechodzi przez uruchamianie: żadna klatka nie ma fazy „Starting…”.
+  /// Pole „+” w demo nigdy nie przechodzi przez uruchamianie ani wysyłkę: żadna klatka nie ma fazy „Starting…”/„Sending…”.
   @Test func demoNigdyNieUruchamiaAgenta() {
     for s in HowItWorksSlide.allCases {
       for ms in stride(from: 0, through: HowItWorksDemo.loopMs(s), by: 25) {

@@ -160,7 +160,7 @@ public enum HubCopy {
   public static let learnTitle = "Let modularOS learn how you work"
   public static let learnLead = "Glauka can read the prompts you already typed to your agents, so her drafts and your advisors start from how you really work."
   /// Z Claude Code przy wyłączonym dodatku Glauka: bez szkiców Glauki i doradców; dawne prompty służą notatkom, które
-  /// piszesz z Claude (pole „+” superagenta czyta je dopiero z pliku „What your superagent knows”, o czym mówi `nextIfValue`).
+  /// piszesz z Claude (Superagent czyta je z pliku „What your superagent knows”, o czym mówi `nextIfValue`).
   public static let learnLeadNoGlauka = "modularOS can read the prompts you already typed to your agents and keep them on this Mac, so your notes start from how you really work."
   /// Bez Claude Code: sam odczyt, jak `sendsValueNoClaude`.
   public static let learnLeadNoClaude = "modularOS can read the prompts you already typed to your agents and keep them on this Mac. You can search them in Agent Gallery."
@@ -168,12 +168,13 @@ public enum HubCopy {
   public static let readsFromCodex = "~/.codex on this Mac"
   public static let howMuch = "How much"
   public static let keeps = "Keeps", keepsValue = "Only the prompts you typed, with passwords, keys and personal data masked. Stays on this Mac."
-  public static let sends = "Sends to a model", sendsValue = "Nothing. This step reads on this Mac only. Later, Glauka's drafts include your latest 50 prompts. You can set that to 0. Notes you approve go to your file “What your superagent knows”, which the superagent sends with the prompts it prepares."
+  public static let sends = "Sends to a model", sendsValue = "Nothing. This step reads on this Mac only. Later, Glauka's drafts include your latest 50 prompts. You can set that to 0. Notes you approve go to your file “What your superagent knows”, which your Superagent reads every day."
   /// Bez szkiców Glauki (bez Claude Code albo z wyłączonym dodatkiem Glauka): ta sama stała na ekranie Learn i u przewodnika.
   public static let sendsValueNoClaude = "Nothing. This step reads on this Mac only."
   /// Jedno zdanie: notatki piszą się w osobnej sesji Claude Code w Terminalu, otwieranej z ekranu wyniku.
-  /// Zdanie mówi też, że zatwierdzone notatki trafiają do pliku superagenta (wysyłanego do modelu przy „Prepare”).
-  public static let nextIf = "Next, if you want", nextIfValue = "Write notes about how you work with Claude, in Terminal, in your own Claude Code session; the notes you approve also go to your file “What your superagent knows”, which the superagent sends to the model only when it prepares a prompt."
+  /// Zdanie mówi też, że zatwierdzone notatki trafiają do pliku superagenta (czyta go codziennie sesja dnia Superagenta;
+  /// od 2.11.0 nie ma już „+ Prepare”).
+  public static let nextIf = "Next, if you want", nextIfValue = "Write notes about how you work with Claude, in Terminal, in your own Claude Code session; the notes you approve also go to your file “What your superagent knows”, which your Superagent reads every day."
   /// Dopisek tylko wtedy, gdy przewodnik ruszy dopiero po zgodzie (skill notatek trafia do jego folderu przy „Start”).
   /// Okno otwarte z trwającej rozmowy przewodnika (`show past-prompts`) albo przy żywej sesji przewodnika go nie ma:
   /// ta rozmowa skilla notatek już nie dostanie.

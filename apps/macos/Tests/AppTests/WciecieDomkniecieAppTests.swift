@@ -199,18 +199,16 @@ struct WciecieDomkniecieAppTests {
 
   // MARK: karta zgody nad „+”, ramki karty
 
+  /// Pole „+” z długim tekstem (pole rośnie najwyżej do 3 linii, potem przewija się w środku) i folderem jako celem.
   private func longPlus() -> WidgetPlus {
     var p = WidgetPlus()
     let site = WidgetPlusFolder(id: "p_0123abcd", label: "~/site")
     p.update(folders: [site], defaultId: site.id, codex: false, opensTerminal: false)
-    p.restoreAssist(true)
     _ = p.toggle()
-    p.type("Write the changelog entry")
-    let t = p.prepare().compactMap { if case let .prepare(t, _, _) = $0 { return t }; return nil }.first ?? 0
+    p.pickFolder(site.id)
     let long = Array(repeating: "Main is changing pricing-page.ts to three tiers with an annual toggle, so read its diff first.",
                      count: 14).joined(separator: " ")
-    _ = p.prepared(token: t, .ready(long))
-    p.showMore()
+    p.type(long)
     return p
   }
 
@@ -248,11 +246,10 @@ struct WciecieDomkniecieAppTests {
     let width = g.expandedShell(bodyHeight: 0, left: lw, right: rw).width
     let plus = longPlus()
     let room = WidgetPlusStack.room(maxBody: g.maxBodyHeight, rest: st.bodyHeight)
-    // Model układu: bez miejsca prompt rośnie ponad sufit; w miejscu karta mieści się, a prompt przewija się w środku.
-    #expect(PlusAgentLayout.height(plus, width: width) > room)
+    // Model układu: pole z długim tekstem ma najwyżej 3 linie (dalej przewija się w środku) i mieści się pod kartą zgody.
+    #expect(PlusAgentLayout.fieldLines(plus, width: width) == WidgetPlusLayout.fieldLines)
     let plusH = PlusAgentLayout.height(plus, width: width, room: room)
     #expect(plusH <= room + 0.5)
-    #expect(PlusAgentLayout.promptBox(plus, width: width, room: room).scrolls)
     let shell = g.expandedShell(bodyHeight: st.bodyHeight + plusH, left: lw, right: rw)
     #expect(shell.height <= g.bandHeight + g.maxBodyHeight + 0.5)
     let panel = g.panelFrame(forShell: shell)
@@ -276,7 +273,7 @@ struct WciecieDomkniecieAppTests {
     let card = try #require(cards["rel"], "ramka całej karty zgody w osobnym kluczu")
     let header = try #require(rows["rel"], "nagłówek karty w ramkach wierszy")
     #expect(!rows.keys.contains { $0.hasPrefix("card:") }, "ramki wierszy bez kart: \(rows.keys.sorted())")
-    // Karta zgody stoi na górze treści (nad kartą „+”) i cała mieści się w skorupie.
+    // Karta zgody stoi na górze treści (nad polem „+”) i cała mieści się w skorupie.
     #expect(card.minY <= g.bandHeight + 12, "karta zgody zepchnięta w dół: \(card)")
     #expect(card.maxY <= canvas.shellHeight + 0.5, "karta zgody poza widocznym obszarem: \(card)")
     // Scena przewodnika bierze wiersz pod kursorem z ramek wierszy: punkt nad nagłówkiem trafia w jeden wiersz.

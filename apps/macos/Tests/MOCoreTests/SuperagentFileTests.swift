@@ -98,7 +98,8 @@ import Testing
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     let notes = SuperagentFilePane.help(SuperagentFile.Status(state: .notes, bytes: 2_100, modified: now), now: now)
     #expect(notes == ["Has notes · 3 KB · changed today.", SuperagentFilePane.sends, SuperagentFilePane.shownPath])
-    #expect(SuperagentFilePane.sends.contains("sends this file to the model") && SuperagentFilePane.sends.contains("only when you tick"))
+    // 2.11.0: pole wyboru „Add context…” zniknęło; plik czyta sesja dnia Superagenta.
+    #expect(SuperagentFilePane.sends.contains("Superagent reads this file every day") && !SuperagentFilePane.sends.contains("tick"))
     #expect(SuperagentFilePane.help(SuperagentFile.Status(state: .skipped), now: now).first == SuperagentFilePane.skipped)
     #expect(SuperagentFilePane.value(SuperagentFile.Status(state: .missing)) == "not created")
   }

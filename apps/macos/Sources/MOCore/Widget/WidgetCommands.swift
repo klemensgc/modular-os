@@ -85,6 +85,15 @@ public enum WidgetCommands {
     return json(o)
   }
 
+  /// Pytanie wieloczęściowe: komplet odpowiedzi jedną decyzją (`answers`: wartość na każdą część, w kolejności usługi;
+  /// liczba = opcja, tablica = wybór wielokrotny, tekst = własne słowa).
+  public static func answerBody(agentId: String, answers: [WidgetAnswerValue], requestId: String,
+                                viewerId: String? = nil) -> Data {
+    var o: [String: Any] = ["id": agentId, "answers": answers.map(\.json), "requestId": requestId]
+    if let viewerId { o["viewerId"] = viewerId }
+    return json(o)
+  }
+
   /// Tekst z dyktowania.
   public static func answerBody(agentId: String, text: String, requestId: String? = nil, viewerId: String? = nil) -> Data {
     var o: [String: Any] = ["id": agentId, "text": text]
@@ -133,6 +142,8 @@ public enum WidgetCommands {
   public static let typedNotSentText = "Typed, not sent — press Enter in the terminal."
   public static let busyText = "Agent is busy — nothing was sent."
   public static let draftText = "Unsent draft in the terminal — nothing was sent."
+  /// 2.11.1: ekranu Terminala nie da się odczytać — bez twierdzenia, że stoi tam szkic.
+  public static let screenUnknownText = "Can't read the terminal — nothing was sent. Check it, then try again."
   public static let planText = "Review the plan in the terminal."
   public static let pinNoSessionText = "Can't pin yet — no session."
   public static let goneText = "This agent is gone."
@@ -146,6 +157,7 @@ public enum WidgetCommands {
     if outcome == "typed-not-submitted" { return typedNotSentText }
     if let reason, busyReasons.contains(reason) { return busyText }
     if reason == "draft" { return draftText }
+    if reason == "screen-unknown" { return screenUnknownText }
     if reason == "unknown-target" || reason == "no-session" { return goneText }
     return failedText
   }
@@ -260,6 +272,12 @@ public final class WidgetCommandClient {
 
   public func answer(agentId: String, options: [Int], requestId: String?, done: @escaping (WidgetCommandOutcome) -> Void) {
     send(WidgetCommands.answerPath, WidgetCommands.answerBody(agentId: agentId, options: options, requestId: requestId,
+                                                              viewerId: viewerId), done)
+  }
+
+  public func answer(agentId: String, answers: [WidgetAnswerValue], requestId: String,
+                     done: @escaping (WidgetCommandOutcome) -> Void) {
+    send(WidgetCommands.answerPath, WidgetCommands.answerBody(agentId: agentId, answers: answers, requestId: requestId,
                                                               viewerId: viewerId), done)
   }
 

@@ -28,16 +28,24 @@
  *  - Valves (not usage limits): AGENT_RUNNING_PER_PAIR runs per pair and AGENT_RUNNING_MAX per Mac; more wait in a
  *    queue. A wall-clock limit (AGENT_RUN_MAX_MS) and an output limit end the process group. Stop ends it as well.
  *  - The request stays `allowed` while the agent works (`agentStage` `queued` | `working`).
+ *  - 2.10.5: the process gets the login shell's environment like every other `claude` of the service (`loginEnv`,
+ *    the service's own only without one; the journal names which). Before the start Claude Code is checked with that
+ *    environment (`claude auth status`, `claude --version`, kept per binary and its modification time): signed out →
+ *    `agent-signed-out`, older than SUPERAGENT_MIN_CLAUDE → `agent-claude-old`; a check that cannot tell does not
+ *    block. A failed run leaves its exit code and the class of its stderr (`stderrClass`) in `in.agent.end`, never the
+ *    text; a stderr of a signed-out CLI or an unknown flag ends with the same two reasons.
  *  - Restart: a recorded process that `ps` still shows exactly is ended and the request runs once more; after
  *    AGENT_TRIES_MAX runs it fails `recipient-restarted`. A request an older build left waiting for a proposal or a
  *    question to its person (`needs-person`, `asks-owner`) fails `recipient-restarted` (§7.4). */
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { claudeAuthStatus, claudeVersion, compareClaudeVersions } from "../core/claude-cli";
 import { childEnv, isGlaukaModel, runWithModel, type ClaudeRun } from "../core/glauka-model";
+import type { Env, LoginEnv, Runner } from "../core/login-env";
 import {
-  AGENT_EVENT_MAX, AGENT_RUN_MAX_MS, AGENT_RUNNING_MAX, AGENT_RUNNING_PER_PAIR, AGENT_STDOUT_MAX, AGENT_STREAM_MAX, AGENT_TASK_ENV, AGENT_TRIES_MAX,
+  AGENT_CHECK_CACHE_MS, AGENT_CHECK_TIMEOUT_MS, AGENT_EVENT_MAX, AGENT_RUN_MAX_MS, AGENT_RUNNING_MAX, AGENT_RUNNING_PER_PAIR, AGENT_STDOUT_MAX, AGENT_STREAM_MAX, AGENT_TASK_ENV, AGENT_TRIES_MAX,
   CODEX_STOP_GRACE_MS, CODEX_STOP_VERIFY_MS,
 } from "./constants";
 import { buildAnswer } from "./answer-reader";
@@ -51,10 +59,17 @@ import { StoreError, type MultiplayerStore } from "./store";
 import { localDay, pastSessions, type PastRef, type PastSessions } from "./superagent-context";
 import type { TrustStore } from "./trust-store";
 import { stepOf, type AgentTrace } from "./agent-trace";
-import type { AgentStage, AnswerSource, InboundReason, InboundTask } from "./types";
+import type { AgentStage, AnswerSource, InboundReason, InboundTask, JournalEvent } from "./types";
 import type { ExecFileException } from "node:child_process";
 
 type LogFn = (event: string, fields?: Record<string, string | number | boolean | null>) => void;
+// Powód przekazywany drugiej osobie pozostaje ogólny. Tu tylko zamknięta lista etapów bez wyjścia procesu.
+// 2.10.5: dwa etapy kontroli przed startem (`signed-out`, `claude-old`).
+type AgentFailure = "launch" | "process" | "cli" | "no-result" | "format" | "empty" | "save" | "internal" | "signed-out" | "claude-old";
+/** 2.10.5: what the journal line of a run may say about its process and checks (fixed classes and numbers only). */
+type ExecDiag = Pick<NonNullable<JournalEvent["exec"]>, "env" | "version" | "auth" | "exit" | "stderr">;
+export type AnswererEnvSource = NonNullable<ExecDiag["env"]>;
+export type StderrClass = NonNullable<ExecDiag["stderr"]>;
 
 /** The only tools of the agent: reading files and folders. */
 export const SUPERAGENT_TOOLS = ["Read", "Glob", "Grep"] as const;
@@ -102,10 +117,32 @@ export function superagentArgs(model: string[], projects: readonly string[], o: 
     "--output-format", "stream-json", "--verbose", "--json-schema", o.schema ?? ANSWER_SCHEMA, "--system-prompt", o.system ?? ANSWERER_SYSTEM];
 }
 
-/** The environment of a run: the service's (keys of the model's own login stay, e.g. for an API-key setup), without
- *  the variables that change the child's model or effort, plus the marker the peer guard reads as an agent. */
-export function superagentEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+/** The oldest Claude Code that knows every flag of `superagentArgs` (the version they were checked on: `--safe-mode`,
+ *  `--restricted`, `--permission-prompts`). An older one is not started: the request fails `agent-claude-old`. */
+export const SUPERAGENT_MIN_CLAUDE = "2.1.341";
+
+/** The environment of a run (2.10.5): the login shell's, as every other `claude` of the service gets it
+ *  (`LoginEnv.childEnv`; the service under moduleONE.app does not see `.zprofile`), or the service's own when there is
+ *  no login shell; without the variables that change the child's model or effort, plus the marker the peer guard
+ *  reads as an agent. */
+export function superagentEnv(base: NodeJS.ProcessEnv | Env = process.env): NodeJS.ProcessEnv {
   return { ...childEnv(base), [AGENT_TASK_ENV]: "1" };
+}
+
+/** 2.10.5: the class of what a failed run wrote on stderr (and, for an error result of the CLI, its message), by fixed
+ *  patterns. Only the class is ever kept; the text is not. The first matching class wins. */
+const STDERR_CLASSES: readonly (readonly [Exclude<StderrClass, "other" | "none">, RegExp])[] = [
+  ["unknown-option", /\bunknown (?:option|argument|command)\b|\bunrecognized option\b|\binvalid option\b/i],
+  ["node-missing", /\benv: node\b|\bnode: (?:command )?not found\b|\bnode: No such file\b|\bCannot find module\b|\brequires Node(?:\.js)?\b/i],
+  ["not-logged-in", /\bnot logged in\b|\bplease run \/login\b|\binvalid api key\b|\bauthentication_error\b|\boauth token (?:has )?expired\b/i],
+  ["rate-limit", /\brate[ _-]?limit|\busage limit\b|\b429\b|\boverloaded\b/i],
+  ["network", /\bENOTFOUND\b|\bECONNREFUSED\b|\bECONNRESET\b|\bETIMEDOUT\b|\bEAI_AGAIN\b|\bgetaddrinfo\b|\bsocket hang up\b|\bfetch failed\b|\bnetwork\b|\bproxy\b|\bcertificate\b/i],
+];
+export function stderrClass(text: string | null | undefined): StderrClass {
+  const t = String(text ?? "");
+  if (!t.trim()) return "none";
+  for (const [c, re] of STDERR_CLASSES) if (re.test(t)) return c;
+  return "other";
 }
 
 /** WP-SUPERAGENT-CC §6.2: what a run answered (the structured output), or null when it is not `{text, knows, source}`. */
@@ -149,6 +186,8 @@ export interface RunProcess {
   closed: Promise<void>;
   kill: () => void;
   stopping?: Promise<boolean>;
+  /** 2.10.5: how the last process ended: its exit code or the name of its signal (null = it did not start). */
+  exit?: number | string | null;
 }
 
 const idleRun = (): RunProcess => ({ child: null, pid: null, stop: false, timedOut: false, tooLong: false, closed: Promise.resolve(), kill: () => undefined });
@@ -243,7 +282,15 @@ export interface SuperagentDeps {
   changed?: () => void;
   /** Offline mode of the service: nothing starts. */
   offline?: () => boolean;
+  /** 2.10.5: the login shell's environment, the same `LoginEnv` every other `claude` of the service runs with
+   *  (`ClaudeCli.loginEnv`); absent, null or failing = the service's own environment (`env`). */
+  loginEnv?: () => Pick<LoginEnv, "childEnv" | "peek"> | null;
+  /** 2.10.5: runs `claude auth status` and `claude --version` before a run (absent = `runBounded`). */
+  run?: Runner;
 }
+
+/** 2.10.5: what the checks before a run found (classes only). */
+interface CheckResult { version: NonNullable<ExecDiag["version"]>; auth: NonNullable<ExecDiag["auth"]> }
 
 export class SuperagentRunner {
   readonly limits: SuperagentLimits = { maxMs: AGENT_RUN_MAX_MS, stdoutMax: AGENT_STDOUT_MAX, streamMax: AGENT_STREAM_MAX, eventMax: AGENT_EVENT_MAX,
@@ -263,6 +310,10 @@ export class SuperagentRunner {
   private readonly starting = new Map<string, string>();
   private readonly log: LogFn;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
+  /** Passed checks per binary and its modification time (AGENT_CHECK_CACHE_MS). */
+  private readonly checked = new Map<string, CheckResult & { at: number }>();
+  /** Checks run (tests). */
+  checks = 0;
   private pumping = false;
   private again = false;
 
@@ -302,16 +353,17 @@ export class SuperagentRunner {
 
   private nameOf(t: InboundTask): string { return this.d.trust.byId(t.peerId)?.displayName ?? t.owner; }
 
-  private journalExec(ev: string, t: InboundTask, outcome: string | null, code: string | null, counts?: Record<string, number>): void {
+  private journalExec(ev: string, t: InboundTask, outcome: string | null, code: string | null, counts?: Record<string, number>, diag?: ExecDiag): void {
+    const extra = diag ? Object.fromEntries(Object.entries(diag).filter(([, v]) => v !== undefined)) as ExecDiag : {};
     void this.d.journal.append({ ev, side: "in", taskId: t.id, kind: t.kind, peer: { login: t.owner, displayName: this.nameOf(t) },
-      exec: { executor: "superagent", outcome, code }, ...(counts ? { counts } : {}) });
-    this.log(`mp.${ev}`, { outcome, code });
+      exec: { executor: "superagent", outcome, code, ...extra }, ...(counts ? { counts } : {}) });
+    this.log(`mp.${ev}`, { outcome, code, ...extra });
   }
 
   private stage(stage: AgentStage): { stage: AgentStage; since: number } { return { stage, since: this.d.now() }; }
 
   /** Ends a request as failed: on disk first when it can be; a failed write still ends it here. */
-  private async fail(id: string, reason: InboundReason): Promise<void> {
+  private async fail(id: string, reason: InboundReason, stage?: AgentFailure, diag?: ExecDiag): Promise<void> {
     const t = this.d.store.getInbound(id);
     if (!t || t.state !== "allowed") return;
     const patch: Partial<InboundTask> = { state: "failed", reason, agentStage: null };
@@ -319,7 +371,20 @@ export class SuperagentRunner {
       if (e instanceof StoreError && e.code !== "in-progress") return;
       try { this.d.store.updateInbound(id, patch, { expectState: "allowed" }); } catch { return; }
     }
-    this.journalExec("in.agent.end", t, "failed", reason);
+    this.journalExec("in.agent.end", t, "failed", stage ?? reason, undefined, diag);
+    // Po zmianie stanu, raz na prośbę. Stałe nazwy trafiają do istniejącego filtra błędów i respektują jego zgodę.
+    switch (stage) {
+      case "launch": this.log("mp.agent.launch.failed"); break;
+      case "process": this.log("mp.agent.process.failed"); break;
+      case "cli": this.log("mp.agent.cli.failed"); break;
+      case "no-result": this.log("mp.agent.no-result.failed"); break;
+      case "format": this.log("mp.agent.format.failed"); break;
+      case "empty": this.log("mp.agent.empty.failed"); break;
+      case "save": this.log("mp.agent.save.failed"); break;
+      case "signed-out": this.log("mp.agent.signed-out.failed"); break;
+      case "claude-old": this.log("mp.agent.claude-old.failed"); break;
+      case "internal": this.log("mp.agent.error"); break;
+    }
     this.d.changed?.();
   }
 
@@ -344,8 +409,7 @@ export class SuperagentRunner {
           if (!this.d.permitted(t)) continue;
           this.starting.set(t.id, t.peerId);
           void this.run(t.id).catch(async () => {
-            this.log("mp.agent.error");
-            await this.fail(t.id, "error");
+            await this.fail(t.id, "error", "internal");
           }).catch(() => undefined).finally(() => {
             this.starting.delete(t.id);
             void this.pump();
@@ -366,6 +430,13 @@ export class SuperagentRunner {
     if (!scope?.folders.length) { await this.fail(id, "no-agent"); return; }
     const tries = (t.agent?.tries ?? 0) + 1;
     if (tries > this.limits.tries) { await this.fail(id, "recipient-restarted"); return; }
+    // 2.10.5: the environment every other `claude` of the service gets, and Claude Code checked before the start
+    // (signed in, new enough for the flags); a check that cannot tell does not block.
+    const { env, source } = await this.runEnv(claude.bin);
+    const check = await this.check(claude.bin, env);
+    if (check.auth === "out") { await this.fail(id, "agent-signed-out", "signed-out", { env: source, ...check }); return; }
+    if (check.version === "old") { await this.fail(id, "agent-claude-old", "claude-old", { env: source, ...check }); return; }
+    if (this.d.store.getInbound(id)?.state !== "allowed") return;
     try {
       t = await this.d.store.commitInbound(id, { agentStage: this.stage("working"), agent: { pid: 0, started: "", bin: claude.bin, tries } }, { expectState: "allowed" });
     } catch { return; }
@@ -400,7 +471,7 @@ export class SuperagentRunner {
       // (`answerer.model-default` as the start line's code).
       const explicit = isGlaukaModel(claude.model?.model);
       this.journalExec("in.agent.start", t, null, explicit ? null : "answerer.model-default", { projects: folders.length, sessions: past.sessions,
-        messages: past.messages, foreign: past.skippedForeign, secrets: past.droppedSecrets, try: tries, brief: brief ? 1 : 0 });
+        messages: past.messages, foreign: past.skippedForeign, secrets: past.droppedSecrets, try: tries, brief: brief ? 1 : 0 }, { env: source, ...check });
       // The last look before the start: a request stopped or canceled meanwhile starts nothing.
       if (run.stop || this.d.store.getInbound(id)?.state !== "allowed" || !this.d.permitted(t)) return;
       if (this.d.offline?.()) { await this.fail(id, "no-agent"); return; }
@@ -427,13 +498,30 @@ export class SuperagentRunner {
         const f = explicit ? flags : withoutModel(flags);
         if (!noted && !f.includes("--model")) { noted = true; this.log("answerer.model-default"); }
         return superagentArgs(f, scope.folders, { schema: ANSWER_SCHEMA, system });
-      }, (args) => this.exec(id, run, claude.bin, args, input, deadline, workDir, tries, onEvent));
-      const v = r.error || r.result?.is_error === true ? null : answererReply(r.result);
+      }, (args) => this.exec(id, run, claude.bin, args, input, deadline, workDir, tries, onEvent, env));
       if (run.stop) return;
-      if (this.d.offline?.()) { await this.fail(id, "no-agent"); return; }
-      if (run.timedOut) { await this.fail(id, "timeout"); return; }
-      if (run.tooLong) { await this.fail(id, "too-much-output"); return; }
-      if (!v) { await this.fail(id, "error"); return; }
+      // 2.10.5: how the process ended and the class of its stderr (with the CLI's own error message), never the text.
+      const cliError = r.result?.is_error === true;
+      const diag: ExecDiag = { exit: run.exit ?? null,
+        stderr: stderrClass(`${r.stderr ?? ""}\n${cliError && typeof r.result?.result === "string" ? r.result.result : ""}`) };
+      if (this.d.offline?.()) { await this.fail(id, "no-agent", undefined, diag); return; }
+      if (run.timedOut) { await this.fail(id, "timeout", undefined, diag); return; }
+      if (run.tooLong) { await this.fail(id, "too-much-output", undefined, diag); return; }
+      // A run that failed because Claude Code is signed out or refused a flag ends with the reason its check would give.
+      const named = (): InboundReason => {
+        if (diag.stderr === "not-logged-in") { this.uncheck(claude.bin); return "agent-signed-out"; }
+        if (diag.stderr === "unknown-option") { this.uncheck(claude.bin); return "agent-claude-old"; }
+        return "error";
+      };
+      if (cliError) { await this.fail(id, named(), "cli", diag); return; }
+      if (r.error) {
+        // A string code is a spawn error (no binary, no permission): the process never ran, nothing to name.
+        const launch = typeof r.error.code === "string";
+        await this.fail(id, launch ? "error" : named(), launch ? "launch" : "process", diag);
+        return;
+      }
+      const v = answererReply(r.result);
+      if (!v) { await this.fail(id, r.result ? "error" : named(), r.result ? "format" : "no-result", diag); return; }
       await this.finish(id, v, refs);
     } finally {
       clearInterval(watch);
@@ -444,6 +532,50 @@ export class SuperagentRunner {
     }
   }
 
+  /** 2.10.5: the environment of a run and where it came from (the login shell, its fallback, or the service's own). */
+  private async runEnv(bin: string): Promise<{ env: NodeJS.ProcessEnv; source: AnswererEnvSource }> {
+    let login: Pick<LoginEnv, "childEnv" | "peek"> | null = null;
+    try { login = this.d.loginEnv?.() ?? null; } catch { login = null; }
+    if (login) {
+      try {
+        const base = await login.childEnv(bin);
+        return { env: superagentEnv(base), source: login.peek()?.ok === true ? "login" : "login-fallback" };
+      } catch { /* the service's own below */ }
+    }
+    return { env: superagentEnv(this.env), source: "service" };
+  }
+
+  /** 2.10.5: Claude Code before a run: `claude auth status` and `claude --version` with the run's environment, at
+   *  once, each at most AGENT_CHECK_TIMEOUT_MS. A passed check is kept per binary and its modification time for
+   *  AGENT_CHECK_CACHE_MS; a failed one is not kept (signing in or updating counts at the next request). */
+  private async check(bin: string, env: NodeJS.ProcessEnv): Promise<CheckResult> {
+    const mtime = await stat(bin).then((st) => st.mtimeMs, () => null);
+    const key = mtime === null ? null : `${bin}\0${mtime}`;
+    const now = this.d.now();
+    const hit = key ? this.checked.get(key) : undefined;
+    if (hit && now - hit.at < AGENT_CHECK_CACHE_MS) return { version: hit.version, auth: hit.auth };
+    this.checks++;
+    const clean: Env = Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => typeof e[1] === "string"));
+    const opts = { run: this.d.run, env: clean, cwd: homedir(), timeoutMs: AGENT_CHECK_TIMEOUT_MS };
+    const [loggedIn, version] = await Promise.all([
+      claudeAuthStatus(bin, opts).catch(() => null),
+      claudeVersion(bin, opts).catch(() => null),
+    ]);
+    const cmp = version ? compareClaudeVersions(version, SUPERAGENT_MIN_CLAUDE) : null;
+    const out: CheckResult = { auth: loggedIn === true ? "in" : loggedIn === false ? "out" : "unknown",
+      version: cmp === null ? "version-unknown" : cmp < 0 ? "old" : "ok" };
+    if (key && out.auth !== "out" && out.version !== "old") {
+      for (const [k, v] of this.checked) if (now - v.at >= AGENT_CHECK_CACHE_MS) this.checked.delete(k);
+      this.checked.set(key, { ...out, at: now });
+    }
+    return out;
+  }
+
+  /** A run said Claude Code is signed out or too old: the next request checks again. */
+  private uncheck(bin: string): void {
+    for (const k of [...this.checked.keys()]) if (k.startsWith(`${bin}\0`)) this.checked.delete(k);
+  }
+
   /** The owner's name without a brief: the Multiplayer display name's first word, else a neutral phrase. */
   private ownerName(): string {
     try { const n = this.d.owner?.() ?? ""; return n.trim().split(/\s+/)[0] || "the owner of this Mac"; } catch { return "the owner of this Mac"; }
@@ -452,7 +584,7 @@ export class SuperagentRunner {
   /** One process: its own group in the run's temporary folder, stdin = the input, stdout read up to a limit. The
    *  deadline, an output over the limit and a stop end the whole group by its pid. */
   private exec(id: string, run: RunProcess, bin: string, args: string[], input: string, deadline: number, cwd: string, tries: number,
-    onEvent: (o: Record<string, unknown>) => void = () => undefined): Promise<ClaudeRun> {
+    onEvent: (o: Record<string, unknown>) => void = () => undefined, env: NodeJS.ProcessEnv = superagentEnv(this.env)): Promise<ClaudeRun> {
     return new Promise<ClaudeRun>((resolve) => {
       const killedErr = (): ExecFileException => Object.assign(new Error("killed"), { killed: true, signal: "SIGKILL" as NodeJS.Signals });
       const current = this.d.store.getInbound(id);
@@ -462,8 +594,9 @@ export class SuperagentRunner {
       let child: ChildProcess;
       try {
         this.spawned++;
-        child = spawn(bin, args, { cwd, env: superagentEnv(this.env), stdio: ["pipe", "pipe", "pipe"], detached: true, shell: false });
+        child = spawn(bin, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true, shell: false });
       } catch (e) {
+        run.exit = null;
         return resolve({ error: Object.assign(new Error("spawn"), { code: (e as NodeJS.ErrnoException).code }) as ExecFileException, stdout: "", stderr: "" });
       }
       const pid = child.pid ?? null;
@@ -498,6 +631,7 @@ export class SuperagentRunner {
         if (settled) return;
         settled = true;
         ended = true;
+        run.exit = spawnErr ? null : signal ?? code;
         clearTimeout(timer);
         // Whatever the group left behind ends with it.
         try { if (pid) process.kill(-pid, "SIGKILL"); } catch { /* none left */ }
@@ -522,7 +656,7 @@ export class SuperagentRunner {
     if (!t || t.state !== "allowed" || t.executor?.kind !== "superagent") return;
     // A strong secret blocks the answer whole (masking would still say what surrounded it).
     if (maskForPeer(v.text).strong > 0) { await this.fail(id, "secret-blocked"); return; }
-    if (!v.text.trim()) { await this.fail(id, "error"); return; }
+    if (!v.text.trim()) { await this.fail(id, "error", "empty"); return; }
     const a = { ...buildAnswer(v.text), viaAgent: true as const };
     const source = resolveSource(v.source, refs);
     const seal = v.knows ? (this.d.seal ? await this.d.seal(t.id, t.peerId, a.text) : null) : null;
@@ -538,7 +672,7 @@ export class SuperagentRunner {
         : { state: "answered", answer: a, answeredAt: this.d.now(), agentStage: null, source, knows: true, ...sealed }, { expectState: "allowed" });
     } catch (e) {
       if (e instanceof StoreError && e.code !== "in-progress") return;
-      await this.fail(id, "error");
+      await this.fail(id, "error", "save");
       return;
     }
     void this.d.journal.append({ ev: hold ? "in.answer-ready" : "in.answer", side: "in", taskId: t.id, kind: t.kind,

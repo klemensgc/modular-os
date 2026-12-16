@@ -272,6 +272,7 @@ public struct MPExecWait: Decodable, Equatable, Sendable {
   public static func why(_ reason: String) -> String {
     switch reason {
     case "draft": return "there’s unsent text in its prompt"
+    case "screen-unknown": return "modularOS can’t read its terminal"
     case "busy", "not-idle": return "it’s working"
     case "pending": return "it’s waiting on a permission question"
     case "rate-limited": return "too many prompts in a row"

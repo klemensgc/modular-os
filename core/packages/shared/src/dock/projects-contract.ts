@@ -83,6 +83,9 @@ export interface SpawnRequest {
   name: string | null;
   target: "auto" | SpawnTarget;
   hostId: string | null;
+  /** 2.11.0: start z „+” (`"plus"`, kliknięcie „Start” w aplikacji). Tryb uprawnień wybiera wtedy usługa (claude `auto`
+   *  przy wspieranej wersji, codex preset piaskownicy), nigdy wołający; brak = start bez flagi trybu jak dotąd. */
+  from?: "plus";
 }
 
 /** Wynik 200 `POST /api/spawn`. */

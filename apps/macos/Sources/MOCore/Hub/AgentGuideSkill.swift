@@ -381,7 +381,7 @@ public enum AgentGuideSkill {
 }
 
 /// Plik „What your superagent knows” (`~/modularOS-guide/superagent.md`): zwykły plik Markdown człowieka, który
-/// Superagent dostaje codziennie przy starcie sesji dnia, a „+” czyta z zaznaczonym „Add context from my other agents”
+/// Superagent dostaje codziennie przy starcie sesji dnia (od 2.11.0 bez dawnego „+ Prepare”)
 /// (usługa: `superagent-file.ts`, `superagent-brief.ts`). Szablon
 /// z jednym zdaniem instrukcji i pustymi częściami powstaje przy pierwszym „Start” przewodnika albo przy „Open”
 /// w Settings › Agents, tylko gdy pliku nie ma; nic tu nigdy go nie nadpisuje. Część między znacznikami `learned`

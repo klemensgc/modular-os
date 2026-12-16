@@ -1,5 +1,5 @@
-/** Zgodność wtyczki z polem `permissionMode` w poleceniu `spawn` (host-protocol): wtyczka, która pola nie zna,
- *  uruchamia sesję jak dotąd, w trybie zwykłym, bez błędu i bez pomijania uprawnień. */
+/** Pole `permissionMode` w poleceniu `spawn` (host-protocol, 2.11.0): `auto` od usługi (start z „+” i `modularos start`)
+ *  = claude `--permission-mode auto`, codex preset piaskownicy; inna wartość = tryb zwykły. Nigdy pominięcie uprawnień. */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { PluginDockHost, type HostSessionLike, type HostTrackerLike, type HostViewLike } from "./dock-host";
@@ -53,20 +53,42 @@ class View implements HostViewLike<Session> {
   switchTo(s: Session) { this.activeSession = s; }
 }
 
-test("openSpawn z permissionMode: auto (pole spoza wtyczki) = sesja w trybie zwykłym, bez błędu", async () => {
-  const v = new View(1);
+function makeHost(v: View) {
   const tracker: HostTrackerLike<Session> = { getTracked: () => undefined, getStatus: () => undefined, dismiss: () => undefined, readRecentLines: () => [] };
-  const host = new PluginDockHost<Session, View, string>({
+  return new PluginDockHost<Session, View, string>({
     vaultPath: "/v", leaves: () => [{ leaf: "leaf0", view: v }], ensureLeaf: async () => undefined, revealLeaf: () => undefined,
     tracker: () => tracker, glyph: () => "", bringAppToFront: () => undefined, echoMs: 5, resumeDelayMs: 5, attachDelayMs: 5,
     spawnDelayMs: 5, pid: 42, instanceId: "i1", now: () => 1,
   });
-  const req = { spawnId: "s_0123abcd", cwd: "/Users/u/modularOS-guide", provider: "claude" as const, sessionId: SID,
-    prompt: "/modularos-guide Hi! Help me set up modularOS.", name: "Guide", projectId: "p_1a2b3c4d", permissionMode: "auto" };
+}
+
+async function spawnWith(provider: "claude" | "codex", permissionMode: unknown): Promise<string> {
+  const v = new View(1);
+  const host = makeHost(v);
+  const req = { spawnId: "s_0123abcd", cwd: "/Users/u/acme", provider, sessionId: provider === "claude" ? SID : null,
+    prompt: "fix the totals", name: "Acme", projectId: "p_1a2b3c4d", ...(permissionMode !== undefined ? { permissionMode } : {}) };
   const r = await host.openSpawn(req as never);
   assert.equal(r.ok, true);
   await new Promise((done) => setTimeout(done, 20));
-  const cmd = v.sessions[0]!.writes[0]!;
-  assert.equal(cmd, `claude --session-id ${SID} -n 'Guide' '/modularos-guide Hi! Help me set up modularOS.'\r`);
-  assert.doesNotMatch(cmd, /--permission-mode|--dangerously-skip-permissions/);
+  return v.sessions[0]!.writes[0]!;
+}
+
+test("openSpawn z permissionMode: auto od usługi (start z „+”) = claude --permission-mode auto, bez pomijania uprawnień", async () => {
+  const cmd = await spawnWith("claude", "auto");
+  assert.equal(cmd, `claude --permission-mode auto --session-id ${SID} -n 'Acme' 'fix the totals'\r`);
+  assert.doesNotMatch(cmd, /--dangerously-skip-permissions|bypassPermissions|dontAsk/);
+});
+
+test("openSpawn codex z permissionMode: auto = preset piaskownicy, nigdy bypass", async () => {
+  const cmd = await spawnWith("codex", "auto");
+  assert.equal(cmd, `codex --sandbox workspace-write --ask-for-approval on-request 'fix the totals'\r`);
+  assert.doesNotMatch(cmd, /dangerously|--yolo|danger-full-access|--full-auto/);
+});
+
+test("openSpawn bez pola albo z inną wartością = tryb zwykły (jak dotąd)", async () => {
+  for (const m of [undefined, "bypassPermissions", "manual", "dontAsk", true]) {
+    const cmd = await spawnWith("claude", m);
+    assert.equal(cmd, `claude --session-id ${SID} -n 'Acme' 'fix the totals'\r`, String(m));
+  }
+  assert.equal(await spawnWith("codex", "yolo"), `codex 'fix the totals'\r`);
 });

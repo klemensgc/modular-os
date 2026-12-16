@@ -166,7 +166,8 @@ export class Executor {
   private static permissionBar(t: InboundTask, s: { permissionMode?: string | null }): InboundReason | null {
     if (t.kind === "own-prompt") return null;
     if (s.permissionMode === "bypassPermissions") return "bypass-session";
-    if (t.executor?.kind === "claude-session" && t.executor.permissions === "asks" && !s.permissionMode) return "permissions-unknown";
+    // `auto` (zapisywany od 2.11.0, wcześniej null) nie daje okna przy każdym narzędziu: jak dawniej `permissions-unknown`.
+    if (t.executor?.kind === "claude-session" && t.executor.permissions === "asks" && (!s.permissionMode || s.permissionMode === "auto")) return "permissions-unknown";
     return null;
   }
 

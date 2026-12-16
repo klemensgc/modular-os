@@ -13,6 +13,7 @@
       "advisorId": "required with advisor: an advisor id of the gallery; glauka = 400 field advisorId",
       "prompt": "only start, learn, menu; exactly one of prompts; another text = 400 bad-request",
       "peerId": "required with people (the service takes the name for the prefix)",
+      "inboxId": "people only (§19, 2.10.4): the id of a message from that person (kind ask-person) on the card under the notch; text is then optional (empty = \"Help me with this message.\"). The service writes the message, masked, between <<<MP- markers to .modularos/inbox/<n>.md; the turn is foreign. Another pair's, unknown or other kind = 409 message-unknown",
       "outId": "required with answer",
       "voice": "boolean; owl only: the question was spoken (the owl reads lastReply aloud)"
     },
@@ -26,22 +27,21 @@
       { "from": "start", "prompt": "/modularos-guide Hi! Help me set up modularOS." },
       { "from": "owl", "text": "spytaj Sama, nad czym pracował wczoraj", "voice": true },
       { "from": "people", "text": "spytaj Sama, nad czym pracował wczoraj", "peerId": "peer_0000000000000002" },
+      { "from": "people", "text": "what should I answer?", "peerId": "peer_0000000000000002", "inboxId": "mpt_000000000000000000000001" },
       { "from": "answer", "outId": "mpo_000000000000000000000001" },
-      { "from": "plus", "text": "landing page for the voicebot price list", "project": "p_1a2b3c4d" },
+      { "from": "plus", "text": "landing page for the voicebot price list" },
       { "from": "look", "shot": "20261214-101500-ab12cd", "lookText": "Invoice 12/2026 …", "noImage": false, "text": "what is wrong here?" },
       { "from": "advisor", "advisorId": "first-principles", "text": "is this plan too big?" }
     ],
-    "files": "§16.2: look writes .modularos/look/<n>.png (1 h) or .txt (24 h, fenced between <<<LOOK-<8 hex> and LOOK-<8 hex>>>), advisor writes .modularos/advisors/<n>.md, plus always writes .modularos/inbox/<n>.md, all in the Superagent folder. A refused POST deletes what it wrote and the original screenshot. A look, advisor or phone turn is foreign for the modularos command (R5)."
+    "files": "§16.2: look writes .modularos/look/<n>.png (1 h) or .txt (24 h, fenced between <<<LOOK-<8 hex> and LOOK-<8 hex>>>), advisor writes .modularos/advisors/<n>.md, plus (since 2.11.0 a plain message with the prefix [from +], like the owl) writes .modularos/inbox/<n>.md only when the text does not fit one line, all in the Superagent folder. A refused POST deletes what it wrote and the original screenshot. A look, advisor or phone turn is foreign for the modularos command (R5)."
   },
   "enums": {
     "result": ["started", "resumed", "focused", "sent"],
     "target": ["terminal"],
     "state": ["idle", "working", "waiting", "gone", "none"],
-    "mode": ["default", "auto", "acceptEdits", "plan", "unsafe", null],
-    "plusState": ["waiting", "ready", "failed", "expired"],
-    "plusReason": ["no-block", "two-blocks", "too-long", "secret", "timeout", "replaced", null]
+    "mode": ["default", "auto", "acceptEdits", "plan", "unsafe", null]
   },
-  "plus": "§16.5: null when there was no Prepare request today. text only with state ready and only in GET /api/superagent/session; the snapshot of GET /api/agents carries id, project, state and reason without text.",
+  "plus": "§21 (2.11.0): Prepare is gone; GET /api/superagent/session and the snapshot carry no plus field and a POST answers no plusId. An app from 2.10.x reads a missing plus as none.",
   "modeNull": "mode null = no hook reported a mode yet; treated as unsafe.",
   "answers": [
     {
@@ -72,27 +72,25 @@
       "name": "sent-plus",
       "route": "POST /api/superagent/session",
       "status": 200,
-      "answer": { "ok": true, "result": "sent", "sid": "6f1c2a9e-8d43-4b7e-9a51-0c2f6e7d1b10", "day": "2026-12-14", "target": "terminal", "viaFile": true, "plusId": "pl_3f9a0c1d2e4b" }
+      "answer": { "ok": true, "result": "sent", "sid": "6f1c2a9e-8d43-4b7e-9a51-0c2f6e7d1b10", "day": "2026-12-14", "target": "terminal" }
     },
     {
       "name": "get-live",
       "route": "GET /api/superagent/session",
       "status": 200,
-      "answer": { "ok": true, "day": "2026-12-14", "sid": "6f1c2a9e-8d43-4b7e-9a51-0c2f6e7d1b10", "live": true, "state": "working", "mode": "default", "lastReply": "Sam pracował wczoraj nad listą cen sklepu.", "lastReplyAt": 1797248400000,
-        "plus": { "id": "pl_3f9a0c1d2e4b", "project": "p_1a2b3c4d", "state": "ready", "reason": null, "text": "Build a landing page for the voicebot price list. Start by reading README.md and the price list in docs/." } }
+      "answer": { "ok": true, "day": "2026-12-14", "sid": "6f1c2a9e-8d43-4b7e-9a51-0c2f6e7d1b10", "live": true, "state": "working", "mode": "default", "lastReply": "Sam pracował wczoraj nad listą cen sklepu.", "lastReplyAt": 1797248400000 }
     },
     {
       "name": "get-none",
       "route": "GET /api/superagent/session",
       "status": 200,
-      "answer": { "ok": true, "day": "2026-12-14", "sid": null, "live": false, "state": "none", "mode": null, "lastReply": null, "lastReplyAt": null, "plus": null }
+      "answer": { "ok": true, "day": "2026-12-14", "sid": null, "live": false, "state": "none", "mode": null, "lastReply": null, "lastReplyAt": null }
     },
     {
       "name": "agents-snapshot",
       "route": "GET /api/agents → field superagentSession (the GET answer without ok; null when there was no session today; the row of the session of the day has name Superagent)",
       "status": 200,
-      "answer": { "superagentSession": { "day": "2026-12-14", "sid": "6f1c2a9e-8d43-4b7e-9a51-0c2f6e7d1b10", "live": true, "state": "idle", "mode": "default", "lastReply": "Sam pracował wczoraj nad listą cen sklepu.", "lastReplyAt": 1797248400000,
-        "plus": { "id": "pl_3f9a0c1d2e4b", "project": "p_1a2b3c4d", "state": "failed", "reason": "no-block" } } }
+      "answer": { "superagentSession": { "day": "2026-12-14", "sid": "6f1c2a9e-8d43-4b7e-9a51-0c2f6e7d1b10", "live": true, "state": "idle", "mode": "default", "lastReply": "Sam pracował wczoraj nad listą cen sklepu.", "lastReplyAt": 1797248400000 } }
     },
     {
       "name": "agents-snapshot-none",

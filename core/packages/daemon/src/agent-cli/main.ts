@@ -1,16 +1,19 @@
 // Polecenie `modularos` (dist/modularos.cjs, bundel MODULAROS_BUILD z esbuild.config.mjs). Odczyt: `guide`, `status`,
 // `list [PAGE]`, `get KEY…`, `log`; zmiana: `set KEY=VALUE…`, `do ACTION`, `show SCREEN`; zgłoszenie do twórców:
 // `report [--kind KIND] [TEXT]` (tekst jako jeden argument albo na stdin; wyjście nigdy go nie powtarza); znacznik kroku
-// przewodnika: `mark STEP` (zamknięta lista, bez tekstu). Rozmawia wyłącznie
+// przewodnika: `mark STEP` (zamknięta lista, bez tekstu); start agenta w innym projekcie (WP-SUPERAGENT-CC §21, tylko
+// sesja dnia Superagenta): `start PROJECT [--engine claude|codex]` z pierwszą wiadomością na stdin. Rozmawia wyłącznie
 // z trasami `/api/agent/*` usługi na 127.0.0.1; każdą zmianę wykonuje aplikacja. `guide` jest statyczne: bez
 // odczytu locka i bez połączenia. Złe użycie sprawdza `parseAgentChange` przed jakimkolwiek połączeniem.
 // Polecenie nie ufa usłudze: każdą wartość z odpowiedzi sprawdza i maskuje po swojej stronie według listy operacji
 // (`secret` zawsze `set` / `not set`, `personal` tylko w `get KEY`, wartości spoza listy jako `unknown`).
-// Polecenie niczego nie uruchamia: ani aplikacji, ani usługi, ani agentów, ani innych programów.
+// Polecenie samo niczego nie uruchamia: ani aplikacji, ani usługi, ani innych programów. Agenta w `start` uruchamia
+// usługa tą samą drogą co „+” (okno Claude Code przed poleceniem daje zgodę człowieka).
 import { findOp, MAX_PAIRS, needsAsk, OPS, parseAgentChange, parsePairs, valueAllowed } from "../agent-ops/ops";
 import { cleanChecked, renderApplied, renderGet, renderGuide, renderList, renderLog, renderStatus } from "../agent-ops/render";
 import {
   AGENT_EXIT, AGENT_REFUSALS, AGENT_ROUTES, exitForRefusal, GUIDE_STEPS, knownCause, REPORT_CODE_PATTERN, REPORT_KINDS, REPORT_TEXT_MAX,
+  START_ENGINES, START_PROJECT_MAX,
   type AgentChangePair, type AgentChangeResult, type AgentLogEntry, type AgentOp, type AgentOpsList, type AgentRefusal,
   type AgentStateResponse,
 } from "../agent-ops/wire";
@@ -438,6 +441,39 @@ async function cmdMark(io: Io, args: string[]): Promise<number> {
   return AGENT_EXIT.done;
 }
 
+/** Limit `start`: start terminala z agentem (usługa czeka na otwarcie okna). */
+export const START_TIMEOUT_MS = 30_000;
+/** Etykieta projektu z odpowiedzi usługi: tylko litery, cyfry, spacje i proste znaki, najwyżej `START_PROJECT_MAX`. */
+const LABEL_RE = /^[\p{L}\p{N} ._()&+'-]{1,64}$/u;
+
+/** `start PROJECT [--engine claude|codex]` (§21): pierwsza wiadomość ze stdin (nigdy z argv). Wyjście: jedna linia
+ *  `started: <projekt>` (etykieta z tablicy), bez ścieżek i bez treści wiadomości. */
+async function cmdStart(io: Io, args: string[]): Promise<number> {
+  // Te same kształty co strażnik folderu Superagenta (`startHeredocFirst`): `--engine X` albo `--engine=X` najwyżej raz,
+  // przed albo po projekcie; projekt to jeden argument, który nie zaczyna się od „-”.
+  let engine = "claude";
+  let engines = 0;
+  const rest: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--engine") { engine = args[++i] ?? ""; engines++; continue; }
+    if (a.startsWith("--engine=")) { engine = a.slice("--engine=".length); engines++; continue; }
+    rest.push(a);
+  }
+  if (rest.length !== 1 || engines > 1 || !(START_ENGINES as readonly string[]).includes(engine) || !rest[0].trim() || rest[0].startsWith("-")
+    || [...rest[0]].length > START_PROJECT_MAX)
+    return stop(AGENT_EXIT.usage, M.startUsage());
+  const prompt = await (io.stdin ?? readProcessStdin)();
+  if (!prompt.trim()) return stop(AGENT_EXIT.usage, M.startEmpty());
+  const b = await call(io, "POST", AGENT_ROUTES.start, { project: rest[0], engine, prompt }, io.changeTimeoutMs ?? START_TIMEOUT_MS, {
+    onTimeout: () => stop(AGENT_EXIT.noAnswer, M.noReply()),
+  });
+  if (b.result !== "started") return stop(AGENT_EXIT.other, M.unexpected());
+  const label = typeof b.label === "string" && LABEL_RE.test(b.label) ? b.label : rest[0].replace(/[^\p{L}\p{N} ._-]/gu, "").slice(0, START_PROJECT_MAX) || "the project";
+  io.out(`started: ${label}\n`);
+  return AGENT_EXIT.done;
+}
+
 /** Etap 4: `people` i `ask` (ask.ts) z rozmową z usługą tego pliku. */
 function askIo(io: Io): AskIo {
   return {
@@ -472,6 +508,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       case "show": return await cmdShow(io, args);
       case "report": return await cmdReport(io, args);
       case "mark": return await cmdMark(io, args);
+      case "start": return await cmdStart(io, args);
       case "people": return await cmdPeople(askIo(io), args);
       case "ask": return await cmdAsk(askIo(io), args);
       case undefined: return stop(AGENT_EXIT.usage, M.usage());

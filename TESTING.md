@@ -83,20 +83,20 @@ run a command "as Claude", ask Claude to run it. When it says "in Terminal", typ
      at the top of the screen as cards to click. Then it lists what it can help with, one line each, at most five:
      **Superagent**, **Multiplayer**, changing a setting, **How modularOS works** and reporting a problem, says you can
      pick one and it will walk you through it, and that it is in the menu bar under **Talk to the modularOS guide…**.
-     It stays in the chat. `modularos get plus.add-context` says `off`, and nothing else was turned on.
+     It stays in the chat, and nothing was turned on.
    - **Hooks to fix.** If you can, walk it once on an account where `modularos get agents.hooks` does not say
      `connected` before you click **Start** (for example right after an update from an earlier beta). Claude opens
      the window where you connect your agents and asks exactly one question: whether you are done there. After you connect them, it reads the hooks again and ends the same way as
      above. If this chat still is not on the list, it says in one sentence what to check and that it can send the
      modularOS team a report about it.
-   In neither case does it ask about your past prompts, **Add context from my other agents**, where you work or
+   In neither case does it ask about your past prompts, where you work or
    Multiplayer. Then ask for one path:
    - **Superagent**: Claude asks whether modularOS may read your past prompts on this Mac, with **Yes** and **Not
      now**, and says you decide in the modularOS window. With **Not now** it says in one or two sentences that you can
-     do it later from **Get started…** › **Learn how you work**, and stops asking about it; **Add context from my
-     other agents** stays off. With **Yes** it opens the **Learn how you work** window; nothing is read before you
+     do it later from **Get started…** › **Learn how you work**, and stops asking about it; nothing is read.
+     With **Yes** it opens the **Learn how you work** window; nothing is read before you
      click **Allow and read** there. After the reading ends, the same chat, without a new **Start**, writes notes about
-     how you work with you, turns on **Add context from my other agents**, says so in one sentence, and then looks at
+     how you work with you, says in one sentence that what you type at **+** now comes to it, and then looks at
      your Mac by itself and says in one sentence what it found (with Obsidian and the modularOS plugin it sets the
      dots to Obsidian tabs and says how to undo it).
    - **Multiplayer**: Claude asks whether you want to work with another person or with your other Mac; with yes it
@@ -302,15 +302,13 @@ Settings › Notch); agents outside Obsidian that you have not pinned are under 
 The agent moves to **Others · N**, with no dot, no card on top and no sound. Let the hidden agent ask for a
 permission: **Others · N** shows an amber dot. Click **Others · N**, click the agent and answer from its card. Then
 right-click the agent in **Others** and choose **Show**; it comes back. Next, move the pointer over the notch: a
-**+** shows up next to the dots (it is not there while the notch is at rest). Click it, type a small task in **What
-should the new agent do?**, pick a scratch folder and click **Start**: exactly one agent starts with your text as
-written. Then open **+** again, tick **Add context from my other agents** and click **Prepare**: your Superagent
-writes the prompt in its own window (it may take a minute). After **Preparing…** a card **New agent · …** with a
-blue outline and **Prepared by your Superagent** shows the prompt with **Start**, **Edit** and **Cancel**. Nothing
-starts until you click **Start** on the card, and then exactly one agent starts; Return and Space on the card do
-nothing. If your Superagent is busy, one sentence shows next to the field and your text stays. The box stays
-ticked the next time you open **+**. If Obsidian with the modularOS plugin is not running, the field and the card
-say "Opens in a new Terminal window."
+**+** shows up next to the dots (it is not there while the notch is at rest). Since 2.11.0 the
+first entry of its picker is your Superagent: type a line and press Return or click **Send**, and it arrives in
+today's Superagent session, starting with `[from +]`; with no session open today, it opens one in Terminal with your
+line. Then pick a scratch project instead, type a small task and click **Start**: exactly one agent starts
+there at once, with your text as written, in auto mode (Claude Code with auto mode, Codex in its sandbox preset);
+Return and Space do not start it. There is no **Prepare** and no **Add context from my other agents** any more. If
+Obsidian with the modularOS plugin is not running, the field says "Opens in a new Terminal window."
 
 **New in 1.1.0-beta.2.** Multiplayer and Codex are on from the start in **Settings › Plugins** (Codex when it is on
 your Mac). Multiplayer being on does not mean it listens: nothing is checked, listened to or sent until you click
@@ -454,8 +452,8 @@ You should see:
 
 If Codex is your main agent: the installer treats Claude Code as optional, leaves it out unless you choose it, and
 says at the end what waits for it. Without Claude Code, the notes built in Agent Gallery and the end-of-turn cards
-think with Codex (`codex exec`, read-only, on your Codex sign-in). The owl, Look, the advisors and **Prepare** talk to
-your Superagent, which is a Claude Code session, so they need Claude Code. The notes from check 10 are written in a
+think with Codex (`codex exec`, read-only, on your Codex sign-in). The owl, Look, the advisors and **+** with your
+Superagent picked talk to your Superagent, which is a Claude Code session, so they need Claude Code. The notes from check 10 are written in a
 Claude Code session in Terminal, so that step still needs Claude Code. A session opened
 before you connected Codex appears only after its next event. This path has never been tried on a real Mac. Every
 detail helps, including whether Codex asked you to approve the hooks.
@@ -480,7 +478,7 @@ sent.
 | Permission to run a command from the widget (Allow / Deny) | yes | yes, while modularOS runs: Codex waits up to 15 seconds, then asks in its terminal; a command too long to show gets Deny only |
 | A question with options | answer in the widget | answer in Codex ("answer in Codex") |
 | Glauka's card and the topic of the line after a turn | yes | yes |
-| The owl, Look, advisors and **Prepare** (your Superagent) | yes | needs Claude Code |
+| The owl, Look, advisors and **+** to your Superagent | yes | needs Claude Code |
 | Notes and agent cards without Claude Code | — | through `codex exec`: read-only, no session saved, no hooks, none of your Codex settings, on your Codex sign-in |
 | Neither Claude Code nor Codex | notes and agent cards say "Needs Claude or Codex" | |
 | Your prompts collection | yes | yes |

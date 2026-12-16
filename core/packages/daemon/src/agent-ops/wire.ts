@@ -92,6 +92,7 @@ export const AGENT_ROUTES = {
   log: "/api/agent/log",
   report: "/api/agent/report",
   mark: "/api/agent/mark",
+  start: "/api/agent/start",
 } as const;
 
 export interface AgentProblem { id: string; fix: string }
@@ -167,7 +168,20 @@ export const AGENT_REFUSALS = [
   "remote", "unknown-caller", "use-command", "service-spawned", "foreign-turn", "switch-off", "agent-value", "bad-key",
   "bad-value", "one-exposes", "cooling-down", "busy", "no-notch", "no-app", "old-app", "no-session", "pin-limit",
   "reports-off", "reports-inactive", "reports-not-ready", "report-limit",
+  "superagent-only", "unknown-project", "ambiguous-project", "project-off", "superagent-folder", "bad-prompt",
+  "engine-unavailable", "start-limit", "cannot-start",
 ] as const;
+
+/** `POST /api/agent/start` `{project, engine, prompt}` (WP-SUPERAGENT-CC §21, 2.11.0): Superagent zaczyna agenta
+ *  w innym projekcie osoby. Projekt = id albo etykieta projektu z tablicy (bez ścieżek), silnik `claude` (domyślnie)
+ *  albo `codex`, prompt z stdin polecenia (nigdy argv). Odpowiedź niesie wyłącznie etykietę projektu, którą osoba
+ *  widzi na tablicy. */
+export const START_ENGINES = ["claude", "codex"] as const;
+export type StartEngine = typeof START_ENGINES[number];
+export interface AgentStartRequest { project: string; engine: StartEngine; prompt: string }
+export interface AgentStartResponse { result: "started"; label: string }
+/** Najdłuższa nazwa projektu w `start` (etykieta tablicy albo id). */
+export const START_PROJECT_MAX = 64;
 
 /** `POST /api/agent/report` `{kind, text}`: zgłoszenie do twórców, które agent wysyła po „tak” człowieka w rozmowie.
  *  Rodzaj z zamkniętej listy, tekst najwyżej `REPORT_TEXT_MAX` znaków; odpowiedź nigdy nie powtarza tekstu. */
@@ -252,6 +266,9 @@ export function exitForRefusal(r: AgentRefusal): number {
     case "bad-value":
     case "one-exposes":
     case "agent-value":
+    case "unknown-project":
+    case "ambiguous-project":
+    case "bad-prompt":
       return AGENT_EXIT.usage;
     case "no-app":
     case "old-app":

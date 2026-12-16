@@ -212,10 +212,30 @@ public final class MultiplayerPanel {
   /// Karta wiadomości po prawej pod wcięciem (szerokość 300…360 pt): ten sam stan pytania co ekran w Ustawieniach
   /// (WP-SUPERAGENT-CC §16: bez szkicu agenta — „Draft with agent” usunięty). Pytanie czekające na pierwszy odczyt statusu: karta `…` z samym „Later”. nil = nie
   /// stoi ani nie czeka żadne pytanie.
-  public func messageScreen(width: CGFloat, measure: RightMessageMeasure = RightMessage.estimate) -> RightMessageScreen? {
+  /// `focused` = pisanie z okna trafia do karty (kursor w polu); `askAgent`, `agentLine` = „Ask my agent” (§19).
+  public func messageScreen(width: CGFloat, measure: RightMessageMeasure = RightMessage.estimate, focused: Bool = false,
+                            askAgent: Bool = false, agentLine: PeopleAskMyAgentLine? = nil) -> RightMessageScreen? {
     let q: MPQuestionState
     if let x = input.question { q = x } else if let p = pendingQuestion { q = MPQuestionState(id: p) } else { return nil }
-    return RightMessage.screen(q, shieldOpen: shieldOpen, now: input.now, zone: zone, width: width, measure: measure)
+    return RightMessage.screen(q, shieldOpen: shieldOpen, now: input.now, zone: zone, width: width, measure: measure,
+                               focused: focused, askAgent: askAgent, agentLine: agentLine)
+  }
+
+  /// „Ask my agent” na karcie wiadomości (§19): wiadomość od osoby (`ask-person`), która stoi w kroku pola odpowiedzi,
+  /// bez wyniku i bez zapisu w drodze; id wiadomości, para i słowa z pola. nil = przycisk nie stoi, klik nic nie robi.
+  public var messageAgentTarget: (inboxId: String, peerId: String, text: String)? {
+    guard let q = input.question, let c = q.card, q.step == .answer, !q.saving,
+          MultiplayerQuestionPane.outcome(q, now: input.now) == nil,
+          RightMessage.askAgentKinds.contains(c.kind), let peer = c.peerId, !peer.isEmpty else { return nil }
+    return (q.id, peer, q.answer)
+  }
+
+  /// „Ask my agent” (§19): sesja dnia przyjęła słowa z pola karty `id`, więc pole odpowiedzi staje się puste. Tylko ta
+  /// karta, krok pola odpowiedzi i nic w drodze; niczego nie wysyła, karta zostaje.
+  public func clearMessageAnswer(_ id: String) {
+    guard let q = input.question, q.id == id, q.step == .answer, !q.saving else { return }
+    drafts[id] = nil
+    setQ { $0.answer = "" }
   }
 
   /// Klik w przycisk albo element karty wiadomości. Działa tylko to, co karta rysuje teraz (klik w przycisk sprzed
@@ -244,6 +264,8 @@ public final class MultiplayerPanel {
     case .sendDecline: perform(.sendDecline)
     case .retry: perform(.retry)
     case .copy: perform(MultiplayerQuestionPane.outcome(q, now: input.now) == "answered" ? .copyAnswer : .copyText)
+    // §19: „Ask my agent” i „Open” idą do trasy sesji dnia przez okno karty (`RightSurfaceMessageActions`), nie tutaj.
+    case .askAgent, .openAgent: break
     }
     return .taken
   }

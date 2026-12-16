@@ -1,11 +1,11 @@
 // Środowisko pracy, Multiplayer i superagent w aplikacji: ramki `app.read` / `app.do` / `app.show` → wykonawca
 // (`AppOpsExecutor`) → backend ustawień (`AppOpsSettingsBackend`) z podmienionymi źródłami (fakty o Macu, lista agentów,
-// sprawdzenie Tailscale, pole „+”) i `AppShow` z atrapą okna wyboru folderu. Nic nie idzie na port usługi, nic się nie
+// sprawdzenie Tailscale) i `AppShow` z atrapą okna wyboru folderu. Nic nie idzie na port usługi, nic się nie
 // otwiera, prawdziwy `tailscale` nigdy nie rusza.
 //   · odczyt `mac.*` to zamknięta lista i liczby, także gdy źródła niosą nazwy, ścieżki i nieznane programy;
 //   · sprawdzenie programów pyta wyłącznie o pakiety z listy;
 //   · stan Tailscale z pamięci: świeży od razu, starszy z limitem czekania, jedno sprawdzenie naraz;
-//   · `plus.add-context` = to samo ustawienie co pole wyboru przy „+”, bez prośby do modelu i bez startu agenta;
+//   · `plus.add-context` zniknęło w 2.11.0 (ramka z tym kluczem nic nie zapisuje);
 //   · `show add-folder` stawia najpierw kartę „Choose folder…” (bez klawiszy, przycisk po przerwie; prawdziwe zdarzenia
 //     myszy i klawiatury w oknie z prawdziwym widokiem karty), systemowe okno dopiero po kliknięciu; projekt wyłącznie
 //     z folderu wybranego w oknie, jedno naraz, ścieżka z ramki nic nie znaczy; limity jak okno dawnych promptów;
@@ -249,34 +249,13 @@ private final class Rig {
 
   // MARK: superagent
 
-  @MainActor @Test func addContextToSamoUstawienieCoPoleWyboruINicNieWysyla() async {
+  /// 2.11.0: pole wyboru „Add context from my other agents” zniknęło razem z ustawieniem `plus.add-context`; ramka z
+  /// tym kluczem nic nie zapisuje i niczego nie wysyła.
+  @MainActor @Test func addContextZniknalo() async {
+    #expect(AgentOpKey(rawValue: "plus.add-context") == nil)
     let r = Rig()
-    let d = PlusAgentDriver()
-    var stored = false
-    d.loadAssist = { stored }
-    d.saveAssist = { stored = $0 }
-    d.deliver = { $0() }
-    r.backend.plus = { d }
-    let on = await r.change("plus.add-context", "on")
-    #expect(on["result"] as? String == "applied")
-    #expect(stored == true)
-    // Człowiek otwiera „+”: pole wyboru zaznaczone; nic nie poszło do modelu i żaden agent nie ruszył.
-    d.toggle()
-    #expect(d.state.open && d.state.assist)
-    #expect(d.prepareCalls == 0 && d.spawnCalls == 0)
-    // Przy otwartym polu polecenie zmienia tylko zapis: widoczne pole (i znaczenie Enter) zostaje bez zmian.
-    _ = await r.change("plus.add-context", "off")
-    #expect(stored == false && d.state.assist == true)
-    #expect(await r.read(["plus.add-context"])["plus.add-context"] == "off")
-    // Klik człowieka w pole wyboru: przełącza widoczne pole i zapisuje jego stan; polecenie czyta to samo ustawienie.
-    d.toggleAssist()
-    #expect(stored == false && d.state.assist == false)
-    d.toggleAssist()
-    #expect(stored == true)
-    #expect(await r.read(["plus.add-context"])["plus.add-context"] == "on")
-    #expect(d.prepareCalls == 0 && d.spawnCalls == 0)
-    let spec = AgentOperations.spec(.plusAddContext)
-    #expect(spec.kind == .set && spec.opClass == .local && spec.values == ["on", "off"])
+    let res = await r.change("plus.add-context", "on")
+    #expect(res["result"] as? String != "applied")
   }
 
   @MainActor @Test func addFolderTylkoZWyboruCzlowiekaJednoOknoNaraz() async {

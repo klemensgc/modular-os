@@ -663,7 +663,7 @@ struct HubScreensTests {
     #expect(HubCopy.windowTitle == "Get started" && HubCopy.menuItem == "Get started…")
     // Wydanie beta.3: po „Allow and read” szkice Glauki niosą 50 ostatnich promptów bez drugiej zgody, ustawialne na 0;
     // notatki domyślnie z 30 dni, „Everything” drugim wyborem.
-    #expect(HubCopy.sendsValue == "Nothing. This step reads on this Mac only. Later, Glauka's drafts include your latest 50 prompts. You can set that to 0. Notes you approve go to your file “What your superagent knows”, which the superagent sends with the prompts it prepares.")
+    #expect(HubCopy.sendsValue == "Nothing. This step reads on this Mac only. Later, Glauka's drafts include your latest 50 prompts. You can set that to 0. Notes you approve go to your file “What your superagent knows”, which your Superagent reads every day.")
     #expect(HubCopy.nextIfValue.contains("in Terminal, in your own Claude Code session"))
     #expect(!HubCopy.nextIfValue.contains("uses Claude and asks you first"))
     #expect(HubCopy.last30 == "Last 30 days" && HubCopy.everything == "Everything")

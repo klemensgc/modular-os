@@ -350,11 +350,11 @@ public enum AgentsLearnPane {
 }
 
 /// Settings › Agents: wiersz „What your superagent knows” (plik `~/modularOS-guide/superagent.md`, `SuperagentFile`).
-/// Jedno zdanie o tym, kiedy plik idzie do modelu, stan pliku bez treści i ścieżka do skopiowania; „Open” otwiera plik
+/// Jedno zdanie o tym, kto czyta plik (od 2.11.0 bez „+ Prepare”: plik leży w folderze Superagenta), stan pliku bez treści i ścieżka do skopiowania; „Open” otwiera plik
 /// w domyślnym edytorze (wykonawca w aplikacji).
 public enum SuperagentFilePane {
   public static let title = SuperagentFile.title
-  public static let sends = "Notes about you and how you work. The superagent in + sends this file to the model with the prompt it prepares only when you tick “Add context from my other agents” and click Prepare; your guide in Claude Code reads it only when you ask it to open or edit the file."
+  public static let sends = "Notes about you and how you work. Your Superagent reads this file every day."
   public static let shownPath = "~/modularOS-guide/superagent.md"
   public static let missing = "No file yet. Open creates it with a short template."
   public static let empty = "Only the template so far. Write what the superagent should know about you."

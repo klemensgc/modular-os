@@ -1,6 +1,6 @@
 /** Plik „What your superagent knows” (`<dom>/modularOS-guide/superagent.md`): zwykły plik Markdown człowieka, który
  *  Superagent (sesja dnia, WP-SUPERAGENT-CC) dostaje codziennie w CLAUDE.md, a ukryty odpowiadający jako `notes.md`
- *  briefu `peer` (`superagent-brief.ts`); „+” czyta go z zaznaczonym „Add context from my other agents”.
+ *  briefu `peer` (`superagent-brief.ts`); od 2.11.0 „+” pisze do tej samej sesji dnia (bez dawnego „Add context”).
  *  Szablon zakłada aplikacja (`SuperagentFile` w `AgentGuideSkill.swift`), część między znacznikami `learned` dopisuje
  *  pomocnik skilla notatek po każdej zatwierdzonej notatce (`notes.mjs`); tu wyłącznie odczyt. Blok `modularos:routing`
  *  („Where questions go”) prowadzi od WP-SUPERAGENT-CC sam Superagent (D7, instrukcja w CLAUDE.md z

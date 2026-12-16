@@ -20,9 +20,9 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { access, mkdir, readFile as fsReadFile, realpath as fsRealpath, stat } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import {
-  NUDGE_DELAY_MS, NUDGE_DENY, NUDGE_MAX_CHARS, SPAWN_PROMPT_MAX, SPAWN_RATE, validVerifiedText,
+  NUDGE_DELAY_MS, NUDGE_DENY, NUDGE_MAX_CHARS, SPAWN_PROMPT_MAX, SPAWN_RATE, normalizeSpawnPrompt, validVerifiedText,
   type AgentProjectRef, type HostCap, type HostCmdArgs, type HostCmdValue, type HostOpenResult, type HostSendMode, type HostTerminalFact,
   type ProjectRow, type SpawnCaps, type SpawnRequest, type SpawnResult, type TerminalHost,
 } from "@mc/shared";
@@ -85,7 +85,7 @@ import { capturesDirFor } from "./core/superagent-look";
 import { GUIDE_FOLDER } from "./core/guide-bash-guard";
 import { SUPERAGENT_FILE_NAME } from "./core/superagent-file";
 import { ProjectError, type AgentProjects } from "./core/agent-projects";
-import { SpawnRateLimiter } from "./core/spawn";
+import { SpawnRateLimiter, plusLaunchMode } from "./core/spawn";
 import type { PeerInfo } from "./core/peer-guard";
 import { defaultDockProfile, SettingsReadOnlyError, type DockProfile, type ProfilePatch } from "./settings-store";
 import { RoutineService, type RoutineClaude, type RoutineServiceOptions } from "./core/routines";
@@ -94,7 +94,7 @@ import { TurnClock } from "./core/turn-clock";
 import { FocusModeError, FocusModeStore, focusModeView, FOCUS_MODE_MAX, type FocusModeEntry, type FocusModeView } from "./core/focus-mode";
 import { WorkflowEndLedger, WORKFLOW_SEEN_PROMPT_MS, type WorkflowEnd } from "./core/workflow-ends";
 import { AwayTracker, type AwayView } from "./core/away";
-import type { Env } from "./core/login-env";
+import type { Env, LoginEnv } from "./core/login-env";
 import { R3Bridge } from "./core/r3-bridge";
 import { Journal, JournalRecorder, PROMPT_BY_WINDOW_MS, type JournalBy, type RecorderRow } from "./core/journal";
 import { JournalReader, fallbackLabel, type BackfillSession, type BackfillSources } from "./core/journal-backfill";
@@ -253,6 +253,9 @@ export interface DockCoreDeps {
   terminalSpawnAvailable?: () => boolean;
   /** Katalog domowy z folderem Superagenta (`~/modularOS-guide`); brak = katalog domowy procesu. Testy. */
   guideHome?: () => string;
+  /** Wersja Claude Code z sondy demona (`ClaudeVersionProbe.info()`); brak albo null = nieznana (Superagent w `manual`,
+   *  agent z „+” bez flagi trybu, WP-SUPERAGENT-CC §21). */
+  claudeVersion?: { info(): { version: string | null } | null };
   /** Okno „człowiek pisał” przy przerwaniu tury (ms, domyślnie 1500). */
   interruptQuietMs?: number;
   // ── R3 C1 (kontrakt R3 §5, §6) ──
@@ -280,6 +283,8 @@ export interface DockCoreDeps {
   superagentOwnerFallback?: () => string | null;
   /** Bezpieczne imię pary Multiplayera (prefiks `[from me in People · thread with X]`); null = nieznana para. */
   superagentPeerName?: (peerId: string) => string | null;
+  /** §19 (2.10.4): wiadomość ze skrzynki Multiplayera dla „Ask my agent” na karcie (para, rodzaj, treść); null = brak. */
+  superagentInbound?: (id: string) => { peerId: string; kind: string; quote: string } | null;
   /** Most P1 `AgentAskBridge.bind` („Continue in Superagent”, §10.5); brak = `answer-unknown`. */
   superagentBind?: () => ((sid: string, outId: string) => Promise<"bound" | "unknown" | "not-answered" | "returned">) | null;
   /** Wersja modularOS w `today.md`. */
@@ -288,6 +293,9 @@ export interface DockCoreDeps {
   superagentGit?: (cwd: string, args: string[]) => Promise<string | null>;
   /** Korzeń sesji Codexa dla briefu po zgodzie Learn (`~/.codex/sessions`); brak = bez Codexa. */
   superagentCodexRoot?: string | null;
+  /** 2.10.5: środowisko powłoki logowania demona (`ClaudeCli.loginEnv`) dla agenta, który odpowiada innym
+   *  (`multiplayer/superagent-exec.ts`); brak = env procesu demona. */
+  loginEnv?: Pick<LoginEnv, "childEnv" | "peek"> | null;
 }
 
 /** Host z trasowaniem spawn/keys po możliwościach (HostRegistry demona). */
@@ -410,7 +418,7 @@ export class DockCore implements DockServerHooks {
   /** Jedna ścieżka wysyłki tekstu do terminali (krok 11). */
   readonly input: InputService;
   /** WP-SUPERAGENT-CC: sesja dnia Superagenta; null = bez `superagentDir` (embedded, testy). Telefon pisze do niej
-   *  przez `fromPhone` (§16.2), Prepare czyta odpowiedź przez `superagentStop`. */
+   *  przez `fromPhone` (§16.2). */
   readonly superagent: SuperagentSession | null;
   /** Ścieżka CLI claude z chwili startu (resume/attach w nowym oknie Terminal.app). */
   private bin: string | null = null;
@@ -573,6 +581,8 @@ export class DockCore implements DockServerHooks {
       isLiveDescendant: (pid, ancestor) => this.isLiveDescendant(pid, ancestor),
       resolve: (target) => this.resolveInputTarget(target),
       view: (sid) => this.sessionView(sid),
+      // §21: tryb `auto` przyjmuje tylko sesja dnia Superagenta otwarta przez usługę w tym trybie.
+      superagentAuto: (sid) => this.superagent?.autoAllowed(sid) === true,
       generation: () => this.gen,
       terminalApp: this.terminalApp,
       terminalAppSend: () => this.settingsState.terminalAppSend === true,
@@ -1785,7 +1795,8 @@ export class DockCore implements DockServerHooks {
       },
       // The answerer of other people (multiplayer/superagent-exec.ts): the service's Claude Code binary and the
       // conversation's model. WP-SUPERAGENT-CC §16.3: the draft of an answer and its sources (rows, Recent, screen) are gone.
-      answerer: (): AnswererSource => ({ claudeBin: () => this.bin, model: () => this.glaukaModelState.choice("conversation") }),
+      answerer: (): AnswererSource => ({ claudeBin: () => this.bin, model: () => this.glaukaModelState.choice("conversation"),
+        loginEnv: () => this.deps.loginEnv ?? null }),
       onTurnEnd: (cb) => {
         let off: (() => void) | null = null;
         let stopped = false;
@@ -2972,9 +2983,12 @@ export class DockCore implements DockServerHooks {
     };
   }
 
-  /** POST /api/spawn (K.5) po walidacji wejścia i guardzie. Nigdy pomijanie uprawnień i żaden tryb z żądania (2.10.0:
-   *  `parseSpawnRequest` odrzuca pole `permissionMode`, start zawsze bez flagi trybu). Audyt bez treści i ścieżek. */
-  private async spawnNow(projects: AgentProjects, req: SpawnRequest, peer: PeerInfo | null): Promise<SpawnResult> {
+  /** POST /api/spawn (K.5) po walidacji wejścia i guardzie, a także `modularos start` (2.11.0, `origin: "agent"`).
+   *  Nigdy pomijanie uprawnień i żaden tryb z żądania (`parseSpawnRequest` odrzuca pole `permissionMode`). Tryb wybiera
+   *  usługa: start z „+” (`from: "plus"`) i z `modularos start` dostaje `plusLaunchMode` (claude `auto` przy wspieranej
+   *  wersji, codex preset piaskownicy); każdy inny start jak dotąd bez flagi. Folder Superagenta (`~/modularOS-guide`)
+   *  dla tych dwóch dróg = 409 `superagent-folder`. Audyt bez treści i ścieżek. */
+  private async spawnNow(projects: AgentProjects, req: SpawnRequest, peer: PeerInfo | null, origin: "agent" | null = null): Promise<SpawnResult> {
     const view = await projects.view(this.list(), this.factProjects);
     const proj = view.all.find((p) => p.id === req.project);
     if (!proj) throw new ProjectError(404, { error: "unknown-project" });
@@ -2983,10 +2997,14 @@ export class DockCore implements DockServerHooks {
     if (!check.ok) throw new ProjectError(400, { error: "bad-path", reason: check.reason });
     const caps = this.spawnCapsNow();
     if (!caps.providers.includes(req.provider)) throw new ProjectError(409, { error: "provider-unavailable", provider: req.provider });
-    // Tryb uprawnień: żaden (2.10.0). `parseSpawnRequest` odrzuca pole; tu druga bramka dla wołających spoza trasy HTTP.
-    // Sesję Superagenta w folderze przewodnika otwiera tylko `POST /api/superagent/session` (z `--permission-mode manual`).
+    // Tryb uprawnień nigdy z żądania. `parseSpawnRequest` odrzuca pole; tu druga bramka dla wołających spoza trasy HTTP.
     const asked = (req as { permissionMode?: unknown }).permissionMode;
     if (asked !== undefined && asked !== null) throw new ProjectError(400, { error: "bad-request", field: "permissionMode" });
+    const auto = req.from === "plus" || origin === "agent";
+    // Sesję Superagenta w jego folderze otwiera tylko `POST /api/superagent/session`: start w trybie auto w tym folderze
+    // ominąłby jego profil (reguły ask, strażnik).
+    if (auto && await this.isSuperagentFolder(check.path)) throw new ProjectError(409, { error: "superagent-folder" });
+    const mode = auto ? plusLaunchMode(req.provider, this.knownClaudeVersion()) : null;
     // Trasowanie (K.5 pkt 4): hostId z caps spawn → pierwszy host (Obsidian w kolejności slotów) → Terminal.app.
     const hostId = req.target === "terminal" ? null
       : (req.hostId && caps.hosts.some((h) => h.hostId === req.hostId) ? req.hostId : caps.hosts[0]?.hostId ?? null);
@@ -3004,7 +3022,8 @@ export class DockCore implements DockServerHooks {
     if (hostId) {
       let r: HostOpenResult | null;
       try {
-        r = await this.spawnOnHost(hostId, { spawnId, cwd: check.path, provider: req.provider, sessionId, prompt: req.prompt, name: req.name ?? "", projectId: proj.id });
+        r = await this.spawnOnHost(hostId, { spawnId, cwd: check.path, provider: req.provider, sessionId, prompt: req.prompt, name: req.name ?? "", projectId: proj.id,
+          ...(mode === "auto" ? { permissionMode: "auto" as const } : {}) });
       } catch {
         throw new ProjectError(502, { error: "host-error", message: "The terminal host failed while starting the agent." });
       }
@@ -3015,7 +3034,7 @@ export class DockCore implements DockServerHooks {
     }
     if (!target) {
       const bin = req.provider === "claude" ? this.bin : this.codexBin();
-      const cmd = bin ? spawnCommand(check.path, bin, req.provider, sessionId, req.prompt, req.name) : null;
+      const cmd = bin ? spawnCommand(check.path, bin, req.provider, sessionId, req.prompt, req.name, mode) : null;
       if (!cmd || !this.terminalApp) throw new ProjectError(502, { error: "host-error", message: "Terminal.app command could not be prepared." });
       const o = await this.terminalApp.openInNewWindow(cmd);
       if (!o.ok) throw new ProjectError(502, { error: "host-error", message: `Terminal.app did not open a window (${o.error}).` });
@@ -3026,8 +3045,60 @@ export class DockCore implements DockServerHooks {
     // Terminal już otwarty: błąd zapisu przypisania nie może zmienić odpowiedzi, bo ponowienie dałoby drugiego agenta.
     if (sessionId) await projects.store.setAssign(sessionId, proj.id).catch(() => { this.deps.log?.("spawn.assign-failed", { spawnId, projectId: proj.id }); });
     if (proj.pinned && proj.kind !== "group") void projects.registry?.touch(proj.id).catch(() => undefined);
-    this.deps.log?.("spawn.start", { spawnId, projectId: proj.id, provider: req.provider, target, promptLen: req.prompt ? [...req.prompt].length : 0, peer: peer?.kind ?? null });
+    this.deps.log?.("spawn.start", { spawnId, projectId: proj.id, provider: req.provider, target, promptLen: req.prompt ? [...req.prompt].length : 0, peer: peer?.kind ?? null,
+      // §21: tryb i źródło tylko przy starcie z „+” albo `modularos start` (zwykły spawn: wpis jak dotąd).
+      ...(auto ? { mode: mode ?? "none", origin: origin === "agent" ? "agent" : "plus" } : {}) });
     return { ok: true, spawnId, provider: req.provider, sessionId, target, id, project };
+  }
+
+  /** Wersja Claude Code z sondy demona; null = nieznana. */
+  private knownClaudeVersion(): string | null {
+    try { return this.deps.claudeVersion?.info()?.version ?? null; } catch { return null; }
+  }
+
+  /** Folder Superagenta (`~/modularOS-guide`) albo coś w nim (porównanie dosłowne i po rozwinięciu dowiązań). */
+  private async isSuperagentFolder(path: string): Promise<boolean> {
+    const g = join(this.superagentHome(), GUIDE_FOLDER);
+    const inside = (p: string, root: string) => p === root || p.startsWith(root.endsWith(sep) ? root : root + sep);
+    const real = await fsRealpath(g).catch(() => g);
+    const target = await fsRealpath(path).catch(() => path);
+    return inside(path, g) || inside(path, real) || inside(target, g) || inside(target, real);
+  }
+
+  /** `modularos start` (2.11.0, WP-SUPERAGENT-CC §21): agent w innym projekcie na prośbę sesji dnia Superagenta. Wołający
+   *  to już sprawdzona sesja (trasa `/api/agent/start`: werdykt R1–R5, sid = sesja dnia Superagenta, bez obcej tury).
+   *  Projekt po id albo po etykiecie, którą człowiek widzi (bez rozróżniania wielkości liter; dwie pasujące = odmowa),
+   *  tylko z `canSpawn`, nigdy folder Superagenta ani katalogi usługi. Ta sama droga i ten sam limit (`SPAWN_RATE`) co
+   *  „+”, tryb auto jak przy „+”. Wynik: etykieta projektu albo kod odmowy (bez ścieżek). */
+  async startFromAgent(r: { project: string; engine: "claude" | "codex"; prompt: string }): Promise<{ ok: true; label: string } | { ok: false; error: string; retryAfterMs?: number }> {
+    const projects = this.deps.projects;
+    if (!projects) return { ok: false, error: "cannot-start" };
+    const want = r.project.normalize("NFC").trim();
+    const key = want.toLowerCase();
+    const rows = this.currentProjects();
+    const byId = rows.filter((p) => p.id === want);
+    const hits = byId.length ? byId : rows.filter((p) => p.label.normalize("NFC").trim().toLowerCase() === key);
+    if (hits.length > 1) return { ok: false, error: "ambiguous-project" };
+    const p = hits[0];
+    if (!p) return { ok: false, error: "unknown-project" };
+    const neutral = this.neutralDirs();
+    if (await this.isSuperagentFolder(p.cwd)) return { ok: false, error: "superagent-folder" };
+    if (!p.canSpawn || neutral.some((d) => p.cwd === d || p.cwd.startsWith(d.endsWith(sep) ? d : d + sep))) return { ok: false, error: "project-off" };
+    const prompt = normalizeSpawnPrompt(r.prompt);
+    if (!prompt.ok || !prompt.value) return { ok: false, error: "bad-prompt" };
+    try {
+      const res = await this.spawnNow(projects, { project: p.id, prompt: prompt.value, provider: r.engine, name: null, target: "auto", hostId: null },
+        null, "agent");
+      return { ok: true, label: res.project.label };
+    } catch (e) {
+      if (e instanceof ProjectError) {
+        const b = e.body as { error?: unknown; retryAfterMs?: unknown };
+        if (b.error === "rate-limit") return { ok: false, error: "start-limit", retryAfterMs: typeof b.retryAfterMs === "number" ? b.retryAfterMs : 60_000 };
+        if (b.error === "superagent-folder") return { ok: false, error: "superagent-folder" };
+        if (b.error === "provider-unavailable" || b.error === "no-host") return { ok: false, error: "engine-unavailable" };
+      }
+      return { ok: false, error: "cannot-start" };
+    }
   }
 
   // ── WP-SUPERAGENT-CC: sesja dnia Superagenta ─────────────────────────────────────────────────
@@ -3112,16 +3183,13 @@ export class DockCore implements DockServerHooks {
         await writeClaudeMd(f, briefBlock(brief, notes), brief.owner);
       },
       peerName: (id) => { try { return this.deps.superagentPeerName?.(id) ?? null; } catch { return null; } },
+      inbound: (id) => { try { return this.deps.superagentInbound?.(id) ?? null; } catch { return null; } },
       bind: async (sid, outId) => {
         const b = this.deps.superagentBind?.() ?? null;
         return b ? b(sid, outId) : "unknown";
       },
-      // §16.2 Prepare: projekt tablicy z `canSpawn` i folderem (ścieżka i etykieta tylko do pliku `inbox/`).
-      project: (id) => {
-        if (!this.projectList) return null;
-        const p = this.currentProjects().find((x) => x.id === id);
-        return p && p.canSpawn && p.cwd ? { path: p.cwd, label: p.label } : null;
-      },
+      // §21 (2.11.0): tryb startu i wznowienia sesji dnia (`auto` od `GUIDE_AUTO_MIN_CLAUDE`, inaczej `manual`).
+      claudeVersion: () => this.knownClaudeVersion(),
       // §16.2 Look: katalog zrzutów usługi (obok dziennika; jak dawny Look Glauki).
       capturesDir: () => this.deps.superagentCapturesDir ?? (this.deps.journalDir ? capturesDirFor(this.deps.journalDir) : null),
       // §16.2 Doradca: pliki doradców galerii (magazyn komendanta, inaczej folder autopilota); silnik opinii nie istnieje.
@@ -3137,11 +3205,6 @@ export class DockCore implements DockServerHooks {
       markForeign: (sid, at) => AGENT_TURNS.markInput(sid, at),
       ...(this.deps.log ? { log: this.deps.log } : {}),
     });
-  }
-
-  /** §16.2 Prepare: `Stop` profilu `superagent` (trasa `/hook/superagent-stop`); tekst tylko w tym wywołaniu. */
-  superagentStop(sid: string, text: unknown): void {
-    try { this.superagent?.onStopText(sid, text); } catch { /* Prepare jest dodatkiem */ }
   }
 
   /** POST /api/interrupt (K.4, K0-65): Esc do terminala hosta z caps `keys`; proces i terminal zostają. */
@@ -3366,6 +3429,7 @@ function codexRefusalText(name: string, reason: InputReason | undefined): string
     case "not-idle": case "unstable": return `${name} is working. Send again when it stops.`;
     case "pending": return `${name} is waiting for your answer in Codex. Answer it there first.`;
     case "draft": return `${name} has text typed in its prompt. Clear it, then send.`;
+    case "screen-unknown": return `${name}'s terminal shows something modularOS can't read. Check it, then send.`;
     case "unsupported-terminal": return `${name} runs Codex outside a modularOS or Obsidian terminal. Copy the prompt and paste it there.`;
     case "unsupported": return `Glauka can't type into ${name}. Copy the prompt and paste it there.`;
     default: return `${name} isn't ready for a prompt. Nothing was typed. Check its terminal.`;

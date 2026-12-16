@@ -48,6 +48,9 @@ export interface SpawnCommandOptions {
   name: string | null;
   /** true tylko z modalu pluginu (decyzja przy Macu). Operacja z demona: zawsze false (K0-62). */
   auto: boolean;
+  /** 2.11.0: tryb, który nadała usługa (start z „+” i `modularos start`): claude `--permission-mode auto`, codex preset
+   *  piaskownicy `--sandbox workspace-write --ask-for-approval on-request`. Nigdy pominięcie uprawnień. */
+  permissionMode?: "auto";
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -60,9 +63,11 @@ export function buildSpawnCommand(o: SpawnCommandOptions): string {
   if (o.provider === "codex") {
     parts.push("codex");
     if (o.auto) parts.push("--full-auto");
+    else if (o.permissionMode === "auto") parts.push("--sandbox", "workspace-write", "--ask-for-approval", "on-request");
   } else {
     parts.push("claude");
     if (o.auto) parts.push("--dangerously-skip-permissions");
+    else if (o.permissionMode === "auto") parts.push("--permission-mode", "auto");
     if (o.sessionId && isSessionUuid(o.sessionId)) parts.push("--session-id", o.sessionId);
     if (o.name) parts.push("-n", posixQuote(o.name));
   }

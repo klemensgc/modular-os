@@ -229,9 +229,10 @@ export interface HostCmdArgs {
    *  Host uruchamia `/usr/bin/osascript` z tym argv i limitem `timeoutMs` (SIGKILL). */
   osa: { argv: string[]; timeoutMs: number };
   /** Tylko do hosta z caps `spawn` (K.6). Polecenie (`claude --session-id <sid> [-n '<name>'] '<prompt>'` albo
-   *  `codex '<prompt>'`) host składa sam z tych pól, zawsze bez pomijania uprawnień. `permissionMode` (tylko `auto`,
-   *  tylko claude, tylko sesja w folderze przewodnika; pole jest wtedy jedynym nowym kluczem) = host dokłada
-   *  `--permission-mode auto`. Host, który pola nie zna, pomija je i uruchamia sesję w trybie zwykłym. */
+   *  `codex '<prompt>'`) host składa sam z tych pól, zawsze bez pomijania uprawnień. `permissionMode` (tylko `auto`;
+   *  od 2.11.0 start z „+” i `modularos start`, nigdy folder Superagenta) = host dokłada claude `--permission-mode auto`
+   *  albo codex `--sandbox workspace-write --ask-for-approval on-request`. Host, który pola nie zna, pomija je
+   *  i uruchamia sesję w trybie zwykłym. */
   spawn: { spawnId: string; cwd: string; provider: "claude" | "codex"; sessionId: string | null;
     prompt: string | null; name: string; projectId: string; permissionMode?: "auto" };
   /** Tylko do hosta z caps `keys` (K.6). */

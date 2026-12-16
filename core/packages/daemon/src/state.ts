@@ -13,11 +13,15 @@ export type AgentKind = "claude" | "codex";
 export type PhaseSrc = "hook" | "cli" | "rollout" | "restored";
 export type Certainty = "certain" | "probable" | "guess";
 export type StartSource = "startup" | "resume" | "clear" | "compact" | "fork";
-/** Tryb uprawnień sesji z hooka (`permission_mode`, WP-GLAUKA-ROZMOWA §5.7): sama nazwa trybu, bez treści. */
-export type PermissionMode = "default" | "acceptEdits" | "plan" | "bypassPermissions" | "dontAsk";
+/** Tryb uprawnień sesji z hooka (`permission_mode`, WP-GLAUKA-ROZMOWA §5.7): sama nazwa trybu, bez treści. `auto`
+ *  (Claude Code ≥ 2.1.329, klasyfikator zamiast okna przy większości narzędzi) od 2.11.0 jest zapisywany, nie gubiony
+ *  do null (WP-SUPERAGENT-CC §21); każdy odbiorca, który przed 2.11.0 widział tu null, traktuje `auto` jak tryb bez
+ *  okna (Multiplayer: `permissions-unknown`, bez oddawania odpowiedzi tekstem), poza sesją dnia Superagenta z jej
+ *  profilem. */
+export type PermissionMode = "default" | "acceptEdits" | "plan" | "bypassPermissions" | "dontAsk" | "auto";
 /** Kto rozstrzyga prośby o zgodę sesji Codexa: człowiek albo automatyczny recenzent Codexa. */
 export type CodexReviewer = "user" | "auto";
-export const PERMISSION_MODES: readonly PermissionMode[] = ["default", "acceptEdits", "plan", "bypassPermissions", "dontAsk"];
+export const PERMISSION_MODES: readonly PermissionMode[] = ["default", "acceptEdits", "plan", "bypassPermissions", "dontAsk", "auto"];
 
 export interface SessionTerminal {
   mcTerminalId: string | null;

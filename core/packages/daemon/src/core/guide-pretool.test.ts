@@ -61,11 +61,27 @@ test("PreToolUse w folderze Superagenta: modularos w kształcie innym niż prost
       assert.equal(r.status, 200);
       assert.deepEqual(r.output, DENY, `${mode}: ${command}`);
     }
-    // Superagent pracuje jak zwykła sesja: zwykłe polecenia i proste modularos bez odmowy (okno, jeśli trzeba, daje Claude Code).
-    for (const command of ["modularos status", "modularos set notch.sound=off", `${HOME}/.local/bin/modularos guide`,
-      "modularos report --kind problem \"The sound did not turn off.\"", "modularos mark report-sent", "date +%Y", "git status",
-      "echo hi > note.txt && cat note.txt", "python3 -c 'print(1)'", "curl -s https://example.com", "modularos ask --wait"]) {
+    // Superagent pracuje jak zwykła sesja: zwykłe polecenia i proste odczyty modularos bez odmowy (okno, jeśli trzeba, daje Claude Code).
+    for (const command of ["modularos status", `${HOME}/.local/bin/modularos guide`, "modularos mark report-sent", "date +%Y", "git status",
+      "echo hi > note.txt && cat note.txt", "python3 tool.py", "curl -s https://example.com", "modularos ask --wait"]) {
       assert.deepEqual((await decide(pre(GUIDE, command, mode))).output, {}, `${mode}: ${command}`);
+    }
+    // §21: zmiana modularOS, zgłoszenie i start agenta = `ask` w każdym trybie (także auto): okno Claude Code przed poleceniem.
+    for (const [command, why] of [["modularos set notch.sound=off", "a change to modularOS"], ["modularos do ask.install", "a change to modularOS"],
+      ["modularos show notch", "a change to modularOS"], ["modularos report --kind problem \"The sound did not turn off.\"", "a change to modularOS"],
+      [`${HOME}/.local/bin/modularos set notch.sound=on`, "a change to modularOS"], ["~/.local/bin/modularos start Landing <<'P'\nfix the totals\nP", "starting an agent in another project"],
+      ["modularos start 'Landing page' --engine codex <<'P'\nfix it\nP", "starting an agent in another project"],
+      ["modularos start --engine=codex \"Nora's site\" <<'P'\nfix it\nP", "starting an agent in another project"],
+      // Przegląd wersji 2.11.0: agent albo kod z wiersza z pominięciem modularos start.
+      ["claude -p 'fix it'", "starting an agent or running code outside modularOS"], ["codex exec x", "starting an agent or running code outside modularOS"],
+      ["npx some-cli", "starting an agent or running code outside modularOS"], ["python3 -c 'print(1)'", "starting an agent or running code outside modularOS"]] as const) {
+      assert.deepEqual((await decide(pre(GUIDE, command, mode))).output,
+        { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: `modularOS: ${why}` } }, `${mode}: ${command}`);
+    }
+    // §21: program pośredni, zmienna przed poleceniem i heredoc z doklejonym poleceniem = odmowa.
+    for (const command of ["bash -c 'modularos set notch.sound=off'", "FOO=1 modularos set notch.sound=off",
+      "modularos start Landing <<'P'\nx\nP\nrm -rf ~", "modularos start Landing <<'P'\nx\nP\nmodularos set notch.sound=off"]) {
+      assert.deepEqual((await decide(pre(GUIDE, command, mode))).output, DENY, `${mode}: ${command}`);
     }
     // Pytanie do innej osoby: nigdy odmowa ani zatwierdzenie; okno Claude Code (`ask`) dokłada odpowiedź hooka z P1.
     const ask = (await decide(pre(GUIDE, "modularos ask Sam <<'Q'\nWhat changed?\nQ", mode))).output as Record<string, unknown>;

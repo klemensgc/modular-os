@@ -69,33 +69,61 @@ public struct WidgetQuestionOption: Equatable, Sendable {
   }
 }
 
+/// Jedna część pytania wieloczęściowego (`question.parts` usługi): treść, opcje i wybór wielokrotny tej części.
+public struct WidgetQuestionPart: Equatable, Sendable {
+  public var text: String
+  public var options: [WidgetQuestionOption]
+  public var multi: Bool
+
+  public init(text: String, options: [WidgetQuestionOption], multi: Bool = false) {
+    self.text = text
+    self.options = options
+    self.multi = multi
+  }
+}
+
 /// Pytanie agenta z opcjami (AskUserQuestion; demon ma je już dla tablicy).
 public struct WidgetAgentQuestion: Equatable, Sendable {
+  /// Treść, opcje i wybór wielokrotny części na karcie: pierwszej z usługi, a w pytaniu wieloczęściowym tej, przy
+  /// której jest szkic odpowiedzi (`WidgetQuestionDraft.shown`).
   public var text: String
   public var options: [WidgetQuestionOption]
   public var multi: Bool
   /// Identyfikator decyzji w demonie (odsyłany z odpowiedzią: nieaktualna nie zostanie wpisana).
   public var requestId: String?
-  /// Liczba pytań w decyzji; ≥ 2 = pytanie wieloczęściowe (widget pokazuje pierwsze, odpowiedź w terminalu).
+  /// Liczba pytań w decyzji; ≥ 2 = pytanie wieloczęściowe.
   public var steps: Int
   /// Okno pytania stoi już tylko w terminalu agenta (`terminalQuestion` usługi): odpowiedź z karty do niego nie trafi.
   public var terminal: Bool
+  /// Wszystkie części pytania wieloczęściowego (pierwsza = część z pól wyżej); puste przy jednym pytaniu i ze starej
+  /// usługi (wtedy kilka pytań naraz zostaje do przeczytania z odesłaniem do terminala).
+  public var parts: [WidgetQuestionPart] = []
+  /// Część na karcie (od 0) i odpowiedź, którą już na niej wybrano (powrót przyciskiem „Back”).
+  public var step = 0
+  public var stepAnswer: WidgetAnswerValue?
+  /// Każda część ma już odpowiedź w szkicu (ostatnia część po dyktowaniu: karta pokazuje „Send”).
+  public var draftComplete = false
 
   public init(text: String, options: [WidgetQuestionOption] = [], multi: Bool = false, requestId: String? = nil,
-              steps: Int = 1, terminal: Bool = false) {
+              steps: Int = 1, terminal: Bool = false, parts: [WidgetQuestionPart] = []) {
     self.text = text
     self.options = options
     self.multi = multi
     self.requestId = requestId
     self.steps = steps
     self.terminal = terminal
+    self.parts = parts
   }
 
-  /// Da się odpowiedzieć z karty (opcje są, pytanie jedno, usługa wciąż trzyma decyzję).
-  public var answerable: Bool { !options.isEmpty && steps <= 1 && !terminal }
-  /// Pytanie z opcjami, na które odpowiada się w terminalu (kilka pytań naraz albo okno oddane przez usługę): karta
-  /// pokazuje je do przeczytania, opcje bez przycisków i jeden gest do terminala tej sesji.
-  public var inTerminal: Bool { !options.isEmpty && (steps > 1 || terminal) }
+  /// Pytanie wieloczęściowe, na które karta odpowiada sama: usługa trzyma decyzję (`requestId`) i podała każdą część.
+  public var multiPart: Bool { steps > 1 && parts.count == steps && !terminal && requestId != nil }
+  /// Karta stoi na ostatniej części (jej wybór wysyła komplet odpowiedzi).
+  public var lastStep: Bool { step >= steps - 1 }
+  /// Da się odpowiedzieć z karty (opcje są, usługa wciąż trzyma decyzję; kilka pytań tylko z wszystkimi częściami).
+  public var answerable: Bool { !options.isEmpty && !terminal && (steps <= 1 || multiPart) }
+  /// Pytanie z opcjami, na które odpowiada się w terminalu (okno oddane przez usługę albo kilka pytań ze starej usługi,
+  /// bez części): karta pokazuje je do przeczytania, opcje bez przycisków i jeden gest do terminala tej sesji.
+  public var inTerminal: Bool { !options.isEmpty && (terminal || (steps > 1 && !multiPart)) }
 }
 
 /// Prośba o pozwolenie (D9: „Allow / Deny” z pełnym poleceniem na widoku).
@@ -176,9 +204,31 @@ extension AgentsSnapshot {
       guard let l = try? o.optString("label"), !l.isEmpty else { return nil }
       return WidgetQuestionOption(label: l, description: (try? o.optString("description")) ?? "")
     } ?? []
+    let steps = max(1, (try? q.optInt("steps")) ?? 1)
     return WidgetAgentQuestion(text: text, options: opts, multi: (try? q.optBool("multi")) ?? false,
                                requestId: terminal ? nil : try? q.optString("requestId"),
-                               steps: max(1, (try? q.optInt("steps")) ?? 1), terminal: terminal)
+                               steps: steps, terminal: terminal,
+                               parts: terminal || steps < 2 ? [] : decodeParts(q, steps: steps, first: text))
+  }
+
+  /// `parts` pytania wieloczęściowego: każda część z treścią i co najmniej jedną opcją, tyle ile `steps`, pierwsza
+  /// o treści pola `text`. Inaczej puste (karta zostaje do przeczytania): nigdy częściowa lista.
+  private static func decodeParts(_ q: JSONFields, steps: Int, first: String) -> [WidgetQuestionPart] {
+    guard let raw = try? q.optObjects("parts"), raw.count == steps else { return [] }
+    var out: [WidgetQuestionPart] = []
+    for p in raw {
+      guard let t = try? p.optString("text"), !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            let os = try? p.optObjects("options") else { return [] }
+      let opts: [WidgetQuestionOption] = os.compactMap { o in
+        guard let l = try? o.optString("label"), !l.isEmpty else { return nil }
+        return WidgetQuestionOption(label: l, description: (try? o.optString("description")) ?? "")
+      }
+      guard !opts.isEmpty, opts.count == os.count else { return [] }
+      out.append(WidgetQuestionPart(text: t, options: opts, multi: (try? p.optBool("multi")) ?? false))
+    }
+    // Treści części muszą być różne: odpowiedzi idą do Claude Code kluczowane treścią pytania.
+    guard Set(out.map(\.text)).count == out.count else { return [] }
+    return out.first?.text == first ? out : []
   }
 
   /// `permission` wiersza; bez polecenia = brak.

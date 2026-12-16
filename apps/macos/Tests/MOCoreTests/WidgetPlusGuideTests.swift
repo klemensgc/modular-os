@@ -1,5 +1,5 @@
-// Pole „+” przewodnika (`WidgetPlus.openGuide`): otwarcie niczego nie uruchamia ani nie zakłada; nigdy „Prepare”, także
-// przy zaznaczonym polu wyboru; Enter przy nietkniętym, podstawionym tekście nie startuje (startuje wyłącznie „Start”);
+// Pole „+” przewodnika (`WidgetPlus.openGuide`): otwarcie niczego nie uruchamia ani nie zakłada; nigdy wiadomość do
+// Superagenta przez `.askSuperagent`; Enter przy nietkniętym, podstawionym tekście nie startuje (startuje wyłącznie „Start”);
 // szkic człowieka zostaje; „Start” daje `.openSuperagent` (folder, potem trasa sesji dnia) i nigdy `.spawn`
 // (WP-SUPERAGENT-CC §2.2); porażka = zdanie pod polem i ponowny „Start”; odmowa Automatyzacji (`502 tcc`) = zdanie
 // o Terminalu, inne odmowy trasy = ich zdania; pole zajęte (`guideBlocked`); po polu przewodnika wraca folder
@@ -25,19 +25,18 @@ import Testing
     e.compactMap { if case let .openSuperagent(t, p) = $0 { return (t, p) } else { return nil } }
   }
   let reply = SuperagentSessionReply(result: .started, sid: "s", day: "2026-12-14")
-  func prepares(_ e: [WidgetPlusEffect]) -> Int { e.filter { if case .prepare = $0 { return true } else { return false } }.count }
+  func prepares(_ e: [WidgetPlusEffect]) -> Int { e.filter { if case .askSuperagent = $0 { return true } else { return false } }.count }
 
   @Test func otwarcieNiczegoNieUruchamiaINieZaklada() {
     var p = WidgetPlus()
-    p.restoreAssist(true)
     let fx = p.openGuide(guide)
     #expect(fx == [.log("plus.open"), .log("plus.guide")] || fx == [.log("plus.guide")])
     #expect(p.open && p.phase == .compose && p.draft == AgentGuideSkill.prompt && p.guide == guide)
     #expect(!p.example, "prompt przewodnika nie jest zaznaczony")
     #expect(p.untouched)
-    // Zapamiętane „Add context…” nie zmienia drogi: główny przycisk to „Start”, „Prepare” nic nie robi.
-    #expect(p.primary == .start)
-    #expect(p.prepare().isEmpty && p.toggleAssist().isEmpty)
+    // Główny przycisk to „Start” (nie „Send”), narzędzie widoczne; „Send” nic nie robi.
+    #expect(p.primary == .start && p.showsProvider && !p.showsProviderMenu)
+    #expect(p.send().isEmpty)
     // Folder i narzędzie przewodnika są stałe.
     p.update(folders: [WidgetPlusFolder(id: "p_89abcdef", label: "~/site")], defaultId: "p_89abcdef", codex: true, opensTerminal: true)
     p.pickFolder("p_89abcdef")
@@ -55,6 +54,7 @@ import Testing
     e.update(folders: [folder], defaultId: folder.id, claude: false, codex: true, opensTerminal: true)
     _ = e.openExample(HubCopy.firstAgentExample)
     #expect(e.submit().isEmpty && e.phase == .compose)
+    #expect(!e.toSuperagent && e.folder == folder, "przykład (bez Claude Code) otwiera pole z domyślnym folderem")
     #expect(spawns(e.start()).map(\.provider) == ["codex"])
     // Po zmianie tekstu pole zachowuje się jak zwykle: Enter = „Start” (u przewodnika: przygotowanie folderu).
     p.type(AgentGuideSkill.prompt + " I mostly write docs.")
@@ -77,7 +77,6 @@ import Testing
 
   @Test func startOtwieraSesjeSuperagenta() throws {
     var p = WidgetPlus()
-    p.restoreAssist(true)
     _ = p.openGuide(guide)
     let fx = p.start()
     let l = try #require(launches(fx).first)
@@ -138,14 +137,13 @@ import Testing
     #expect(!p.guideBlocked, "nietknięty prompt przewodnika")
     _ = p.start()
     #expect(p.guideBlocked, "Starting…")
-    // Karta i „Preparing…”.
+    // „Sending…” (wiadomość do Superagenta w drodze).
     var c = WidgetPlus()
     c.update(folders: [folder], defaultId: folder.id, codex: false, opensTerminal: true)
-    c.restoreAssist(true)
     _ = c.toggle()
     c.type("Fix the login page")
-    _ = c.prepare()
-    #expect(c.phase == .preparing && c.guideBlocked)
+    _ = c.send()
+    #expect(c.phase == .starting && c.guideBlocked)
   }
 
   /// Po polu przewodnika (sukces albo Cancel) zwykłe pole ma folder sprzed niego; projekt przewodnika z udanego
@@ -171,10 +169,10 @@ import Testing
     q.update(folders: [folder, site], defaultId: folder.id, codex: false, opensTerminal: true, guideFolders: [folder.id])
     _ = q.toggle()
     #expect(q.folder == site)
-    // Człowiek wybiera folder przewodnika sam: wybór zostaje przy kolejnej migawce.
+    // 2.11.0: folderu przewodnika nie ma na liście (zastępuje go pozycja „Superagent”), więc nie da się go wybrać.
+    #expect(q.folders == [site])
     q.pickFolder(folder.id)
-    q.update(folders: [folder, site], defaultId: site.id, codex: false, opensTerminal: true)
-    #expect(q.folder == folder)
+    #expect(q.toSuperagent && q.folder == site)
   }
 
   @Test func domyslnyFolderPomijaFolderPrzewodnika() {

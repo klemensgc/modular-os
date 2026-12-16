@@ -32,8 +32,7 @@
 // Środowisko pracy (`mac.*`) to wyłącznie fakty z zamkniętej listy (`AgentWorkplace`: program jest albo go nie ma,
 // liczby sesji według klienta) i stany zgód; żadnych ścieżek, wersji, nazw projektów ani tytułów sesji. Stan Tailscale
 // pochodzi z pamięci ostatniego sprawdzenia (`TailscaleStatusCache`), więc odczyt nie czeka na `tailscale` dłużej niż
-// `tailscaleWaitMs`. `plus.add-context` zapisuje to samo ustawienie co pole wyboru przy „+” (sterownik `PlusAgentDriver`); otwartego pola
-// nie zmienia, bo od pola wyboru zależy, co robi Enter pod ręką człowieka. Plik „What your superagent knows”
+// `tailscaleWaitMs`. Dawne `plus.add-context` zniknęło razem z polem wyboru przy „+” (2.11.0). Plik „What your superagent knows”
 // (`agents.superagent-file*`) to sam stan (rodzaj, rozmiar w KB, dni od zmiany, `AppOpsSuperagentFile`): treść pliku nigdy
 // nie trafia do wyniku.
 import AppKit
@@ -692,8 +691,6 @@ struct AppOpsSnapshot {
   /// Żywe sesje według klienta (`mac.sessions.*`).
   var sessions: [AgentWorkplace.SessionClient: Int]?
   var tailscale: TailscaleState?
-  /// Pole wyboru „Add context from my other agents” przy „+”.
-  var addContext: Bool?
   /// Wynik ostatniego wyboru folderu z `show add-folder`.
   var addFolder: AgentAddFolderResult?
   /// Stan pliku „What your superagent knows” (bez treści).
@@ -820,7 +817,6 @@ enum AppOpsValues {
     case .sessionHidden: return onOff(s.list?.hidden)
     case .sessionPlace: return s.list?.place?.rawValue
     case .listClearFinished, .listShowHidden: return nil
-    case .plusAddContext: return onOff(s.addContext)
     case .plusAddFolder: return s.addFolder?.rawValue
     case .agentsSuperagentFile: return s.superagentFile?.state.rawValue
     case .agentsSuperagentFileKb: return s.superagentFile.map { String($0.kb) }
@@ -987,8 +983,6 @@ final class AppOpsSettingsBackend: AppOpsBackend {
 
   /// Lista przy wcięciu (klucze `session.*` i `list.*`).
   var list: () -> AppOpsListState? = { WidgetController.shared }
-  /// Pole „+” (ustawienie `plus.add-context`).
-  var plus: () -> PlusAgentDriver? = { WidgetController.shared.plus }
   /// Wynik ostatniego wyboru folderu (`plus.add-folder`).
   var addFolderResult: () -> AgentAddFolderResult = { AppShow.liveAddFolder.result }
   /// Fakty strony `this-mac`.
@@ -1102,7 +1096,6 @@ final class AppOpsSettingsBackend: AppOpsBackend {
     }
     if need.contains("general") { s.loginItem = Permissions.shared.status(.loginItem) == .allowed }
     if need.contains("mac") { s.mac = macFacts() }
-    if wants(.plusAddContext) { s.addContext = plus()?.loadAssist() }
     if wants(.plusAddFolder) { s.addFolder = addFolderResult() }
     if wants(.agentsSuperagentFile, .agentsSuperagentFileKb, .agentsSuperagentFileDays) { s.superagentFile = superagentFile() }
     if need.contains("device") {
@@ -1378,10 +1371,6 @@ final class AppOpsSettingsBackend: AppOpsBackend {
       guard let n = Int(v) else { return done(false) }
       a.setAway(n * 1000) { r, _ in done(r != nil) }
     case .sessionPinned, .sessionHidden, .listClearFinished, .listShowHidden: listChange(c, done)
-    case .plusAddContext:
-      guard let p = plus() else { return done(false) }
-      p.setAddContext(on)
-      done(true)
     case .agentsMayChange: AgentSwitch.standard.row = on; done(true)
     case .agentsTerminalApp: terminalApp(on, done)
     case .modelsConversationModel: models(ModelsPatch(group: "conversation", model: v), done)

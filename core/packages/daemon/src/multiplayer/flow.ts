@@ -129,6 +129,8 @@ export class MultiplayerFlow {
   brief: ((profile: "peer") => Promise<PeerBrief | null>) | undefined;
   /** §10.5: the session of the day of the Superagent; null = none known. Tests replace it. */
   sidOfDay: () => string | null;
+  /** §21: that day session runs in `auto`, opened so by the service (`SuperagentSession.autoAllowed`). Tests replace it. */
+  autoOfDay: (sid: string) => boolean;
   /** §6.3: the Learn consent (`PromptCollection.consent()`); null = never given (no past session is read). Tests
    *  replace it. */
   learn: () => Promise<LearnConsentView | null>;
@@ -136,9 +138,11 @@ export class MultiplayerFlow {
   constructor(readonly core: MultiplayerCore, readonly host: FlowHost, opts: { now?: () => number; log?: LogFn; tapMs?: number; ps?: PsRun;
     sessionsRoot?: string; codexSessionsRoot?: string;
     offline?: () => boolean; brief?: (profile: "peer") => Promise<PeerBrief | null>; superagentSid?: () => string | null;
+    superagentAuto?: (sid: string) => boolean;
     learn?: () => Promise<LearnConsentView | null>; home?: string } = {}) {
     this.brief = opts.brief;
     this.sidOfDay = opts.superagentSid ?? (() => null);
+    this.autoOfDay = opts.superagentAuto ?? (() => false);
     this.learn = opts.learn ?? (async () => null);
     this.codexSessionsRoot = opts.codexSessionsRoot;
     this.offline = opts.offline;
@@ -182,6 +186,7 @@ export class MultiplayerFlow {
       this.agentAsks = new AgentAsks(c, this.outbound, this.host, this.now, this.approvals);
       // §5.2: a Mac whose protocol was never said is asked for it (a read without content) before the frame is picked.
       this.agentAsks.probe = (peerId) => c.runner.probeProtocol(peerId);
+      this.agentAsks.superagentAuto = (sid) => this.autoOfDay(sid);
       await this.agentAsks.load();
       // WP-SUPERAGENT-CC §16.3 (2.10.0): the draft of an answer and its engine choice are gone; `drafts.json` and the
       // older `answerProvider` in agent-asks.json stay on disk unread (going back to 2.9 finds them).
@@ -198,6 +203,8 @@ export class MultiplayerFlow {
           try { model = src.model?.() ?? null; } catch { model = null; }
           return { bin, model };
         },
+        // 2.10.5: the same login shell environment as every other `claude` of the service (none = the service's own).
+        loginEnv: () => this.host.answerer?.()?.loginEnv?.() ?? null,
         context: () => this.runContext(), trace: this.trace, sessionsRoot: this.sessionsRoot ?? "/nonexistent",
         seal: (id, peerId, text) => c.sealText(id, peerId, "answer", text),
         permitted: (t) => c.enabled && c.store.config().acceptRequests === true && c.inboundPermitted(t)
@@ -476,7 +483,8 @@ export class MultiplayerFlow {
    *  (Claude Code or Codex, known to ask permission questions). */
   returnSessions(): { sid: string; name: string; project: string | null }[] {
     return this.host.sessions()
-      .filter((s) => (s.agent === "claude" || s.agent === "codex") && !!s.permissionMode && s.permissionMode !== "bypassPermissions")
+      // `auto` (zapisywany od 2.11.0, wcześniej null) jak dawniej poza listą.
+      .filter((s) => (s.agent === "claude" || s.agent === "codex") && !!s.permissionMode && s.permissionMode !== "bypassPermissions" && s.permissionMode !== "auto")
       .map((s) => ({ sid: s.sid, ...listName(s.name, s.cwd) }));
   }
 
@@ -604,8 +612,10 @@ export class MultiplayerFlow {
         const s = this.host.sessions().find((row) => row.sid.toLowerCase() === sid.toLowerCase());
         if (!s) return "no-session";
         // §4.4: `replies` keeps its older meaning; `returns` says whether the text comes back (a safe mode only).
-        return { agent: s.agent, replies: s.permissionMode && s.permissionMode !== "bypassPermissions" ? "session" : "people",
-          approval: approvalOf(s), returns: returnsOf(s) };
+        const sa = this.agentAsks.superagentAutoOf(s.sid, s.permissionMode);
+        // `auto` (dawniej null) = `people`, jak przed 2.11.0; sesja dnia Superagenta w `auto` = `session` (§21).
+        return { agent: s.agent, replies: s.permissionMode && s.permissionMode !== "bypassPermissions" && (s.permissionMode !== "auto" || sa) ? "session" : "people",
+          approval: approvalOf(s, sa), returns: returnsOf(s, sa) };
       },
       typed: async (sid, taken) => {
         const no = await ready();

@@ -654,7 +654,47 @@
       }
      ],
      "multi": false,
-     "steps": 2
+     "steps": 2,
+     "parts": [
+      {
+       "text": "Which test runner should I use?",
+       "header": "Test runner",
+       "options": [
+        {
+         "label": "Jest",
+         "description": "Mature, widely used runner with built-in mocking and snapshot support."
+        },
+        {
+         "label": "Vitest",
+         "description": "Fast, Vite-native runner with a Jest-compatible API."
+        },
+        {
+         "label": "Mocha",
+         "description": "Flexible, minimal runner that pairs with a separate assertion library."
+        }
+       ],
+       "multi": false
+      },
+      {
+       "text": "Which package manager should I use?",
+       "header": "Pkg manager",
+       "options": [
+        {
+         "label": "npm",
+         "description": "Ships with Node.js, so nothing extra to install."
+        },
+        {
+         "label": "pnpm",
+         "description": "Fast and disk-efficient, with strict dependency resolution."
+        },
+        {
+         "label": "yarn",
+         "description": "Established alternative with workspaces and plug'n'play support."
+        }
+       ],
+       "multi": false
+      }
+     ]
     },
     "groupId": "agent:5a9c2e10-0000-4000-8000-000000000002"
    }

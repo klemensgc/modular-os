@@ -550,3 +550,105 @@ private func message(_ q: QuestionHarness, _ w: CGFloat = 360) -> RightMessageSc
     #expect(!q.t.calls.contains { $0.method == "POST" && $0.path != "inbox/\(qa)/seen" })
   }
 }
+
+// MARK: - §19 (2.10.4): „Ask my agent” na karcie wiadomości od osoby
+
+private func agentMessage(_ q: QuestionHarness, _ w: CGFloat = 360, focused: Bool = false,
+                          line: PeopleAskMyAgentLine? = nil) -> RightMessageScreen {
+  q.panel.messageScreen(width: w, focused: focused, askAgent: true, agentLine: line)!
+}
+
+private func kindCard(_ kind: String) -> [String: Any] {
+  var c = messageCard()
+  var inner = c["card"] as! [String: Any]
+  inner["kind"] = kind
+  c["card"] = inner
+  return c
+}
+
+@Suite struct RightMessageAskAgentTests {
+  @Test func przyciskTylkoNaKarcieWiadomosciOdOsobyObokDeclineLater() {
+    let q = notchCard(card: messageCard())
+    for w in widths {
+      let s = agentMessage(q, w)
+      #expect(s.buttons.map(\.title) == ["Decline", "Later", "Ask my agent"], "\(w)")
+      let b = s.buttons.last!
+      #expect(b.action == .askAgent && b.role == .quiet && !b.takesKeyboardFocus)
+      #expect(s.height <= SurfaceTokens.maxHeight)
+      // Mieści się w jednym rzędzie z Decline · Later przy każdej szerokości karty.
+      #expect(s.parts.contains { if case let .buttons(rows, _) = $0 { return rows.count == 1 } else { return false } }, "\(w)")
+    }
+    // Bez trasy sesji (wołający nie podał askAgent) przycisku nie ma: karta jak w 2.10.3.
+    #expect(message(q).buttons.map(\.title) == ["Decline", "Later"])
+    // Inny rodzaj (np. własny Mac, przegląd załącznika) nie ma przycisku.
+    for kind in ["own-prompt", "review-attachment"] {
+      #expect(agentMessage(notchCard(card: kindCard(kind))).buttons.map(\.title) == ["Decline", "Later"], "\(kind)")
+    }
+  }
+
+  @Test func przyciskZnikaPoWynikuIWKrokuOdmowy() {
+    let done = notchCard(card: cardBody(state: "answered", answer: replyText, decided: t0 + 60_000))
+    #expect(!agentMessage(done).buttons.contains { $0.action == .askAgent })
+    #expect(done.panel.messageAgentTarget == nil)
+    let q = notchCard(card: messageCard())
+    _ = q.panel.messageRun(.decline)
+    #expect(!agentMessage(q).buttons.contains { $0.action == .askAgent })
+    #expect(q.panel.messageAgentTarget == nil)
+  }
+
+  @Test func przyRetryPrzyciskiZawijajaSieWKarcie300() {
+    let q = notchCard(card: messageCard())
+    q.type(replyText)
+    q.t.refuse("POST inbox/\(qa)/answer", 503, "not-saved")
+    _ = q.panel.messageRun(.sendReply)
+    for w in widths {
+      let s = agentMessage(q, w)
+      #expect(s.buttons.map(\.action) == [.retry, .decline, .later, .askAgent], "\(w)")
+      #expect(s.height <= SurfaceTokens.maxHeight, "\(w): \(s.height)")
+    }
+    // Przy 300 pt cztery przyciski nie mieszczą się w jednym rzędzie: reszta stoi niżej (reguła `messageRows`).
+    #expect(agentMessage(q, 300).parts.contains { if case let .buttons(rows, _) = $0 { return rows.count == 2 } else { return false } })
+  }
+
+  @Test func klikIdzieTylkoKursoremIPanelGoNieWykonuje() {
+    #expect(!RightQuestion.takesKeyboardFocus(message: .askAgent) && !RightQuestion.takesKeyboardFocus(message: .openAgent))
+    let q = notchCard(card: messageCard())
+    q.type("what should I say?")
+    let t = q.panel.messageAgentTarget
+    #expect(t?.inboxId == qa && t?.peerId == nora && t?.text == "what should I say?")
+    let before = q.t.calls.count
+    #expect(q.panel.messageRun(.askAgent) == .taken && q.panel.messageRun(.openAgent) == .taken)
+    // Spacja i powtórzenie nie naciskają „Ask my agent” (pole pisze, nic nie idzie do sesji ani do osoby).
+    for e in [ev(" "), ev(" ", rep: true)] { _ = q.panel.questionKey(e) }
+    #expect(!q.t.calls.dropFirst(before).contains { $0.method == "POST" })
+  }
+
+  @Test func zdanieWynikuPodPrzyciskamiIPoleCzysciSieDopieroPoPrzyjeciu() {
+    let q = notchCard(card: messageCard())
+    q.type("draft a reply")
+    let sent = PeopleAskMyAgentLine.after(.init(result: "sent"), peerId: nora, inboxId: qa, now: t0)
+    let s = agentMessage(q, line: sent)
+    guard case let .agentLine(text, _, open, _)? = s.parts.last else { Issue.record("no agent line: \(s.parts)"); return }
+    #expect(text == "Sent to your Superagent" && open)
+    #expect(s.notes.contains("Sent to your Superagent"))
+    // Pole dalej ma tekst, dopóki wołający (po przyjęciu przez sesję) go nie wyczyści; karta stoi.
+    #expect(agentMessage(q).field?.text == "draft a reply")
+    q.panel.clearMessageAnswer("mpt_other")
+    #expect(agentMessage(q).field?.text == "draft a reply", "tylko ta karta")
+    q.panel.clearMessageAnswer(qa)
+    #expect(agentMessage(q).field?.text == "" && q.panel.questionCardStands)
+    let draft = PeopleAskMyAgentLine.after(.init(error: "needs-you", reason: "draft"), peerId: nora, inboxId: qa, now: t0)
+    guard case let .agentLine(dt, _, dopen, _)? = agentMessage(q, line: draft).parts.last else { Issue.record("no line"); return }
+    #expect(dt == SuperagentSessionCopy.draftWaiting && dopen)
+  }
+
+  @Test func kursorTylkoGdyPisanieTrafiaDoPola() {
+    let q = notchCard(card: messageCard())
+    #expect(agentMessage(q, focused: true).caret)
+    #expect(!agentMessage(q, focused: false).caret, "okno karty bez klawiatury: bez kursora")
+    _ = q.panel.messageRun(.decline)
+    #expect(agentMessage(q, focused: true).caret, "pole powodu też pisze")
+    let done = notchCard(card: cardBody(state: "answered", answer: replyText, decided: t0 + 60_000))
+    #expect(!agentMessage(done, focused: true).caret, "po wyniku nie ma pola")
+  }
+}

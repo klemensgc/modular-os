@@ -183,7 +183,6 @@ private final class Rig {
 private let notCovered: [AgentOpKey: String] = [
   .sessionPinned: "list at the notch, covered by SesjaStanAppTests",
   .sessionHidden: "list at the notch, covered by SesjaStanAppTests",
-  .plusAddContext: "the + checkbox setting, covered by SrodowiskoAppTests",
   .agentsMayChange: "app-wide switch shared by every test",
   .modelsConversationModel: "own route /api/glauka/models; write and read decode the same answer",
   .modelsConversationEffort: "own route /api/glauka/models; write and read decode the same answer",

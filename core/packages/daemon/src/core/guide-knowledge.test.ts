@@ -458,12 +458,13 @@ export function startProblems(md: string): string[] {
   if (asked.length !== 1 || asked[0] !== SCAN_QUESTION) out.push(`P1: pytania przed skanem: ${asked.length}`);
   out.push(...missingInOrder(step(PATH_STEPS[0]!), ["modularos mark path-superagent"], "superagent"));
   out.push(...missingInOrder(step("P1. Ask"), ["modularos mark scan-asked"], "P1"));
-  // P2 po „Yes”: okno, czekanie, odczyt, notatki bez pytania, kontekst bez pytania, jedno zdanie.
+  // P2 po „Yes”: okno, czekanie, odczyt, notatki bez pytania, jedno zdanie (2.11.0: bez dawnego „Add context”, §21).
   const yes = step("P2. After Yes:");
   out.push(...missingInOrder(yes, ["modularos mark scan-yes", "modularos show past-prompts", "modularos get agents.past-prompts",
-    "modularos set plus.add-context=on", "modularos mark context-on"], "P2"));
+    "modularos mark context-on"], "P2"));
   if (!yes.includes("without asking whether to write them")) out.push("P2: pytanie o notatki");
-  if (!yes.includes("`modularos set plus.add-context=on`, without asking about it, and say in one sentence")) out.push("P2: pytanie o kontekst");
+  if (!yes.includes("Then say in one sentence, like: Done.")) out.push("P2: bez jednego zdania");
+  if (/plus\.add-context|Add context/i.test(body(md))) out.push("dawne „Add context” (usunięte w 2.11.0)");
   if (askedQuestions(yes).length > 0) out.push("P2: pytanie w kroku");
   for (const l of contextQuestions(md)) out.push(`pytanie o kontekst: ${l.slice(0, 60)}`);
   // P2 po „Not now”: znacznik, jedno-dwa zdania, koniec ścieżki bez pytań, kontekst zostaje wyłączony.
@@ -471,7 +472,7 @@ export function startProblems(md: string): string[] {
   out.push(...missingInOrder(no, ["modularos mark scan-no"], "Not now"));
   if (!no.includes("say one or two sentences")) out.push("Not now: bez krótkiego zakończenia");
   if (!no.includes("The Superagent path ends there: no more questions")) out.push("Not now: rozmowa idzie dalej");
-  if (!no.includes('"Add context from my other agents" stays off')) out.push("Not now: kontekst nie zostaje wyłączony");
+  if (!no.includes("no more questions, and nothing is read.")) out.push("Not now: bez zdania, że nic nie jest czytane");
   if (/plus\.add-context=on|\bask\b/.test(no)) out.push("Not now: kontekst włączony albo pytanie");
   if (!no.includes('"Open Superagent…"') || !no.includes('"Learn how you work"')) out.push("Not now: bez drogi na później");
   // P3: bez pytania, sam odczyt Maca, zwykła zmiana, nic z pytaniem aplikacji.
@@ -670,11 +671,13 @@ test("skill: tryby startu, czekanie po show, zakazy startowe i ścieżki na życ
     ["P1 bez okna", md.replace(", and add that they decide in the modularOS window and nothing is read before that", "")],
     ["P2 bez okna", md.replace("then `modularos show past-prompts`, wait", "then wait")],
     ["P2 pytanie o notatki", md.replace(" without asking whether to write them.", " after asking whether to write them.")],
-    ["P2 pytanie o kontekst", md.replace("`modularos set plus.add-context=on`, without asking about it,", "ask whether to turn on Add context, then `modularos set plus.add-context=on`,")],
+    ["P2 pytanie o kontekst", md.replace("   - Then say in one sentence, like: Done.", "   - Then ask whether to turn on Add context, then say in one sentence, like: Done.")],
     ["pytanie o kontekst gdziekolwiek", `${md}\n- Ask whether to tick "Add context from my other agents".\n`],
-    ["P2 bez kontekstu", md.replace("`modularos set plus.add-context=on`", "nothing")],
+    ["P2 z dawnym kontekstem", md.replace("Run `modularos mark context-on`.", "Run `modularos set plus.add-context=on`. Run `modularos mark context-on`.")],
+    ["P2 bez zdania", md.replace("   - Then say in one sentence, like: Done.", "   - Done.")],
     ["Not now idzie dalej", md.replace("The Superagent path ends there: no more questions, and", "Then go on to P3, and")],
-    ["Not now z kontekstem", md.replace('and "Add context from my other agents" stays off.', "and run `modularos set plus.add-context=on`.")],
+    ["Not now z kontekstem", md.replace("and nothing is read.", "and run `modularos set plus.add-context=on`.")],
+    ["Not now bez zdania o czytaniu", md.replace("and nothing is read.", "and that is all.")],
     ["Not now bez znacznika", md.replace("run `modularos mark scan-no` and say", "say")],
     ["P3 z pytaniem", md.replace("run `modularos list this-mac` and say in one sentence", "ask \"Where do you work?\", run `modularos list this-mac` and say in one sentence")],
     ["P3 z Terminalem", md.replace("About Codex, VS Code", "Run `modularos set agents.terminal-app=on`. About Codex, VS Code")],
@@ -830,7 +833,8 @@ export function factsProblems(f: string): string[] {
     if (/\b(offer|suggest|recommend|try)\b|turn (her|Glauka) on|ask\b[^.]*\bturn/i.test(x)) out.push("zachęta do Glauki");
   }
   const sup = s.filter((x) => x.startsWith("The superagent is the +"));
-  if (sup.length !== 1 || !sup[0]!.includes('"Add context from my other agents"') || /Glauka/.test(sup[0]!)) out.push("superagent");
+  // 2.11.0 (§21): „+” domyślnie pisze do Superagenta, z innym projektem startuje agenta po kliknięciu Start; bez „Add context”.
+  if (sup.length !== 1 || !sup[0]!.includes("sends what the person types to the Superagent") || /Add context|Glauka/.test(sup[0]!)) out.push("superagent");
   const n = s.filter((x) => x.includes("owner.name"));
   if (n.length !== 1 || !n[0]!.includes("you never ask for it")) out.push("imię");
   for (const x of s) if (/\bask\b[^.]*\b(their|the person's|for a|for the) name\b/i.test(x) && !x.includes("never ask")) out.push("zachęta do pytania o imię");

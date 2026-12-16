@@ -8,7 +8,7 @@
 // i krótki kod `error` na `CommanderFailure`, a teksty (EN) daje `BubbleModel`. Dekodery na `JSONFields` (konwencja
 // MOCore), nieznane pola pomijane. Limit wiadomości z `/api/capabilities` → `commander.maxMessageChars` (domyślnie 4000).
 // Klient nigdy nie ponawia żądań sam. Bez AppKit; transport wstrzykiwany (atrapa w testach).
-// WP-SUPERAGENT-CC §16.3: aplikacja nie woła już planu z personą Glauki (usługa odpowiada 410); sowa, mikrofon widżetu, Look, doradcy i „Prepare” piszą do sesji dnia (`SuperagentSessionClient`).
+// WP-SUPERAGENT-CC §16.3: aplikacja nie woła już planu z personą Glauki (usługa odpowiada 410); sowa, mikrofon widżetu, Look, doradcy i „+” z celem „Superagent” piszą do sesji dnia (`SuperagentSessionClient`).
 import Foundation
 
 // MARK: - modele
@@ -26,7 +26,7 @@ public struct CommanderDelivery: Equatable, Sendable {
   }
 }
 
-/// Propozycja nowego agenta (K0-62): tylko karta „Start”, nigdy tryb auto.
+/// Propozycja nowego agenta (K0-62): tylko po kliknięciu „Start”. Tryb uprawnień nigdy nie idzie od aplikacji.
 public struct CommanderSpawn: Equatable, Sendable {
   public let project: String
   public let projectLabel: String
@@ -35,13 +35,21 @@ public struct CommanderSpawn: Equatable, Sendable {
   public let provider: String
   /// Nazwa agenta przy wcięciu (`name` w `POST /api/spawn`, usługa przyjmuje do 48 znaków); nil = bez nazwy.
   public let name: String?
+  /// Skąd start (`from` w `POST /api/spawn`): wyłącznie `plus` (pole „+”, WP-SUPERAGENT-CC §21). Tryb startu (auto
+  /// Claude Code, piaskownica Codexa) wybiera wtedy usługa, nie aplikacja; nil = inne drogi (głos, budowniczy) bez pola.
+  public let from: String?
 
-  public init(project: String, projectLabel: String, prompt: String, provider: String, name: String? = nil) {
+  /// Jedyna wartość `from` (pole „+”).
+  public static let fromPlus = "plus"
+
+  public init(project: String, projectLabel: String, prompt: String, provider: String, name: String? = nil,
+              from: String? = nil) {
     self.project = project
     self.projectLabel = projectLabel
     self.prompt = prompt
     self.provider = provider
     self.name = name
+    self.from = from
   }
 }
 
@@ -310,6 +318,7 @@ public final class CommanderClient: @unchecked Sendable {
     var body: [String: Any] = ["project": s.project, "provider": s.provider, "target": "auto", "confirm": true]
     if !s.prompt.isEmpty { body["prompt"] = s.prompt }
     if let n = s.name, !n.isEmpty { body["name"] = n }
+    if s.from == CommanderSpawn.fromPlus { body["from"] = CommanderSpawn.fromPlus }
     return body
   }
 

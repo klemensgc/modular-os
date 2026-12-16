@@ -156,7 +156,7 @@ private func peerLink(_ id: String, _ name: String, _ state: String, login: Stri
     let pv = u.t.calls.filter { $0.path == "outbox/preview" }
     #expect(pv.count == 1)
     #expect(pv.first?.body["to"] as? String == nora && pv.first?.body["kind"] as? String == "ask-person")
-    #expect(pv.first?.body["quote"] as? String == "Could you update modularOS? Mine is newer and some things between us won’t work until you do. moduleone.ai/os")
+    #expect(pv.first?.body["quote"] as? String == "Could you update modularOS? Mine is newer and some things between us won’t work until you do. modularos.ai")
     #expect(pv.first?.body["note"] as? String == "update")
     let sd = u.t.calls.filter { $0.path == "outbox/send" }
     #expect(sd.count == 1 && sd.first?.body as? [String: String] == ["previewToken": "tok_1"])

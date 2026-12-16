@@ -347,6 +347,7 @@ private let screen16 = NotchScreenInfo(displayID: 1, isBuiltin: true, frame: CGR
     #expect(o(200, with(["ok": false, "outcome": "refused", "reason": "busy"])) == .refused(WidgetCommands.busyText))
     #expect(o(200, with(["ok": false, "outcome": "refused", "reason": "not-ready"])) == .refused(WidgetCommands.busyText))
     #expect(o(200, with(["ok": false, "outcome": "refused", "reason": "draft"])) == .refused(WidgetCommands.draftText))
+    #expect(o(200, with(["ok": false, "outcome": "refused", "reason": "screen-unknown"])) == .refused(WidgetCommands.screenUnknownText))
     #expect(o(200, with(["ok": false, "outcome": "refused", "reason": "osascript-timeout", "uncertain": true]))
               == .refused(WidgetCommands.failedText))
     #expect(o(200, with(["ok": false, "outcome": "typed-not-submitted", "reason": "not-submitted"]))

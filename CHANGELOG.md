@@ -2,6 +2,60 @@
 
 One entry per public release. Fixes that came from a pull request link to it.
 
+## 2.12.0
+
+### Answer from the notch
+
+- **Questions in several parts.** When Claude Code asks a question with two or more parts, the card under the notch
+  now takes you through them (`1 of 2`, `2 of 2`) instead of sending you to the terminal. A click on an option saves
+  that part and moves on; a part with several choices has **Next**, and from the second part on **Back** shows your
+  earlier pick. Nothing reaches Claude Code before the last part, where a click on an option (or **Send**) sends all
+  answers at once. With the Dictation add-on you can speak your own answer to a part with one choice; it is only
+  saved, never sent, and text for a part that is no longer on the card gives “Your answer was for another part —
+  nothing saved.” The card answers to clicks only: no key picks a part or sends. A question modularOS has handed back
+  to the terminal still shows **Answer in terminal**.
+- **Ask my agent on a message card.** A message from another person under the notch now has **Ask my agent** next
+  to **Decline** and **Later**. It sends the message to your Superagent with what you typed in the answer field
+  (empty field: "Help me with this message."); the person's words go to a file in the Superagent's folder, masked
+  and marked as data from another person, not instructions. As with the phone or Look, that turn counts as not typed
+  by you. The card's answer field now shows its cursor.
+
+### "+" and your Superagent
+
+- **"+" talks to your Superagent.** The first entry of the "+" picker is your Superagent: type a line and press
+  Return or click **Send**, and it arrives in today's Superagent session starting with `[from +]` (with no session
+  open today, it opens one in Terminal). **Prepare**, its card and **Add context from my other agents** are gone.
+- **A project starts at once.** Pick a project instead, type a task and click **Start**: one agent starts there with
+  your text as written, Claude Code in its `auto` permission mode (normal mode on a Claude Code without it), Codex
+  with `--sandbox workspace-write --ask-for-approval on-request`. Only a click starts it; Return and Space do not.
+- **Your Superagent runs in auto mode.** With Claude Code 2.1.329 or newer, today's Superagent session starts and
+  resumes in Claude Code's `auto` permission mode, otherwise in `manual`; never in bypass mode. A question to
+  another person, `modularos` commands that change or report something (`set`, `do`, `show`, `report`, `start`) and
+  starting `claude`, `codex` or code from the command line (`npx`, `node -e`, `sh -c` and the like) still ask you
+  first, and it can't read, edit or write `~/.modular-context`. A session opened by 2.10 stays in `manual` until the
+  end of the day.
+- **Your Superagent can start an agent.** From today's Superagent session, the new `start` subcommand of
+  `modularos` (a board project, optionally `--engine claude` or `--engine codex`, the prompt on stdin) starts one
+  agent there, the same way and with the same limit as "+". It asks you first, and in a turn you did not type it is
+  refused.
+- **An empty input under a named border.** Claude Code 2.1.347 draws a session's name in the top border of its
+  input, and modularOS took that for text in the field, so sending to your Superagent was refused. An empty input is
+  now seen as empty. When modularOS can't read the Terminal screen at all, it says so (“Your Superagent's Terminal
+  shows something modularOS can't read.”) instead of claiming there is text in the input; from the phone, the
+  prompt waits in the queue.
+
+### Multiplayer
+
+- **When your agent can't answer, you see why.** The hidden Claude Code process that answers for you now runs with
+  the environment of your login shell, like modularOS's other Claude Code calls. Before it starts, modularOS checks
+  that Claude Code is signed in and is 2.1.341 or newer; if not, the card and the thread say “Your agent couldn’t
+  answer: Claude Code is signed out.” or “Claude Code is too old. Run claude update in Terminal.” The local log of a
+  failed answer keeps the exit code and the kind of error, never the error text.
+- **New website address.** The modularOS website is now modularos.ai; the update request sent to an older Mac ends
+  with it.
+
+If you use Multiplayer, both people in a pair should update to 2.12.0.
+
 ## 2.10.2
 
 ### Your Superagent is Claude Code

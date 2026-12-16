@@ -315,7 +315,7 @@ public enum MPWaitCause: Equatable, Sendable {
 
 /// Prośba o aktualizację: stałe zdanie (MULTIPLAYER-OD-NOWA §8, reguła 4). Starsze wydanie pokaże je jak każde pytanie.
 public enum MPUpdateRequest {
-  public static let text = "Could you update modularOS? Mine is newer and some things between us won’t work until you do. moduleone.ai/os"
+  public static let text = "Could you update modularOS? Mine is newer and some things between us won’t work until you do. modularos.ai"
   public static let note = "update"
 }
 

@@ -89,6 +89,8 @@ export interface HostSpawnArgs {
   prompt: string | null;
   name: string;
   projectId: string;
+  /** 2.11.0: tryb nadany przez demona (start z „+” i `modularos start`); jedyna wartość `auto`. Brak = tryb zwykły. */
+  permissionMode?: "auto";
 }
 
 export interface HostKeysArgs { termId: string; key: "esc" }

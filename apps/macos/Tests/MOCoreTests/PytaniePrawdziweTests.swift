@@ -68,7 +68,7 @@ struct PytaniePrawdziweTests {
     #expect(linia.name == "a" && linia.corner != nil)
   }
 
-  @Test func dwaPytaniaNarazToKartaDoPrzeczytaniaZGestemDoTerminala() throws {
+  @Test func dwaPytaniaNarazToKartaPrzezObieCzesci() throws {
     var tracker = WidgetAskTracker()
     let m = try odczyt("twoWaiting")
     let id = try #require(m.mine?.visible.first)
@@ -76,9 +76,44 @@ struct PytaniePrawdziweTests {
     let (form, open) = pokazana(m, id)
     #expect(form == .open(agentId: id), "rozkłada się sama, nie jedna linia")
     guard case let .question(q)? = open?.content else { Issue.record("brak karty pytania"); return }
-    #expect(q.steps == 2 && q.inTerminal && !q.answerable, "„1 of 2”, opcje bez przycisków, jeden gest do terminala")
-    #expect(q.text == "Which test runner should I use?")
+    #expect(q.steps == 2 && q.multiPart && q.answerable && !q.inTerminal, "„1 of 2”, opcje do kliknięcia, bez terminala")
+    #expect(q.step == 0 && q.text == "Which test runner should I use?")
     #expect(open?.row.name == "b")
+
+    // Wybór w pierwszej części: karta stoi na drugiej, komplet idzie dopiero po niej.
+    let raw = try #require(m.rows[id]?.question)
+    var d = try #require(WidgetQuestionDraft(question: raw))
+    let r1 = d.answer(.option(1), at: 0, send: true)
+    #expect(r1 == .next(step: 1))
+    var i = WidgetInteraction()
+    i.mode = .open(id)
+    i.drafts[id] = d
+    let b = WidgetLines.body(model: m, interaction: i, link: .up, follow: nil, r3: WidgetR3Context(), keepOpen: false)
+    guard case let .question(q2)? = b.open?.content else { Issue.record("brak drugiej części"); return }
+    #expect(q2.step == 1 && q2.text == "Which package manager should I use?")
+    #expect(q2.options.map(\.label) == ["npm", "pnpm", "yarn"])
+    let r2 = d.answer(.option(1), at: 1, send: true)
+    #expect(r2 == .complete([.option(1), .option(1)]))
+  }
+
+  @Test func dwaPytaniaZeStarejUslugiZostajaDoPrzeczytania() throws {
+    // Stara usługa (bez `parts`): ta sama karta co przed odpowiedziami z karty — do przeczytania, gest do terminala.
+    let plik = try Data(contentsOf: ekranik.appendingPathComponent("Tests/MOCoreTests/Fixtures/api-pytanie-prawdziwe.json"))
+    let wszystko = try #require(try JSONSerialization.jsonObject(with: plik) as? [String: Any])
+    var two = try #require(wszystko["twoWaiting"] as? [String: Any])
+    var agents = try #require(two["agents"] as? [[String: Any]])
+    for k in agents.indices {
+      guard var q = agents[k]["question"] as? [String: Any] else { continue }
+      q["parts"] = nil
+      agents[k]["question"] = q
+    }
+    two["agents"] = agents
+    let m = WidgetModel(snapshot: try AgentsSnapshot.decode(try JSONSerialization.data(withJSONObject: two)))
+    let id = try #require(m.mine?.visible.first)
+    let (form, open) = pokazana(m, id)
+    #expect(form == .open(agentId: id))
+    guard case let .question(q)? = open?.content else { Issue.record("brak karty pytania"); return }
+    #expect(q.steps == 2 && q.inTerminal && !q.answerable && !q.multiPart, "„1 of 2”, opcje bez przycisków, gest do terminala")
   }
 
   @Test func zgodaNaBashStajePodWcieciemZPoleceniem() throws {

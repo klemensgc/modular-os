@@ -58,7 +58,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { ControlBridge, SettleHow } from "./control-bridge";
 import { autoReadAllowOutput, autoReadPrecheck, autoReadVerdict, type AutoReadEnv } from "./read-auto-approve";
-import { guideBashCandidate, guideDenyOutput, guideGuardVerdict, guidePreToolDenyOutput, type GuardVerdict, type GuideGuardEnv } from "./guide-bash-guard";
+import { guideBashCandidate, guideDenyOutput, guideGuardVerdict, guidePreToolAskOutput, guidePreToolDenyOutput, type GuardAskReason, type GuardVerdict, type GuideGuardEnv } from "./guide-bash-guard";
 import { AGENT_HOOK_PIDS, type AgentTurns, type HookPids } from "./agent-verdict";
 import { BridgeError } from "./control-bridge";
 import { normalizeHook, type HookMeta } from "../hooks-ingest";
@@ -261,15 +261,16 @@ export interface AskApprovalSink {
   dropRequest?(sid: string, requestId: string | null, why: "disconnect" | "moved-on" | "stop"): void;
 }
 
-/** §10.8: the PreToolUse answer for a guard verdict `ask` (Claude Code shows its own window). Never `allow`. */
-export function guardAskOutput(): object {
-  return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: "modularOS: sending a question to another person" } };
+/** §10.8: the PreToolUse answer for a guard verdict `ask` (Claude Code shows its own window). Never `allow`. §21: the
+ *  reason says which kind (a question to a person, a change to modularOS, starting an agent). */
+export function guardAskOutput(reason: GuardAskReason = "modularos-ask"): object {
+  return guidePreToolAskOutput(reason);
 }
 
 /** §10.8: the PreToolUse answer for any guard verdict: `deny` (today's), `ask`, or `{}` for `none`. */
 export function guardPreToolOutput(v: GuardVerdict | null): object {
-  if (v?.kind === "deny") return guidePreToolDenyOutput();
-  if (v?.kind === "ask") return guardAskOutput();
+  if (v?.kind === "deny") return guidePreToolDenyOutput(v.reason);
+  if (v?.kind === "ask") return guardAskOutput(v.reason);
   return {};
 }
 
@@ -838,7 +839,7 @@ export class HookIntake {
       let gone = false;
       void guideGuardVerdict(raw, this.guideEnv).then((v) => v, (): GuardVerdict | null => null).then((v) => {
         if (gone) return;
-        if (v?.kind === "deny") { answer(guidePreToolDenyOutput()); return; }
+        if (v?.kind === "deny") { answer(guidePreToolDenyOutput(v.reason)); return; }
         try { observe(); } catch { /* stan jest pomocniczy */ }
         // WP-SUPERAGENT-CC §10.8: `ask` = Claude Code shows its own window for this command (never `allow`).
         answer(guardPreToolOutput(v));
@@ -859,7 +860,7 @@ export class HookIntake {
       let inner: (() => void) | null = null;
       void guideGuardVerdict(raw, this.guideEnv).then((v) => v, (): GuardVerdict | null => null).then((v) => {
         if (gone) return;
-        if (v?.kind === "deny") { this.guideDenied(raw, terminal, agent, at); answer(guideDenyOutput()); return; }
+        if (v?.kind === "deny") { this.guideDenied(raw, terminal, agent, at); answer(guideDenyOutput(v.reason)); return; }
         try { inner = this.decideAfterGuide(raw, terminal, agent, finish, this.now()); }
         catch { this.stats.rejected++; finish({}); }
       });

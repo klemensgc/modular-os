@@ -293,7 +293,8 @@ public enum MultiplayerAgentRequestPane {
     case "failed"?:
       m.state = tail("failed"); m.stateTone = .red
       m.lines = [.quote(quote, done: true), .gap] + executorRows(c, codex: codex, session: session, project: project)
-      m.lines += [.text(MPSuperagentText.failed(c.reason)?.lowercased() ?? failedText(c.reason, session: session), .tx2),
+      // Tylko pierwsza litera: „Claude Code” i „Terminal” w zdaniach 2.10.5 zostają nazwami własnymi.
+      m.lines += [.text(MPSuperagentText.failed(c.reason).map { $0.prefix(1).lowercased() + $0.dropFirst() } ?? failedText(c.reason, session: session), .tx2),
                   peerSees(c, who: who, saved: ("nothing went back · \(who) sees failed", "nothing went back · they see failed"))]
       m.keys = [back]
     case "canceled"?:

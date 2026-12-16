@@ -110,6 +110,37 @@ test("pytanie: tekst z dyktowania jako odpowiedź własna; wieloczęściowe tylk
   assert.deepEqual((await two).hookSpecificOutput.decision.updatedInput.answers, { "Which variant?": "C", "Ship?": "No" });
 });
 
+test("pytanie wieloczęściowe z karty: GET niesie wszystkie części (`parts`), komplet `answers[]` (wybór, wybór wielokrotny, własne słowa) idzie jedną decyzją; nieaktualny requestId i niepełny komplet nic nie wysyłają", async (t) => {
+  const { server, get, post, decide } = await setup(t);
+  const SHIP = { question: "Ship to?", multiSelect: true, options: [{ label: "Beta" }, { label: "Stable" }, { label: "Canary" }] };
+  const NOTE = { question: "Anything else?", options: [{ label: "No" }] };
+  const held = decide(permission({ questions: [QUESTION, SHIP, NOTE] }, "AskUserQuestion", SID, "toolu_q4"));
+  await pollUntil(() => server.hasPending(SID));
+  const q = (await get("/api/agents?monitor=1")).agents.find((r: any) => r.id === `c:${SID}`).question;
+  assert.equal(q.steps, 3);
+  assert.equal(q.text, "Which variant?", "pola najwyższego poziomu = pierwsza część (stary widget)");
+  assert.deepEqual(q.parts, [
+    { text: "Which variant?", header: "Variant", options: [{ label: "A (Recommended)", description: "Fast" }, { label: "B" }, { label: "C" }], multi: false },
+    { text: "Ship to?", options: [{ label: "Beta" }, { label: "Stable" }, { label: "Canary" }], multi: true },
+    { text: "Anything else?", options: [{ label: "No" }], multi: false },
+  ]);
+  for (const [body, status, error] of [
+    [{ id: `c:${SID}`, requestId: "00000000-0000-4000-8000-000000000000", answers: [0, [1], "no"] }, 409, "changed"],
+    [{ id: `c:${SID}`, requestId: q.requestId, answers: [0, [1]] }, 409, "multi-part"],
+    [{ id: `c:${SID}`, requestId: q.requestId, answers: [[0], [1], "no"] }, 400, "not-multi"],
+    [{ id: `c:${SID}`, requestId: q.requestId, answers: [0, [1], "   "] }, 400, "bad-answer"],
+  ] as const) {
+    const r = await post("/api/answer", body);
+    assert.equal(r.status, status, JSON.stringify(body));
+    assert.deepEqual(await r.json(), { ok: false, error });
+  }
+  assert.equal(server.hasPending(SID), true, "odrzucony komplet niczego nie rozstrzyga");
+  const ok = await post("/api/answer", { id: `c:${SID}`, requestId: q.requestId, answers: [1, [2, 0], "  ship it on Friday  "] });
+  assert.equal(ok.status, 200);
+  assert.deepEqual((await held).hookSpecificOutput.decision.updatedInput.answers,
+    { "Which variant?": "B", "Ship to?": "Beta, Canary", "Anything else?": "ship it on Friday" });
+});
+
 // ── Zgoda (D9) ────────────────────────────────────────────────────────────────────────────────────
 
 test("zgoda: GET niesie `permission` z pełnym poleceniem; Allow i Deny z widgetu; plan → 409 plan-in-terminal i bez karty", async (t) => {

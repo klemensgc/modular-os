@@ -4,8 +4,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   claudeEditorRowsOnScreen, claudeEditorShowsOnScreen, hasClaudeDimPlaceholder, hasEmptyClaudePromptOnScreen,
-  hasSingleLineClaudeInput, isClaudeFreshSessionHint, type TerminalInputBuffer, type TerminalInputLine,
+  hasCommanderInput, hasSingleLineClaudeInput, isClaudeEditorBorder, isClaudeFreshSessionHint, type TerminalInputBuffer,
+  type TerminalInputLine,
 } from "./verified-input";
+import { dockLastLine } from "./last-line";
 
 type Seg = { text: string; dim?: boolean; inverse?: boolean };
 
@@ -106,4 +108,67 @@ test("edytor na ekranie: wiersze między ramkami; dokładnie nasz tekst po złą
   assert.equal(claudeEditorShowsOnScreen([FRAME, "❯ " + text.slice(0, cut + 1), "  " + text.slice(cut + 1), "  ", FRAME, FOOTER], text), true);
   // Białe znaki na złączeniu w oczekiwanym tekście (dowolna liczba) się normalizują.
   assert.equal(claudeEditorShowsOnScreen([FRAME, "❯ ala ma", "  kota", FRAME], "ala ma   kota"), true);
+});
+
+/** Claude Code 2.1.347 z `-n` (sesja dnia Superagenta): nazwa sesji w górnej ramce edytora (E2E 16.12). */
+const LABELED_TOP = "─".repeat(96) + " Superagent";
+const BOTTOM = "─".repeat(107);
+const AUTO_FOOTER = "  ⏵⏵ auto mode on (shift+tab to cycle)";
+
+test("isClaudeEditorBorder: gołe „─” i „─” z etykietą na końcu albo pośrodku; sam tekst nigdy", () => {
+  for (const line of [
+    "───", "─".repeat(120), "  " + "─".repeat(30) + "  ", LABELED_TOP, "─".repeat(40) + " Superagent · 16.12",
+    "─".repeat(40) + " moja-sesja_2.1 ", "─".repeat(20) + " Superagent " + "─".repeat(20), "───── Superagent ─────",
+    "─".repeat(12) + " A", "─".repeat(30) + " Zażółć gęślą jaźń",
+  ]) assert.equal(isClaudeEditorBorder(line), true, JSON.stringify(line));
+  for (const line of [
+    "", "──", "Superagent", "─ Superagent", "─── previous session tail (read-only) ───", "─── end of tail ───",
+    "❯", "❯ " + "─".repeat(20), "─".repeat(20) + " ❯ 1. Yes", "x" + "─".repeat(20),
+    "─".repeat(20) + " Superagent x" + "─".repeat(5), "─".repeat(20) + " " + "a".repeat(81), "╭" + "─".repeat(20) + "╮",
+    "─".repeat(20) + " a│b", "─".repeat(20) + " Super\tagent", "─".repeat(20) + " ━━━", "━".repeat(20), "-".repeat(20),
+    "─".repeat(20) + "Superagent", 42, null, undefined,
+  ]) assert.equal(isClaudeEditorBorder(line), false, JSON.stringify(line));
+});
+
+test("ramka z nazwą sesji (Terminal.app): pusty edytor = pusty; szkic, dialog, wieloliniowy szkic i powłoka — nie", () => {
+  // Dokładnie ekran z błędu 2.11.0 (sesja dnia w trybie auto).
+  const empty = ["● Gotowe.", "", LABELED_TOP, "❯", BOTTOM, AUTO_FOOTER];
+  assert.equal(hasEmptyClaudePromptOnScreen(empty), true);
+  assert.equal(hasEmptyClaudePromptOnScreen(["x", LABELED_TOP, "❯ ", BOTTOM]), true, "spacja po ❯");
+  assert.equal(hasEmptyClaudePromptOnScreen(["x", LABELED_TOP, "❯", "─".repeat(90) + " Superagent", AUTO_FOOTER]), true,
+    "etykieta także w dolnej ramce");
+  assert.equal(hasEmptyClaudePromptOnScreen(["x", "─".repeat(30) + " Superagent " + "─".repeat(30), "❯", BOTTOM]), true,
+    "etykieta pośrodku");
+  assert.deepEqual(claudeEditorRowsOnScreen(empty), [""]);
+  for (const [name, lines] of [
+    ["szkic", ["x", LABELED_TOP, "❯ coś wpisałem", BOTTOM, AUTO_FOOTER]],
+    ["szkic wieloliniowy", ["x", LABELED_TOP, "❯ linia 1", "  linia 2", BOTTOM, AUTO_FOOTER]],
+    ["pusty pierwszy wiersz wieloliniowego", ["x", LABELED_TOP, "❯", "", BOTTOM]],
+    ["dialog uprawnień", ["x", LABELED_TOP, "Do you want to proceed?", "❯ 1. Yes", "  2. No", BOTTOM]],
+    ["dialog bezpośrednio pod ramką", [LABELED_TOP, "❯ 1. Yes", "  2. No", BOTTOM]],
+    ["prompt powłoki", ["Last login: Mon", "you@mac ~ % claude", "❯"]],
+    ["prompt powłoki pod tekstem", ["Superagent", "❯", "Superagent"]],
+    ["sam tekst zamiast ramki", ["x", "Superagent · 16.12", "❯", "Superagent"]],
+    ["krótki ozdobnik z tekstem", ["─── previous session tail ───", "❯", "─── end of tail ───"]],
+    ["brak dolnej ramki", ["x", LABELED_TOP, "❯"]],
+  ] as const) assert.equal(hasEmptyClaudePromptOnScreen(lines), false, name);
+  // Edytor pokazuje DOKŁADNIE nasz tekst (druga faza Entera) — także pod ramką z nazwą.
+  assert.equal(claudeEditorShowsOnScreen(["x", LABELED_TOP, "❯ krótki tekst", BOTTOM, AUTO_FOOTER], "krótki tekst"), true);
+  assert.equal(claudeEditorShowsOnScreen(["x", LABELED_TOP, "❯ krótki tekst!", BOTTOM], "krótki tekst"), false);
+  assert.equal(claudeEditorShowsOnScreen(["x", LABELED_TOP, "Do you want to proceed?", "❯ 1. Yes", BOTTOM], "1. Yes"), false,
+    "dialog nie jest edytorem");
+});
+
+test("ramka z nazwą sesji (bufor xterm): pusty edytor, nasz tekst i commander; szkic i dialog — nie", () => {
+  const xterm = (rows: string[], cursorY: number): TerminalInputBuffer =>
+    ({ baseY: 0, cursorY, getLine: (i) => (i >= 0 && i < rows.length ? plain(rows[i]) : undefined) });
+  assert.equal(hasSingleLineClaudeInput(xterm([LABELED_TOP, "❯", BOTTOM, AUTO_FOOTER], 1)), true);
+  assert.equal(hasSingleLineClaudeInput(xterm([LABELED_TOP, "❯ krótki tekst", BOTTOM], 1), "krótki tekst"), true);
+  assert.equal(hasSingleLineClaudeInput(xterm([LABELED_TOP, "❯ szkic", BOTTOM], 1)), false, "szkic");
+  assert.equal(hasSingleLineClaudeInput(xterm(["Do you want to proceed?", "❯ 1. Yes", "  2. No"], 1)), false, "dialog");
+  assert.equal(hasSingleLineClaudeInput(xterm([LABELED_TOP, "❯ 1. Yes", "  2. No"], 1)), false, "dialog pod ramką");
+  assert.equal(hasCommanderInput(xterm([LABELED_TOP, "❯ ala ma", "  kota", BOTTOM], 1), "ala ma kota"), true);
+  assert.equal(hasCommanderInput(xterm([LABELED_TOP, "❯ ala ma", "  psa", BOTTOM], 1), "ala ma kota"), false);
+  // Wiersz tablicy: etykieta ramki to nie ostatnia linia rozmowy.
+  assert.equal(dockLastLine([AUTO_FOOTER, BOTTOM, "❯", LABELED_TOP, "● Gotowe."]), "● Gotowe.");
 });

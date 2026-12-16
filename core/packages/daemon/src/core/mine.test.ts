@@ -169,11 +169,19 @@ test("pickTabRow (D4): najpilniejszy agent taba; bez agentów — aktywny termin
 const question = (qs: { question: string; multiSelect?: boolean; header?: string; options: { label: string; description?: string }[] }[]): DockRequest =>
   ({ id: "11111111-2222-4333-8444-555555555555", type: "question", via: "hook", tool: "AskUserQuestion", summary: "", questions: qs });
 
-test("rowQuestion: pierwsze pytanie z opcjami pod sobą, multi, liczba kroków; plan i zgoda → null", () => {
+test("rowQuestion: pierwsze pytanie z opcjami pod sobą, multi, liczba kroków, przy kilku pytaniach wszystkie części; plan i zgoda → null", () => {
   const r = question([{ question: "Which variant?", header: "Variant", options: [{ label: "A (Recommended)", description: "Fast" }, { label: "B" }] },
-    { question: "Ship now?", options: [{ label: "Yes" }, { label: "No" }] }]);
-  assert.deepEqual(rowQuestion(r), { requestId: r.id, text: "Which variant?", header: "Variant",
-    options: [{ label: "A (Recommended)", description: "Fast" }, { label: "B" }], multi: false, steps: 2 });
+    { question: "Ship to?", multiSelect: true, options: [{ label: "Beta" }, { label: "Stable", description: "Everyone" }] }]);
+  const first = { text: "Which variant?", header: "Variant", options: [{ label: "A (Recommended)", description: "Fast" }, { label: "B" }], multi: false };
+  assert.deepEqual(rowQuestion(r), { requestId: r.id, ...first, steps: 2,
+    parts: [first, { text: "Ship to?", options: [{ label: "Beta" }, { label: "Stable", description: "Everyone" }], multi: true }] });
+  // Powtórzona treść części: klucze `answers` zderzyłyby się — bez `parts` (karta do przeczytania, odpowiedź w terminalu).
+  const twice = question([{ question: "Same?", options: [{ label: "A" }] }, { question: "Same?", options: [{ label: "B" }] }]);
+  assert.equal("parts" in rowQuestion(twice)!, false);
+  assert.equal(rowQuestion(twice)!.steps, 2);
+  // Jedno pytanie: bez `parts` (kształt sprzed pytań wieloczęściowych z karty).
+  assert.deepEqual(rowQuestion(question([{ question: "Only?", options: [{ label: "Yes" }] }])),
+    { requestId: r.id, text: "Only?", options: [{ label: "Yes" }], multi: false, steps: 1 });
   assert.equal(rowQuestion({ ...r, type: "plan", questions: undefined, plan: "x" }), null);
   assert.equal(rowQuestion(null), null);
   assert.equal(rowPermission(r), null);

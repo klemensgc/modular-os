@@ -132,6 +132,11 @@ test("prawdziwe zdarzenia 2.1.329: dwa pytania w jednym wywołaniu — `question
   assert.equal(row.group, "needs");
   assert.equal(row.question.steps, 2);
   assert.equal(row.question.text, "Which test runner should I use?");
+  // Karta prowadzi przez obie części (kształt jak `Fixtures/api-pytanie-prawdziwe.json` → `twoWaiting` w aplikacji).
+  assert.deepEqual(row.question.parts.map((p: any) => [p.text, p.header, p.options.map((o: any) => o.label), p.multi]), [
+    ["Which test runner should I use?", "Test runner", ["Jest", "Vitest", "Mocha"], false],
+    ["Which package manager should I use?", "Pkg manager", ["npm", "pnpm", "yarn"], false],
+  ]);
   assert.deepEqual(body.asks.map((a: any) => [a.id, a.kind]), [[row.id, "question"]]);
   await r.replay(33_151);
   assert.deepEqual(await r.held[0], {});
@@ -149,6 +154,7 @@ test("prawdziwe zdarzenia 2.1.329: dwa pytania w jednym wywołaniu — `question
   const later = await r2.row();
   assert.equal("question" in later.row, false);
   assert.equal(later.row.terminalQuestion.steps, 2);
+  assert.equal("parts" in later.row.terminalQuestion, false, "pytanie oddane terminalowi: bez części, nic do wysłania");
   assert.deepEqual(later.body.asks, first, "to samo okno, ten sam klucz");
 });
 

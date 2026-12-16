@@ -56,7 +56,7 @@ export type InputMode = "line" | "commander" | "nudge" | "retry";
 export type InputTarget = "obsidian" | "app" | "terminal-app" | "iterm" | "other";
 export type InputReason = "disabled" | "unknown-target" | "no-session" | "unsupported" | "unsupported-terminal"
   | "bad-text" | "too-long" | "multiline-unsupported" | "terminal-app-disabled" | "busy" | "rate-limited" | "restored"
-  | "not-idle" | "pending" | "unstable" | "stale-cli" | "rev-mismatch" | "not-ready" | "draft"
+  | "not-idle" | "pending" | "unstable" | "stale-cli" | "rev-mismatch" | "not-ready" | "draft" | "screen-unknown"
   | "not-foreground" | "no-tab" | "changed" | "not-submitted" | "tcc" | "osascript" | "osascript-timeout" | `host-${HostRefusal}`
   | "agent-caller" | "peer-unknown" | "paste-only" | "unsafe-mode" | "mode-unknown" | "error";
 export type InputOutcome = "sent" | "refused" | "typed-not-submitted";
@@ -182,6 +182,10 @@ export interface InputServiceDeps {
   codexConfirmMs?: number;
   /** Tury sesji dla polecenia `modularos` (znacznik obcej tury, licznik tur). Brak = wspólne `AGENT_TURNS` procesu. */
   turns?: Pick<AgentTurns, "markInput" | "onEvent">;
+  /** WP-SUPERAGENT-CC §21 (2.11.0): czy sesja `sid` to sesja dnia Superagenta otwarta przez usługę w trybie `auto`
+   *  z profilem `superagent` (`SuperagentSession.autoAllowed`). Tylko wtedy wołający `superagent` pisze do sesji
+   *  w trybie `auto`; brak = nigdy (każda sesja w `auto` = `unsafe-mode`, jak dotąd). */
+  superagentAuto?: (sid: string) => boolean;
 }
 
 export const INPUT_MIN_INTERVAL_MS = 10_000;
@@ -200,7 +204,8 @@ export const SUPERAGENT_FIXED_PROMPTS: readonly string[] = Object.freeze([
   // Temat z karty „Set up with Claude” (AgentCopy.usageOfferPrompt): stały tekst aplikacji, nie tekst człowieka.
   "/modularos-guide I want a sound or a banner when a pinned agent needs me.",
 ]);
-/** Tryby sesji, do których wolno wpisać tekst `superagent` (tryb bezpieczny: każde narzędzie spoza allow czeka na klik). */
+/** Tryby sesji, do których wolno wpisać tekst `superagent` (tryb bezpieczny: każde narzędzie spoza allow czeka na klik).
+ *  §21 (2.11.0): `auto` dochodzi WYŁĄCZNIE dla sesji dnia Superagenta z jej profilem (`superagentAuto`), nie tutaj. */
 export const SUPERAGENT_SAFE_MODES: readonly string[] = Object.freeze(["default", "plan"]);
 /** Multiplayer callers `peer` / `peer-answer`: at most 1 per 30 s and 30 per hour per session (loop protection). */
 export const PEER_INPUT_MIN_INTERVAL_MS = 30_000;
@@ -465,7 +470,9 @@ export class InputService {
       if (out.target !== "terminal-app") return { ...out, reason: "unsupported-terminal" };
       const pm = view.rec?.permissionMode;
       if (pm === undefined || pm === null) return { ...out, reason: "mode-unknown" };
-      if (!SUPERAGENT_SAFE_MODES.includes(pm)) return { ...out, reason: "unsafe-mode" };
+      // §21: `auto` tylko dla sesji dnia Superagenta otwartej przez usługę w tym trybie (profil z regułami `ask`).
+      const autoOk = pm === "auto" && (() => { try { return this.d.superagentAuto?.(sid) === true; } catch { return false; } })();
+      if (!SUPERAGENT_SAFE_MODES.includes(pm) && !autoOk) return { ...out, reason: "unsafe-mode" };
     }
     if (text !== null) {
       const fixed = caller === "superagent" && SUPERAGENT_FIXED_PROMPTS.includes(text);
@@ -754,8 +761,11 @@ export class InputService {
     if (!read.ok) return refuse(this.taReason(read.error));
     if (!screenHasEmptyPrompt(read.lines, { freshSessionHint: this.freshSession(sid, view) })) {
       // Diagnostyka bez treści (2.10.2): `draft` = tekst w polu między ramkami, `unknown` = nieznany układ ekranu.
-      this.d.log?.("input.terminal-app.screen", { state: screenPromptState(read.lines) });
-      return refuse("draft");
+      // 2.11.1: tylko `draft` odmawia jako „draft” (w polu stoi tekst); nieczytelny ekran to osobny powód
+      // `screen-unknown` — człowiek nie dostaje wtedy zdania o tekście w polu, którego może tam nie być.
+      const state = screenPromptState(read.lines);
+      this.d.log?.("input.terminal-app.screen", { state });
+      return refuse(state === "draft" ? "draft" : "screen-unknown");
     }
     const again = this.back(sid, "terminal-app", rev, row);
     if (again.reason) return refuse(again.reason);

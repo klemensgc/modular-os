@@ -1,5 +1,5 @@
 // Środowisko pracy, Multiplayer i superagent przez polecenie: `modularos list this-mac`, `get mac.* multiplayer.*`,
-// `status` z problemami, `set plus.add-context=on|off`, `show tailscale`, `show add-folder` → atrapa odnajdywania (lock
+// `status` z problemami, dawny `set plus.add-context` (2.11.0: nieznany klucz), `show tailscale`, `show add-folder` → atrapa odnajdywania (lock
 // w katalogu tymczasowym, `/api/health`) → prawdziwy serwer tablicy z trasami `/api/agent/*` i werdyktem → atrapa
 // aplikacji, która odpowiada na ramki `app.*`. Atrapa podaje w odpowiedziach nazwy, ścieżki i wersje: wyjście polecenia
 // ich nie niesie. Stara aplikacja (odrzuca ramki z nowszymi kluczami) i stara usługa (lista bez nowszych kluczy) nie
@@ -58,7 +58,7 @@ class EnvApp implements AppHost {
     "mac.claude-app": "installed", "mac.codex-app": "not installed",
     "mac.sessions.terminal": "2", "mac.sessions.obsidian": "1", "mac.sessions.claude-app": "Nora's chat",
     "mac.sessions.codex-app": "0", "mac.sessions.other": "acme-secret-project",
-    "multiplayer.tailscale": "connected", "multiplayer.listening": "Sam's Mac", "plus.add-context": "off",
+    "multiplayer.tailscale": "connected", "multiplayer.listening": "Sam's Mac",
     "plus.add-folder": "/Users/x/acme-secret-project",
   };
   async app<K extends AppOp>(op: K, args: HostCmdArgs[K]): Promise<AppReply<K>> {
@@ -171,8 +171,8 @@ test("list this-mac: zamknięta lista programów i liczby sesji; nazwy, ścieżk
     "mac.sessions.codex-app: 0", "mac.sessions.other: unknown",
   ].join("\n") + "\n");
   noNames(list, "list this-mac");
-  const get = await r.cmd("get", "multiplayer.tailscale", "multiplayer.listening", "plus.add-context", "plus.add-folder");
-  assert.deepEqual([get.code, get.out], [0, "multiplayer.tailscale: connected\nchecked: a moment ago\nmultiplayer.listening: unknown\nplus.add-context: off\nplus.add-folder: unknown\n"]);
+  const get = await r.cmd("get", "multiplayer.tailscale", "multiplayer.listening", "plus.add-folder");
+  assert.deepEqual([get.code, get.out], [0, "multiplayer.tailscale: connected\nchecked: a moment ago\nmultiplayer.listening: unknown\nplus.add-folder: unknown\n"]);
   noNames(get, "get");
   // Pełne `list`: ta sama zasada na wszystkich stronach.
   const all = await r.cmd("list");
@@ -198,13 +198,11 @@ test("status wylicza prawdziwe problemy: hooki, widget i przełącznik", async (
   assert.equal(good.out, "modularOS 1.1.0-beta.4 (build 14)\nagents may change: on\nproblems: none\n");
 });
 
-test("superagent: set plus.add-context=on|off z linią undo; show add-folder nie przyjmuje ścieżki; show tailscale i add-folder mówią, co dalej", async (t) => {
+test("superagent: dawne set plus.add-context = nieznany klucz bez połączenia (2.11.0); show add-folder nie przyjmuje ścieżki; show tailscale i add-folder mówią, co dalej", async (t) => {
   const r = await rig(t);
   const on = await r.cmd("set", "plus.add-context=on");
-  assert.deepEqual([on.code, on.out], [0, "applied: plus.add-context=on\nundo: modularos set plus.add-context=off\n"]);
-  assert.equal(r.app.values["plus.add-context"], "on");
-  const frame = r.app.calls.find((c) => c.op === "app.do")!.args as HostCmdArgs["app.do"];
-  assert.equal(frame.ask, false, "local: bez pytania aplikacji");
+  assert.equal(on.code, 2);
+  assert.equal(r.app.calls.some((c) => c.op === "app.do"), false);
   const n = r.app.calls.length;
   for (const argv of [["show", "add-folder", "/Users/x/acme-secret-project"], ["show", "add-folder", "~/Desktop", "--path"]]) {
     const x = await r.cmd(...argv);
@@ -235,7 +233,7 @@ test("zgodność: stara aplikacja — nowe klucze i ekrany to old-app, reszta dz
   const only = await r.cmd("get", "mac.claude-code");
   assert.equal(only.code, 6);
   assert.match(only.err, /too old/);
-  assert.equal((await r.cmd("set", "plus.add-context=on")).code, 6);
+  assert.equal((await r.cmd("do", "ask.uninstall")).code, 6);
   assert.equal((await r.cmd("show", "tailscale")).code, 6);
   // „How modularOS works” doszło po aplikacji z budowy 15: jej odmowa to wersja aplikacji, nie błąd.
   assert.ok(LATE_SCREENS.has("tour"), "ekran tour na liście późnych ekranów");

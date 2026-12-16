@@ -43,6 +43,7 @@ import { sessionTitle } from "../core/dock-model";
 import { ASK_FINAL, askStage, safeAskName, type AskPosition } from "./ask-line";
 import { matchLeading, matchName, type MatchTier, type NameMatch } from "./person-match";
 import type { AskApprovals } from "./ask-approved";
+import { AGENT_TURNS } from "../core/agent-verdict";
 
 export const AGENT_ASKS_FILE = "agent-asks.json";
 /** Waiting requests one session may have. */
@@ -67,7 +68,12 @@ export type AskState = "waiting" | "sent" | "declined" | "expired" | "withdrawn"
  *  person saw the Claude Code window for exactly this command (`AskApprovals`); `agent`: everything else. A 2.9 parser
  *  keeps an entry with an unknown mode and drops only the mode (T7b). */
 export type AskMode = "agent" | "typed" | "approved";
-/** Permission modes in which an answer of another person may go back to the session as text (§4.4, P-1 = A). */
+/** Permission modes in which an answer of another person may go back to the session as text (§4.4, P-1 = A). For every
+ *  ordinary session this list stays as it is. WP-SUPERAGENT-CC §21 (2.11.0): the one exception is the Superagent's
+ *  day session that the service opened in `auto` with its profile (`superagentAuto`): its answers come back as text too
+ *  (the person asked through it and approved the question in the Claude Code window), and the turn that read the
+ *  answer is marked foreign at once (`markData`), so `modularos set`/`start` are refused and a further question waits
+ *  for Send in People until the person types a new prompt. */
 export const SAFE_RETURN_MODES: ReadonlySet<string> = new Set(["default", "plan"]);
 /** Modes in which Claude Code shows its window for a Bash command (a question may get an approval, `ask --check`). */
 const DIALOG_MODES: ReadonlySet<string> = new Set(["default", "plan", "acceptEdits"]);
@@ -137,6 +143,10 @@ export class AgentAsks {
   private readonly noted = new Set<string>();
   /** §5.2: a read without content that makes the other Mac say its protocol (the outbox runner's `probeProtocol`). */
   probe: ((peerId: string) => Promise<void>) | null = null;
+  /** §21: the Superagent's day session opened by the service in `auto` (`SuperagentSession.autoAllowed`); absent = none. */
+  superagentAuto: ((sid: string) => boolean) | null = null;
+  /** §21: marks the turn of a session foreign after another person's answer reached it in `auto` (tests replace it). */
+  markData: (sid: string) => void = (sid) => AGENT_TURNS.markAllow(sid);
 
   constructor(private readonly core: MultiplayerCore, private readonly outbound: Outbound, private readonly host: FlowHost,
     private readonly now: () => number, private readonly approvals: AskApprovals | null = null) {
@@ -391,8 +401,10 @@ export class AgentAsks {
     if (t.delivery === "delivered-to-agent" && t.deliveryNote === "returned") return "returned";
     const allowed = () => {
       const current = this.host.sessions().find((x) => x.sid.toLowerCase() === k);
-      // §4.4 (P-1 = A): only a session whose every tool outside its allow list waits for the person's click.
-      return this.on && this.core.enabled && !!current?.permissionMode && SAFE_RETURN_MODES.has(current.permissionMode);
+      // §4.4 (P-1 = A): only a session whose every tool outside its allow list waits for the person's click; §21: or the
+      // Superagent's own day session in `auto` (its profile asks before every modularos change, start and question).
+      return this.on && this.core.enabled && !!current?.permissionMode
+        && (SAFE_RETURN_MODES.has(current.permissionMode) || this.superagentAutoOf(sid, current.permissionMode));
     };
     if (!allowed()) return "permissions";
     if (this.returning.has(outId)) return "not-saved";
@@ -410,8 +422,17 @@ export class AgentAsks {
     } catch { return "not-saved"; }
     finally { this.returning.delete(outId); }
     void this.core.journal.append({ ev: "out.delivery", side: "out", taskId: outId, kind: t.kind, content: { reason: "delivered-to-agent returned" } });
+    // §21: text of another person in an `auto` session = the rest of this turn is foreign for `modularos`.
+    const mode = this.host.sessions().find((x) => x.sid.toLowerCase() === k)?.permissionMode;
+    if (mode === "auto") { try { this.markData(sid); } catch { /* the mark is an extra; the profile still asks */ } }
     const p = this.core.trust.byId(t.peerId);
     return { text: t.answer.text, from: safeAskName(p?.displayName ?? ""), viaAgent: t.answer.viaAgent === true || t.executorKind === "superagent" };
+  }
+
+  /** §21: `auto` counts as a mode with the window only for the Superagent's day session opened in `auto`. */
+  superagentAutoOf(sid: string, mode: string | null | undefined): boolean {
+    if (mode !== "auto" || !this.superagentAuto) return false;
+    try { return this.superagentAuto(sid) === true; } catch { return false; }
   }
 
   /** §4.4: the code of an answer for the line "Read it in modularOS People" (`A<n>`: the n-th question this Mac sent to
@@ -698,12 +719,14 @@ function parseSaved(raw: unknown): Saved {
   return { v: 1, on: raw.on === true, ...(answerProvider ? { answerProvider } : {}), created, sent, ...(Object.keys(updateAsked).length ? { updateAsked } : {}) };
 }
 
-/** The approval mode of a session for `ask --check` (§10.4): a Claude Code session in a mode with the window. */
-export function approvalOf(s: { agent: "claude" | "codex"; permissionMode?: string | null } | undefined): "claude-dialog" | "people" {
-  return s?.agent === "claude" && !!s.permissionMode && DIALOG_MODES.has(s.permissionMode) ? "claude-dialog" : "people";
+/** The approval mode of a session for `ask --check` (§10.4): a Claude Code session in a mode with the window. `superagent`
+ *  (§21): the session is the Superagent's day session opened in `auto`, whose profile asks before every question. */
+export function approvalOf(s: { agent: "claude" | "codex"; permissionMode?: string | null } | undefined, superagent = false): "claude-dialog" | "people" {
+  return s?.agent === "claude" && !!s.permissionMode && (DIALOG_MODES.has(s.permissionMode) || (superagent && s.permissionMode === "auto"))
+    ? "claude-dialog" : "people";
 }
 
-/** Where an answer of this session goes (§4.4): back as text only in a safe mode. */
-export function returnsOf(s: { permissionMode?: string | null } | undefined): "text" | "people" {
-  return !!s?.permissionMode && SAFE_RETURN_MODES.has(s.permissionMode) ? "text" : "people";
+/** Where an answer of this session goes (§4.4): back as text only in a safe mode (§21: or the Superagent in `auto`). */
+export function returnsOf(s: { permissionMode?: string | null } | undefined, superagent = false): "text" | "people" {
+  return !!s?.permissionMode && (SAFE_RETURN_MODES.has(s.permissionMode) || (superagent && s.permissionMode === "auto")) ? "text" : "people";
 }

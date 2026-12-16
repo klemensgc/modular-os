@@ -931,11 +931,19 @@ public enum PeopleCompose {
   /// Najdłuższy tekst trasy sesji (§10.1, `text` ≤ 4000).
   public static let textMax = 4_000
 
+  /// Odmowa `message-unknown` (§19): wiadomości na karcie już nie ma w usłudze albo nie jest od tej osoby.
+  public static let messageGoneLine = "This message is no longer here. Nothing went to your Superagent."
+
   /// Zdanie pod polem po „Ask my agent” (kod odmowy trasy sesji; nil = wysłane). `open` = przy zdaniu stoi „Open”.
-  public static func line(_ error: String?) -> (text: String, tone: MPTone, open: Bool) {
+  /// `reason: "draft"` przy `needs-you` (2.10.2): w polu sesji w Terminalu stoi tekst — zdanie mówi, co zrobić;
+  /// `reason: "screen-unknown"` (2.11.1): ekranu Terminala nie da się odczytać — zdanie prosi o sprawdzenie okna.
+  public static func line(_ error: String?, reason: String? = nil) -> (text: String, tone: MPTone, open: Bool) {
     switch error {
     case nil: return (sentLine, .dim, true)
+    case "needs-you"? where reason == "draft": return (SuperagentSessionCopy.draftWaiting, .tx2, true)
+    case "needs-you"? where reason == "screen-unknown": return (SuperagentSessionCopy.screenUnknown, .tx2, true)
     case "busy"?, "needs-you"?: return (busyLine, .tx2, true)
+    case "message-unknown"?: return (messageGoneLine, .tx2, false)
     case "unsafe-mode"?, "mode-unknown"?: return ("Your Superagent isn’t in a mode that asks first", .tx2, true)
     case "no-claude"?: return ("Claude Code isn’t on this Mac", .tx2, false)
     case "host-error"?: return ("Terminal didn’t open · allow modularOS to control Terminal", .tx2, false)
@@ -950,7 +958,11 @@ public enum PeopleCompose {
 public struct PeopleSuperagentOutcome: Equatable, Sendable {
   public var result: String?
   public var error: String?
-  public init(result: String? = nil, error: String? = nil) { self.result = result; self.error = error }
+  /// Szczegół odmowy (`reason` trasy, np. `draft` przy `needs-you`); nil = brak.
+  public var reason: String?
+  public init(result: String? = nil, error: String? = nil, reason: String? = nil) {
+    self.result = result; self.error = error; self.reason = reason
+  }
   /// Tekst trafił do sesji (albo ją otworzył): pole można wyczyścić.
   public var delivered: Bool { error == nil && result != nil }
 
@@ -959,7 +971,7 @@ public struct PeopleSuperagentOutcome: Equatable, Sendable {
     case let .response(status, body):
       let o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
       if status == 200, o?["ok"] as? Bool == true, let res = o?["result"] as? String { return .init(result: res) }
-      return .init(error: (o?["error"] as? String) ?? "http-\(status)")
+      return .init(error: (o?["error"] as? String) ?? "http-\(status)", reason: o?["reason"] as? String)
     case .failed: return .init(error: "unreachable")
     }
   }
@@ -975,6 +987,16 @@ public struct PeopleSuperagentSession: Sendable {
     case answer(outId: String)
     /// „Open” przy zdaniu pod polem: samo otwarcie (focus) sesji dnia.
     case menu
+    /// „Ask my agent” na karcie wiadomości od osoby (§19): wiadomość `inboxId` tej osoby i słowa człowieka z pola
+    /// odpowiedzi (puste = słowa domyślne usługi). Treść wiadomości do pliku sesji bierze usługa, nie aplikacja.
+    case message(text: String, peerId: String, inboxId: String)
+
+    /// Id wiadomości jak `ID_RE` usługi: 1–64 znaki `A–Z a–z 0–9 _ -` (sprawdzane bajt po bajcie).
+    public static func isInboxId(_ s: String) -> Bool {
+      let b = Array(s.utf8)
+      guard (1...64).contains(b.count) else { return false }
+      return b.allSatisfy { ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) || $0 == 0x5F || $0 == 0x2D }
+    }
 
     /// Ciało żądania (§10.1); nil = tekst pusty albo za długi (nic nie wychodzi).
     public var body: [String: Any]? {
@@ -985,6 +1007,12 @@ public struct PeopleSuperagentSession: Sendable {
         return ["from": "people", "text": t, "peerId": peerId]
       case let .answer(outId): return outId.isEmpty ? nil : ["from": "answer", "outId": outId]
       case .menu: return ["from": "menu"]
+      case let .message(text, peerId, inboxId):
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.count <= PeopleCompose.textMax, !peerId.isEmpty, Self.isInboxId(inboxId) else { return nil }
+        var b: [String: Any] = ["from": "people", "peerId": peerId, "inboxId": inboxId]
+        if !t.isEmpty { b["text"] = t }
+        return b
       }
     }
   }
@@ -1013,18 +1041,20 @@ public struct PeopleSuperagentSession: Sendable {
 /// Zdanie pod polem po „Ask my agent”: tekst, barwa, „Open” i do kiedy stoi (nil = do następnego gestu).
 public struct PeopleAskMyAgentLine: Equatable, Sendable {
   public var peerId: String
+  /// Wiadomość karty pod wcięciem (§19); nil = pole wątku w People.
+  public var inboxId: String?
   public var text: String
   public var tone: MPTone
   public var open: Bool
   public var until: Double?
-  public init(peerId: String, text: String, tone: MPTone, open: Bool, until: Double?) {
-    self.peerId = peerId; self.text = text; self.tone = tone; self.open = open; self.until = until
+  public init(peerId: String, inboxId: String? = nil, text: String, tone: MPTone, open: Bool, until: Double?) {
+    self.peerId = peerId; self.inboxId = inboxId; self.text = text; self.tone = tone; self.open = open; self.until = until
   }
 
   /// Linia po wyniku trasy w chwili `now`; sukces znika po `PeopleCompose.sentMs`.
-  public static func after(_ o: PeopleSuperagentOutcome, peerId: String, now: Double) -> PeopleAskMyAgentLine {
-    let l = PeopleCompose.line(o.delivered ? nil : o.error)
-    return PeopleAskMyAgentLine(peerId: peerId, text: l.text, tone: l.tone, open: l.open,
+  public static func after(_ o: PeopleSuperagentOutcome, peerId: String, inboxId: String? = nil, now: Double) -> PeopleAskMyAgentLine {
+    let l = PeopleCompose.line(o.delivered ? nil : o.error, reason: o.reason)
+    return PeopleAskMyAgentLine(peerId: peerId, inboxId: inboxId, text: l.text, tone: l.tone, open: l.open,
                                 until: o.delivered ? now + PeopleCompose.sentMs : nil)
   }
 
@@ -1062,14 +1092,39 @@ public final class PeopleAskMyAgent: @unchecked Sendable {
     }
   }
 
+  /// Klik „Ask my agent” na karcie wiadomości od osoby (§19): wiadomość `inboxId` od `peerId` i słowa człowieka
+  /// z pola odpowiedzi (mogą być puste). `clear` czyści pole dopiero po przyjęciu przez sesję; przy odmowie tekst zostaje.
+  public func ask(message inboxId: String, text: String, peerId: String, clear: @escaping () -> Void) {
+    let req = PeopleSuperagentSession.Request.message(text: text, peerId: peerId, inboxId: inboxId)
+    guard !busy, req.body != nil else { return }
+    busy = true
+    line = nil
+    changed()
+    session.open(req) { [weak self] o in
+      PeopleSuperagentSession.onMain {
+        guard let self else { return }
+        self.busy = false
+        if o.delivered { clear() }
+        self.line = PeopleAskMyAgentLine.after(o, peerId: peerId, inboxId: inboxId, now: self.clock())
+        self.changed()
+      }
+    }
+  }
+
   /// „Open” przy zdaniu: sama sesja dnia (focus albo wznowienie), bez tekstu.
   public func open() {
     session.open(.menu) { _ in }
   }
 
-  /// Zdanie dla osoby `peerId` w chwili `now` (wygasłe znika).
+  /// Zdanie dla osoby `peerId` w chwili `now` (wygasłe znika); zdanie karty wiadomości tu nie należy.
   public func line(for peerId: String, now: Double) -> PeopleAskMyAgentLine? {
-    guard let l = line, l.peerId == peerId, l.shown(now: now) else { return nil }
+    guard let l = line, l.peerId == peerId, l.inboxId == nil, l.shown(now: now) else { return nil }
+    return l
+  }
+
+  /// Zdanie karty wiadomości `inboxId` w chwili `now` (wygasłe znika).
+  public func line(message inboxId: String, now: Double) -> PeopleAskMyAgentLine? {
+    guard let l = line, l.inboxId == inboxId, l.shown(now: now) else { return nil }
     return l
   }
 

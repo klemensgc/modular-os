@@ -50,6 +50,10 @@ final class RightSurfaceStore: ObservableObject {
   private var questionAsked: String?
   /// Fokus klawiatury w karcie pytania (okno prawej powierzchni jest kluczowe).
   @Published private(set) var questionFocused = false
+  /// Okno karty pytania jest teraz kluczowe, więc pisanie trafia do pola: kursor w polu (§19). Osobno od
+  /// `questionFocused`, który mówi, czy okno ma prosić o klawiaturę (`wantsKey`) — znacznik ustawiony przy otwarciu
+  /// karty nie obiecuje kursora, a nieudane `makeKey` nie wyłącza ponownej próby.
+  @Published private(set) var questionKeyWindow = false
   /// Zmiana stanu panelu pytania (widok liczy model przy swojej szerokości).
   @Published private(set) var questionRevision = 0
   private var questionTimer: Timer?
@@ -84,6 +88,22 @@ final class RightSurfaceStore: ObservableObject {
       if let until = a?.line?.until {
         let wait = max(0, until - Date().timeIntervalSince1970 * 1000) / 1000 + 0.05
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.askRevision &+= 1 }
+      }
+    }
+    return a
+  }()
+  /// §19 (2.10.4): „Ask my agent” na karcie wiadomości od osoby pod wcięciem. Osobny gest od pola wątku w People
+  /// (zdanie należy do wiadomości, nie do wątku), ta sama trasa sesji dnia.
+  private(set) lazy var messageAgent: PeopleAskMyAgent = {
+    let a = PeopleAskMyAgent(session: superagentSession, clock: { Date().timeIntervalSince1970 * 1000 })
+    a.changed = { [weak self, weak a] in
+      guard let self else { return }
+      self.questionRevision &+= 1
+      self.sync()
+      // „Sent to your Superagent · Open” znika po 5 s (karta mierzy wysokość od nowa).
+      if let until = a?.line?.until {
+        let wait = max(0, until - Date().timeIntervalSince1970 * 1000) / 1000 + 0.05
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.questionRevision &+= 1; self?.sync() }
       }
     }
     return a
@@ -755,6 +775,25 @@ final class RightSurfaceStore: ObservableObject {
     changed()
   }
 
+  /// Karta wiadomości do rysunku i wysokości okna: ten sam model w obu miejscach (kursor z fokusu karty, „Ask my agent”
+  /// i jego zdanie dla otwartej wiadomości, §19).
+  func messageScreen(width: CGFloat) -> RightMessageScreen? {
+    guard let q = question else { return nil }
+    let id = q.input.question?.id
+    return q.messageScreen(width: width, measure: RightSurfaceMessageCard.measure, focused: questionKeyWindow, askAgent: true,
+                           agentLine: id.flatMap { messageAgent.line(message: $0, now: Date().timeIntervalSince1970 * 1000) })
+  }
+
+  /// „Ask my agent” na karcie wiadomości (§19, tylko klik): słowa z pola i ta wiadomość idą do sesji dnia jako dane
+  /// od tej osoby; pole czyści się dopiero, gdy sesja je przyjęła. Karta zostaje (bez odmowy, bez „Later”).
+  func askMessageAgent() {
+    guard questionOpen, let p = question, let t = p.messageAgentTarget else { return }
+    messageAgent.ask(message: t.inboxId, text: t.text, peerId: t.peerId) { [weak p] in p?.clearMessageAnswer(t.inboxId) }
+  }
+
+  /// „Open” przy zdaniu po „Ask my agent”: samo otwarcie sesji dnia.
+  func openMessageAgent() { messageAgent.open() }
+
   /// Zamyka kartę (pytanie zostaje w usłudze, czeka i odlicza). Odczyty stają razem z nią.
   func closeQuestion() {
     guard questionOpen else { return }
@@ -762,6 +801,7 @@ final class RightSurfaceStore: ObservableObject {
     questionOff = false
     questionAsked = nil
     questionFocused = false
+    questionKeyWindow = false
     requestChoosing = false
     requestWasOpen = false
     questionTimer?.invalidate(); questionTimer = nil
@@ -770,9 +810,18 @@ final class RightSurfaceStore: ObservableObject {
     sync()
   }
 
+  /// Okno karty zostało albo przestało być kluczowe (`becomeKey`/`resignKey`).
   func questionFocus(_ on: Bool) {
-    guard questionOpen, questionFocused != on else { return }
-    questionFocused = on
+    guard questionOpen else { return }
+    if questionKeyWindow != on { questionKeyWindow = on }
+    if questionFocused != on { questionFocused = on }
+  }
+
+  /// Stan klawiatury okna odczytany przy układzie (karta otwarta przy oknie już kluczowym nie dostaje `becomeKey`).
+  /// Rusza tylko kursor, nie `questionFocused`.
+  func questionWindowKey(_ on: Bool) {
+    guard questionOpen, questionKeyWindow != on else { return }
+    questionKeyWindow = on
   }
 
   /// Pytanie, które karta pokazuje (powiadomienie o nim nie wychodzi).
@@ -1019,8 +1068,7 @@ struct RightSurfaceHost: View {
                                request: RightSurfacePeopleRequest(card: c, choosing: store.requestChoosing,
                                                                   actions: RightSurfaceController.shared.requestActions))
           .id(c.id)
-      } else if store.content == .question,
-                let m = store.question?.messageScreen(width: place.width, measure: RightSurfaceMessageCard.measure) {
+      } else if store.content == .question, let m = store.messageScreen(width: place.width) {
         // Pytanie od osoby jako rozmowa (dymki, szkic agenta); klawiatura okna dalej przez `questionKey`.
         RightSurfaceMessageCard(screen: m, width: place.width, actions: RightSurfaceController.shared.messageActions)
       } else if store.content == .control, let sc = store.controlModel.screen(width: place.width, now: store.now) {
@@ -1309,7 +1357,8 @@ final class RightSurfaceController {
   /// Kliknięcia karty wiadomości: `messageRun` (to, co karta rysuje teraz); bez pytania karta się zamyka.
   var messageActions: RightSurfaceMessageActions {
     let s = store
-    return .over({ [weak s] in s?.question }, close: { s.closeQuestion() })
+    return .over({ [weak s] in s?.question }, close: { s.closeQuestion() },
+                 askAgent: { [weak s] in s?.askMessageAgent() }, openAgent: { [weak s] in s?.openMessageAgent() })
   }
 
   /// Przyciski karty prośby: akcje ekranu zgody przez `requestRun` (tylko to, co stoi w jego linii klawiszy),
@@ -1392,10 +1441,10 @@ final class RightSurfaceController {
     case .other(.question):
       // Okno stoi tylko wtedy, gdy karta ma co pokazać (pytanie albo `…` czekające na status, oba z `esc`) albo mówi,
       // że Multiplayer na tym Macu nie działa.
-      let q = store.question, rh = store.requestHeight, oh = store.offHeight
+      let q = store.question, rh = store.requestHeight, oh = store.offHeight, st = store
       height = store.questionOff ? { _ in oh } : q?.questionCardStands == true
         ? (q?.input.agent != nil ? { _ in rh }
-           : { w in q?.messageScreen(width: w, measure: RightSurfaceMessageCard.measure)?.height ?? SurfaceTokens.rowHeight })
+           : { w in st.messageScreen(width: w)?.height ?? SurfaceTokens.rowHeight })
         : nil
     case .other(.none): height = nil
     }
@@ -1430,6 +1479,9 @@ final class RightSurfaceController {
     }
     lastShown = shownNow
     if wantsKey, !p.isKeyWindow { p.makeKey() }
+    // Kursor karty wiadomości idzie za prawdziwą klawiaturą okna: znacznik fokusu ustawiony przy otwarciu karty nie
+    // może obiecywać kursora, gdy okno nie zostało kluczowe (i odwrotnie, §19).
+    if store.shown == .other(.question) { store.questionWindowKey(p.isKeyWindow) }
   }
 
   private func makePanel() -> RightSurfacePanel {

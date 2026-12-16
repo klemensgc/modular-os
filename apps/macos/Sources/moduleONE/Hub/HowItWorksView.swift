@@ -241,12 +241,9 @@ final class HowItWorksPlayer: ObservableObject {
       return CGPoint(x: sh.minX + 14, y: g.bandHeight / 2)
     case .allow:
       return CGPoint(x: sh.minX + 50, y: g.bandHeight + 120)
-    case .assist:
-      return CGPoint(x: sh.minX + 20, y: g.bandHeight + 61)
     case .fieldPrimary:
-      return CGPoint(x: sh.maxX - 50, y: g.bandHeight + 121)
-    case .cardStart:
-      return CGPoint(x: sh.minX + 52, y: g.bandHeight + 140)
+      // Główny przycisk pola „+” (pole bez dawnego wiersza „Add context…”: wiersz przycisków tuż pod tekstem).
+      return CGPoint(x: sh.maxX - 50, y: g.bandHeight + 95)
     }
   }
 

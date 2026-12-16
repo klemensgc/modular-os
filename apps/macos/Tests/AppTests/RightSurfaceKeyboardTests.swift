@@ -150,3 +150,22 @@ private final class KeyTarget: RightPeopleKeyTarget {
                                .list(.pick), .list(.down), .live(.enter), .live(.copy), .control(.on), .control(.stop)])
   }
 }
+
+/// §19 (2.10.4): „Ask my agent” i „Open” na karcie wiadomości idą do trasy sesji dnia (magazyn okna), nigdy do panelu
+/// Multiplayera; reszta przycisków dalej przez `messageRun`. Bez panelu (karta zniknęła) klik zamyka tylko przez panel.
+@Suite struct RightSurfaceMessageAskAgentTests {
+  @Test func askMyAgentIOpenIdaDoSesjiNieDoPanelu() {
+    var asked = 0, opened = 0, panelReads = 0, closed = 0
+    let a = RightSurfaceMessageActions.over({ panelReads += 1; return nil }, close: { closed += 1 },
+                                            askAgent: { asked += 1 }, openAgent: { opened += 1 })
+    a.run(.askAgent)
+    a.run(.openAgent)
+    #expect(asked == 1 && opened == 1 && panelReads == 0 && closed == 0)
+    a.run(.later)
+    #expect(panelReads == 1 && asked == 1)
+    // Domyślnie (uprząż bez trasy sesji) oba nic nie robią.
+    let plain = RightSurfaceMessageActions.over({ nil }, close: {})
+    plain.run(.askAgent)
+    plain.run(.openAgent)
+  }
+}

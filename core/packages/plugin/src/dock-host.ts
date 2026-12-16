@@ -496,7 +496,9 @@ export class PluginDockHost<S extends HostSessionLike, V extends HostViewLike<S>
   // ── Uruchomienie agenta i przerwanie tury (runda nocna, K.6) ───────────────
 
   /** Demon (`POST /api/spawn`): nowy terminal w folderze projektu z agentem i pierwszą wiadomością
-   *  jako argumentem startu. Zawsze bez trybu auto (K0-62), niezależnie od ustawienia widoku.
+   *  jako argumentem startu. Nigdy pomijanie uprawnień (K0-62), niezależnie od ustawienia widoku. Jedyny tryb z demona:
+   *  `permissionMode: "auto"` (2.11.0, start z „+” i `modularos start`) = claude `--permission-mode auto`, codex preset
+   *  piaskownicy; każda inna wartość pola = start w trybie zwykłym.
    *  Znaki sterujące albo prompt od „-” → 409 bad-text (nic nie powstaje). */
   async openSpawn(req: HostSpawnArgs): Promise<HostOpenResult> {
     if (this.disposed) return { ok: false, status: 500, error: "The plugin is unloading." };
@@ -520,7 +522,8 @@ export class PluginDockHost<S extends HostSessionLike, V extends HostViewLike<S>
     session.projectId = req.projectId;
     const sessionId = req.provider === "claude" && req.sessionId ? req.sessionId : null;
     if (sessionId) session.claudeSessionId = sessionId;
-    const cmd = view.buildSpawnCmd({ provider: req.provider, sessionId, prompt, name, auto: false });
+    const cmd = view.buildSpawnCmd({ provider: req.provider, sessionId, prompt, name, auto: false,
+      ...(req.permissionMode === "auto" ? { permissionMode: "auto" as const } : {}) });
     this.show(leaf, view, session);
     if (!(await this.launchConfirmed(session, this.opts.spawnDelayMs ?? 700, cmd + "\r"))) {
       return { ok: false, status: 500, error: "The new terminal did not accept the start command." };

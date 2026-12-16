@@ -62,7 +62,7 @@ export const PROMPT_MAX = 4000;
 export const TERMINAL_APP_PROMPT_MAX = 200;
 
 /** Powody InputService, przy których prompt czeka w kolejce (§8.5, tabela). Każdy inny = trwały. */
-export const TRANSIENT_REASONS: ReadonlySet<string> = new Set<InputReason>(["not-idle", "pending", "unstable", "busy", "rate-limited", "stale-cli", "not-ready", "draft"]);
+export const TRANSIENT_REASONS: ReadonlySet<string> = new Set<InputReason>(["not-idle", "pending", "unstable", "busy", "rate-limited", "stale-cli", "not-ready", "draft", "screen-unknown"]);
 export const isTransient = (reason: string | null | undefined): boolean => !!reason && TRANSIENT_REASONS.has(reason);
 
 // eslint-disable-next-line no-control-regex

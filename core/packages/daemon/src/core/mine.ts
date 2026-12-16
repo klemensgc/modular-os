@@ -92,6 +92,17 @@ export interface MineQuestion {
   multi: boolean;
   /** Liczba pytań w decyzji (≥ 2 = pytanie wieloczęściowe: POST /api/answer z `answers[]`). */
   steps: number;
+  /** Pytanie wieloczęściowe (`steps` ≥ 2): wszystkie części w kolejności decyzji (pierwsza = pola wyżej), żeby karta
+   *  prowadziła przez każdą i wysłała komplet jednym `answers[]`. Przy jednym pytaniu pola nie ma. Stary widget je
+   *  pomija (pokazuje pierwszą część do przeczytania). */
+  parts?: MineQuestionPart[];
+}
+/** Jedna część pytania wieloczęściowego: treść, opcje i wybór wielokrotny tej części. */
+export interface MineQuestionPart {
+  text: string;
+  header?: string;
+  options: { label: string; description?: string }[];
+  multi: boolean;
 }
 /** Pytanie do przeczytania (`terminalQuestion` w GET /api/agents): okno AskUserQuestion stoi w terminalu agenta, a odpowiedź
  *  z karty już do niego nie trafi (mostek oddał hook bez odpowiedzi). Bez requestId — karta odsyła do terminala. */
@@ -409,11 +420,22 @@ export function pickTabRow(rows: readonly DockAgent[], now: number): DockAgent |
 /** `question` wiersza z oczekującą decyzją AskUserQuestion; null = brak (albo inna decyzja). */
 export function rowQuestion(request: DockRequest | null | undefined): MineQuestion | null {
   if (!request || request.type !== "question" || !request.questions?.length) return null;
-  const q = request.questions[0];
+  const [first, ...rest] = request.questions.map(questionPart);
+  // Odpowiedzi idą do Claude Code kluczowane treścią pytania: przy powtórzonej treści karta nie dostaje części (zostaje
+  // do przeczytania z odesłaniem do terminala). Mostek takich pytań i tak nie przyjmuje; to druga zapora.
+  const unique = new Set(request.questions.map((q) => q.question)).size === request.questions.length;
   return {
-    requestId: request.id, text: q.question, ...(q.header ? { header: q.header } : {}),
+    requestId: request.id, ...first, steps: request.questions.length,
+    ...(rest.length && unique ? { parts: [first, ...rest] } : {}),
+  };
+}
+
+/** Część pytania w kształcie karty: treść, nagłówek (gdy jest), opcje pod sobą, wybór wielokrotny. */
+function questionPart(q: DockQuestion): MineQuestionPart {
+  return {
+    text: q.question, ...(q.header ? { header: q.header } : {}),
     options: q.options.map((o) => (o.description ? { label: o.label, description: o.description } : { label: o.label })),
-    multi: q.multiSelect === true, steps: request.questions.length,
+    multi: q.multiSelect === true,
   };
 }
 

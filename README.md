@@ -8,7 +8,7 @@
 <p align="center">A Mac app at the notch for Claude Code and Codex.<br>See who is working and who is waiting for you. Answer with one click.<br>A teammate can ask you, or one of your agents, from their own Mac.</p>
 
 <p align="center">
-  <a href="https://github.com/klemensgc/modular-os/releases/latest"><b>Download</b></a> · <a href="https://moduleone.ai/os"><b>Website</b></a> · <a href="INSTALL.md"><b>Install guide</b></a> ·
+  <a href="https://github.com/klemensgc/modular-os/releases/latest"><b>Download</b></a> · <a href="https://modularos.ai"><b>Website</b></a> · <a href="INSTALL.md"><b>Install guide</b></a> ·
   <a href="METHODOLOGY.md"><b>The method</b></a> · <a href="#what-leaves-your-mac"><b>Privacy</b></a>
 </p>
 <p align="center">

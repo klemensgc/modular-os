@@ -4,9 +4,10 @@
 // w aplikacji tej trasy nie woła: ani start aplikacji, ani odpowiedź z sieci, ani zegar. Usługa sama decyduje: nowa
 // sesja dnia (`started`), wznowienie (`resumed`), wysunięcie okna (`focused`) albo wpis linii do żywej sesji (`sent`).
 // Tekst (sowa, People) zostaje u nadawcy przy każdej odmowie: wołający pokazuje `sentence` i niczego nie gubi.
-// §16 (jeden mózg): „+ Prepare” (`plus`), Look (`look`) i doradca (`advisor`) też piszą do sesji dnia; usługa nadaje
-// `plusId`, a gotowy prompt Prepare przychodzi polem `plus` z `GET` trasy (nie z migawki `/api/agents`, która nie niesie
-// tekstu).
+// §16 (jeden mózg): „+” (`plus`), Look (`look`) i doradca (`advisor`) też piszą do sesji dnia. Od 2.11.0 (§21) „+” z
+// wybranym Superagentem to zwykła wiadomość jak sowa (`{from:"plus", text}`, prefiks `[from +]` stawia usługa); bez
+// projektu, bez `plusId` i bez pola `plus` w `GET` (dawne „Prepare” zniknęło; pole w odpowiedzi starszej usługi jest
+// pomijane).
 // Migawka `superagentSession` z `GET /api/agents` (stan dla sowy i People) ma ten sam kształt co `GET` trasy bez `ok`.
 // Dziennik: tylko klasy, bez tekstu.
 import Foundation
@@ -40,8 +41,6 @@ public struct SuperagentSessionRequest: Equatable, Sendable {
   public var peerId: String?
   public var outId: String?
   public var voice: Bool?
-  /// `plus`: projekt nowego agenta (`p_…`).
-  public var project: String?
   /// `look`: nazwa pliku zrzutu w katalogu zrzutów usługi (tryb obrazu).
   public var shot: String?
   /// `look`: tekst z ekranu (Vision; usługa maskuje i tnie), wymagany bez `shot`.
@@ -51,10 +50,10 @@ public struct SuperagentSessionRequest: Equatable, Sendable {
   /// `advisor`: id doradcy z galerii (nigdy `glauka`).
   public var advisorId: String?
   public init(from: SuperagentFrom, text: String? = nil, prompt: String? = nil, peerId: String? = nil, outId: String? = nil,
-              voice: Bool? = nil, project: String? = nil, shot: String? = nil, lookText: String? = nil,
+              voice: Bool? = nil, shot: String? = nil, lookText: String? = nil,
               noImage: Bool? = nil, advisorId: String? = nil) {
     self.from = from; self.text = text; self.prompt = prompt; self.peerId = peerId; self.outId = outId; self.voice = voice
-    self.project = project; self.shot = shot; self.lookText = lookText; self.noImage = noImage; self.advisorId = advisorId
+    self.shot = shot; self.lookText = lookText; self.noImage = noImage; self.advisorId = advisorId
   }
 
   /// „Open Superagent…” (menu paska, prawy klik sowy, Settings „Open”).
@@ -67,8 +66,8 @@ public struct SuperagentSessionRequest: Equatable, Sendable {
   public static func answer(outId: String) -> Self { .init(from: .answer, outId: outId) }
   /// Learn „Open in Terminal” przy notatkach.
   public static let learn = SuperagentSessionRequest(from: .learn, prompt: SuperagentSessionClient.notesPrompt)
-  /// „+ Prepare” (pole „Add context from my other agents”): pomysł człowieka i projekt nowego agenta.
-  public static func plus(text: String, project: String) -> Self { .init(from: .plus, text: text, project: project) }
+  /// „+” z wybranym Superagentem (§21): tekst człowieka jako zwykła wiadomość (jak sowa).
+  public static func plus(text: String) -> Self { .init(from: .plus, text: text) }
   /// Look z menu sowy albo przycisku oka: zrzut (`shot`) albo sam tekst z ekranu (`noImage`), opcjonalne pytanie.
   public static func look(shot: String?, lookText: String?, noImage: Bool, text: String?) -> Self {
     .init(from: .look, text: text, shot: shot, lookText: lookText, noImage: noImage)
@@ -87,6 +86,9 @@ public enum SuperagentSessionFailure: Error, Equatable, Sendable {
   case busy, needsYou, unsafeMode, modeUnknown, noClaude, answerUnknown
   /// `needs-you` z `reason:"draft"` (2.10.2): w polu sesji w Terminalu stoi tekst; nic nie zostało wpisane.
   case draftWaiting
+  /// `needs-you` z `reason:"screen-unknown"` (2.11.1): ekranu sesji w Terminalu nie da się odczytać (np. otwarte okno
+  /// pytania); nic nie zostało wpisane. Inne zdanie niż przy `draftWaiting` — w polu może nie być żadnego tekstu.
+  case screenUnknown
   /// Doradca wstrzymany (`paused-changed|paused-unread|paused-paths|broken`) albo wyłączony.
   case advisorPaused
   /// Nie ma takiego doradcy.
@@ -107,37 +109,8 @@ public struct SuperagentSessionReply: Equatable, Sendable {
   public var sid: String?
   public var day: String?
   public var viaFile: Bool
-  /// Id prośby „+ Prepare” (`pl_` + 12 hex), tylko przy `from: plus`.
-  public var plusId: String?
-  public init(result: SuperagentSessionResult, sid: String? = nil, day: String? = nil, viaFile: Bool = false,
-              plusId: String? = nil) {
-    self.result = result; self.sid = sid; self.day = day; self.viaFile = viaFile; self.plusId = plusId
-  }
-}
-
-/// Prośba „+ Prepare” widziana przez usługę (`GET /api/superagent/session` → `plus`). `text` tylko przy `ready`
-/// i tylko z `GET` trasy; migawka `/api/agents` niesie samo `{id, project, state, reason}`.
-public struct SuperagentPlus: Equatable, Sendable {
-  public enum State: String, Equatable, Sendable { case waiting, ready, failed, expired }
-  public enum Reason: String, Equatable, Sendable {
-    case noBlock = "no-block", twoBlocks = "two-blocks", tooLong = "too-long", secret, timeout, replaced
-  }
-  public var id: String
-  public var project: String?
-  public var state: State
-  public var reason: Reason?
-  public var text: String?
-  public init(id: String, project: String?, state: State, reason: Reason? = nil, text: String? = nil) {
-    self.id = id; self.project = project; self.state = state; self.reason = reason; self.text = text
-  }
-
-  /// Obiekt `plus`; nil = `null`, brak pola albo zły kształt (`text` przyjmowany wyłącznie przy `ready`).
-  public static func parse(_ any: Any?) -> SuperagentPlus? {
-    guard let o = any as? [String: Any], let id = o["id"] as? String, SuperagentSessionClient.isPlusId(id),
-          let raw = o["state"] as? String, let state = State(rawValue: raw) else { return nil }
-    let reason = (o["reason"] as? String).flatMap(Reason.init(rawValue:))
-    let text = state == .ready ? (o["text"] as? String).flatMap { $0.isEmpty ? nil : $0 } : nil
-    return SuperagentPlus(id: id, project: o["project"] as? String, state: state, reason: reason, text: text)
+  public init(result: SuperagentSessionResult, sid: String? = nil, day: String? = nil, viaFile: Bool = false) {
+    self.result = result; self.sid = sid; self.day = day; self.viaFile = viaFile
   }
 }
 
@@ -152,12 +125,9 @@ public struct SuperagentSessionView: Equatable, Sendable {
   public var mode: String?
   public var lastReply: String?
   public var lastReplyAt: Double?
-  /// Ostatnia prośba „+ Prepare” dnia (§16.5); nil = nie było.
-  public var plus: SuperagentPlus?
-  public init(day: String, sid: String?, live: Bool, state: State, mode: String?, lastReply: String?, lastReplyAt: Double?,
-              plus: SuperagentPlus? = nil) {
+  public init(day: String, sid: String?, live: Bool, state: State, mode: String?, lastReply: String?, lastReplyAt: Double?) {
     self.day = day; self.sid = sid; self.live = live; self.state = state; self.mode = mode
-    self.lastReply = lastReply; self.lastReplyAt = lastReplyAt; self.plus = plus
+    self.lastReply = lastReply; self.lastReplyAt = lastReplyAt
   }
 }
 
@@ -179,10 +149,6 @@ public enum SuperagentSessionClient {
   /// Limit odpowiedzi trasy: otwarcie Terminal.app i wpis do okna trwają do kilku sekund.
   static let timeoutMs = 20_000
 
-  /// `p_` + 8 małych cyfr szesnastkowych (sprawdzane bajt po bajcie; `$` w ICU dopuszcza końcowy `\n`).
-  public static func isProjectId(_ s: String) -> Bool { hexId(s, prefix: "p_", count: 8) }
-  /// `pl_` + 12 małych cyfr szesnastkowych.
-  public static func isPlusId(_ s: String) -> Bool { hexId(s, prefix: "pl_", count: 12) }
   /// `ADVISOR_ID_RE` usługi (`^[a-z0-9][a-z0-9_-]{0,40}$`) bez gospodyni `glauka` (doradca to nie Glauka).
   public static func isAdvisorId(_ s: String) -> Bool {
     let b = Array(s.utf8)
@@ -196,11 +162,6 @@ public enum SuperagentSessionClient {
     guard (1...maxShotName).contains(b.count), b[0] != 0x2E else { return false }
     return b.allSatisfy { $0 > 0x20 && $0 != 0x2F && $0 != 0x5C && $0 != 0x7F }
   }
-  static func hexId(_ s: String, prefix: String, count: Int) -> Bool {
-    let b = Array(s.utf8), p = Array(prefix.utf8)
-    guard b.count == p.count + count, Array(b.prefix(p.count)) == p else { return false }
-    return b.dropFirst(p.count).allSatisfy { ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x61 && $0 <= 0x66) }
-  }
   static func okText(_ t: String?) -> Bool {
     guard let t else { return false }
     return !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && t.count <= maxText
@@ -211,11 +172,10 @@ public enum SuperagentSessionClient {
     var o: [String: Any] = ["from": r.from.rawValue]
     // Pola innych rodzajów są zakazane (usługa odpowiada wtedy `400 bad-request`): klient ich nie wysyła.
     let lookOrAdvisor = r.from == .look || r.from == .advisor
-    if r.from != .plus, r.project != nil { return nil }
     if r.from != .look, r.shot != nil || r.lookText != nil || r.noImage != nil { return nil }
     if r.from != .advisor, r.advisorId != nil { return nil }
     switch r.from {
-    case .owl, .people:
+    case .owl, .people, .plus:
       guard okText(r.text) else { return nil }
       o["text"] = r.text
     case .start, .learn, .menu:
@@ -224,10 +184,6 @@ public enum SuperagentSessionClient {
         o["prompt"] = p
       }
     case .answer: break
-    case .plus:
-      guard okText(r.text), let p = r.project, isProjectId(p) else { return nil }
-      o["text"] = r.text
-      o["project"] = p
     case .look:
       let noImage = r.noImage == true
       if let shot = r.shot {
@@ -265,13 +221,17 @@ public enum SuperagentSessionClient {
     guard case let .response(status, data) = r else { return .failure(.offline) }
     let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     if status == 200, o["ok"] as? Bool == true, let raw = o["result"] as? String, let res = SuperagentSessionResult(rawValue: raw) {
-      return .success(.init(result: res, sid: o["sid"] as? String, day: o["day"] as? String, viaFile: o["viaFile"] as? Bool == true,
-                            plusId: (o["plusId"] as? String).flatMap { isPlusId($0) ? $0 : nil }))
+      return .success(.init(result: res, sid: o["sid"] as? String, day: o["day"] as? String, viaFile: o["viaFile"] as? Bool == true))
     }
     let error = o["error"] as? String
     switch (status, error) {
     case (409, "busy"): return .failure(.busy)
-    case (409, "needs-you"): return .failure(o["reason"] as? String == "draft" ? .draftWaiting : .needsYou)
+    case (409, "needs-you"):
+      switch o["reason"] as? String {
+      case "draft"?: return .failure(.draftWaiting)
+      case "screen-unknown"?: return .failure(.screenUnknown)
+      default: return .failure(.needsYou)
+      }
     case (409, "unsafe-mode"): return .failure(.unsafeMode)
     case (409, "mode-unknown"): return .failure(.modeUnknown)
     case (409, "no-claude"): return .failure(.noClaude)
@@ -300,10 +260,10 @@ public enum SuperagentSessionClient {
           let raw = o["state"] as? String, let state = SuperagentSessionView.State(rawValue: raw) else { return nil }
     return SuperagentSessionView(day: day, sid: o["sid"] as? String, live: o["live"] as? Bool == true, state: state,
                                  mode: o["mode"] as? String, lastReply: o["lastReply"] as? String,
-                                 lastReplyAt: (o["lastReplyAt"] as? NSNumber)?.doubleValue, plus: SuperagentPlus.parse(o["plus"]))
+                                 lastReplyAt: (o["lastReplyAt"] as? NSNumber)?.doubleValue)
   }
 
-  /// Odczyt trasy (`GET /api/superagent/session`, tylko człowiek): migawka z polem `plus` z tekstem gotowego promptu.
+  /// Odczyt trasy (`GET /api/superagent/session`, tylko człowiek): migawka sesji dnia.
   public static func get(reader: DaemonReader,
                          done: @escaping @Sendable (SuperagentSessionView?) -> Void) {
     reader.getJSON(path: path, timeoutMs: 3_000) { res in
@@ -327,6 +287,7 @@ public enum SuperagentSessionClient {
     case .busy: return SuperagentSessionCopy.busy
     case .needsYou: return SuperagentSessionCopy.needsYou
     case .draftWaiting: return SuperagentSessionCopy.draftWaiting
+    case .screenUnknown: return SuperagentSessionCopy.screenUnknown
     case .unsafeMode, .modeUnknown: return SuperagentSessionCopy.unsafeMode
     case .noClaude: return SuperagentSessionCopy.noClaude
     case .answerUnknown: return SuperagentSessionCopy.answerUnknown
@@ -351,6 +312,8 @@ public enum SuperagentSessionCopy {
   public static let needsYou = "Your Superagent waits for you in Terminal. Check its window, then send again. Your message stays here."
   /// Bez „Enter”: przy szarej podpowiedzi Claude Code sam Enter wysłałby podpowiedź.
   public static let draftWaiting = "Your Superagent's input in Terminal has text in it. Send or clear it there, then try again. Your message stays here."
+  /// 2.11.1: ekran nieczytelny — nie twierdzi, że w polu stoi tekst.
+  public static let screenUnknown = "Your Superagent's Terminal shows something modularOS can't read. Bring it to the front and check it, then try again. Your message stays here."
   public static let unsafeMode = "Your Superagent runs in a mode that skips your approval. Switch it back to ask first, then send again."
   public static let noClaude = "Install Claude Code to use your Superagent."
   public static let answerUnknown = "This answer is no longer waiting. Open People to see it."

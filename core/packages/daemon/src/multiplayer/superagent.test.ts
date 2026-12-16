@@ -14,7 +14,7 @@ import { writeFakeClaude, type FakeClaude } from "./testing/fake-claude";
 import { delivered, pairNodes, settle, type FlowNode } from "./testing/flow-rig";
 import { journalOf, localApi, NOT_APP, peerAt, startPeopleRig, type Api, type PeopleRig } from "./testing/people";
 import { encodeProjectDir, pastSessions } from "./superagent-context";
-import { answererReply, SECRET_FILE_PATTERNS, superagentArgs, superagentSettings, SUPERAGENT_TOOLS } from "./superagent-exec";
+import { answererReply, SECRET_FILE_PATTERNS, stderrClass, SUPERAGENT_MIN_CLAUDE, superagentArgs, superagentSettings, SUPERAGENT_TOOLS } from "./superagent-exec";
 import { ANSWER_SCHEMA, ANSWERER_SYSTEM, answererInput, answererSystem } from "./prompt-templates";
 import { mintHumanApproval } from "./trust-store";
 import type { InboundTask, RequestKind } from "./types";
@@ -490,6 +490,196 @@ test("migration (§7.4, T7): a request an older build left waiting for a proposa
   } finally { await c.close(); }
 });
 
+test("błąd po zgodzie: lokalnie widać etap, na zewnątrz tylko dotychczasowe error", async () => {
+  const c = await setup();
+  try {
+    const marker = "prywatna-tresc-testowa";
+    for (const [expected, result] of [
+      ["no-result", "not-json"],
+      ["cli", JSON.stringify({ type: "result", is_error: true, result: marker })],
+      ["format", JSON.stringify({ type: "result", is_error: false, structured_output: { text: marker } })],
+      ["empty", JSON.stringify({ type: "result", is_error: false, structured_output: { text: "  ", knows: true } })],
+    ] as const) {
+      writeFileSync(join(c.fake.dir, "result.json"), result);
+      const { id, out } = await ask(c, marker);
+      assert.equal((await allowAgent(c, id)).status, 200);
+      const task = await done(c, id);
+      assert.deepEqual([task.state, task.reason, task.answer ?? null], ["failed", "error", null]);
+      const events = (await journalOf(c.s)).filter((e) => e.taskId === id && e.ev === "in.agent.end");
+      assert.equal(events.length, 1);
+      assert.equal(events[0].exec.code, expected);
+      assert.ok(!JSON.stringify(events).includes(marker));
+      const remote = await noraSees(c, out, (t) => t.state === "failed");
+      assert.equal(remote.failReason, "error");
+    }
+  } finally { await c.close(); }
+});
+
+// ── 2.10.5: environment, checks before a run, diagnostics of a failed run ──
+
+test("stderr class (2.10.5): fixed patterns, first match wins; empty = none; anything else = other", () => {
+  const cases: [string, string][] = [
+    ["", "none"], ["  \n", "none"],
+    ["error: unknown option '--safe-mode'", "unknown-option"], ["error: unknown option '--permission-prompts'\nNot logged in", "unknown-option"],
+    ["env: node: No such file or directory", "node-missing"], ["/bin/sh: node: command not found", "node-missing"],
+    ["Invalid API key · Please run /login", "not-logged-in"], ["Not logged in · Please run /login", "not-logged-in"],
+    ["OAuth token has expired", "not-logged-in"],
+    ["API Error: 429 rate_limit_error", "rate-limit"], ["Claude AI usage limit reached", "rate-limit"],
+    ["getaddrinfo ENOTFOUND api.anthropic.com", "network"], ["fetch failed", "network"],
+    ["Segmentation fault: private words", "other"],
+  ];
+  for (const [text, cls] of cases) assert.equal(stderrClass(text), cls, text);
+  assert.equal(stderrClass(null), "none");
+  assert.equal(SUPERAGENT_MIN_CLAUDE, "2.1.341", "the version the flags of superagentArgs were checked on");
+});
+
+const fakeLogin = (env: Record<string, string>, ok = true) => ({
+  childEnv: async () => ({ ...env }),
+  peek: () => (ok ? { ok: true as const, env, ms: 1, at: 0 } : { ok: false as const, reason: "timeout" as const, ms: 1, at: 0 }),
+});
+
+test("environment (2.10.5): the run gets the login shell's environment like every other claude of the service, without the effort variables and with the agent marker; no login shell = the service's own; the journal says which", async () => {
+  const c = await setup();
+  try {
+    const login = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: c.tmp, MP_FROM_LOGIN: "yes", CLAUDE_CODE_EFFORT_LEVEL: "max", CLAUDE_EFFORT: "max" };
+    c.s.host.answerer = () => ({ claudeBin: () => c.fake.bin, model: () => ({}), loginEnv: () => fakeLogin(login) });
+    c.s.flow.superagent.env = { ...process.env, MP_FROM_SERVICE: "yes" };
+    const a = await ask(c, "one");
+    await allowAgent(c, a.id);
+    assert.equal((await done(c, a.id)).state, "answered");
+    let run = c.fake.runs().at(-1)!;
+    assert.equal(run.env.MP_FROM_LOGIN, "yes", "the login shell's variables");
+    assert.equal(run.env.MP_FROM_SERVICE, undefined, "nothing of the service's own environment");
+    assert.equal(run.env.CLAUDE_CODE_EFFORT_LEVEL, undefined);
+    assert.equal(run.env.CLAUDE_EFFORT, undefined);
+    assert.equal(run.env.MC_MP_AGENT_TASK, "1");
+    const start = (id: string) => journalOf(c.s).then((j) => j.find((e) => e.taskId === id && e.ev === "in.agent.start"));
+    assert.equal((await start(a.id))?.exec.env, "login");
+
+    // The login shell's probe failed: LoginEnv's own fallback (filtered service environment) is used and named.
+    c.s.host.answerer = () => ({ claudeBin: () => c.fake.bin, model: () => ({}), loginEnv: () => fakeLogin(login, false) });
+    const b = await ask(c, "two");
+    await allowAgent(c, b.id);
+    assert.equal((await done(c, b.id)).state, "answered");
+    assert.equal((await start(b.id))?.exec.env, "login-fallback");
+
+    // No login shell (or it throws): the service's own environment.
+    c.s.host.answerer = () => ({ claudeBin: () => c.fake.bin, model: () => ({}),
+      loginEnv: () => ({ childEnv: async () => { throw new Error("no shell"); }, peek: () => null }) });
+    const d = await ask(c, "three");
+    await allowAgent(c, d.id);
+    assert.equal((await done(c, d.id)).state, "answered");
+    run = c.fake.runs().at(-1)!;
+    assert.equal(run.env.MP_FROM_SERVICE, "yes");
+    assert.equal(run.env.MP_FROM_LOGIN, undefined);
+    assert.equal((await start(d.id))?.exec.env, "service");
+    c.s.host.answerer = () => ({ claudeBin: () => c.fake.bin, model: () => ({}) });
+    const e = await ask(c, "four");
+    await allowAgent(c, e.id);
+    assert.equal((await done(c, e.id)).state, "answered");
+    assert.equal((await start(e.id))?.exec.env, "service");
+  } finally { await c.close(); }
+});
+
+test("checks before a run (2.10.5): signed out → agent-signed-out, too old → agent-claude-old, nothing started; an unreadable version or login does not block; a passed check is kept per binary and its modification time", async () => {
+  const c = await setup();
+  try {
+    const end = (id: string) => journalOf(c.s).then((j) => j.filter((e) => e.taskId === id && e.ev === "in.agent.end"));
+    // Signed out.
+    c.fake.auth("out");
+    const a = await ask(c, "one");
+    await allowAgent(c, a.id);
+    const ta = await done(c, a.id);
+    assert.deepEqual([ta.state, ta.reason, ta.answer ?? null], ["failed", "agent-signed-out", null]);
+    assert.equal(c.fake.runs().length, 0, "the agent never started");
+    const ea = await end(a.id);
+    assert.equal(ea.length, 1);
+    assert.deepEqual([ea[0].exec.code, ea[0].exec.auth, ea[0].exec.version], ["signed-out", "out", "ok"]);
+    const remote = await noraSees(c, a.out, (t) => t.state === "failed");
+    assert.equal(remote.state, "failed", "the sender sees a failed answer as before");
+    // A signed-out result is not kept: signing in counts at the next request.
+    c.fake.auth("in");
+    c.fake.version("2.1.300 (Claude Code)");
+    const b = await ask(c, "two");
+    await allowAgent(c, b.id);
+    const tb = await done(c, b.id);
+    assert.deepEqual([tb.state, tb.reason], ["failed", "agent-claude-old"]);
+    assert.equal(c.fake.runs().length, 0);
+    assert.deepEqual([(await end(b.id))[0].exec.code, (await end(b.id))[0].exec.version], ["claude-old", "old"]);
+    // Unreadable version and login: not blocked, the journal says so.
+    c.fake.version("something else");
+    c.fake.auth("unknown");
+    const d = await ask(c, "three");
+    await allowAgent(c, d.id);
+    assert.equal((await done(c, d.id)).state, "answered");
+    const sd = (await journalOf(c.s)).find((e) => e.taskId === d.id && e.ev === "in.agent.start");
+    assert.deepEqual([sd?.exec.version, sd?.exec.auth], ["version-unknown", "unknown"]);
+    // Cache: the next request of the same binary does not check again...
+    const before = c.s.flow.superagent.checks;
+    const f = await ask(c, "four");
+    await allowAgent(c, f.id);
+    assert.equal((await done(c, f.id)).state, "answered");
+    assert.equal(c.s.flow.superagent.checks, before, "a passed check is kept");
+    // ...until the binary changes (an update or a reinstall).
+    c.fake.auth("out");
+    const later = new Date(Date.now() + 5_000);
+    utimesSync(c.fake.bin, later, later);
+    const g = await ask(c, "five");
+    await allowAgent(c, g.id);
+    assert.equal((await done(c, g.id)).reason, "agent-signed-out");
+    assert.equal(c.s.flow.superagent.checks, before + 1);
+    // ...or the time is up.
+    c.fake.auth("in");
+    const h = await ask(c, "six");
+    await allowAgent(c, h.id);
+    assert.equal((await done(c, h.id)).state, "answered");
+    const n = c.s.flow.superagent.checks;
+    c.r.clock.advance(5 * 60 * 1000 + 1);
+    const k = await ask(c, "seven");
+    await allowAgent(c, k.id);
+    assert.equal((await done(c, k.id)).state, "answered");
+    assert.equal(c.s.flow.superagent.checks, n + 1);
+    for (const line of c.fake.checks()) assert.ok(line === "auth" || line === "version", line);
+  } finally { await c.close(); }
+});
+
+test("a failed run (2.10.5): the journal keeps the exit code and the stderr class, never the text; signed out or an unknown flag end with the reasons of the checks; telemetry only names the stage", async () => {
+  const c = await setup();
+  try {
+    const marker = "KANAREK-stderr-prywatne";
+    c.fake.mode("fail");
+    for (const [stderr, cls, reason] of [
+      [`error: unknown option '--safe-mode' ${marker}`, "unknown-option", "agent-claude-old"],
+      [`Invalid API key · Please run /login ${marker}`, "not-logged-in", "agent-signed-out"],
+      [`env: node: No such file or directory ${marker}`, "node-missing", "error"],
+      [`something broke ${marker}`, "other", "error"],
+      ["", "none", "error"],
+    ] as const) {
+      c.fake.stderr(stderr);
+      const { id, out } = await ask(c, "q");
+      await allowAgent(c, id);
+      const t = await done(c, id);
+      assert.deepEqual([t.state, t.reason], ["failed", reason], stderr);
+      const ev = (await journalOf(c.s)).filter((e) => e.taskId === id && e.ev === "in.agent.end");
+      assert.equal(ev.length, 1);
+      assert.deepEqual([ev[0].exec.code, ev[0].exec.exit, ev[0].exec.stderr], ["process", 3, cls], stderr);
+      const all = JSON.stringify(await journalOf(c.s));
+      assert.ok(!all.includes(marker), "no stderr text in the journal");
+      const remote = await noraSees(c, out, (x) => x.state === "failed");
+      assert.equal(remote.failReason, reason, "the reason travels as failure reasons already do");
+    }
+    // The CLI's own error result (is_error) is classed as well.
+    c.fake.mode("replay");
+    writeFileSync(join(c.fake.dir, "result.json"), JSON.stringify({ type: "result", is_error: true, result: `Not logged in · Please run /login ${marker}` }));
+    const { id } = await ask(c, "q");
+    await allowAgent(c, id);
+    assert.equal((await done(c, id)).reason, "agent-signed-out");
+    const ev = (await journalOf(c.s)).find((e) => e.taskId === id && e.ev === "in.agent.end");
+    assert.deepEqual([ev?.exec.code, ev?.exec.exit, ev?.exec.stderr], ["cli", 0, "not-logged-in"]);
+    assert.ok(!JSON.stringify(await journalOf(c.s)).includes(marker));
+  } finally { await c.close(); }
+});
+
 test("stop, time limit, output limit, a failed process and a restart: the process group ends and the request ends with its reason", async () => {
   const c = await setup();
   try {
@@ -522,6 +712,7 @@ test("stop, time limit, output limit, a failed process and a restart: the proces
     await allowAgent(c, e.id);
     const te = await done(c, e.id);
     assert.deepEqual([te.state, te.reason], ["failed", "error"]);
+    assert.equal((await journalOf(c.s)).find((v) => v.taskId === e.id && v.ev === "in.agent.end")?.exec.code, "process");
 
     // Restart: the old process is ended exactly, the request runs once more.
     c.fake.mode("sleep");

@@ -632,7 +632,7 @@ public enum RightThread {
     switch reason {
     case "no-agent"?:
       return barLine(bar) ?? MPSuperagentText.failed(reason)
-    case "secret-blocked"?, "timeout"?, "too-much-output"?: return MPSuperagentText.failed(reason)
+    case "secret-blocked"?, "timeout"?, "too-much-output"?, "agent-signed-out"?, "agent-claude-old"?: return MPSuperagentText.failed(reason)
     default: return nil
     }
   }

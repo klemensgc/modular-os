@@ -28,6 +28,31 @@ export interface TerminalInputBuffer {
   getLine(index: number): TerminalInputLine | undefined;
 }
 
+/** Gołe znaki ramki edytora (górnej i dolnej): co najmniej trzy „─” i nic więcej. */
+const CLAUDE_BORDER_RE = /^─{3,}$/u;
+/** Znak etykiety ramki: nie biały, nie znak sterujący, nie „─”, nie „❯” i nie inne znaki ramek. */
+const BORDER_LABEL_CHAR = "[^\\s\\p{Cc}─━═│┃╭╮╰╯┌┐└┘❯›»]";
+/** Ramka z etykietą: Claude Code 2.1.347 rysuje nazwę sesji (`-n`, np. „Superagent · 16.12”) w górnej ramce edytora —
+ *  na końcu (`────── Superagent`) albo pośrodku (`──── Superagent ────`). Grupy: 1 = „─” przed etykietą (co najmniej 3),
+ *  2 = „─” po niej. Etykieta: najwyżej 80 znaków bez znaków ramek, „❯” i znaków sterujących, spacje tylko w środku. */
+const CLAUDE_LABELED_BORDER_RE = new RegExp(
+  `^(─{3,}) +${BORDER_LABEL_CHAR}(?:(?:${BORDER_LABEL_CHAR}| ){0,78}${BORDER_LABEL_CHAR})?(?: +(─+))?$`, "u");
+/** Ile „─” musi mieć ramka z etykietą łącznie: krótkie ozdobniki z tekstem (`─── previous session tail ───`) to nie ramka. */
+const LABELED_BORDER_MIN_DASHES = 10;
+
+/** Linia to ramka edytora Claude Code (górna albo dolna): same „─” (co najmniej 3) albo „─” z etykietą na końcu lub
+ *  pośrodku (nazwa sesji). Linia, która jest tylko tekstem, nigdy nie jest ramką. Wspólna reguła bufora xterm (wtyczka,
+ *  `hasSingleLineClaudeInput`, `hasCommanderInput`), ekranu Terminal.app (`claudeEditorRowsOnScreen`,
+ *  `screenPromptState` w usłudze) i ostatniej linii wiersza tablicy (`dockLastLine`). Białe znaki na brzegach są
+ *  pomijane. */
+export function isClaudeEditorBorder(line: unknown): boolean {
+  if (typeof line !== "string") return false;
+  const t = line.trim();
+  if (CLAUDE_BORDER_RE.test(t)) return true;
+  const m = CLAUDE_LABELED_BORDER_RE.exec(t);
+  return !!m && m[1].length + (m[2]?.length ?? 0) >= LABELED_BORDER_MIN_DASHES;
+}
+
 /** Szara podpowiedź Claude Code w PUSTYM edytorze (2.1.x: `chalk.dim(placeholder)`, a przy kursorze
  *  pierwsza litera w inwersji, reszta dim) — np. `Try "fix lint errors"` w świeżej sesji. Wiersz
  *  kursora: „❯", potem wyłącznie komórki dim (pierwsza może być inwersją = kursor), co najmniej
@@ -91,8 +116,7 @@ export function hasSingleLineClaudeInput(buffer: TerminalInputBuffer, expected =
   if (!Number.isInteger(row) || row < 1) return false;
   const above = buffer.getLine(row - 1), current = buffer.getLine(row), below = buffer.getLine(row + 1);
   if (!above || !current || !below || current.isWrapped || below.isWrapped) return false;
-  const separator = /^─{3,}$/;
-  if (!separator.test(above.translateToString(true).trim()) || !separator.test(below.translateToString(true).trim())) return false;
+  if (!isClaudeEditorBorder(above.translateToString(true)) || !isClaudeEditorBorder(below.translateToString(true))) return false;
   if (current.translateToString(true).trim() === (expected ? `❯ ${expected}` : "❯")) return true;
   // Pusty edytor z szarą podpowiedzią (atrybut dim komórek bufora xterm) też jest pusty.
   return !expected && hasClaudeDimPlaceholder(current);
@@ -134,13 +158,12 @@ const SCREEN_EDITOR_MAX_ROWS = 24;
  *  do najbliższej ramki pod nią; pierwszy wiersz bez „❯". Brak górnej albo dolnej ramki → null. */
 export function claudeEditorRowsOnScreen(lines: readonly string[]): string[] | null {
   const idx = lowestPromptRow(lines);
-  const separator = /^─{3,}$/;
-  if (idx < 1 || typeof lines[idx - 1] !== "string" || !separator.test(lines[idx - 1].trim())) return null;
+  if (idx < 1 || typeof lines[idx - 1] !== "string" || !isClaudeEditorBorder(lines[idx - 1])) return null;
   const rows: string[] = [];
   for (let i = idx; i < lines.length && i <= idx + SCREEN_EDITOR_MAX_ROWS; i++) {
     const line = lines[i];
     if (typeof line !== "string") return null;
-    if (i > idx && separator.test(line.trim())) return rows;
+    if (i > idx && isClaudeEditorBorder(line)) return rows;
     rows.push(i === idx ? line.slice(1) : line);
   }
   return null;
@@ -202,11 +225,10 @@ export function hasCommanderInput(buffer: TerminalInputBuffer, expected: string)
   if (!expected) return hasSingleLineClaudeInput(buffer);
   const cursor = buffer.baseY + buffer.cursorY;
   const line = (i: number) => buffer.getLine(i)?.translateToString(true);
-  const separator = /^─{3,}$/;
   let top = cursor - 1, bottom = cursor + 1;
-  while (top >= Math.max(0, cursor - 100) && !separator.test(line(top)?.trim() ?? "")) top--;
-  while (bottom <= cursor + 100 && line(bottom) !== undefined && !separator.test(line(bottom)!.trim())) bottom++;
-  if (top < 0 || !separator.test(line(top)?.trim() ?? "") || !separator.test(line(bottom)?.trim() ?? "")) return false;
+  while (top >= Math.max(0, cursor - 100) && !isClaudeEditorBorder(line(top))) top--;
+  while (bottom <= cursor + 100 && line(bottom) !== undefined && !isClaudeEditorBorder(line(bottom))) bottom++;
+  if (top < 0 || !isClaudeEditorBorder(line(top)) || !isClaudeEditorBorder(line(bottom))) return false;
   const rows: string[] = [];
   for (let i = top + 1; i < bottom; i++) {
     const text = line(i);

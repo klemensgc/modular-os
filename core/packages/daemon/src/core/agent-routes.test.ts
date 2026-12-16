@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { startDockServer, type DockAgent, type DockServerHooks } from "./dock-server";
-import { AGENT_REFUSAL_TEXT } from "./agent-routes";
+import { AGENT_REFUSAL_TEXT, type AgentRoutesDeps } from "./agent-routes";
 import { AGENT_CAUSES, isLateKey, TAILSCALE_APP_FRESH_MS, TAILSCALE_APP_WAIT_MS } from "../agent-ops/wire";
 import { AgentTurns, HookPids, ServiceTree } from "./agent-verdict";
 import { identifyPeer, PeerGuard, type PeerInfo } from "./peer-guard";
@@ -79,7 +79,8 @@ interface Srv {
 async function serve(t: { after(fn: () => void): void }, o: { app?: FakeApp | null; switchDefault?: boolean; hooks?: Partial<DockServerHooks>;
   codex?: { hooks: HookPids; thread: string; hiddenShell?: boolean };
   appFn?: () => AppHost | null; doWaitMs?: number; folder?: string; tailscaleWaitMs?: number; now?: () => number;
-  askBridge?: () => AgentAskBridge | null; inputBusy?: (sid: string) => boolean } = {}): Promise<Srv> {
+  askBridge?: () => AgentAskBridge | null; inputBusy?: (sid: string) => boolean;
+  superagentSid?: () => string | null; startAgent?: AgentRoutesDeps["startAgent"] } = {}): Promise<Srv> {
   const table = new ProcTable({ run: async () => PS });
   await table.refresh();
   const turns = new AgentTurns();
@@ -119,6 +120,8 @@ async function serve(t: { after(fn: () => void): void }, o: { app?: FakeApp | nu
       ...(o.now ? { now: o.now } : {}),
       ...(o.askBridge ? { askBridge: o.askBridge } : {}),
       ...(o.inputBusy ? { inputBusy: o.inputBusy } : {}),
+      ...(o.superagentSid ? { superagentSid: o.superagentSid } : {}),
+      ...(o.startAgent ? { startAgent: o.startAgent } : {}),
     },
   });
   t.after(() => server.close());
@@ -159,6 +162,67 @@ test("odmowy werdyktu na state, log, change i show: zdalny, nieustalony, curl, z
       assert.deepEqual(r.body, { ok: false, error, ...AGENT_REFUSAL_TEXT[error as keyof typeof AGENT_REFUSAL_TEXT] }, `${client} ${name}`);
     }
   }
+  assert.equal(s.app.calls.length, 0, "żadna ramka do aplikacji");
+});
+
+test("WP-SUPERAGENT-CC §21 /api/agent/start: tylko sesja dnia Superagenta na tym Macu; obca tura, wpis z zewnątrz, zdalny i curl = odmowa bez startu; wynik = sama etykieta", async (t) => {
+  const starts: { project: string; engine: string; prompt: string }[] = [];
+  let day: string | null = SID;
+  let busy = false;
+  let answer: { ok: true; label: string } | { ok: false; error: string } = { ok: true, label: "Landing" };
+  const s = await serve(t, { superagentSid: () => day, inputBusy: () => busy, startAgent: async (r) => { starts.push(r); return answer; } });
+  const fresh = () => { const at = Date.now() + 600_000; s.turns.vouch(SID, at); s.turns.onPrompt(SID, at); };
+  const start = (body: unknown = { project: "Landing", prompt: "fix the totals" }) => s.post("/api/agent/start", body);
+  fresh();
+  const ok = await start();
+  assert.deepEqual([ok.status, ok.body], [200, { result: "started", label: "Landing" }]);
+  assert.deepEqual(starts, [{ project: "Landing", engine: "claude", prompt: "fix the totals" }]);
+  assert.equal(JSON.stringify(ok.body).includes("fix"), false, "prompt nie wraca");
+  // Przełącznik „Let agents change modularOS” nie dotyczy startu (zgodę daje okno Claude Code).
+  s.on.switch = false;
+  assert.equal((await start({ project: "Landing", engine: "codex", prompt: "x" })).status, 200);
+  s.on.switch = true;
+  assert.equal(starts.at(-1)!.engine, "codex");
+  const n = starts.length;
+  const refused = async (error: string, body?: unknown) => {
+    const r = await start(body);
+    assert.equal(r.body.error, error, error);
+    assert.deepEqual(r.body, { ok: false, error, ...AGENT_REFUSAL_TEXT[error as keyof typeof AGENT_REFUSAL_TEXT] }, error);
+  };
+  // Obca tura (telefon, inny Mac, wiadomość osoby) i wpis z zewnątrz w toku = foreign-turn.
+  s.turns.markInput(SID);
+  await refused("foreign-turn");
+  fresh();
+  s.turns.markAllow(SID);
+  await refused("foreign-turn");
+  fresh();
+  busy = true;
+  await refused("foreign-turn");
+  busy = false;
+  // Inna sesja niż sesja dnia, brak sesji dnia: superagent-only.
+  day = "11111111-1111-4111-8111-111111111111";
+  await refused("superagent-only");
+  day = null;
+  await refused("superagent-only");
+  day = SID;
+  // Zdalny, nieustalony, curl, zadanie usługi: werdykt jak każda trasa.
+  for (const [client, error] of [["remote", "remote"], ["lsof-fails", "unknown-caller"], [203, "use-command"], [912, "service-spawned"]] as const) {
+    s.on.client = client;
+    await refused(error);
+  }
+  s.on.client = 202;
+  // Złe ciało: bad-value / bad-prompt bez startu.
+  for (const body of [{ project: "", prompt: "x" }, { project: "L", prompt: "x", engine: "gpt" }, { project: "L", prompt: "x", cwd: "/x" },
+    { project: "L\nx", prompt: "x" }, { project: "x".repeat(65), prompt: "x" }, { prompt: "x" }]) await refused("bad-value", body);
+  await refused("bad-prompt", { project: "L" });
+  assert.equal(starts.length, n, "żadna odmowa nie startuje");
+  // Odmowy samego startu przechodzą z zamkniętej listy; inne = cannot-start.
+  for (const error of ["unknown-project", "ambiguous-project", "project-off", "superagent-folder", "start-limit", "engine-unavailable"]) {
+    answer = { ok: false, error };
+    await refused(error);
+  }
+  answer = { ok: false, error: "/Users/x/secret" };
+  await refused("cannot-start");
   assert.equal(s.app.calls.length, 0, "żadna ramka do aplikacji");
 });
 
@@ -595,12 +659,12 @@ test("środowisko: wartości z nazwami, ścieżkami i wersjami z aplikacji odpad
     "mac.claude-code": "installed", "mac.cursor": "/Applications/Cursor.app", "mac.iterm": "iTerm 3.5.4",
     "mac.sessions.terminal": "3", "mac.sessions.obsidian": "Nora's vault", "mac.terminal-control": "not asked",
     "multiplayer.tailscale": "connected as nora@example", "multiplayer.listening": "listening",
-    "plus.add-context": "on", "plus.add-folder": "/Users/x/acme",
+    "plus.add-folder": "/Users/x/acme",
   };
-  const r = await s.get("/api/agent/state?keys=mac.claude-code,mac.cursor,mac.iterm,mac.sessions.terminal,mac.sessions.obsidian,mac.terminal-control,multiplayer.tailscale,multiplayer.listening,plus.add-context,plus.add-folder");
+  const r = await s.get("/api/agent/state?keys=mac.claude-code,mac.cursor,mac.iterm,mac.sessions.terminal,mac.sessions.obsidian,mac.terminal-control,multiplayer.tailscale,multiplayer.listening,plus.add-folder");
   assert.equal(r.status, 200);
   assert.deepEqual(r.body.values, { "mac.claude-code": "installed", "mac.sessions.terminal": "3", "mac.terminal-control": "not asked",
-    "multiplayer.listening": "listening", "plus.add-context": "on" });
+    "multiplayer.listening": "listening" });
   const text = JSON.stringify(r.body);
   for (const n of ["/", "Nora", "nora", "3.5", "acme"]) assert.ok(!text.includes(n), n);
   // Nowsze klucze jadą jedną osobną ramką.
@@ -630,7 +694,7 @@ test("zgodność: aplikacja sprzed kluczy środowiska — status i list działaj
   assert.deepEqual([mixed.status, mixed.body.values], [200, { "notch.sound": "on" }]);
   const only = await s2.get("/api/agent/state?keys=mac.claude-code,multiplayer.tailscale");
   assert.deepEqual([only.status, only.body.error], [503, "old-app"]);
-  const set = await s2.post("/api/agent/change", { changes: [{ key: "plus.add-context", value: "on" }] });
+  const set = await s2.post("/api/agent/change", { changes: [{ key: "ask.uninstall", value: "run" }] });
   assert.deepEqual([set.status, set.body.error], [503, "old-app"]);
   for (const screen of ["tailscale", "add-folder"]) {
     const shown = await s2.post("/api/agent/show", { screen });
@@ -640,17 +704,17 @@ test("zgodność: aplikacja sprzed kluczy środowiska — status i list działaj
   assert.equal((await s2.post("/api/agent/change", CHANGE)).body.result, "applied");
 });
 
-test("show add-folder: ścieżka w ciele żądania nie trafia do ramki; nowy klucz plus.add-context jest local i bez pytania", async (t) => {
+test("show add-folder: ścieżka w ciele żądania nie trafia do ramki; dawny klucz plus.add-context (2.11.0) = bad-key", async (t) => {
   const s = await serve(t);
   const r = await s.post("/api/agent/show", { screen: "add-folder", path: "/Users/x/acme", cwd: "/tmp/x", folder: "acme" });
   assert.equal(r.body.result, "shown");
   const frame = s.app.calls.find((c) => c.op === "app.show")!.args as Record<string, unknown>;
   assert.deepEqual(Object.keys(frame).sort(), ["from", "screen"]);
   assert.ok(!JSON.stringify(frame).includes("/Users/x") && !JSON.stringify(frame).includes("/tmp/x"));
+  // WP-SUPERAGENT-CC §21: „Add context from my other agents” usunięte razem z Prepare.
   const on = await s.post("/api/agent/change", { changes: [{ key: "plus.add-context", value: "on" }] });
-  assert.equal(on.body.result, "applied");
-  const doFrame = s.app.calls.find((c) => c.op === "app.do")!.args as HostCmdArgs["app.do"];
-  assert.equal(doFrame.ask, false);
+  assert.equal(on.body.error, "bad-key");
+  assert.equal(s.app.calls.some((c) => c.op === "app.do"), false);
   // Odczyty środowiska i wynik okna wyboru są tylko do odczytu.
   for (const key of ["mac.cursor", "mac.sessions.terminal", "multiplayer.tailscale", "multiplayer.listening", "plus.add-folder", "mac.terminal-control"]) {
     const x = await s.post("/api/agent/change", { changes: [{ key, value: "installed" }] });
@@ -871,51 +935,27 @@ test("WP-SUPERAGENT-CC §4.5: /hook/superagent-prompt — bez nagłówków 403; 
   assert.equal(JSON.stringify(PROMPT).includes("A1"), false);
 });
 
-test("WP-SUPERAGENT-CC §16.2 U-T2: /hook/superagent-stop — bez nagłówka, z Origin albo bez JSON 403 bez wołania; Stop = {} i hak raz z sid i tekstem; inne zdarzenie, zły sid, zły JSON = {} bez wołania; nigdy `decision`", async (t) => {
-  const calls: { sid: string; text: unknown }[] = [];
-  const s = await serve(t, { hooks: { superagentStop: (sid, text) => { calls.push({ sid, text }); } } });
+test("WP-SUPERAGENT-CC §21: dawna trasa /hook/superagent-stop (Prepare usunięte) — strażnik jak /hook/superagent-prompt (403), każde ciało = 200 {} bez `decision`", async (t) => {
+  const s = await serve(t);
   const route = "/hook/superagent-stop";
   const STOP = { session_id: SID, hook_event_name: "Stop", stop_hook_active: false, last_assistant_message: "<<<PLUS-0a1b2c3d\nRead src/a.ts.\nPLUS-0a1b2c3d>>>", cwd: "/w", transcript_path: "/t.jsonl" };
   const raw = async (headers: Record<string, string>, body: string = JSON.stringify(STOP)) => {
     const r = await fetch(s.base + route, { method: "POST", headers, body });
     return { status: r.status, text: await r.text() };
   };
-  // Strażnik jak `/hook/superagent-prompt`: bez X-MC-Dock, z Origin (także własnej strony), bez application/json = 403.
   for (const [why, h] of [
     ["bez X-MC-Dock", { "Content-Type": "application/json" }],
     ["Origin obcy", { ...HOOK_H, Origin: "http://evil.example" }],
-    ["Origin własnej strony", { ...HOOK_H, Origin: s.base }],
     ["text/plain", { "X-MC-Dock": "1", "Content-Type": "text/plain" }],
   ] as const) {
     const r = await raw(h);
     assert.equal(r.status, 403, why);
     assert.equal(r.text.includes("decision"), false, why);
   }
-  assert.equal(calls.length, 0, "odmowa nie woła haka");
-  // Poprawny Stop: 200 {} i jedno wołanie z sid i treścią.
-  const ok = await s.post(route, STOP, HOOK_H);
-  assert.deepEqual([ok.status, ok.body], [200, {}]);
-  assert.deepEqual(calls, [{ sid: SID, text: STOP.last_assistant_message }]);
-  // Inne zdarzenie, sid nie-napis, tablica, zły JSON, puste ciało: 200 {} bez wołania.
-  for (const [why, body] of [
-    ["UserPromptSubmit", JSON.stringify({ ...STOP, hook_event_name: "UserPromptSubmit" })],
-    ["SubagentStop", JSON.stringify({ ...STOP, hook_event_name: "SubagentStop" })],
-    ["sid liczba", JSON.stringify({ ...STOP, session_id: 7 })],
-    ["bez sid", JSON.stringify({ hook_event_name: "Stop", last_assistant_message: "x" })],
-    ["tablica", JSON.stringify([STOP])],
-    ["zły JSON", "{\"hook_event_name\":\"Stop\","],
-    ["puste", ""],
-  ] as const) {
+  for (const [why, body] of [["Stop", JSON.stringify(STOP)], ["zły JSON", "{\"hook_event_name\":\"Stop\","], ["puste", ""], ["tablica", JSON.stringify([STOP])]] as const) {
     const r = await raw(HOOK_H, body);
     assert.deepEqual([r.status, JSON.parse(r.text)], [200, {}], why);
   }
-  assert.equal(calls.length, 1, "tylko Stop woła hak");
-  // Hak rzuca: nadal 200 {} (Prepare jest dodatkiem, Stop sesji nigdy nie zostaje zatrzymany).
-  const t2 = await serve(t, { hooks: { superagentStop: () => { throw new Error("down"); } } });
-  assert.deepEqual(await t2.post(route, STOP, HOOK_H), { status: 200, body: {} });
-  // Bez haka (usługa bez sesji dnia): 200 {}.
-  const t3 = await serve(t);
-  assert.deepEqual(await t3.post(route, STOP, HOOK_H), { status: 200, body: {} });
 });
 
 test("WP-SUPERAGENT-CC §10.1: /api/superagent/session — usługa tylko rozdziela: bez haka P3 501; bez nagłówka, z innego źródła, POST bez JSON, agent, nieustalony i zdalny = 403 bez wołania haka; człowiek tutaj dostaje odpowiedź haka", async (t) => {

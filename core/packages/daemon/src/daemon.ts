@@ -277,6 +277,8 @@ export function buildDaemonCoreDeps(i: DaemonCoreDepsInput): DaemonCoreDeps {
     superagentDir: join(paths.dir, "superagent"),
     superagentVersion: DOCKD_VERSION,
     superagentCodexRoot: join(paths.codexDir, "sessions"),
+    // 2.10.5: agent, który odpowiada innym, dostaje env z powłoki logowania jak każde inne `claude` demona.
+    loginEnv: claudeCli.loginEnv,
     glaukaSettings: { get: () => store.glauka, set: (patch) => store.setGlauka(patch) },
     glaukaModels: { get: () => store.glaukaModels, set: (patch) => store.setGlaukaModels(patch) },
     // Opcje z rdzenia (karty, wspólny licznik, model czytania) plus neutralny katalog wywołań.
@@ -615,7 +617,9 @@ export async function runDaemon(paths: DockPaths, opts: RunDaemonOptions = {}): 
   const flowOpts = { log, sessionsRoot, codexSessionsRoot: paths.multiplayerCodexSessionsRoot,
     offline: () => offlineFlag(process.env),
     brief: async (profile: "peer") => (core ? core.superagentBrief(profile).catch(() => null) : null),
-    superagentSid: () => core?.superagentSid() ?? null };
+    superagentSid: () => core?.superagentSid() ?? null,
+    // §21 (2.11.0): sesja dnia w trybie `auto` (otwarta przez usługę z profilem) dostaje odpowiedzi tekstem jak `default`.
+    superagentAuto: (sid: string) => core?.superagent?.autoAllowed(sid) === true };
   const mpFlow = multiplayer && mpRoutes ? new MultiplayerFlow(multiplayer, boardFlowHost({
     host: hostNow,
     servingSince: () => core?.servingSince ?? null,
@@ -626,6 +630,11 @@ export async function runDaemon(paths: DockPaths, opts: RunDaemonOptions = {}): 
   deps.superagentPeerName = (peerId) => {
     const p = multiplayer?.enabled ? multiplayer.trust?.byId(peerId) : null;
     return p && (p.state === "active" || p.state === "paused") && !p.untrusted ? p.displayName : null;
+  };
+  // §19: wiadomość od osoby dla „Ask my agent” na karcie (sesja sprawdza parę i rodzaj; treść maskuje przed zapisem).
+  deps.superagentInbound = (id) => {
+    const t = multiplayer?.enabled ? multiplayer.store?.getInbound(id) ?? null : null;
+    return t ? { peerId: t.peerId, kind: t.kind, quote: t.quote } : null;
   };
   deps.superagentOwnerFallback = () => (multiplayer?.enabled ? multiplayer.displayName.split(/\s+/)[0] || null : null);
   deps.superagentBind = () => {
@@ -646,6 +655,9 @@ export async function runDaemon(paths: DockPaths, opts: RunDaemonOptions = {}): 
       // Etap 4, `/ask` from the terminal: the Multiplayer side and the outside sends under way (InputService).
       ...(mpFlow ? { askBridge: () => (multiplayer?.enabled ? mpFlow.askBridge() : null) } : {}),
       inputBusy: (sid: string) => core?.input.sendingTo(sid) === true,
+      // WP-SUPERAGENT-CC §21: `modularos start` from the Superagent's day session (the same spawn path as +).
+      superagentSid: () => core?.superagentSid() ?? null,
+      startAgent: (r) => core ? core.startFromAgent(r) : Promise.resolve({ ok: false as const, error: "cannot-start" }),
       reports: {
       refresh: () => tel.refreshSnapshot(),
       prepare: (i) => tel.agentReportPrepare(i),

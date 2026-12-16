@@ -151,6 +151,25 @@ struct CommanderClientTests {
     #expect(p2.calls[0].body["prompt"] == nil && p2.calls[0].body["confirm"] as? Bool == true)
   }
 
+  /// 2.11.0 (§21): start z pola „+” niesie `from:"plus"` (tryb wybiera usługa); inne drogi pola `from` nie mają.
+  /// Tryb uprawnień (`permissionMode`) nigdy nie idzie od aplikacji.
+  @Test func fromPlusTylkoZPolaPlus() throws {
+    let ok = #"{"ok":true,"spawnId":"s_3f2a1b0c","provider":"claude","sessionId":null,"target":"terminal","id":null,"project":{"id":"p_1a2b3c4d","label":"repo"}}"#
+    let p = FakePoster([json(200, ok), json(200, ok)])
+    let plus = CommanderSpawn(project: "p_1a2b3c4d", projectLabel: "repo", prompt: "Fix it", provider: "claude",
+                              from: CommanderSpawn.fromPlus)
+    _ = run { CommanderClient(poster: p).spawn(plus, completion: $0) }
+    let other = CommanderSpawn(project: "p_1a2b3c4d", projectLabel: "repo", prompt: "Fix it", provider: "codex")
+    _ = run { CommanderClient(poster: p).spawn(other, completion: $0) }
+    #expect(p.calls.count == 2)
+    #expect(p.calls[0].body["from"] as? String == "plus" && p.calls[0].body["confirm"] as? Bool == true)
+    #expect(p.calls[1].body["from"] == nil)
+    for c in p.calls { #expect(c.body["permissionMode"] == nil && c.body["mode"] == nil) }
+    // Inna wartość `from` nie wychodzi (usługa zna tylko `plus`).
+    let odd = CommanderSpawn(project: "p_1a2b3c4d", projectLabel: "repo", prompt: "x", provider: "claude", from: "voice")
+    #expect(CommanderClient.spawnBody(odd)["from"] == nil)
+  }
+
   /// Odmowa Automatyzacji przy starcie agenta: wyłącznie 502 `host-error` z przyczyną `tcc` (pole `reason` albo
   /// komunikat usługi „Terminal.app did not open a window (tcc).”); inne 502, inne 5xx i 200 to nie ta odmowa.
   @Test func odmowaAutomatyzacjiTylkoPrzy502Tcc() throws {

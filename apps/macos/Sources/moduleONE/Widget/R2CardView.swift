@@ -72,8 +72,8 @@ struct R2CardView: View {
       if open.line.kind == .agent, !open.line.gone, let id = open.line.agentId {
         RowPinToggle(pin: open.line.pin, animate: animate) { actions.pin(id) }
       }
-      if case let .question(q) = open.content, q.inTerminal, q.steps > 1 {
-        Text(verbatim: "1 of \(q.steps)").font(R2UI.counter()).foregroundStyle(WidgetUI.dim).fixedSize()
+      if case let .question(q) = open.content, q.steps > 1, q.inTerminal || q.multiPart {
+        Text(verbatim: "\(q.step + 1) of \(q.steps)").font(R2UI.counter()).foregroundStyle(WidgetUI.dim).fixedSize()
       } else if let c = row.corner {
         Text(verbatim: c).font(R2UI.counter()).foregroundStyle(WidgetUI.dim).fixedSize()
       }
@@ -146,6 +146,8 @@ struct R2CardView: View {
           OptionTile(index: i, option: o, lines: lines, height: h, focused: false, chosen: false, sent: false)
             .opacity(0.8)
         } else {
+          // Część pytania wieloczęściowego, do której wrócono („Back”): jej wcześniejszy wybór zostaje zaznaczony.
+          let before = !q.multi && q.stepAnswer == .option(i)
           Button {
             if q.multi {
               if picked.contains(i) { picked.remove(i) } else { picked.insert(i) }
@@ -154,10 +156,12 @@ struct R2CardView: View {
             }
           } label: {
             OptionTile(index: i, option: o, lines: lines, height: h,
-                       focused: i == 0 && row.send == nil && picked.isEmpty && q.answerable && !q.multi,
-                       chosen: sentOption == i || picked.contains(i), sent: sentOption == i && busy)
+                       focused: i == 0 && row.send == nil && picked.isEmpty && q.answerable && !q.multi && q.stepAnswer == nil,
+                       chosen: sentOption == i || picked.contains(i) || before, sent: sentOption == i && busy)
           }
           .buttonStyle(.plain)
+          // Odpowiedź tylko kursorem: kafel nie bierze fokusu, więc ani Enter, ani spacja go nie naciśnie.
+          .focusable(false)
           .disabled(!q.answerable || busy)
           .opacity(busy && sentOption != nil && sentOption != i ? 0.3 : 1)
           .help(o.description.isEmpty ? o.label : "\(o.label) — \(o.description)")
@@ -180,22 +184,44 @@ struct R2CardView: View {
         }
       } else if case .sending = row.send {
         Text("Sending…").font(R2UI.text(13)).foregroundStyle(WidgetUI.dim)
-      } else if q.inTerminal || q.steps > 1 {
+      } else if q.inTerminal || (q.steps > 1 && !q.multiPart) {
         Button("Answer in terminal") { act(.terminal) }
           .moButton(.secondary, size: .small)
-      } else if g.dictation {
-        R2MicButton(recording: recording) { act(.speak) }
-        Text(verbatim: recording ? (voiceLine.flatMap { $0.isEmpty ? nil : $0 } ?? "Listening… click to send")
-                                 : "Say your answer")
-          .font(R2UI.text(13)).foregroundStyle(WidgetUI.dim).lineLimit(1).truncationMode(.head)
+      } else {
+        // Pytanie wieloczęściowe: „Back” od drugiej części; wybór w kaflu przechodzi dalej, w ostatniej części wysyła.
+        if q.multiPart, q.step > 0 {
+          Button("Back") { act(.back) }
+            .moButton(.secondary, size: .small, arrow: false)
+            .focusable(false)
+            .help("Previous question")
+        }
+        if g.dictation {
+          R2MicButton(recording: recording) { act(.speak) }
+          Text(verbatim: recording ? (voiceLine.flatMap { $0.isEmpty ? nil : $0 } ?? (q.multiPart ? "Listening… click to save" : "Listening… click to send"))
+                                   : WidgetQuestionDraft.saidLine(q) ?? "Say your answer")
+            .font(R2UI.text(13)).foregroundStyle(WidgetUI.dim).lineLimit(1).truncationMode(recording ? .head : .tail)
+        }
       }
       Spacer(minLength: 0)
-      if q.multi, !picked.isEmpty, !busy {
-        Button("Send \(picked.count)") { act(.sendPicked) }
+      // Ostatnia część z odpowiedzią z dyktowania: komplet wysyła wyłącznie kliknięcie „Send”.
+      if WidgetQuestionDraft.sendsParts(q), !busy, !recording {
+        Button("Send") { act(.sendParts) }
           .moButton(.secondary, size: .small)
+          .focusable(false)
+      }
+      if q.multi, !picked.isEmpty, !busy {
+        Button(Self.pickedTitle(q, count: picked.count)) { act(.sendPicked) }
+          .moButton(.secondary, size: .small)
+          .focusable(false)
       }
     }
     .frame(height: C.footer)
+  }
+
+  /// Przycisk zaznaczonych opcji: „Send N”, a w części pytania wieloczęściowego „Next” (dalej) albo „Send” (komplet).
+  static func pickedTitle(_ q: WidgetAgentQuestion, count: Int) -> String {
+    guard q.multiPart else { return "Send \(count)" }
+    return q.lastStep ? "Send" : "Next"
   }
 
   // MARK: zgoda

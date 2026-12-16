@@ -101,3 +101,61 @@ private let t0: Double = 1_800_000_000_000
                                   isRepeat: false) == .field)
   }
 }
+
+// §19 (2.10.4): „Ask my agent” na karcie wiadomości od osoby: ta sama trasa z `inboxId`, słowa z pola (puste = brak
+// pola `text`), pole czyści się tylko po przyjęciu; zdanie należy do wiadomości, nie do wątku.
+@MainActor @Suite struct MessageAskMyAgentTests {
+  private let msg = "mpt_000000000000000000000001"
+
+  @Test func cialoZInboxIdISlowamiZPola() throws {
+    let p = SessionPoster(status: 200, body: ["ok": true, "result": "sent"])
+    let a = PeopleAskMyAgent(session: PeopleSuperagentSession(poster: p), clock: { t0 })
+    var cleared = 0
+    a.ask(message: msg, text: "  what should I answer?  ", peerId: nora) { cleared += 1 }
+    let b = try #require(try JSONSerialization.jsonObject(with: p.calls[0].body) as? [String: Any])
+    #expect(b["from"] as? String == "people" && b["peerId"] as? String == nora && b["inboxId"] as? String == msg
+            && b["text"] as? String == "what should I answer?")
+    #expect(Set(b.keys) == ["from", "peerId", "inboxId", "text"], "ani imię, ani treść wiadomości nie wychodzą z aplikacji")
+    #expect(cleared == 1)
+    #expect(a.line(message: msg, now: t0)?.text == "Sent to your Superagent" && a.line(message: msg, now: t0)?.open == true)
+    #expect(a.line(for: nora, now: t0) == nil, "zdanie karty nie staje w polu wątku")
+    #expect(a.line(message: msg, now: t0 + 5_001) == nil)
+    // Puste pole: bez `text` (słowa domyślne dokłada usługa).
+    a.ask(message: msg, text: "   ", peerId: nora) {}
+    let e = try #require(try JSONSerialization.jsonObject(with: p.calls[1].body) as? [String: Any])
+    #expect(Set(e.keys) == ["from", "peerId", "inboxId"])
+  }
+
+  @Test func odmowaZostawiaTekstIMowiCoZrobic() {
+    for (status, body, want, open) in [
+      (409, ["ok": false, "error": "needs-you", "reason": "draft"] as [String: Any], SuperagentSessionCopy.draftWaiting, true),
+      (409, ["ok": false, "error": "needs-you", "reason": "screen-unknown"], SuperagentSessionCopy.screenUnknown, true),
+      (409, ["ok": false, "error": "busy"], PeopleCompose.busyLine, true),
+      (409, ["ok": false, "error": "message-unknown"], PeopleCompose.messageGoneLine, false),
+      (409, ["ok": false, "error": "unsafe-mode"], "Your Superagent isn’t in a mode that asks first", true)] {
+      let p = SessionPoster(status: status, body: body)
+      let a = PeopleAskMyAgent(session: PeopleSuperagentSession(poster: p), clock: { t0 })
+      var cleared = 0
+      a.ask(message: msg, text: "help", peerId: nora) { cleared += 1 }
+      let l = a.line(message: msg, now: t0 + 60_000)
+      #expect(cleared == 0 && l?.text == want && l?.open == open && l?.until == nil, "\(body)")
+    }
+  }
+
+  @Test func zleIdAlboPustaParaNicNieWysyla() {
+    let p = SessionPoster(status: 200, body: ["ok": true, "result": "sent"])
+    let a = PeopleAskMyAgent(session: PeopleSuperagentSession(poster: p), clock: { t0 })
+    for (id, peer) in [("a b", nora), ("", nora), (String(repeating: "x", count: 65), nora), (msg, ""), ("mpt_ü", nora)] {
+      a.ask(message: id, text: "x", peerId: peer) {}
+    }
+    a.ask(message: msg, text: String(repeating: "x", count: PeopleCompose.textMax + 1), peerId: nora) {}
+    #expect(p.calls.isEmpty)
+  }
+
+  @Test func draftWPoluPeopleTezMowiCoZrobic() {
+    let p = SessionPoster(status: 409, body: ["ok": false, "error": "needs-you", "reason": "draft"])
+    let a = PeopleAskMyAgent(session: PeopleSuperagentSession(poster: p), clock: { t0 })
+    a.ask(text: "check it", peerId: nora) {}
+    #expect(a.line(for: nora, now: t0)?.text == SuperagentSessionCopy.draftWaiting)
+  }
+}

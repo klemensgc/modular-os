@@ -148,6 +148,7 @@ export {
   CLAUDE_FRESH_HINT_RE,
   claudeEditorRowsOnScreen,
   claudeEditorShowsOnScreen,
+  isClaudeEditorBorder,
   sendAtVerifiedPrompt,
   hasCommanderInput,
   hasCodexInput,

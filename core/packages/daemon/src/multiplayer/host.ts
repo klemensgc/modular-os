@@ -1,5 +1,6 @@
 /** Multiplayer: what the flow needs from the rest of the service. The daemon adapts DockCore and InputService to this
  *  interface; tests and the two-instance trial use stand-ins (no real terminal, no real transcript). */
+import type { LoginEnv } from "../core/login-env";
 
 export interface FlowSession {
   sid: string;
@@ -78,6 +79,9 @@ export interface AnswererSource {
   claudeBin(): string | null | Promise<string | null>;
   /** Model and effort of the conversation from settings (absent = the default of the conversation). */
   model?(): { model?: unknown; effort?: unknown } | null;
+  /** 2.10.5: the login shell's environment of the service's `claude` processes (`ClaudeCli.loginEnv`); absent or null =
+   *  the service's own environment. */
+  loginEnv?(): Pick<LoginEnv, "childEnv" | "peek"> | null;
 }
 
 /** Whether a session missing from the list is really gone: the board serves, and terminals that come back after a
@@ -93,5 +97,5 @@ export function boardSettled(host: FlowHost, now: () => number, graceMs: number)
 
 /** Retryable InputService refusals while the chosen session is busy. */
 export const BUSY_REASONS: ReadonlySet<string> = new Set([
-  "busy", "not-idle", "pending", "unstable", "stale-cli", "not-ready", "draft", "rate-limited", "rev-mismatch",
+  "busy", "not-idle", "pending", "unstable", "stale-cli", "not-ready", "draft", "screen-unknown", "rate-limited", "rev-mismatch",
 ]);

@@ -26,7 +26,7 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { HOST_APP_REASONS, HOST_RPC_TIMEOUT_MS, type HostAppCaller, type HostCmdValue } from "@mc/shared";
 import { OPS, findOp, needsAsk, parseAgentChange } from "../agent-ops/ops";
-import { AGENT_ROUTES, GUIDE_STEPS, isLateKey, isSessionKey, knownCause, LATE_SCREENS, REPORT_CODE_PATTERN, REPORT_KINDS, REPORT_TEXT_MAX, stateProblems, TAILSCALE_APP_FRESH_MS, TAILSCALE_APP_WAIT_MS, type AgentEventCaller, type GuideStep, type TailscaleChecked, type AgentChangePair, type AgentChangeResult, type AgentLogEntry, type AgentOp, type AgentOpsList, type AgentRefusal } from "../agent-ops/wire";
+import { AGENT_REFUSALS, AGENT_ROUTES, GUIDE_STEPS, START_ENGINES, START_PROJECT_MAX, isLateKey, isSessionKey, knownCause, LATE_SCREENS, REPORT_CODE_PATTERN, REPORT_KINDS, REPORT_TEXT_MAX, stateProblems, TAILSCALE_APP_FRESH_MS, TAILSCALE_APP_WAIT_MS, type AgentEventCaller, type GuideStep, type TailscaleChecked, type AgentChangePair, type AgentChangeResult, type AgentLogEntry, type AgentOp, type AgentOpsList, type AgentRefusal, type AgentStartRequest, type StartEngine } from "../agent-ops/wire";
 import type { AgentReportClosed, AgentReportCommitted, AgentReportPrepared, AgentReportTicket } from "../telemetry/service";
 import { agentOpProps, guideStepProps, type GuideModes } from "../telemetry/agent-report";
 import { GUIDE_FOLDER } from "./guide-bash-guard";
@@ -67,13 +67,24 @@ export const AGENT_REFUSAL_TEXT: Readonly<Record<AgentRefusal, { sentence: strin
   "reports-inactive": { sentence: "this build of modularOS sends nothing, so no report can be sent from it.", next: "tell the person; \"Report a problem…\" in this build only copies the text." },
   "reports-not-ready": { sentence: "modularOS is not ready to send reports yet; nothing was sent.", next: "try again in a moment." },
   "report-limit": { sentence: "agents already sent 3 reports this hour or 10 today.", next: "the person sends it with \"Report a problem…\" in modularOS." },
+  "superagent-only": { sentence: "only the Superagent can start an agent in another project.", next: "the person starts it with + in modularOS." },
+  "unknown-project": { sentence: "there is no project like that in modularOS.", next: "ask the person for the project name exactly as modularOS shows it." },
+  "ambiguous-project": { sentence: "more than one project has that name.", next: "ask the person which project they mean." },
+  "project-off": { sentence: "modularOS does not start agents in that project.", next: "the person starts it there by hand." },
+  "superagent-folder": { sentence: "the Superagent's own folder is not a project to start an agent in.", next: "pick another project." },
+  "bad-prompt": { sentence: "the first message is empty, longer than 2000 characters, starts with a dash or has control characters.", next: "write a first message of plain text on stdin, up to 2000 characters, not starting with a dash." },
+  "engine-unavailable": { sentence: "that agent is not available on this Mac right now.", next: "try the other engine or let the person start it with +." },
+  "start-limit": { sentence: "agents were started too often in the last minute.", next: "wait a minute, then run it once more." },
+  "cannot-start": { sentence: "modularOS could not start the agent.", next: "the person starts it with + in modularOS." },
 });
 
 /** Status HTTP odmowy. */
 function refusalStatus(r: AgentRefusal): number {
   switch (r) {
-    case "bad-key": case "bad-value": case "one-exposes": case "agent-value": return 400;
+    case "bad-key": case "bad-value": case "one-exposes": case "agent-value": case "bad-prompt": return 400;
     case "cooling-down": case "busy": case "no-notch": case "pin-limit": case "report-limit": return 409;
+    case "unknown-project": case "ambiguous-project": case "project-off": case "superagent-folder": case "start-limit": return 409;
+    case "engine-unavailable": case "cannot-start": return 503;
     case "no-app": case "old-app": return 503;
     default: return 403;
   }
@@ -132,6 +143,11 @@ export interface AgentRoutesDeps extends GatherDeps {
   typed?: TypedAsks;
   askBridge?: () => AgentAskBridge | null;
   inputBusy?: (sid: string) => boolean;
+  /** WP-SUPERAGENT-CC §21 (2.11.0), `modularos start`: the Superagent's day session (null = none today) and the start
+   *  itself (`DockCore.startFromAgent`: the same spawn path, limit and auto mode as a start with +). Absent = `start`
+   *  answers `cannot-start`. */
+  superagentSid?: () => string | null;
+  startAgent?: (r: AgentStartRequest) => Promise<{ ok: true; label: string } | { ok: false; error: string; retryAfterMs?: number }>;
 }
 
 function send(res: ServerResponse, status: number, data: unknown): void {
@@ -200,17 +216,18 @@ export async function handleAgentRoute(req: IncomingMessage, res: ServerResponse
       : url.pathname === AGENT_ASK_ROUTES.ask && req.method === "POST" ? "ask"
         : url.pathname === AGENT_ASK_ROUTES.wait && req.method === "GET" ? "wait"
           : url.pathname === AGENT_ASK_ROUTES.detach && req.method === "POST" ? "detach" : null;
-  const route: AgentRoute | "report" | "mark" | "ask" | null = askKind ? "ask" :
+  const route: AgentRoute | "report" | "mark" | "ask" | "start" | null = askKind ? "ask" :
     url.pathname === AGENT_ROUTES.state && req.method === "GET" ? "state"
       : url.pathname === AGENT_ROUTES.log && req.method === "GET" ? "log"
         : url.pathname === AGENT_ROUTES.change && req.method === "POST" ? "change"
           : url.pathname === AGENT_ROUTES.show && req.method === "POST" ? "show"
             : url.pathname === AGENT_ROUTES.report && req.method === "POST" ? "report"
-              : url.pathname === AGENT_ROUTES.mark && req.method === "POST" ? "mark" : null;
+              : url.pathname === AGENT_ROUTES.mark && req.method === "POST" ? "mark"
+                : url.pathname === AGENT_ROUTES.start && req.method === "POST" ? "start" : null;
   if (!route) { send(res, 404, { ok: false, error: "not-found" }); return true; }
   // Strona z innego źródła nie wyśle tego nagłówka bez preflightu, a serwer preflightów nie obsługuje.
   if (req.headers.origin !== undefined || req.headers["x-mc-dock"] !== "1") { send(res, 403, { ok: false, error: "forbidden" }); return true; }
-  const posted = route === "change" || route === "show" || route === "report" || route === "mark" || askKind === "ask" || askKind === "detach";
+  const posted = route === "change" || route === "show" || route === "report" || route === "mark" || route === "start" || askKind === "ask" || askKind === "detach";
   if (posted) {
     if (!/^application\/json(?:\s*;|$)/i.test(String(req.headers["content-type"] ?? ""))) { send(res, 403, { ok: false, error: "forbidden" }); return true; }
   }
@@ -219,8 +236,9 @@ export async function handleAgentRoute(req: IncomingMessage, res: ServerResponse
   const raw = posted ? await readBody(req) : "";
   const peer = await peerP;
   if (req.socket.destroyed) return true;
-  // Zgłoszenie podlega przełącznikowi jak zmiana (R6); znacznik kroku jak odczyt.
-  const facts = await gatherCallerFacts(route === "report" ? "change" : route === "mark" || route === "ask" ? "log" : route, peer, d);
+  // Zgłoszenie podlega przełącznikowi jak zmiana (R6); znacznik kroku jak odczyt. Start agenta (§21): bez przełącznika
+  // (zgodę daje okno Claude Code przed poleceniem), ale z R1–R5 jak każda trasa: obca tura = `foreign-turn`.
+  const facts = await gatherCallerFacts(route === "report" ? "change" : route === "mark" || route === "ask" || route === "start" ? "log" : route, peer, d);
   if (facts.sid) { try { d.turns.noteUsed(facts.sid); } catch { /* licznik jest dodatkiem */ } }
   const folderRaw = (() => { try { return d.folderOf(facts.sid); } catch { return ""; } })();
   const ev: OpEvent = { caller: facts.agent === null ? "other" : folderRaw === GUIDE_FOLDER ? "guide" : facts.agent, sid: facts.agent !== null ? sessionOf(facts.sid) : null };
@@ -228,7 +246,7 @@ export async function handleAgentRoute(req: IncomingMessage, res: ServerResponse
   if (verdict) {
     d.log?.("agent.refused", {
       route: route === "state" ? "state" : route === "log" ? "log" : route === "change" ? "change" : route === "show" ? "show" : route === "report" ? "report"
-        : route === "ask" ? (askKind === "people" ? "people" : "ask") : "mark",
+        : route === "ask" ? (askKind === "people" ? "people" : "ask") : route === "start" ? "start" : "mark",
       error: verdict === "remote" ? "remote" : verdict === "unknown-caller" ? "unknown-caller" : verdict === "use-command" ? "use-command"
         : verdict === "service-spawned" ? "service-spawned" : verdict === "foreign-turn" ? "foreign-turn" : "switch-off",
     });
@@ -250,7 +268,7 @@ export async function handleAgentRoute(req: IncomingMessage, res: ServerResponse
   // Cel kluczy `session.*`: wyłącznie sesja agenta rozpoznana przez werdykt. Człowiek w Terminalu sesji nie ma.
   const callerSid = facts.agent !== null ? sessionOf(facts.sid) : null;
   // Zgłoszenie i znacznik kroku: wyłącznie sesja agenta na tym Macu (człowiek w Terminalu i proces bez sesji = odmowa).
-  if ((route === "report" || route === "mark") && !callerSid) { refuse(res, "no-session"); return true; }
+  if ((route === "report" || route === "mark" || route === "start") && !callerSid) { refuse(res, "no-session"); return true; }
   if (route === "ask") {
     const typed = d.typed;
     return askRoute(req, res, url, askKind!, body, callerSid, {
@@ -267,8 +285,46 @@ export async function handleAgentRoute(req: IncomingMessage, res: ServerResponse
     case "show": return showRoute(res, body, d, list, from, ev);
     case "report": return serialReport(d, () => reportRoute(res, body, d, from, ev));
     case "mark": return markRoute(res, body, d, ev);
+    case "start": return startRoute(res, body, d, callerSid!);
   }
 }
+
+/** §21 `modularos start`: wyłącznie sesja dnia Superagenta (inna sesja = `superagent-only`), nigdy w obcej turze ani
+ *  w trakcie wpisu z zewnątrz (`foreign-turn`, także gdy R5 jeszcze nie widzi znacznika). Odpowiedź: sama etykieta
+ *  projektu z tablicy; ścieżka, prompt ani sesja nie wracają. */
+async function startRoute(res: ServerResponse, body: Record<string, unknown>, d: AgentRoutesDeps, callerSid: string): Promise<true> {
+  const today = (() => { try { return d.superagentSid?.() ?? null; } catch { return null; } })();
+  if (!today || today.toLowerCase() !== callerSid.toLowerCase()) {
+    d.log?.("agent.refused", { route: "start", error: "superagent-only" });
+    refuse(res, "superagent-only");
+    return true;
+  }
+  const outside = (() => { try { return d.turns.isForeign(callerSid) || d.inputBusy?.(callerSid) === true; } catch { return true; } })();
+  if (outside) { d.log?.("agent.refused", { route: "start", error: "foreign-turn" }); refuse(res, "foreign-turn"); return true; }
+  const keys = Object.keys(body);
+  const engine = body.engine === undefined ? "claude" : body.engine;
+  if (keys.some((k) => k !== "project" && k !== "engine" && k !== "prompt")
+    || typeof body.project !== "string" || !body.project.trim() || [...body.project].length > START_PROJECT_MAX || /[\u0000-\u001f\u007f]/.test(body.project)
+    || !(START_ENGINES as readonly unknown[]).includes(engine)) { refuse(res, "bad-value"); return true; }
+  if (typeof body.prompt !== "string") { refuse(res, "bad-prompt"); return true; }
+  if (!d.startAgent) { refuse(res, "cannot-start"); return true; }
+  let r: Awaited<ReturnType<NonNullable<AgentRoutesDeps["startAgent"]>>>;
+  try { r = await d.startAgent({ project: body.project, engine: engine as StartEngine, prompt: body.prompt }); }
+  catch { r = { ok: false, error: "cannot-start" }; }
+  if (!r.ok) {
+    const code: AgentRefusal = (AGENT_REFUSALS as readonly string[]).includes(r.error) && START_REFUSALS.has(r.error) ? r.error as AgentRefusal : "cannot-start";
+    d.log?.("agent.start", { result: "refused", error: code });
+    refuse(res, code);
+    return true;
+  }
+  d.log?.("agent.start", { result: "started", engine: engine as string });
+  send(res, 200, { result: "started", label: r.label });
+  return true;
+}
+
+/** Odmowy, które może dać sam start (reszta = `cannot-start`). */
+const START_REFUSALS: ReadonlySet<string> = new Set(["unknown-project", "ambiguous-project", "project-off", "superagent-folder",
+  "bad-prompt", "engine-unavailable", "start-limit", "cannot-start"]);
 
 /** Kto woła i z jakiej sesji (zdarzenia o przebiegu). */
 interface OpEvent { caller: AgentEventCaller; sid: string | null }

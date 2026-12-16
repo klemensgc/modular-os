@@ -228,7 +228,8 @@ private final class AskFlowHarness {
     lines += [RightThread.allowedWord("Nora", busy: false), RightThread.allowedWord("Nora", busy: true),
               MPPairFix.askUpdate(nora).button(name: "Nora"), MPPairFix.update.button(name: "Nora"), "Reconnect",
               MPPairFixCopy.askedUpdate("Nora"), RightPeopleFixCopy.failed, MPExecWait.tries,
-              MPExecWait.line(session: "docs", reason: "pending"), MPExecWait.line(session: "docs", reason: "draft")]
+              MPExecWait.line(session: "docs", reason: "pending"), MPExecWait.line(session: "docs", reason: "draft"),
+              MPExecWait.line(session: "docs", reason: "screen-unknown")]
     for s in ["active", "waiting-for-them", "update-needed", "unreachable"] {
       if let x = MPPairFixCopy.reconnected(.ok(try! JSONSerialization.data(withJSONObject: ["ok": true, "state": s])), name: "Nora") { lines.append(x) }
     }

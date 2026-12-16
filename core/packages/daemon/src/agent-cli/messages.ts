@@ -133,6 +133,8 @@ export const M = {
   }),
   reportEmpty: (): Say => ({ sentence: "the report has no text.", next: "write what you tried, what happened and what you expected, then run it again." }),
   reportTooLong: (max: number): Say => ({ sentence: `a report has at most ${max} characters.`, next: "shorten it to the steps and the result, then run it again." }),
+  startUsage: (): Say => ({ sentence: "start takes a project name and an optional --engine claude or codex.", next: "write the first message on stdin: modularos start PROJECT <<'P' … P." }),
+  startEmpty: (): Say => ({ sentence: "the first message is empty.", next: "write the first message on stdin: modularos start PROJECT <<'P' … P." }),
   unknownStep: (step: string): Say => ({ sentence: `there is no guide step named ${arg(step, "like that")}.`, next: "run modularos guide to see the steps." }),
   reportNotSent: (): Say => ({ sentence: "modularOS did not send the report.", next: "tell the person; they can send it themselves with \"Report a problem…\" in modularOS." }),
 
@@ -207,6 +209,16 @@ const REFUSALS: Record<AgentRefusal, Say> = {
     sentence: "agents already sent 3 reports this hour or 10 today from this Mac.",
     next: "do not send it now; the person can send it themselves with \"Report a problem…\" in modularOS.",
   },
+  // WP-SUPERAGENT-CC §21: `modularos start`.
+  "superagent-only": { sentence: "only the Superagent can start an agent in another project.", next: "tell the person to start it with + at the top of the screen." },
+  "unknown-project": { sentence: "modularOS has no project with that name.", next: "ask the person for the project name exactly as modularOS shows it." },
+  "ambiguous-project": { sentence: "more than one project has that name, so nothing was started.", next: "ask the person which project they mean." },
+  "project-off": { sentence: "modularOS does not start agents in that project.", next: "tell the person to start it there by hand." },
+  "superagent-folder": { sentence: "your own folder is not a project to start an agent in.", next: "pick one of the person's other projects." },
+  "bad-prompt": { sentence: "the first message is empty, longer than 2000 characters, starts with a dash or has control characters.", next: "write it on stdin as plain text of up to 2000 characters that does not start with a dash, then run it again." },
+  "engine-unavailable": { sentence: "that agent cannot be started on this Mac right now.", next: "try the other engine, or tell the person to start it with +." },
+  "start-limit": { sentence: "agents were started too often in the last minute, so nothing was started.", next: "wait a minute, then run it once more." },
+  "cannot-start": { sentence: "modularOS could not start the agent.", next: "tell the person to start it with + at the top of the screen." },
 };
 
 /** Ręczna droga dla człowieka: ekran operacji, gdy ma wiersz w aplikacji; inaczej zgłoszenie problemu. */

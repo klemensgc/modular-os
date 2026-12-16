@@ -7,7 +7,8 @@
     { "name": "busy", "route": "POST /api/superagent/session (the session works; the text stays with the sender)", "status": 409, "answer": { "ok": false, "error": "busy" } },
     { "name": "needs-you", "route": "POST /api/superagent/session (a window or a draft in the session waits for the person)", "status": 409, "answer": { "ok": false, "error": "needs-you" } },
     { "name": "needs-you", "route": "POST /api/superagent/session (2.10.2: the session's input in Terminal has text in it; nothing typed, the text stays with the sender)", "status": 409, "answer": { "ok": false, "error": "needs-you", "reason": "draft" } },
-    { "name": "unsafe-mode", "route": "POST /api/superagent/session (the session reports bypassPermissions, dontAsk, auto or acceptEdits; nothing typed)", "status": 409, "answer": { "ok": false, "error": "unsafe-mode" } },
+    { "name": "needs-you", "route": "POST /api/superagent/session (2.11.1: the session's Terminal screen can't be read; nothing typed, the text stays with the sender)", "status": 409, "answer": { "ok": false, "error": "needs-you", "reason": "screen-unknown" } },
+    { "name": "unsafe-mode", "route": "POST /api/superagent/session (the session reports bypassPermissions, dontAsk or acceptEdits, or auto when the service did not open it in auto; nothing typed)", "status": 409, "answer": { "ok": false, "error": "unsafe-mode" } },
     { "name": "mode-unknown", "route": "POST /api/superagent/session (no hook reported the mode; nothing typed)", "status": 409, "answer": { "ok": false, "error": "mode-unknown" } },
     { "name": "no-claude", "route": "POST /api/superagent/session (Claude Code is not installed; no window opened)", "status": 409, "answer": { "ok": false, "error": "no-claude" } },
     { "name": "bad-request", "route": "POST /api/superagent/session (a field is missing, too long, forbidden for this from, or prompt is not one of the list)", "status": 400, "answer": { "ok": false, "error": "bad-request", "field": "text" } },
@@ -16,6 +17,7 @@
     { "name": "superagent-session-unavailable", "route": "GET|POST /api/superagent/session (the P3 hook is missing)", "status": 501, "answer": { "ok": false, "error": "superagent-session-unavailable" } },
     { "name": "host-error", "route": "POST /api/superagent/session (Terminal.app refused: Automation not allowed; the text stays with the sender)", "status": 502, "answer": { "ok": false, "error": "host-error", "reason": "tcc" } },
     { "name": "advisor-paused", "route": "POST /api/superagent/session from advisor (§16.5: the advisor is turned off or in state paused-changed, paused-unread, paused-paths or broken; nothing written)", "status": 409, "answer": { "ok": false, "error": "advisor-paused" } },
+    { "name": "message-unknown", "route": "POST /api/superagent/session from people with inboxId (§19, 2.10.4: no such message, a message of another pair, or not a message from a person; nothing written)", "status": 409, "answer": { "ok": false, "error": "message-unknown" } },
     { "name": "advisor-unknown", "route": "POST /api/superagent/session from advisor (§16.5: no advisor with this id; nothing written)", "status": 409, "answer": { "ok": false, "error": "advisor-unknown" } }
   ]
 }

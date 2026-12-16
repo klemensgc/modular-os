@@ -71,6 +71,12 @@ struct WidgetActions {
   var answerOption: (_ agentId: String, _ options: [Int], _ requestId: String?) -> Void = { _, _, _ in }
   /// Wiersz głosu: dyktowanie odpowiedzi dla agenta.
   var answerVoice: (_ agentId: String, _ requestId: String?) -> Void = { _, _ in }
+  /// Pytanie wieloczęściowe: „Back” do poprzedniej części tej decyzji.
+  var answerBack: (_ agentId: String, _ requestId: String?) -> Void = { _, _ in }
+  /// Pytanie wieloczęściowe: wybór w części `step` (ta, która stała na karcie przy kliknięciu).
+  var answerPart: (_ agentId: String, _ options: [Int], _ requestId: String?, _ step: Int) -> Void = { _, _, _, _ in }
+  /// Pytanie wieloczęściowe: „Send” kompletu ze szkicu, kliknięty w części `step`.
+  var answerSend: (_ agentId: String, _ requestId: String?, _ step: Int) -> Void = { _, _, _ in }
   var permission: (_ agentId: String, _ allow: Bool, _ requestId: String?) -> Void = { _, _, _ in }
   /// Ramki linii (układ `WidgetView.space`): najechanie i prawy klik.
   var rowFrames: (_ frames: [String: CGRect]) -> Void = { _ in }
@@ -85,23 +91,19 @@ struct WidgetActions {
   /// WIDGET-R4: przycisk Glauki (start / stop rozmowy głosem).
   var glauka: () -> Void = {}
 
-  // „+” przy kropkach: nowy agent (`WidgetPlus`, MOCore). Agenta uruchamia wyłącznie `plusStart` (przycisk „Start”)
-  // i `plusSubmit` (Enter w polu), gdy głównym przyciskiem jest „Start”; reszta nigdy.
+  // „+” przy kropkach: nowy agent albo wiadomość do Superagenta (`WidgetPlus`, MOCore). Agenta uruchamia wyłącznie
+  // `plusStart` (kliknięcie „Start”); Enter (`plusSubmit`) wysyła tylko do Superagenta, nigdy nie uruchamia agenta.
   /// Klik w „+” w pasie: pole albo zamknięcie.
   var plus: () -> Void = {}
   /// Pole otwarte (znak „+” jaśniejszy).
   var plusOpen: () -> Bool = { false }
   var plusType: (_ text: String) -> Void = { _ in }
-  /// Wybór folderu (`true`) albo narzędzia (`false`): zwykłe menu pod kursorem.
+  /// Wybór celu (`true`: „Superagent” i foldery) albo narzędzia (`false`): zwykłe menu pod kursorem.
   var plusMenu: (_ folders: Bool) -> Void = { _ in }
-  /// „Prepare” (pole wyboru zaznaczone): prośba do superagenta.
-  var plusPrepare: () -> Void = {}
-  /// Pole wyboru „Add context from my other agents” (klik w znacznik albo w napis).
-  var plusAssist: () -> Void = {}
-  /// Enter w polu: to samo co główny przycisk („Start” albo „Prepare”).
+  /// „Send” (cel „Superagent”): tekst do sesji dnia Superagenta.
+  var plusSend: () -> Void = {}
+  /// Enter w polu: wysyłka do Superagenta albo „Start” pola przewodnika; przy folderze nic.
   var plusSubmit: () -> Void = {}
-  var plusEdit: () -> Void = {}
-  var plusShowMore: () -> Void = {}
   /// „Cancel” i Esc.
   var plusCancel: () -> Void = {}
   /// „Start” — jedyna akcja, która uruchamia agenta.

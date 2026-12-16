@@ -262,7 +262,6 @@ struct UsageOfferAppTests {
   /// Otwarte pole „+” przy wcięciu: karta czeka.
   @Test func otwartePolePlusWstrzymujeKarte() {
     let r = Rig()
-    r.c.plus.loadAssist = { false }
     r.c.plus.openExample("Sam's example")
     #expect(r.c.plus.state.open)
     r.showCard()
@@ -333,8 +332,6 @@ extension HubAddFolderTests {
     let d = PlusAgentDriver()
     d.poster = { svc }
     d.deliver = { $0() }
-    d.loadAssist = { false }
-    d.saveAssist = { _ in }
     d.codexOn = { false }
     d.pickFolder = { _ in Issue.record("systemowy wybór folderu w polu przewodnika") }
     d.openSuperagent = { req, prompt, poster, done in GuideLaunch.run(req, prompt: prompt, poster: poster, done: done) }
@@ -383,8 +380,6 @@ extension HubAddFolderTests {
     let d = PlusAgentDriver()
     d.poster = { svc }
     d.deliver = { $0() }
-    d.loadAssist = { false }
-    d.saveAssist = { _ in }
     d.codexOn = { false }
     var s = HubController.Sources()
     s.agentSwitchOn = { switchOn }

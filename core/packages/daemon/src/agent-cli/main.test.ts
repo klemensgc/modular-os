@@ -185,6 +185,8 @@ test("kod 3, 2 i 6 dla każdej klasy odmowy usługi", async () => {
     "remote": 3, "unknown-caller": 3, "use-command": 3, "service-spawned": 3, "foreign-turn": 3, "switch-off": 3, "cooling-down": 3,
     "busy": 3, "no-notch": 3, "agent-value": 2, "bad-key": 2, "bad-value": 2, "one-exposes": 2, "no-app": 6, "old-app": 6,
     "no-session": 3, "pin-limit": 3, "reports-off": 3, "reports-inactive": 3, "reports-not-ready": 3, "report-limit": 3,
+    "superagent-only": 3, "unknown-project": 2, "ambiguous-project": 2, "project-off": 3, "superagent-folder": 3, "bad-prompt": 2,
+    "engine-unavailable": 3, "start-limit": 3, "cannot-start": 3,
   };
   assert.deepEqual(Object.keys(want).sort(), [...AGENT_REFUSALS].sort());
   for (const error of AGENT_REFUSALS) {
@@ -769,6 +771,39 @@ test("mark: krok z listy idzie do usługi; nieznany krok = kod 2 bez połączeni
     assert.equal(r.code, 2, argv.join(" "));
     assert.equal(agentCalls(r.seen).length, 0);
     assert.ok(!r.err.includes("ZNACZNIK"));
+  }
+});
+
+test("start (§21): pierwsza wiadomość ze stdin (nigdy argv), jedna linia started: <projekt>; złe użycie = kod 2 bez połączenia; odmowy usługi z własnym zdaniem", async () => {
+  const stdin = (t: string) => ({ stdin: async () => t });
+  const ok = await withService(() => ({ body: { result: "started", label: "Landing" } }), ["start", "Landing"], stdin("fix the totals\n"));
+  assert.deepEqual([ok.code, ok.out], [0, "started: Landing\n"]);
+  assert.deepEqual(agentCalls(ok.seen), [{ method: "POST", url: "/api/agent/start", body: { project: "Landing", engine: "claude", prompt: "fix the totals\n" } }]);
+  const codex = await withService(() => ({ body: { result: "started", label: "Landing" } }), ["start", "--engine", "codex", "Landing"], stdin("x"));
+  assert.equal((agentCalls(codex.seen)[0]!.body as { engine: string }).engine, "codex");
+  // Te same kształty co strażnik (`startHeredocFirst`): --engine przed albo po projekcie, --engine=X, nazwa z apostrofem.
+  for (const argv of [["start", "Landing", "--engine", "codex"], ["start", "--engine=codex", "Landing"], ["start", "Landing", "--engine=codex"]]) {
+    const r = await withService(() => ({ body: { result: "started", label: "Landing" } }), argv, stdin("x"));
+    assert.deepEqual(agentCalls(r.seen)[0]!.body, { project: "Landing", engine: "codex", prompt: "x" }, argv.join(" "));
+  }
+  const apos = await withService(() => ({ body: { result: "started", label: "Nora's site" } }), ["start", "Nora's site"], stdin("x"));
+  assert.deepEqual([apos.code, apos.out, (agentCalls(apos.seen)[0]!.body as { project: string }).project], [0, "started: Nora's site\n", "Nora's site"]);
+  // Etykieta z usługi spoza wzoru (ścieżka) nie wychodzi: zostaje nazwa podana przez agenta.
+  const odd = await withService(() => ({ body: { result: "started", label: "/Users/x/secret" } }), ["start", "Landing"], stdin("x"));
+  assert.equal(odd.out, "started: Landing\n");
+  for (const [argv, input] of [[["start"], "x"], [["start", "Landing", "fix", "it"], "x"], [["start", "Landing", "--engine", "gpt"], "x"],
+    [["start", "Landing"], "   \n"], [["start", "x".repeat(65)], "x"],
+    [["start", "--engine", "codex", "Landing", "--engine", "claude"], "x"], [["start", "--engine=codex", "Landing", "--engine=codex"], "x"],
+    [["start", "-Landing"], "x"], [["start", "--engine"], "x"]] as const) {
+    const r = await withService(() => ({ body: { result: "started", label: "Landing" } }), [...argv], stdin(input));
+    assert.equal(r.code, 2, argv.join(" "));
+    assert.equal(agentCalls(r.seen).length, 0, argv.join(" "));
+    assert.ok(!r.err.includes("fix"), "tekst nie wraca");
+  }
+  for (const [error, code] of [["superagent-only", 3], ["foreign-turn", 3], ["start-limit", 3], ["unknown-project", 2], ["superagent-folder", 3]] as const) {
+    const r = await withService(() => ({ status: 409, body: { ok: false, error, sentence: "service text", next: "service step" } }), ["start", "Landing"], stdin("SECRET-PROMPT"));
+    assert.equal(r.code, code, error);
+    assert.ok(!r.err.includes("SECRET-PROMPT") && !r.err.includes("service text"), error);
   }
 });
 

@@ -319,11 +319,18 @@ struct RightSurfaceMessageActions {
 }
 
 extension RightSurfaceMessageActions {
-  /// Spięcie z panelem karty: `messageRun`, a gdy karta nie ma już pytania, zamknięcie. Jedna droga dla okna i uprzęży.
-  static func over(_ panel: @escaping () -> MultiplayerPanel?, close: @escaping () -> Void) -> RightSurfaceMessageActions {
+  /// Spięcie z panelem karty: `messageRun`, a gdy karta nie ma już pytania, zamknięcie. „Ask my agent” i „Open” przy
+  /// jego zdaniu (§19) idą do trasy sesji dnia (`askAgent`, `openAgent`), nie do panelu. Jedna droga dla okna i uprzęży.
+  static func over(_ panel: @escaping () -> MultiplayerPanel?, close: @escaping () -> Void,
+                   askAgent: @escaping () -> Void = {}, openAgent: @escaping () -> Void = {}) -> RightSurfaceMessageActions {
     RightSurfaceMessageActions(run: { a in
-      guard let p = panel() else { return }
-      if p.messageRun(a) == .close { close() }
+      switch a {
+      case .askAgent: askAgent()
+      case .openAgent: openAgent()
+      default:
+        guard let p = panel() else { return }
+        if p.messageRun(a) == .close { close() }
+      }
     })
   }
 }
@@ -421,6 +428,23 @@ struct RightSurfaceMessageCard: View {
       Text(verbatim: t).font(WidgetUI.sans(T.small)).foregroundStyle(color(tone))
         .fixedSize(horizontal: false, vertical: true)
         .frame(width: room, alignment: .leading)
+    case let .agentLine(t, tone, open, _):
+      // „Sent to your Superagent · Open” albo odmowa (§19): jak zdanie pod polem w People; „Open” tylko kursorem.
+      HStack(alignment: .firstTextBaseline, spacing: 4) {
+        Text(verbatim: t).font(WidgetUI.sans(T.small)).foregroundStyle(color(tone))
+          .fixedSize(horizontal: false, vertical: true)
+        if open {
+          Text(verbatim: "·").font(WidgetUI.sans(T.small)).foregroundStyle(WidgetUI.dim)
+          Button { actions.run(.openAgent) } label: {
+            Text(verbatim: PeopleCompose.open).font(WidgetUI.sans(T.small, .semibold)).foregroundStyle(WidgetUI.tx2)
+          }
+          .buttonStyle(.plain)
+          .focusable(RightQuestion.takesKeyboardFocus(message: .openAgent))
+          .help("Open your Superagent")
+        }
+        Spacer(minLength: 0)
+      }
+      .frame(width: room, alignment: .leading)
     case let .field(text, placeholder, arrow, lit, textHeight, shown):
       field(text, placeholder: placeholder, arrow: arrow, lit: lit, textHeight: textHeight, shown: shown, height: p.height)
     case let .buttons(rows, note):
@@ -532,10 +556,17 @@ struct RightSurfaceMessageCard: View {
                      height: CGFloat) -> some View {
     HStack(alignment: .center, spacing: 8) {
       Group {
+        // Kursor (jak pole w People) wtedy, gdy pisanie z okna trafia do tego pola (`screen.caret`).
         if text.isEmpty {
-          Text(verbatim: placeholder).font(WidgetUI.sans(T.body)).foregroundStyle(WidgetUI.dim).lineLimit(1)
+          HStack(alignment: .firstTextBaseline, spacing: 0) {
+            if screen.caret { Rectangle().fill(WidgetUI.tx).frame(width: 1.5, height: 15) }
+            Text(verbatim: placeholder).font(WidgetUI.sans(T.body)).foregroundStyle(WidgetUI.dim).lineLimit(1)
+              .padding(.leading, screen.caret ? 2 : 0)
+          }
         } else {
-          Text(verbatim: text).font(WidgetUI.sans(T.body)).foregroundStyle(WidgetUI.tx)
+          (Text(verbatim: text).foregroundColor(WidgetUI.tx)
+            + Text(verbatim: screen.caret ? "▏" : "").foregroundColor(WidgetUI.tx))
+            .font(WidgetUI.sans(T.body))
             .fixedSize(horizontal: false, vertical: true)
         }
       }

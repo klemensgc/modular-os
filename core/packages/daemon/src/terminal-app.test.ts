@@ -103,6 +103,13 @@ test("screenPromptState: pusty edytor, szkic, edytor wieloliniowy (wklejka), bra
   assert.equal(screenPromptState(["──────────", "❯ ", "", "──────────"]), "draft", "pusta pierwsza linia, ale edytor ma dwie");
   assert.equal(screenPromptState(["Czy pozwolić?", "❯ 1. Yes", "  2. No"]), "unknown", "dialog bez ramki edytora");
   assert.equal(screenPromptState(["coś"]), "unknown");
+  // 2.11.1: Claude Code 2.1.347 z `-n` rysuje nazwę sesji w górnej ramce edytora.
+  const top = "─".repeat(96) + " Superagent", bottom = "─".repeat(107), foot = "  ⏵⏵ auto mode on (shift+tab to cycle)";
+  assert.equal(screenPromptState([top, "❯", bottom, foot]), "empty", "ramka z nazwą sesji");
+  assert.equal(screenPromptState([top, "❯ szkic", bottom, foot]), "draft");
+  assert.equal(screenPromptState([top, "❯ linia 1", "  linia 2", bottom]), "draft");
+  assert.equal(screenPromptState([top, "Do you want to proceed?", "❯ 1. Yes", "  2. No"]), "unknown", "dialog pod ramką z nazwą");
+  assert.equal(screenPromptState(["Superagent", "❯", "Superagent"]), "unknown", "sam tekst to nie ramka");
 });
 
 test("readTab: CRLF/CR, dopełnienie pustymi liniami, ostatnie 40; puste linie wewnątrz zostają", async () => {
@@ -405,7 +412,7 @@ test("skrypty kompilują się (osacompile, bez uruchamiania; tylko macOS z Termi
   }
 });
 
-test("WP-SUPERAGENT-CC §2.3: resumeCommand z trybem manual, profilem, nazwą i linią; resumeOrStartCommand = -r || --session-id w grupie", () => {
+test("WP-SUPERAGENT-CC §2.3: resumeCommand z trybem manual albo auto (§21), profilem, nazwą i linią; resumeOrStartCommand = -r || --session-id w grupie", () => {
   const sid = "6f1c2a9e-8d43-4b7e-9a51-0c2f6e7d1b10";
   const opts = { prompt: "[from the owl] hi", name: "Superagent · 14.12", mode: "manual" as const, settings: "/Users/x/.modular-context/superagent/settings.json" };
   assert.equal(resumeCommand("/Users/x/modularOS-guide", "/bin/claude", sid, opts),
@@ -415,11 +422,13 @@ test("WP-SUPERAGENT-CC §2.3: resumeCommand z trybem manual, profilem, nazwą i 
   // Oba człony z tym samym sid; bez bypass i bez dontAsk w żadnej postaci.
   assert.equal(both.split(sid).length - 1, 2);
   assert.ok(!/bypass|dontAsk|dangerously|auto/.test(both));
+  // §21: auto przy Claude Code z tym trybem (sesja dnia Superagenta).
+  assert.equal(resumeCommand("/tmp", "/bin/claude", sid, { mode: "auto" }), `cd '/tmp' && '/bin/claude' -r ${sid} --permission-mode auto`);
   // Złe dane: prompt z „-” na początku, znak sterujący, ścieżka profilu względna, tryb inny niż manual.
   assert.equal(resumeCommand("/tmp", "/bin/claude", sid, { prompt: "-p x" }), null);
   assert.equal(resumeCommand("/tmp", "/bin/claude", sid, { name: "a\nb" }), null);
   assert.equal(resumeCommand("/tmp", "/bin/claude", sid, { settings: "rel/settings.json" }), null);
-  assert.equal(resumeCommand("/tmp", "/bin/claude", sid, { mode: "auto" as never }), null);
+  for (const m of ["bypassPermissions", "dontAsk", "acceptEdits", "AUTO", "plan"]) assert.equal(resumeCommand("/tmp", "/bin/claude", sid, { mode: m as never }), null, m);
   assert.equal(resumeOrStartCommand("/tmp", "/bin/claude", "not-a-uuid", opts), null);
   // spawnCommand: codex nigdy z trybem ani profilem.
   assert.equal(spawnCommand("/tmp", "/bin/codex", "codex", null, "x", null, "manual"), null);

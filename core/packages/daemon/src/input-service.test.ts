@@ -771,6 +771,30 @@ test("faza 2: drugi do script — changed / timeout", async () => {
 
 const HINT_SCREEN = [FRAME, '❯ Try "how does notes-summary.md" work?"', FRAME, FOOTER];
 
+/** Claude Code 2.1.347 z `-n` (sesja dnia Superagenta): nazwa sesji w górnej ramce edytora (błąd 2.11.0). */
+const LABELED_EMPTY = [FRAME + " Superagent", "❯", FRAME, "  ⏵⏵ auto mode on (shift+tab to cycle)"];
+
+test("2.11.1 Terminal.app: ramka z nazwą sesji i pusty edytor → sent; tekst pod nią → draft; nieczytelny ekran → screen-unknown (nie draft)", async () => {
+  const h = await ready();
+  h.ta.screen = LABELED_EMPTY;
+  h.ta.after = [LABELED_EMPTY];
+  const r = await h.send({ target: `c:${T1}` });
+  assert.deepEqual([r.outcome, r.reason, h.ta.sends.length], ["sent", undefined, 1]);
+  assert.equal(h.ta.sends[0].expected, LABELED_EMPTY.join("\n"));
+  for (const [name, screen, reason] of [
+    ["szkic pod ramką z nazwą", [FRAME + " Superagent", "❯ coś wpisałem", FRAME, FOOTER], "draft"],
+    ["szkic wieloliniowy pod ramką z nazwą", [FRAME + " Superagent", "❯ linia 1", "  linia 2", FRAME, FOOTER], "draft"],
+    ["dialog uprawnień", ["Do you want to proceed?", "❯ 1. Yes", "  2. No"], "screen-unknown"],
+    ["prompt powłoki", ["you@mac ~ %", "❯"], "screen-unknown"],
+    ["bez ramki i bez ❯", ["coś"], "screen-unknown"],
+  ] as const) {
+    const g = await ready();
+    g.ta.screen = [...screen];
+    const x = await g.send({ target: `c:${T1}` });
+    assert.deepEqual([x.outcome, x.reason, g.ta.sends.length], ["refused", reason, 0], name);
+  }
+});
+
 test("świeża sesja: podpowiedź `❯ Try \"…\"` = gotowa (sent); sesja z historią → draft", async () => {
   const h = await ready();
   h.ta.screen = HINT_SCREEN;
@@ -941,8 +965,8 @@ test("WP-SUPERAGENT-CC P3-N7: caller peer-answer is always refused (no paste, no
 });
 
 /** Sesja T1 (Terminal.app) z trybem z hooka; `undefined` = hook bez pola `permission_mode`. */
-async function superReady(mode: string | null | undefined): Promise<H> {
-  const h = await harness();
+async function superReady(mode: string | null | undefined, over: Partial<InputServiceDeps> = {}): Promise<H> {
+  const h = await harness(over);
   h.store.dispatch({ kind: "session.start", sid: T1, agent: "claude", at: NOW - 5000, cwd: "/p", source: "startup",
     ...(mode !== undefined ? { permissionMode: mode } : {}) } as never);
   for (const sid of [T2, H1]) h.hook("session.start", sid, NOW - 5000);
@@ -984,6 +1008,28 @@ test("WP-SUPERAGENT-CC P3-N2: caller superagent never types into a session in an
     const r = await h.send(SUPER("[from me in People · thread with Sam] hi"));
     assert.deepEqual([r.outcome, r.reason], ["refused", reason], String(mode));
     assert.equal(h.ta.sends.length, 0, String(mode));
+  }
+});
+
+test("WP-SUPERAGENT-CC §21: auto only for the Superagent's day session opened in auto (superagentAuto); any other session in auto stays unsafe-mode", async () => {
+  // No dep (as before 2.11.0) and a dep that says no: auto = unsafe-mode, nothing typed.
+  for (const over of [{}, { superagentAuto: () => false }, { superagentAuto: (sid: string) => sid === T2 },
+    { superagentAuto: () => { throw new Error("down"); } }] as Partial<InputServiceDeps>[]) {
+    const h = await superReady("auto", over);
+    const r = await h.send(SUPER("[from the owl] hi"));
+    assert.deepEqual([r.outcome, r.reason], ["refused", "unsafe-mode"]);
+    assert.equal(h.ta.sends.length, 0);
+  }
+  // The day session in auto: typed like default.
+  const seen: string[] = [];
+  const h = await superReady("auto", { superagentAuto: (sid) => { seen.push(sid); return sid === T1; } });
+  assert.equal((await h.send(SUPER("[from the owl] hi"))).outcome, "sent");
+  assert.deepEqual(h.ta.sends.map((x) => x.text), ["[from the owl] hi"]);
+  assert.ok(seen.includes(T1));
+  // The dep never widens other unsafe modes.
+  for (const mode of ["bypassPermissions", "dontAsk", "acceptEdits"]) {
+    const x = await superReady(mode, { superagentAuto: () => true });
+    assert.equal((await x.send(SUPER("[from the owl] hi"))).reason, "unsafe-mode", mode);
   }
 });
 

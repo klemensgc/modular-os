@@ -525,9 +525,6 @@ export interface DockServerHooks {
   /** WP-SUPERAGENT-CC §10.3: the field `superagentSession` of `GET /api/agents` (the shape of `GET
    *  /api/superagent/session` without `ok`; null = no session today). Absent = no field (an older service). */
   superagentSnapshot?: () => Record<string, unknown> | null;
-  /** WP-SUPERAGENT-CC §16.2 Prepare: `Stop` of the profile `superagent` (http hook) with `last_assistant_message`. The
-   *  text lives only in this call (never stored, logged or written). Absent = the route answers `{}` and does nothing. */
-  superagentStop?: (sid: string, text: unknown) => void;
   /** „Hide” przy wcięciu: wyciszenie sesji ukrytego agenta (`POST /api/agents/mute`; DockCore: `r3.mutes`). */
   r3?: { readonly mutes: SessionMutes };
   /** Hide this row until its group changes. False when the row is unknown. */
@@ -729,7 +726,8 @@ const HOOK_ROUTES = new Set(["/hook/observe", "/hook/observe-lite", "/hook/decid
 export const SUPERAGENT_SESSION_ROUTE = "/api/superagent/session";
 /** WP-SUPERAGENT-CC §4.5: `UserPromptSubmit` of the profile `superagent` (http). */
 export const SUPERAGENT_PROMPT_HOOK = "/hook/superagent-prompt";
-/** WP-SUPERAGENT-CC §16.2: `Stop` of the profile `superagent` (http), the answer to a Prepare request. */
+/** WP-SUPERAGENT-CC §16.2 → §21 (2.11.0): the old `Stop` hook of the profile `superagent` (Prepare, removed). A day
+ *  session opened by 2.10.x still calls it until its day ends: the route answers `{}` and reads nothing. */
 export const SUPERAGENT_STOP_HOOK = "/hook/superagent-stop";
 /** Etap 4: the `PreSkillShellCommand` hook that `modularos /ask` installs (never a hook of the hooks installer). */
 export const ASK_TYPED_ROUTE = "/ask/typed";
@@ -1365,20 +1363,15 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
     return;
   }
   if (req.method === "POST" && url.pathname === SUPERAGENT_STOP_HOOK) {
-    // WP-SUPERAGENT-CC §16.2 Prepare: `Stop` of the day session. The same guard as `/hook/superagent-prompt`; always
-    // `200 {}` (never `decision`). The service never opens `transcript_path`: only `last_assistant_message` is read,
-    // and only by the session (its own sid, a waiting Prepare request).
+    // WP-SUPERAGENT-CC §21 (2.11.0): Prepare is gone. A day session opened by 2.10.x still has this `Stop` hook in its
+    // profile until its day ends; the same guard as `/hook/superagent-prompt`, the body is drained and never read,
+    // always `200 {}` (never `decision`), so the old session sees no hook error.
     if (origin !== undefined || req.headers["x-mc-dock"] !== "1"
       || !/^application\/json(?:\s*;|$)/i.test(String(req.headers["content-type"] ?? ""))) {
       send(res, 403, "text/plain; charset=utf-8", "Forbidden");
       return;
     }
-    const raw = await readHookBody(req, HOOK_MAX_BODY);
-    let o: Record<string, unknown> | null = null;
-    try { o = raw === null ? null : JSON.parse(raw) as Record<string, unknown>; } catch { o = null; }
-    if (o && typeof o === "object" && !Array.isArray(o) && o.hook_event_name === "Stop" && typeof o.session_id === "string" && hooks.superagentStop) {
-      try { hooks.superagentStop(o.session_id, o.last_assistant_message); } catch { /* Prepare is an extra */ }
-    }
+    await readHookBody(req, HOOK_MAX_BODY);
     sendJson(res, 200, {});
     return;
   }

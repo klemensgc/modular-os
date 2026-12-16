@@ -331,3 +331,7 @@ export const AGENT_TRACE_LINE_MAX = 160;
  *  final `result` event alone stays under AGENT_STDOUT_MAX; any other event over AGENT_EVENT_MAX is skipped unread. */
 export const AGENT_STREAM_MAX = 16 * 1024 * 1024;
 export const AGENT_EVENT_MAX = 64 * 1024;
+/** 2.10.5: the checks of Claude Code before a run (`claude auth status`, `claude --version`): each at most this long,
+ *  and a passed check is kept this long per binary and its modification time (a queue does not check every time). */
+export const AGENT_CHECK_TIMEOUT_MS = 5_000;
+export const AGENT_CHECK_CACHE_MS = 5 * 60 * 1000;

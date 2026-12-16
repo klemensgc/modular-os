@@ -24,6 +24,9 @@
 //     rozwiniętą tarczą. Bez szkicu agenta (WP-SUPERAGENT-CC §16: „Draft with agent” i `draft.ts` usunięte; odpowiada
 //     człowiek). Wysyłka i odmowa to przyciski bez fokusu klawiatury (`takesKeyboardFocus(message:)`). Wysokość
 //     liczy się z tokenów i pomiaru tekstu; ponad `SurfaceTokens.maxHeight` dymki i pole przewijają się w środku.
+//     §19 (2.10.4): przy wiadomości od osoby (`ask-person`) trzeci przycisk „Ask my agent” (cichy jak Later, tylko
+//     klik): sesja dnia dostaje słowa z pola i wiadomość jako dane; pod przyciskami zdanie jak w People („Sent to your
+//     Superagent · Open” albo odmowa). Kursor w polu stoi wtedy, gdy pisanie trafia do pola (okno karty kluczowe).
 //     `RightQuestion.screen` (dawny rozkład wierszami) zostaje dla testów i ekranu w Ustawieniach.
 import CoreGraphics
 import Foundation
@@ -378,6 +381,10 @@ public enum RightMessageAction: Equatable, Sendable {
   case copy
   /// „Done”: karta się zamyka.
   case done
+  /// „Ask my agent” (§19): słowa z pola i ta wiadomość idą do sesji dnia Superagenta (tylko klik).
+  case askAgent
+  /// „Open” przy zdaniu po „Ask my agent”: samo otwarcie sesji dnia.
+  case openAgent
 }
 
 /// Przycisk karty wiadomości: słowo, akcja, wygląd i czy bierze fokus klawiatury (zgoda, wysyłka, odmowa i szkic nigdy).
@@ -444,6 +451,8 @@ public enum RightMessagePart: Equatable, Sendable {
   case field(text: String, placeholder: String, arrow: Bool, arrowLit: Bool, textHeight: CGFloat, shownHeight: CGFloat)
   /// Zdanie stanu.
   case note(String, MPTone, height: CGFloat)
+  /// Zdanie po „Ask my agent” (§19), z „Open” obok, gdy `open`.
+  case agentLine(String, MPTone, open: Bool, height: CGFloat)
   /// Rząd przycisków (zawija się niżej, gdy się nie mieści); `note` stoi obok w tym samym rzędzie.
   case buttons([[RightMessageButton]], note: String?)
 
@@ -452,7 +461,7 @@ public enum RightMessagePart: Equatable, Sendable {
     case let .identity(_, shown):
       return shown + 2 * RightMessageTokens.identityPadV
     case let .bubble(b): return b.height
-    case let .caption(_, _, h), let .note(_, _, h): return h
+    case let .caption(_, _, h), let .note(_, _, h), let .agentLine(_, _, _, h): return h
     case let .field(_, _, _, _, _, shown): return max(RightMessageTokens.fieldMin, shown + 2 * RightMessageTokens.fieldPadV)
     case let .buttons(rows, _):
       let n = CGFloat(max(1, rows.count))
@@ -516,6 +525,8 @@ public struct RightMessageScreen: Equatable, Sendable {
   public var parts: [RightMessagePart]
   public var height: CGFloat
   public var accessibility: String
+  /// Kursor w polu odpowiedzi albo powodu: pole stoi i pisanie z okna trafia do niego (fokus karty).
+  public var caret: Bool = false
 
   /// Przyciski karty w kolejności rysunku (do testów i opisu).
   public var buttons: [RightMessageButton] {
@@ -525,7 +536,7 @@ public struct RightMessageScreen: Equatable, Sendable {
   public var notes: [String] {
     parts.compactMap { p -> String? in
       switch p {
-      case let .note(t, _, _), let .caption(t, _, _): return t
+      case let .note(t, _, _), let .caption(t, _, _), let .agentLine(t, _, _, _): return t
       case let .buttons(_, n): return n
       default: return nil
       }
@@ -565,10 +576,18 @@ public enum RightMessage {
     return ("\(Int((Double(s) / 60).rounded(.up))) min", .dim)
   }
 
+  /// Rodzaje wiadomości od osoby do człowieka, przy których karta ma „Ask my agent” (§19; ta sama lista co
+  /// `MESSAGE_KINDS` usługi).
+  public static let askAgentKinds: Set<String> = ["ask-person"]
+  public static let askAgent = "Ask my agent"
+
   /// Karta z ekranu pytania (`MPQuestionState`) i szkicu tej wiadomości. Rozkład i wysokość liczy się tu; rysunek
-  /// stawia każdą część na wysokości z modelu, więc wyrysowana karta ma dokładnie `height`.
+  /// stawia każdą część na wysokości z modelu, więc wyrysowana karta ma dokładnie `height`. `focused` = pisanie z okna
+  /// trafia do karty (kursor w polu). `askAgent` = karta ma „Ask my agent” (wołający ma trasę sesji dnia), `agentLine` =
+  /// zdanie po ostatnim kliknięciu dla tej wiadomości.
   public static func screen(_ q: MPQuestionState, shieldOpen: Bool, now: Double, zone: TimeZone = .current, width: CGFloat,
-                            measure: RightMessageMeasure = estimate) -> RightMessageScreen {
+                            measure: RightMessageMeasure = estimate, focused: Bool = false,
+                            askAgent offered: Bool = false, agentLine line: PeopleAskMyAgentLine? = nil) -> RightMessageScreen {
     let T = RightMessageTokens.self
     let room = width - 2 * T.padSide
     let inText = room * T.bubbleShare - 2 * T.bubblePadH
@@ -596,6 +615,8 @@ public enum RightMessage {
     }
 
     var parts: [RightMessagePart] = []
+    /// Zdanie po „Ask my agent” stoi pod przyciskami, za zdaniem zapisu i „Try again”.
+    var agentLine: RightMessagePart?
     guard let c = q.card else {
       // Karta usługi jeszcze nie przyszła (albo czeka na status): bez niczego od osoby, samo zamknięcie.
       if let s = q.sentence { parts.append(note(RightQuestion.sentenceCase(s), q.sentenceTone)) }
@@ -666,6 +687,7 @@ public enum RightMessage {
         parts.append(field(q.reason, MultiplayerPane.fit("Reason for \(who) (optional)", "Reason (optional)", max: 40), arrow: false))
         parts.append(note("\(who) sees this line · 80 characters at most", .dim))
         parts.append(buttons([RightMessageButton("Decline", .sendDecline, .primary), RightMessageButton("Back", .back, .secondary)]))
+        out.caret = focused && !q.saving
       case let .reconfirm(masked, hits, _):
         parts.append(bubble(.draft, masked))
         parts.append(caption(hits > 1 ? "\(hits) values leave as [redacted:…]" : "Leaves as shown above", .amber))
@@ -674,7 +696,15 @@ public enum RightMessage {
       case .answer:
         parts.append(field(q.answer, replyPlaceholder, arrow: true))
         if q.answer.count > MultiplayerQuestionPane.answerMax { parts.append(note("Too long · 16,000 characters at most", .red)) }
-        parts.append(buttons([RightMessageButton("Decline", .decline, .secondary), RightMessageButton("Later", .later, .quiet)]))
+        // §19: „Ask my agent” obok Decline · Later (tylko wiadomość od osoby z parą; prośba do agenta ma własną kartę).
+        let asks = offered && askAgentKinds.contains(c.kind) && !(c.peerId ?? "").isEmpty
+        parts.append(buttons([RightMessageButton("Decline", .decline, .secondary), RightMessageButton("Later", .later, .quiet)]
+                             + (asks ? [RightMessageButton(askAgent, .askAgent, .quiet)] : [])))
+        if asks, let l = line {
+          let shown = l.open ? "\(l.text) · \(PeopleCompose.open)" : l.text
+          agentLine = .agentLine(l.text, l.tone, open: l.open, height: measure(shown, room, T.small))
+        }
+        out.caret = focused && !q.saving
       }
     }
     // Zdanie zapisu (wysyłka w drodze, odmowa usługi) i ponowienie po nieudanym zapisie.
@@ -688,6 +718,7 @@ public enum RightMessage {
         }
       }
     }
+    if let agentLine { parts.append(agentLine) }
     return finish(out, parts, width: width)
   }
 
@@ -754,7 +785,8 @@ extension RightQuestion {
   /// i ponowienie. Ani Enter, ani spacja ich nie naciśnie.
   public static func isConsent(message a: RightMessageAction) -> Bool {
     switch a {
-    case .sendReply, .decline, .sendAsShown, .sendDecline, .retry:
+    // §19: „Ask my agent” zaczyna pracę agenta, a „Open” obok jego zdania wysuwa okno sesji — oba tylko kursorem.
+    case .sendReply, .decline, .sendAsShown, .sendDecline, .retry, .askAgent, .openAgent:
       return true
     case .shield, .later, .edit, .back, .copy, .done:
       return false

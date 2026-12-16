@@ -1,15 +1,13 @@
-// „+” przy kropkach wcięcia, trasa w prawdziwym `WidgetController` i `PlusAgentDriver`. Usługa podmieniona na
-// nagrywający transport (nic nie wychodzi z procesu: ani plan, ani `POST /api/spawn`), geometria ekranu bez panelu
-// i okna, wybór folderu podmieniony, menu przechwycone zamiast pętli menu systemu.
+// „+” przy kropkach wcięcia (WP-SUPERAGENT-CC §21, 2.11.0), trasa w prawdziwym `WidgetController`
+// i `PlusAgentDriver`. Usługa podmieniona na nagrywający transport (nic nie wychodzi z procesu), geometria ekranu bez
+// panelu i okna, wybór folderu podmieniony, menu przechwycone zamiast pętli menu systemu.
 //   · „+” stoi na zewnętrznym końcu strony kropek, nie przesuwa kropek; w spoczynku niewidoczny i nie przyjmuje
 //     kliknięć, po rozwinięciu widoczny w tym samym miejscu; prawy klik w „+” nie ma menu (ani „Hide”);
-//   · klik w „+” otwiera pole z folderem domyślnym (projekt najświeższego własnego agenta);
-//   · domyślnie (pole wyboru odznaczone) „Start” i Enter uruchamiają od razu dosłowny tekst, bez modelu, raz;
-//   · pole wyboru „Add context from my other agents” jest pamiętane w ustawieniach (także po „restarcie”);
-//   · zaznaczone: „Prepare” (i Enter) pisze do sesji dnia Superagenta (`from:"plus"`, §16.2), wynik z pola `plus`
-//     w `GET` trasy (odczyt co 2 s na ręcznym zegarze testu) — i NIE uruchamia;
-//     zamknięcie i Cancel nie uruchamiają; agent startuje dopiero z „Start”, a podwójne „Start” daje jedno żądanie;
-//   · porażka modelu = karta z tekstem człowieka; błąd startu jednym zdaniem; pusta lista folderów ma „Choose folder…”.
+//   · klik w „+” otwiera pole z celem „Superagent” (pierwsza pozycja menu, domyślna przy każdym otwarciu), bez pola
+//     wyboru i bez narzędzia; „Send” i Enter piszą do sesji dnia (`{from:"plus", text}`), nigdy `POST /api/spawn`;
+//   · cel = folder: „Start” (tylko kliknięcie, przycisk nie bierze fokusu i nie ma skrótu) uruchamia od razu dosłowny
+//     tekst z `from:"plus"` i bez `permissionMode`, raz przy podwójnym kliknięciu; Enter i spacja nic nie robią;
+//   · odmowa Superagenta i błąd startu jednym zdaniem; pusta lista folderów ma „Choose folder…”.
 import AppKit
 import Foundation
 import Testing
@@ -17,7 +15,7 @@ import Testing
 @testable import moduleONE
 
 @MainActor
-@Suite("Wcięcie · „+” nowy agent")
+@Suite("Wcięcie · „+” Superagent albo nowy agent")
 struct PlusAgentAppTests {
   private static let now: Double = 50_000_000
   private static let screen = NotchScreenInfo(
@@ -26,60 +24,31 @@ struct PlusAgentAppTests {
     auxiliaryTopRight: CGRect(x: 848.5, y: 950, width: 663.5, height: 32))
 
   /// Transport usługi: zapisuje żądania; odpowiedź z `reply` (nil = żądanie wisi, `release` odpowiada później).
-  private final class Service: DaemonPoster, DaemonReader, @unchecked Sendable {
+  private final class Service: DaemonPoster, @unchecked Sendable {
     var calls: [(path: String, body: [String: Any])] = []
     var reply: (String, [String: Any]) -> LocalHTTPResult? = { _, _ in nil }
     var held: [@Sendable (LocalHTTPResult) -> Void] = []
-    /// Pole `plus` w `GET /api/superagent/session` (nil = brak prośby).
-    var plus: [String: Any]?
-    var gets = 0
-    /// Odczekania sterownika przed odczytem `plus` (ręczny zegar testu).
-    var timers: [() -> Void] = []
     func postJSON(path: String, body: Data, timeoutMs: Int, completion: @escaping @Sendable (LocalHTTPResult) -> Void) {
       let b = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
       calls.append((path, b))
       if let r = reply(path, b) { completion(r) } else { held.append(completion) }
     }
-    func getJSON(path: String, timeoutMs: Int, completion: @escaping @Sendable (LocalHTTPResult) -> Void) {
-      gets += 1
-      var o: [String: Any] = ["ok": true, "day": "2026-12-14", "state": "idle", "live": true]
-      o["plus"] = plus ?? NSNull()
-      completion(.response(status: 200, body: try! JSONSerialization.data(withJSONObject: o)))
-    }
-    /// Jeden krok zegara: wszystkie czekające odczekania.
-    func tick() { let t = timers; timers = []; t.forEach { $0() } }
     var spawns: [[String: Any]] { calls.filter { $0.path == "/api/spawn" }.map(\.body) }
-    var plans: [[String: Any]] { calls.filter { $0.path == "/api/superagent/session" && $0.body["from"] as? String == "plus" }.map(\.body) }
+    var asks: [[String: Any]] { calls.filter { $0.path == "/api/superagent/session" && $0.body["from"] as? String == "plus" }.map(\.body) }
   }
 
-  private static let plusId = "pl_3f9a0c1d2e4b"
-  /// Odpowiedź trasy na „Prepare”: wpis przyjęty, `plusId`.
-  private static let sent = json(200, #"{"ok":true,"result":"sent","viaFile":true,"plusId":"pl_3f9a0c1d2e4b"}"#)
-  private static func plus(_ state: String, text: String? = nil, reason: String? = nil, id: String = plusId) -> [String: Any] {
-    var o: [String: Any] = ["id": id, "project": "p_0123abcd", "state": state, "reason": reason ?? NSNull()]
-    if let text { o["text"] = text }
-    return o
-  }
+  /// Odpowiedź trasy sesji dnia na wiadomość z „+” (jak sowa, bez `plusId`).
+  private static let sent = json(200, #"{"ok":true,"result":"sent","viaFile":false,"sid":"s","day":"2026-12-16"}"#)
+  private static let spawned = json(200, #"{"ok":true,"spawnId":"s_1","provider":"claude","target":"obsidian","id":"p:9","project":{"id":"p_89abcdef","label":"notes"}}"#)
 
   private static func json(_ status: Int, _ s: String) -> LocalHTTPResult { .response(status: status, body: Data(s.utf8)) }
-  private static let prepared = "Write the changelog entry for the new pricing. Main is changing pricing-page.ts to three tiers, so read its diff first and describe only what ships. Release is in the middle of a build: don't touch the release branch."
 
-  /// Magazyn ustawień w pamięci (nigdy ustawienia aplikacji); ten sam obiekt w dwóch kontrolerach = „restart”.
-  private final class Settings: @unchecked Sendable {
-    var assist: Bool?
-  }
-
-  private func controller(projects: Bool = true, settings: Settings = Settings()) throws
-    -> (WidgetController, Service, NotchGeometry) {
+  private func controller(projects: Bool = true) throws -> (WidgetController, Service, NotchGeometry) {
     let c = WidgetController()
-    c.plus.loadAssist = { settings.assist ?? false }
-    c.plus.saveAssist = { settings.assist = $0 }
     c.hiddenAgents = WidgetHiddenAgentsStore(path: nil, nowMs: 0)
     c.commands = WidgetCommandClient { _, _, done in done(200, Data("{\"ok\":true}".utf8)) }
     let svc = Service()
     c.plus.poster = { svc }
-    c.plus.reader = { svc }
-    c.plus.after = { _, f in svc.timers.append(f) }
     c.plus.deliver = { $0() }
     c.plus.codexOn = { false }
     c.plus.pickFolder = { _ in Issue.record("systemowy wybór folderu bez prośby") }
@@ -88,6 +57,18 @@ struct PlusAgentAppTests {
     c.useGeometryForTests(g)
     c.received(snapshot(projects: projects))
     return (c, svc, g)
+  }
+
+  /// Pozycja menu celu o napisie `title` (ta sama, którą klika człowiek).
+  private func pick(_ c: WidgetController, _ title: String) throws {
+    let item = try #require(c.plusMenu(folders: true).items.first { $0.title == title })
+    try #require(item.target as? WidgetMenuTarget).fire()
+  }
+
+  /// Pozycja menu celu dla projektu `id` (napis z listy pola: ścieżka z „~” albo nazwa projektu).
+  private func pick(_ c: WidgetController, id: String) throws {
+    let label = try #require(c.plus.state.folders.first { $0.id == id }?.label)
+    try pick(c, label)
   }
 
   /// Main pracuje w ~/site (najświeższy), Notes bezczynny w ~/notes, Release czeka; kropki = agenci; Pinned przypięty.
@@ -196,19 +177,21 @@ struct PlusAgentAppTests {
     c.presentMenu = { m, _ in menus.append(m) }
     #expect(c.gesture(rightClick(at: p), at: p))
     #expect(menus.isEmpty)
-    // Klik w „+”: wcięcie rozwinięte z polem, foldery tylko z canSpawn, domyślnie projekt najświeższego agenta (Main).
+    // Klik w „+”: wcięcie rozwinięte z polem; cel domyślny „Superagent” (bez pola wyboru i bez narzędzia), foldery
+    // tylko z canSpawn.
     c.makeActions().plus()
     #expect(c.plus.state.open && c.plus.state.phase == .compose)
     #expect(c.machine.presentation == .expanded)
     #expect(c.store.plus?.open == true)
+    #expect(c.plus.state.toSuperagent && c.plus.state.primary == .send && !c.plus.state.showsProvider)
     #expect(c.plus.state.folders.map(\.id) == ["p_89abcdef", "p_0123abcd"])
-    #expect(c.plus.state.folder?.id == "p_0123abcd")
     #expect(!c.plus.state.codexAllowed)
-    // Menu folderu: foldery i na końcu „Choose folder…”; menu narzędzia bez Codexa ma samo Claude Code.
+    // Menu celu: pierwsza pozycja „Superagent” (zaznaczona), potem foldery i na końcu „Choose folder…”; menu narzędzia
+    // bez Codexa ma samo Claude Code.
     let folderMenu = c.plusMenu(folders: true)
     #expect(folderMenu.items.map { $0.isSeparatorItem ? "—" : $0.title }
-      == c.plus.state.folders.map(\.label) + ["—", WidgetPlusCopy.chooseFolder])
-    #expect(folderMenu.items.filter { $0.state == .on }.map(\.title) == [c.plus.state.folder?.label ?? "?"])
+      == [WidgetPlusCopy.superagent, "—"] + c.plus.state.folders.map(\.label) + ["—", WidgetPlusCopy.chooseFolder])
+    #expect(folderMenu.items.filter { $0.state == .on }.map(\.title) == [WidgetPlusCopy.superagent])
     #expect(c.plusMenu(folders: false).items.map(\.title) == ["Claude Code"])
     // Drugi klik w „+” zamyka bez żadnego żądania.
     c.makeActions().plus()
@@ -221,180 +204,172 @@ struct PlusAgentAppTests {
     #expect(svc.calls.isEmpty)
   }
 
-  @Test func agentStartujeWylacznieZeStartIRazPrzyPodwojnymKliknieciu() throws {
+  @Test func superagentDomyslnyEnterISendTylkoDoSesjiDnia() throws {
     let (c, svc, _) = try controller()
     svc.reply = { path, _ in path == "/api/superagent/session" ? Self.sent : nil }
     let a = c.makeActions()
     a.plus()
-    a.plusType("Write the changelog entry for the new pricing")
-    // Pole wyboru „Add context from my other agents”: zaznaczenie niczego nie wysyła, główny przycisk = Prepare.
-    a.plusAssist()
-    #expect(c.plus.state.primary == .prepare && svc.calls.isEmpty)
-    // Enter przy zaznaczonym polu wyboru = Prepare: wpis do sesji dnia (`from:"plus"`) — i żadnego startu.
+    #expect(c.plus.state.toSuperagent && c.plus.state.primary == .send && !c.plus.state.showsProvider)
+    // Pusty tekst: Send i Enter nic nie robią.
+    a.plusSend()
     a.plusSubmit()
-    #expect(svc.plans.count == 1)
-    #expect(svc.plans[0] as NSDictionary == ["from": "plus", "text": "Write the changelog entry for the new pricing",
-                                             "project": "p_0123abcd"] as NSDictionary)
-    #expect(!svc.calls.contains { $0.path == "/api/commander/plan" }, "bez planu komendanta")
-    #expect(c.plus.state.phase == .preparing && svc.gets == 0)
-    // Sesja jeszcze pisze: odczyt `plus` co 2 s, karta czeka.
-    svc.plus = Self.plus("waiting")
-    svc.tick()
-    #expect(svc.gets == 1 && c.plus.state.phase == .preparing && svc.timers.count == 1)
-    svc.plus = Self.plus("ready", text: Self.prepared)
-    svc.tick()
+    #expect(svc.calls.isEmpty)
+    a.plusType("What is left before the release?")
+    // Klik w „Start” przy Superagencie: nic.
+    a.plusStart()
+    #expect(svc.calls.isEmpty)
+    // Enter: wiadomość do sesji dnia jak sowa, bez projektu; nigdy `POST /api/spawn`.
+    a.plusSubmit()
+    #expect(svc.asks.count == 1)
+    #expect(svc.asks[0] as NSDictionary == ["from": "plus", "text": "What is left before the release?"] as NSDictionary)
+    #expect(svc.spawns.isEmpty && !svc.calls.contains { $0.path == "/api/commander/plan" })
+    #expect(!c.plus.state.open && c.store.plus == nil, "przyjęte: pole się zamyka")
+    // Następne otwarcie znowu z „Superagent”, nawet po wyborze folderu wcześniej; „Send” (klik) = Enter.
+    a.plus()
+    try pick(c, id: "p_89abcdef")
+    #expect(!c.plus.state.toSuperagent)
+    a.plusCancel()
+    a.plus()
+    #expect(c.plus.state.toSuperagent)
+    a.plusType("Summarise my day")
+    a.plusSend()
+    a.plusSend()
+    #expect(svc.asks.map { $0["text"] as? String } == ["What is left before the release?", "Summarise my day"])
     #expect(svc.spawns.isEmpty)
-    let card = try #require(c.plus.state.card)
-    #expect(card.bySuperagent && card.prompt == Self.prepared && card.heading == "New agent · Changelog")
-    #expect(card.note == WidgetPlusCopy.preparedBy && svc.timers.isEmpty)
-    #expect(c.machine.presentation == .expanded)
-    // Ponowne „Prepare”/Enter na karcie i „Show more” niczego nie uruchamiają.
-    a.plusPrepare()
-    a.plusSubmit()
-    a.plusShowMore()
-    #expect(svc.spawns.isEmpty && svc.plans.count == 1)
-    // Start: jedno żądanie mimo podwójnego kliknięcia (odpowiedź wisi).
-    a.plusStart()
-    a.plusStart()
-    #expect(svc.spawns.count == 1)
-    let body = svc.spawns[0]
-    #expect(body["confirm"] as? Bool == true && body["project"] as? String == "p_0123abcd")
-    #expect(body["provider"] as? String == "claude" && body["prompt"] as? String == Self.prepared)
-    #expect(body["target"] as? String == "auto")
-    let done = try #require(svc.held.first)
-    done(Self.json(200, #"{"ok":true,"spawnId":"s_1","provider":"claude","target":"obsidian","id":"p:9","project":{"id":"p_0123abcd","label":"site"}}"#))
-    #expect(!c.plus.state.open && c.store.plus == nil)
-    #expect(svc.spawns.count == 1)
   }
 
-  @Test func cancelIZamkniecieNieUruchamiajaAPorazkaModeluToTekstCzlowieka() throws {
+  @Test func odmowaSuperagentaZostawiaTekstWPolu() throws {
     let (c, svc, _) = try controller()
     let a = c.makeActions()
-    // Cancel w trakcie „Preparing…”: spóźniona odpowiedź niczego nie pokazuje ani nie uruchamia.
+    for (code, failure) in [("busy", SuperagentSessionFailure.busy), ("needs-you", .needsYou),
+                            ("unsafe-mode", .unsafeMode), ("no-claude", .noClaude)] {
+      svc.reply = { path, _ in path == "/api/superagent/session" ? Self.json(409, #"{"ok":false,"error":"\#(code)"}"#) : nil }
+      a.plus()
+      a.plusType("Check the release")
+      a.plusSubmit()
+      #expect(c.plus.state.open && c.plus.state.phase == .compose, "\(code)")
+      #expect(c.plus.state.notice == SuperagentSessionClient.sentence(failure) && c.plus.state.draft == "Check the release")
+      a.plusCancel()
+    }
+    // 2.11.1: `needs-you` z powodem — tekst w polu sesji albo nieczytelny ekran Terminala; każdy ma swoje zdanie.
+    for (reason, failure) in [("draft", SuperagentSessionFailure.draftWaiting), ("screen-unknown", .screenUnknown)] {
+      svc.reply = { path, _ in
+        path == "/api/superagent/session" ? Self.json(409, #"{"ok":false,"error":"needs-you","reason":"\#(reason)"}"#) : nil
+      }
+      a.plus()
+      a.plusType("Check the release")
+      a.plusSubmit()
+      #expect(c.plus.state.open && c.plus.state.phase == .compose, "\(reason)")
+      #expect(c.plus.state.notice == SuperagentSessionClient.sentence(failure) && c.plus.state.draft == "Check the release")
+      a.plusCancel()
+    }
+    // Wysyłka w toku (odpowiedź wisi): Cancel nic nie robi, drugi Enter nic nie wysyła.
+    svc.reply = { _, _ in nil }
     a.plus()
-    a.plusType("Fix the flaky login test")
-    a.plusAssist()
-    a.plusPrepare()
-    #expect(c.plus.state.phase == .preparing)
+    a.plusType("Check the release")
+    a.plusSubmit()
+    let count = svc.asks.count
+    a.plusSubmit()
     a.plusCancel()
+    #expect(svc.asks.count == count && c.plus.state.phase == .starting)
     svc.held.removeFirst()(Self.sent)
-    svc.plus = Self.plus("ready", text: "late")
-    svc.tick()
-    #expect(!c.plus.state.open && svc.spawns.isEmpty && svc.gets == 0, "po Cancel spóźniony wpis nie czyta wyniku")
-    // Sesja nie dała bloku znaczników: karta z tekstem człowieka bez zmian, zwykła obwódka, jedno zdanie.
-    svc.reply = { path, _ in path == "/api/superagent/session" ? Self.sent : nil }
-    svc.plus = Self.plus("failed", reason: "no-block")
+    #expect(!c.plus.state.open && svc.spawns.isEmpty)
+  }
+
+  @Test func folderStartTylkoKliknieciemZFromPlusIRaz() throws {
+    let (c, svc, _) = try controller()
+    let a = c.makeActions()
     a.plus()
     a.plusType("Fix the flaky login test\nkeep the API as is")
-    a.plusPrepare()
-    svc.tick()
-    let card = try #require(c.plus.state.card)
-    #expect(!card.bySuperagent && card.prompt == "Fix the flaky login test keep the API as is")
-    #expect(card.note == WidgetPlusCopy.asWritten)
-    #expect(svc.spawns.isEmpty)
-    // Edit → poprawka → Start: dokładnie tekst z pola, bez ponownej prośby do superagenta.
-    a.plusEdit()
-    a.plusType("Fix only the login test")
-    let plans = svc.plans.count
+    try pick(c, id: "p_89abcdef")
+    #expect(c.plus.state.folder?.id == "p_89abcdef" && c.plus.state.primary == .start && c.plus.state.showsProvider)
+    // Enter przy folderze: nic (ani start, ani wiadomość do Superagenta); „Send” też nic.
+    a.plusSubmit()
+    a.plusSend()
+    #expect(svc.calls.isEmpty, "bez kliknięcia Start nic nie rusza")
+    // Start (podwójny klik): jedno żądanie z dosłownym tekstem, w wybranym folderze, z `from:"plus"`.
     a.plusStart()
-    #expect(svc.plans.count == plans)
-    #expect(svc.spawns.map { $0["prompt"] as? String } == ["Fix only the login test"])
-    // Błąd startu (limit): jedno zdanie na karcie, bez nowego żądania.
+    a.plusStart()
+    a.plusSubmit()
+    #expect(svc.spawns.count == 1 && svc.asks.isEmpty)
+    let body = svc.spawns[0]
+    #expect(body["confirm"] as? Bool == true && body["project"] as? String == "p_89abcdef")
+    #expect(body["prompt"] as? String == "Fix the flaky login test keep the API as is" && body["provider"] as? String == "claude")
+    #expect(body["from"] as? String == "plus" && body["target"] as? String == "auto")
+    #expect(body["permissionMode"] == nil && body["mode"] == nil, "tryb wybiera usługa")
+    #expect(c.plus.state.phase == .starting && c.store.plus?.phase == .starting)
+    let done = try #require(svc.held.first)
+    done(Self.spawned)
+    #expect(!c.plus.state.open && c.store.plus == nil && svc.spawns.count == 1)
+  }
+
+  @Test func bladStartuJednymZdaniemWPolu() throws {
+    let (c, svc, _) = try controller()
+    let a = c.makeActions()
+    a.plus()
+    a.plusType("Write the docs")
+    try pick(c, id: "p_0123abcd")
+    a.plusStart()
     svc.held.removeFirst()(Self.json(429, #"{"ok":false,"error":"rate-limit","retryAfterMs":20000}"#))
-    #expect(c.plus.state.card?.error == "Too many new agents. Try again in 20 s.")
-    #expect(c.plus.state.phase == .card && svc.spawns.count == 1)
-    // Cancel na karcie: zamknięte, nic więcej nie poszło.
+    #expect(c.plus.state.phase == .compose && c.plus.state.notice == "Too many new agents. Try again in 20 s.")
+    #expect(c.plus.state.draft == "Write the docs" && svc.spawns.count == 1)
     a.plusCancel()
     #expect(!c.plus.state.open && svc.spawns.count == 1)
   }
 
-  @Test func zajetySuperagentIPustaListaFolderowZChooseFolder() throws {
+  /// „Start” w polu „+” wyłącznie kliknięciem: przycisk nie bierze fokusu i nie ma skrótu klawiszowego; Enter w polu
+  /// idzie do `plusSubmit` (który przy folderze nic nie robi). Pada po dodaniu skrótu albo zdjęciu `.focusable(false)`.
+  @Test func startBezFokusuIBezSkrotu() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let text = try String(contentsOf: root.appendingPathComponent("Sources/moduleONE/Widget/PlusAgentView.swift"), encoding: .utf8)
+    let code = text.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+    #expect(!code.contains { $0.contains(".keyboardShortcut(") }, "pole „+” bez skrótów klawiszowych")
+    let start = try #require(code.firstIndex { $0.contains("actions.plusStart()") })
+    let tail = code[start..<min(code.count, start + 4)].joined(separator: "\n")
+    #expect(tail.contains(".focusable(false)"), "„Start” nie bierze fokusu")
+    let send = try #require(code.firstIndex { $0.contains("actions.plusSend()") })
+    #expect(code[send..<min(code.count, send + 3)].joined(separator: "\n").contains(".focusable(false)"), "„Send” nie bierze fokusu")
+    #expect(code.contains { $0.contains(".onSubmit { actions.plusSubmit() }") })
+    #expect(!code.contains { $0.contains("onSubmit") && $0.contains("plusStart") })
+    #expect(!code.contains { $0.contains("PlusAssistCheck") || $0.contains("Add context") }, "bez pola wyboru")
+  }
+
+  @Test func pustaListaFolderowZChooseFolder() throws {
     let (c, svc, _) = try controller(projects: false)
     let a = c.makeActions()
     a.plus()
     a.plusType("Start here")
-    a.plusAssist()
-    a.plusPrepare()
-    #expect(c.plus.state.notice == WidgetPlusCopy.noFolders && svc.calls.isEmpty)
-    // „Choose folder…”: systemowy wybór (podmieniony) i projects/add; folder wybrany od razu.
+    // Pusta lista: menu ma „Superagent” i „Choose folder…”.
+    let menu = c.plusMenu(folders: true)
+    #expect(menu.items.map { $0.isSeparatorItem ? "—" : $0.title } == [WidgetPlusCopy.superagent, "—", WidgetPlusCopy.chooseFolder])
+    // „Choose folder…”: systemowy wybór (podmieniony) i projects/add; folder wybrany od razu jako cel.
     c.plus.pickFolder = { done in done("/Users/test/site") }
     svc.reply = { path, body in
-      switch path {
-      case "/api/projects/add":
-        return body["cwd"] as? String == "/Users/test/site"
-          ? Self.json(200, #"{"ok":true,"existed":false,"project":{"id":"p_0123abcd","name":null,"label":"site","cwd":"/Users/test/site"}}"#) : nil
-      case "/api/superagent/session": return Self.json(409, #"{"ok":false,"error":"busy"}"#)
-      default: return nil
-      }
+      path == "/api/projects/add" && body["cwd"] as? String == "/Users/test/site"
+        ? Self.json(200, #"{"ok":true,"existed":false,"project":{"id":"p_0123abcd","name":null,"label":"site","cwd":"/Users/test/site"}}"#) : nil
     }
-    // Pusta lista: menu folderu ma tylko „Choose folder…”.
-    let menu = c.plusMenu(folders: true)
-    #expect(menu.items.map(\.title) == [WidgetPlusCopy.chooseFolder])
-    (menu.items.first?.target as? WidgetMenuTarget)?.fire()
-    #expect(c.plus.state.folder?.id == "p_0123abcd")
-    a.plusPrepare()
-    // Zajęta sesja dnia: jedno zdanie przy polu, tekst zostaje, nic nie startuje.
-    #expect(c.plus.state.phase == .compose && c.plus.state.notice == SuperagentSessionCopy.busy)
-    #expect(c.plus.state.draft == "Start here" && svc.spawns.isEmpty)
+    try pick(c, WidgetPlusCopy.chooseFolder)
+    #expect(c.plus.state.folder?.id == "p_0123abcd" && !c.plus.state.toSuperagent)
+    #expect(svc.spawns.isEmpty && svc.asks.isEmpty, "dodanie folderu niczego nie uruchamia")
   }
 
-  /// §16.2: odczyt `plus` czeka najwyżej 5 min; inna prośba (`expired`, inne id) i koniec czasu = tekst człowieka.
-  /// Agent nie rusza w żadnym z tych przypadków.
-  @Test func prepareCzekaNajwyzejPiecMinutIInnaProsbaToTekstCzlowieka() throws {
-    #expect(PlusAgentDriver.outcome(nil, plusId: Self.plusId) == nil)
-    #expect(PlusAgentDriver.outcome(SuperagentPlus.parse(Self.plus("waiting")), plusId: Self.plusId) == nil)
-    #expect(PlusAgentDriver.outcome(SuperagentPlus.parse(Self.plus("ready", text: "Go")), plusId: Self.plusId) == .ready("Go"))
-    #expect(PlusAgentDriver.outcome(SuperagentPlus.parse(Self.plus("failed", reason: "secret")), plusId: Self.plusId) == .failed(.secret))
-    #expect(PlusAgentDriver.outcome(SuperagentPlus.parse(Self.plus("expired", reason: "replaced")), plusId: Self.plusId) == .failed(.replaced))
-    #expect(PlusAgentDriver.outcome(SuperagentPlus.parse(Self.plus("ready", text: "x", id: "pl_000000000000")), plusId: Self.plusId)
-            == .failed(.replaced), "cudza prośba nie daje karty")
-
-    let (c, svc, _) = try controller()
-    var clock = Date(timeIntervalSince1970: 1_000)
-    c.plus.now = { clock }
-    svc.reply = { path, _ in path == "/api/superagent/session" ? Self.sent : nil }
-    svc.plus = Self.plus("waiting")
-    let a = c.makeActions()
-    a.plus()
-    a.plusType("Fix the flaky login test")
-    a.plusAssist()
-    a.plusPrepare()
-    for _ in 0..<3 { svc.tick() }
-    #expect(c.plus.state.phase == .preparing && svc.gets == 3)
-    clock = clock.addingTimeInterval(PlusAgentDriver.pollFor + 1)
-    svc.tick()
-    let card = try #require(c.plus.state.card)
-    #expect(!card.bySuperagent && card.prompt == "Fix the flaky login test" && card.note == WidgetPlusCopy.asWritten)
-    #expect(svc.timers.isEmpty && svc.spawns.isEmpty)
-    // Stara usługa bez `plusId`: od razu tekst człowieka, bez odczytów.
-    a.plusCancel()
-    svc.reply = { path, _ in path == "/api/superagent/session" ? Self.json(200, #"{"ok":true,"result":"sent"}"#) : nil }
-    let before = svc.gets
-    a.plus()
-    a.plusType("Fix it")
-    a.plusPrepare()
-    #expect(c.plus.state.card?.bySuperagent == false && svc.gets == before && svc.timers.isEmpty)
-  }
-
-  // MARK: własny prompt i pamięć pola wyboru
-
-  /// „Show me” z okna „Get started”: sam sterownik „+” (bez kontrolera wcięcia) otwiera pole z jednym przykładowym
-  /// zdaniem; nic nie idzie do usługi, dopóki człowiek nie kliknie „Start” w polu.
+  /// „Show me” z okna „Get started” (ścieżka bez Claude Code): sam sterownik „+” (bez kontrolera wcięcia) otwiera pole
+  /// z przykładowym zdaniem i domyślnym folderem; nic nie idzie do usługi, dopóki człowiek nie kliknie „Start”.
   @Test func showMeOtwieraPoleZPrzyklademBezUruchamiania() throws {
     let d = PlusAgentDriver()
     let svc = Service()
     d.poster = { svc }
     d.deliver = { $0() }
     d.codexOn = { false }
-    d.loadAssist = { false }
-    d.saveAssist = { _ in }
     d.pickFolder = { _ in Issue.record("systemowy wybór folderu bez prośby") }
     d.snapshot(snapshot(projects: true))
     d.openExample(HubCopy.firstAgentExample)
-    #expect(d.state.open && d.state.example && d.state.draft == HubCopy.firstAgentExample)
-    #expect(svc.calls.isEmpty && d.spawnCalls == 0 && d.prepareCalls == 0, "bez gestu Start nic nie rusza")
+    #expect(d.state.open && d.state.example && d.state.draft == HubCopy.firstAgentExample && !d.state.toSuperagent)
+    d.submit()
+    #expect(svc.calls.isEmpty && d.spawnCalls == 0 && d.sendCalls == 0, "bez gestu Start nic nie rusza")
     d.start()
     #expect(svc.spawns.count == 1 && svc.spawns[0]["prompt"] as? String == HubCopy.firstAgentExample)
+    #expect(svc.spawns[0]["from"] as? String == "plus")
   }
 
   /// Droga z „Show me” na Macu bez Claude: prawdziwe menu i zserializowane żądanie, także po wyborze folderu.
@@ -417,7 +392,7 @@ struct PlusAgentAppTests {
         c.plus.chooseFolder()
       }
       c.plus.submit()
-      #expect(svc.spawns.isEmpty && svc.plans.isEmpty)
+      #expect(svc.spawns.isEmpty && svc.asks.isEmpty)
       c.plus.start()
       c.plus.start()
       #expect(svc.spawns.count == 1)
@@ -449,138 +424,23 @@ struct PlusAgentAppTests {
     #expect(c.plusShown && c.plus.state.providers == [.claude])
   }
 
-  @Test func wlasnyPromptStartujeOdRazuRazIBezModelu() throws {
-    let (c, svc, _) = try controller()
-    let a = c.makeActions()
-    a.plus()
-    #expect(!c.plus.state.assist && c.plus.state.primary == .start, "pierwsze uruchomienie: odznaczone, Start")
-    // Pusty tekst: Start i Enter nic nie robią.
-    a.plusStart()
-    a.plusSubmit()
-    a.plusType("Fix the flaky login test\nkeep the API as is")
-    // Wybór folderu z menu pola (ta sama pozycja menu, którą klika człowiek).
-    let label = try #require(c.plus.state.folders.first { $0.id == "p_89abcdef" }?.label)
-    let notes = try #require(c.plusMenu(folders: true).items.first { $0.title == label })
-    (notes.target as? WidgetMenuTarget)?.fire()
-    #expect(c.plus.state.folder?.id == "p_89abcdef")
-    // Pole wyboru tam i z powrotem: nic nie idzie do usługi.
-    a.plusAssist()
-    a.plusAssist()
-    #expect(svc.calls.isEmpty, "bez gestu Start nic nie rusza")
-    // Start (podwójny klik): jedno żądanie z dosłownym tekstem, w wybranym folderze, bez planu superagenta.
-    a.plusStart()
-    a.plusStart()
-    a.plusSubmit()
-    #expect(svc.plans.isEmpty, "własny prompt nie przechodzi przez model")
-    #expect(svc.spawns.count == 1)
-    let body = svc.spawns[0]
-    #expect(body["confirm"] as? Bool == true && body["project"] as? String == "p_89abcdef")
-    #expect(body["prompt"] as? String == "Fix the flaky login test keep the API as is" && body["provider"] as? String == "claude")
-    #expect(c.plus.state.phase == .starting && c.plus.state.direct && c.store.plus?.phase == .starting)
-    let done = try #require(svc.held.first)
-    done(Self.json(200, #"{"ok":true,"spawnId":"s_1","provider":"claude","target":"obsidian","id":"p:9","project":{"id":"p_89abcdef","label":"notes"}}"#))
-    #expect(!c.plus.state.open && c.store.plus == nil && svc.spawns.count == 1)
-    // Enter przy odznaczonym polu wyboru = Start.
-    a.plus()
-    a.plusType("Write the docs")
-    a.plusSubmit()
-    #expect(svc.spawns.map { $0["prompt"] as? String } == ["Fix the flaky login test keep the API as is", "Write the docs"])
-    #expect(svc.plans.isEmpty)
-  }
-
-  @Test func poleWyboruPamietaneMiedzyOtwarciamiIRestartem() throws {
-    let settings = Settings()
-    let (c, svc, _) = try controller(settings: settings)
-    let a = c.makeActions()
-    a.plus()
-    #expect(!c.plus.state.assist)
-    a.plusAssist()
-    a.plusCancel()
-    a.plus()
-    #expect(c.plus.state.assist && c.plus.state.primary == .prepare, "pamięta po zamknięciu pola")
-    a.plusCancel()
-    // „Restart”: nowy kontroler z tym samym magazynem ustawień.
-    #expect(settings.assist == true, "zapisane w ustawieniach")
-    let (c2, svc2, _) = try controller(settings: settings)
-    c2.makeActions().plus()
-    #expect(c2.plus.state.assist && c2.plus.state.primary == .prepare, "pamięta po restarcie")
-    c2.makeActions().plusAssist()
-    #expect(settings.assist == false)
-    #expect(svc.calls.isEmpty && svc2.calls.isEmpty)
-  }
-
-  // MARK: ustawienie pola wyboru z polecenia przy otwartym polu
-
-  /// `modularos set plus.add-context` przy otwartym polu: tylko zapis. Enter pod ręką człowieka znaczy to samo co
-  /// przed poleceniem; tekst superagenta nie rusza z Enter, a własny tekst nie idzie do modelu bez zaznaczenia.
-  @Test func addContextZPoleceniaNieZmieniaEnterWOtwartymPolu() throws {
-    let settings = Settings()
-    let (c, svc, _) = try controller(settings: settings)
-    svc.reply = { path, _ in path == "/api/superagent/session" ? Self.sent : nil }
-    svc.plus = Self.plus("ready", text: Self.prepared)
-    let a = c.makeActions()
-    // (1) Karta superagenta → Edit: Enter nic nie robi; polecenie „off” tego nie zmienia.
-    a.plus()
-    a.plusType("Write the changelog entry for the new pricing")
-    a.plusAssist()
-    a.plusPrepare()
-    svc.tick()
-    #expect(c.plus.state.card?.bySuperagent == true && svc.plans.count == 1)
-    a.plusEdit()
-    #expect(c.plus.state.editing && c.plus.state.assist)
-    a.plusSubmit()
-    #expect(svc.spawns.isEmpty)
-    c.plus.setAddContext(false)
-    #expect(settings.assist == false, "zapis zmieniony")
-    #expect(c.plus.state.assist, "otwarte pole bez zmian")
-    a.plusSubmit()
-    #expect(svc.spawns.isEmpty, "tekst superagenta nie rusza z Enter po poleceniu")
-    #expect(svc.plans.count == 1)
-    a.plusCancel()
-    // (3) Ponowne otwarcie: pole bierze nową wartość z zapisu.
-    a.plus()
-    #expect(!c.plus.state.assist && c.plus.state.primary == .start)
-    // (2) Własny tekst przy odznaczonym polu → polecenie „on” → Enter = Start własnego tekstu, bez modelu.
-    a.plusType("Write the docs")
-    c.plus.setAddContext(true)
-    #expect(settings.assist == true && !c.plus.state.assist && c.plus.state.primary == .start)
-    a.plusSubmit()
-    #expect(svc.plans.count == 1, "własny tekst nie idzie do modelu bez zaznaczenia przez człowieka")
-    #expect(svc.spawns.map { $0["prompt"] as? String } == ["Write the docs"])
-    svc.held.removeFirst()(Self.json(200, #"{"ok":true,"spawnId":"s_1","provider":"claude","target":"obsidian","id":"p:9","project":{"id":"p_0123abcd","label":"site"}}"#))
-    #expect(!c.plus.state.open)
-    // (3) Po zamknięciu i ponownym otwarciu: zaznaczone (nowa wartość z polecenia), główny przycisk Prepare.
-    a.plus()
-    #expect(c.plus.state.assist && c.plus.state.primary == .prepare)
-    #expect(svc.spawns.count == 1 && svc.plans.count == 1)
-  }
-
   // MARK: wiersz przycisków pola w szerokości wcięcia
 
-  /// Stan pola: folder `label`, Codex albo nie, główny przycisk Start / Prepare / Starting… albo pole po „Edit”.
-  private enum Kind: CaseIterable { case start, prepare, starting, edit }
+  /// Stan pola: cel (Superagent albo folder `label`), Codex albo nie, w trakcie wysyłki/uruchamiania albo nie.
+  private enum Kind: CaseIterable { case send, sending, start, starting }
   private func field(_ label: String, codex: Bool, _ k: Kind) throws -> WidgetPlus {
     let f = WidgetPlusFolder(id: "p_x", label: label)
     var p = WidgetPlus()
     p.update(folders: [f], defaultId: f.id, codex: codex, opensTerminal: false)
-    p.restoreAssist(k == .prepare || k == .edit)
     _ = p.toggle()
+    if k == .start || k == .starting { p.pickFolder(f.id) }
     p.type("Write the changelog entry for the new pricing")
-    switch k {
-    case .start, .prepare: break
-    case .starting:
-      // Sam automat: efekt `.spawn` nie jest wykonywany.
-      _ = p.start()
-      #expect(p.phase == .starting)
-    case .edit:
-      guard case let .prepare(token, _, _)? = p.prepare().last else { throw TestFail() }
-      _ = p.prepared(token: token, .ready("Write the changelog entry"))
-      p.edit()
-      #expect(p.editing && p.phase == .compose)
-    }
+    // Sam automat: efekty `.spawn` i `.askSuperagent` nie są wykonywane.
+    if k == .starting { _ = p.start() }
+    if k == .sending { _ = p.send() }
+    #expect((k == .starting || k == .sending) == (p.phase == .starting))
     return p
   }
-  private struct TestFail: Error {}
 
   @Test func wierszPolaMiesciSieWKazdejSzerokosciWciecia() throws {
     // Szerokości z kodu: najwęższa rozwinięta skorupa (ekran z wcięciem i pas zastępczy bez wcięcia mają tę samą
@@ -607,24 +467,27 @@ struct PlusAgentAppTests {
             for w in row.rowWidths(tool: PlusAgentLayout.toolWidth(p), buttons: bw) {
               #expect(w <= inner, "\(Int(width)) pt, \(label), codex=\(codex), \(k): wiersz \(w) > \(inner)")
             }
-            // Przyciski w pełnym napisie: główny i Cancel zawsze, po „Edit” także „Prepare” obok „Start”.
+            // Przyciski w pełnym napisie: Cancel i główny.
             let titles = buttons.map(\.title)
             switch k {
+            case .send: #expect(titles == ["Cancel", "Send"])
+            case .sending: #expect(titles == ["Cancel", WidgetPlusCopy.sending])
             case .start: #expect(titles == ["Cancel", "Start"])
-            case .prepare: #expect(titles == ["Cancel", "Prepare"])
             case .starting: #expect(titles == ["Cancel", WidgetPlusCopy.starting])
-            case .edit: #expect(titles == ["Cancel", "Prepare", "Start"])
             }
-            // Pigułka folderu nie schodzi poniżej skrótu do 10 znaków, chyba że w drugim wierszu brakuje miejsca.
+            // Przy Superagencie bez narzędzia.
+            #expect((PlusAgentLayout.toolWidth(p) == 0) == (k == .send || k == .sending))
+            // Pigułka celu nie schodzi poniżej skrótu do 10 znaków, chyba że w drugim wierszu brakuje miejsca.
             let f = PlusAgentLayout.folderText(p)
             let natural = PlusAgentLayout.pillWidth(f.text, mono: f.mono)
             #expect(row.folderWidth <= natural)
             if !row.twoRows {
               #expect(row.folderWidth >= PlusAgentLayout.pillWidth(PlusAgentLayout.middle(f.text, chars: WidgetPlusRow.folderMinChars), mono: f.mono) - 0.5)
             }
-            // Wysokość pola rośnie o drugi wiersz dokładnie wtedy, gdy model wybiera dwa wiersze.
+            // Wysokość pola rośnie o drugi wiersz dokładnie wtedy, gdy model wybiera dwa wiersze (bez wiersza pola
+            // wyboru, którego już nie ma).
             let one = PlusAgentLayout.top + PlusAgentLayout.fieldHeight(p, width: width) + PlusAgentLayout.gap
-              + PlusAgentLayout.checkRow + PlusAgentLayout.gap / 2 + PlusAgentLayout.row + PlusAgentLayout.bottom
+              + PlusAgentLayout.row + PlusAgentLayout.bottom
             #expect(PlusAgentLayout.height(p, width: width)
               == one + (row.twoRows ? WidgetPlusRow.rowGap + PlusAgentLayout.row : 0))
           }
@@ -634,8 +497,8 @@ struct PlusAgentAppTests {
   }
 
   @Test func ukladPolaStalyPrzyZmianieStanu() throws {
-    // Pole wyboru (Start ↔ Prepare), „Starting…” i pole po „Edit” nie zmieniają liczby wierszy ani skrótu folderu:
-    // dla każdej szerokości z kodu, każdej długości nazwy 3–60 znaków i z Codexem albo bez.
+    // „Sending…” i „Starting…” nie zmieniają liczby wierszy ani skrótu pigułki celu względem „Send” i „Start”: dla każdej
+    // szerokości z kodu, każdej długości nazwy 3–60 znaków i z Codexem albo bez.
     let g = try #require(NotchGeometry(screen: Self.screen))
     let typical = WidgetR3Context().listWidth + 2 * WidgetLineLayout.rowEdge
     let widths = [g.expandedWidth, NotchMetrics().expandedWidth, typical] + Array(stride(from: CGFloat(360), through: 520, by: 8))
@@ -644,16 +507,18 @@ struct PlusAgentAppTests {
       for n in 3...60 {
         let label = String(words.prefix(n))
         for codex in [true, false] {
-          var seen: (WidgetPlusRow, String)?
-          for k in Kind.allCases {
-            let p = try field(label, codex: codex, k)
-            let row = PlusAgentLayout.composeRow(p, width: width)
-            let shown = PlusAgentLayout.folderShown(p, width: row.folderWidth)
-            #expect(PlusAgentLayout.pillWidth(shown, mono: false) <= row.folderWidth + 0.5)
-            if let (r0, s0) = seen {
-              #expect(r0 == row && s0 == shown, "\(Int(width)) pt, \(n) znaków, codex=\(codex), \(k): układ inny niż przy Start")
-            } else {
-              seen = (row, shown)
+          for pair in [[Kind.send, .sending], [.start, .starting]] {
+            var seen: (WidgetPlusRow, String)?
+            for k in pair {
+              let p = try field(label, codex: codex, k)
+              let row = PlusAgentLayout.composeRow(p, width: width)
+              let shown = PlusAgentLayout.folderShown(p, width: row.folderWidth)
+              #expect(PlusAgentLayout.pillWidth(shown, mono: false) <= row.folderWidth + 0.5)
+              if let (r0, s0) = seen {
+                #expect(r0 == row && s0 == shown, "\(Int(width)) pt, \(n) znaków, codex=\(codex), \(k): układ inny")
+              } else {
+                seen = (row, shown)
+              }
             }
           }
         }
@@ -662,21 +527,15 @@ struct PlusAgentAppTests {
   }
 
   @Test func przypadekZeZrzutuNaNajwezszymWcieciu() throws {
-    // „modular-context”, pigułka „Claude Code”, Cancel i Prepare w najwęższym wcięciu: w jednym wierszu się nie
+    // „modular-context”, pigułka „Claude Code”, Cancel i Start w najwęższym wcięciu: w jednym wierszu się nie
     // mieszczą, więc przyciski schodzą do drugiego wiersza w pełnym napisie, a wysokość pola rośnie o ten wiersz.
-    let p = try field("modular-context", codex: true, .prepare)
+    let p = try field("modular-context", codex: true, .start)
     let row = PlusAgentLayout.composeRow(p, width: 360)
     #expect(row.twoRows)
     #expect(!PlusAgentLayout.composeRow(p, width: 800).twoRows)
     #expect(PlusAgentLayout.height(p, width: 360) == PlusAgentLayout.height(p, width: 800) + WidgetPlusRow.rowGap + PlusAgentLayout.row)
-    // Karta nowego agenta: Start / Starting…, Edit i Cancel mieszczą się w karcie przy najwęższym wcięciu.
-    let card = [PlusRowButton.start(starting: true)].map(PlusAgentLayout.buttonWidth).reduce(0, +)
-      + PlusAgentLayout.textWidth("Edit", size: 14, weight: .semibold) + 24 + PlusAgentLayout.slack
-      + PlusAgentLayout.buttonWidth(.cancel) + 2 * WidgetPlusRow.spacing
-    #expect(card <= PlusAgentLayout.inner(360) - 2 * PlusAgentLayout.boxPad)
-    // Czekanie: „Preparing…” i Cancel.
-    let wait = PlusAgentLayout.textWidth(WidgetPlusCopy.preparing, size: 13) + WidgetPlusRow.minGap + WidgetPlusRow.spacing * 2
-      + PlusAgentLayout.buttonWidth(.cancel)
-    #expect(wait <= PlusAgentLayout.inner(360) - 2 * PlusAgentLayout.boxPad)
+    // Cel „Superagent” (bez narzędzia) mieści się w jednym wierszu nawet w najwęższym wcięciu.
+    let sa = try field("modular-context", codex: true, .send)
+    #expect(!PlusAgentLayout.composeRow(sa, width: 360).twoRows)
   }
 }

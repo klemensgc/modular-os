@@ -186,6 +186,21 @@ public enum WidgetOpenCard {
     switch open.content {
     case let .question(q):
       if q.inTerminal { return GlaukaKeyLine([GlaukaSurface.Key("", WidgetLines.answerInTerminal)]) }
+      // Pytanie wieloczęściowe: odpowiedź tylko kliknięciem w kafel i przyciski karty (żaden klawisz nie wybiera części
+      // ani nie wysyła kompletu); w linii klawiszy stan wysyłki, odłożenie i głos.
+      if q.multiPart {
+        switch open.row.send {
+        case .sending?: return GlaukaKeyLine([GlaukaSurface.Key("", "sending…", tone: .muted)])
+        case .sent?: return GlaukaKeyLine([GlaukaSurface.Key("", "✓ answer sent")])
+        case let .failed(t)?: return GlaukaKeyLine([GlaukaSurface.Key("", t, tone: .failed), later], speak(q))
+        case nil:
+          if recording {
+            let heard = voiceLine.flatMap { $0.isEmpty ? nil : $0 } ?? "listening…"
+            return GlaukaKeyLine([GlaukaSurface.Key("⌘D", "send"), GlaukaSurface.Key("", heard, tone: .waiting)])
+          }
+          return GlaukaKeyLine([later], speak(q))
+        }
+      }
       switch open.row.send {
       case .sending?: return GlaukaKeyLine([GlaukaSurface.Key("", "sending…", tone: .muted)])
       case .sent?: return GlaukaKeyLine([GlaukaSurface.Key("", "✓ answer sent")])
@@ -221,7 +236,7 @@ public enum WidgetOpenCard {
   }
 
   private static func speak(_ q: WidgetAgentQuestion) -> [GlaukaSurface.Key] {
-    q.steps > 1 ? [] : [GlaukaSurface.Key("⌘D", "speak")]
+    q.steps > 1 && !q.multiPart ? [] : [GlaukaSurface.Key("⌘D", "speak")]
   }
 
   // MARK: podpowiedzi klawiszy
@@ -302,6 +317,10 @@ public enum WidgetOpenCard {
     case speak
     /// Terminal agenta.
     case terminal
+    /// Pytanie wieloczęściowe: poprzednia część (tylko przycisk „Back” karty).
+    case back
+    /// Pytanie wieloczęściowe: komplet ze szkicu (tylko przycisk „Send” w ostatniej części po dyktowaniu).
+    case sendParts
     case none
   }
 
@@ -338,7 +357,9 @@ public enum WidgetOpenCard {
     switch open.content {
     case let .question(q):
       if q.inTerminal { return key == "↵" ? .terminal : .none }
-      if key == "⌘D" { return q.steps > 1 ? .none : .speak }
+      if key == "⌘D" { return q.steps > 1 && !q.multiPart ? .none : .speak }
+      // Pytanie wieloczęściowe: część wybiera i komplet wysyła wyłącznie kliknięcie w kartę.
+      if q.multiPart { return .none }
       if q.multi { return key.hasPrefix("send ") && picked > 0 ? .sendPicked : .none }
       guard q.answerable else { return .none }
       if key == "↵" { return q.options.isEmpty ? .none : .option(0) }
@@ -364,7 +385,9 @@ public enum WidgetOpenCard {
     let sep = "\u{1F}"
     switch open.content {
     case let .question(q):
-      return (["q", open.row.id, q.requestId ?? "", q.text, q.multi ? "multi" : "one", String(q.steps)]
+      return (["q", open.row.id, q.requestId ?? "", q.text, q.multi ? "multi" : "one", String(q.steps), String(q.step),
+              // Ostatnia część z kompletem (po dyktowaniu pojawia się „Send”): nowy przycisk uzbraja się od nowa.
+              q.draftComplete ? "complete" : "open"]
         + q.options.map(\.label)).joined(separator: sep)
     case let .permission(p):
       return ["p", open.row.id, p.requestId ?? "", p.tool, p.command, p.truncated ? "cut" : "whole",
@@ -513,7 +536,9 @@ public enum R2CardLayout {
                                    : estimate(o.description, width: tw, char: descChar, max: optionLines))
       }
       g.options = g.optionLines.map(optionHeight)
-      g.footer = q.inTerminal || q.multi || q.steps > 1 || row.send != nil || (dictation && q.answerable)
+      // Pytanie wieloczęściowe: rząd pod opcjami dopiero od drugiej części („Back”); pierwsza bez pustego rzędu.
+      g.footer = q.inTerminal || q.multi || (q.steps > 1 && !q.multiPart) || (q.multiPart && q.step > 0)
+        || row.send != nil || (dictation && q.answerable)
       g.dictation = dictation && q.answerable && !q.multi
       let opts = g.options.reduce(0, +) + optionGap * CGFloat(max(0, g.options.count - 1))
       let top = questionLine * CGFloat(g.questionLines) + (g.questionMore ? showMore : 0)

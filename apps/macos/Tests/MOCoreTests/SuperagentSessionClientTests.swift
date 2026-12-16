@@ -41,16 +41,17 @@ private func resp(_ status: Int, _ o: [String: Any]) -> LocalHTTPResult { .respo
     #expect(body(.init(from: .menu, text: "ignored"))?["text"] == nil)
   }
 
-  /// §16.5: `plus`, `look` i `advisor` — pola wymagane i zakazane jak w usłudze; zła prośba nie dochodzi do usługi.
+  /// §16.5/§21: `plus` (2.11.0: sam tekst, jak sowa — bez projektu), `look` i `advisor` — pola wymagane i zakazane jak
+  /// w usłudze; zła prośba nie dochodzi do usługi.
   @Test func cialoProsbyJedenMozg() throws {
     func body(_ r: SuperagentSessionRequest) -> [String: Any]? {
       SuperagentSessionClient.body(r).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
     }
-    let plus = try #require(body(.plus(text: "landing page", project: "p_1a2b3c4d")))
-    #expect(plus as NSDictionary == ["from": "plus", "text": "landing page", "project": "p_1a2b3c4d"] as NSDictionary)
-    #expect(body(.plus(text: "x", project: "p_1A2B3C4D")) == nil && body(.plus(text: "x", project: "p_1a2b3c4d\n")) == nil)
-    #expect(body(.plus(text: "  ", project: "p_1a2b3c4d")) == nil, "Prepare bez pomysłu")
-    #expect(body(.init(from: .plus, text: "x")) == nil, "Prepare bez projektu")
+    let plus = try #require(body(.plus(text: "landing page")))
+    #expect(plus as NSDictionary == ["from": "plus", "text": "landing page"] as NSDictionary, "bez projektu")
+    #expect(body(.plus(text: "  ")) == nil, "pusty tekst")
+    #expect(body(.plus(text: String(repeating: "a", count: SuperagentSessionClient.maxText + 1))) == nil)
+    #expect(body(.init(from: .plus)) == nil, "bez tekstu")
     let look = try #require(body(.look(shot: "2026-12-14-101500-ab12", lookText: "Invoice", noImage: false, text: "what?")))
     #expect(look as NSDictionary == ["from": "look", "shot": "2026-12-14-101500-ab12", "lookText": "Invoice",
                                      "noImage": false, "text": "what?"] as NSDictionary)
@@ -69,33 +70,30 @@ private func resp(_ status: Int, _ o: [String: Any]) -> LocalHTTPResult { .respo
       #expect(body(.advisor(id: bad, text: nil)) == nil, "\(bad)")
     }
     // Pola innych rodzajów są zakazane.
-    #expect(body(.init(from: .owl, text: "x", project: "p_1a2b3c4d")) == nil)
     #expect(body(.init(from: .owl, text: "x", shot: "a")) == nil)
-    #expect(body(.init(from: .plus, text: "x", project: "p_1a2b3c4d", advisorId: "a")) == nil)
+    #expect(body(.init(from: .plus, text: "x", advisorId: "a")) == nil)
+    #expect(body(.init(from: .plus, text: "x", shot: "a")) == nil)
     #expect(body(.init(from: .advisor, text: "x", lookText: "y", advisorId: "a")) == nil)
     #expect(body(.init(from: .look, text: "x", voice: true, lookText: "y")).map { $0["voice"] == nil } == true,
             "głos tylko dla sowy")
   }
 
-  /// §16.5: `plusId` w odpowiedzi, odmowy doradcy i pole `plus` z `GET` (tekst tylko przy `ready`).
-  @Test func plusIdDoradcaIPlusZGet() {
+  /// 2.11.0: odpowiedź `plus` jak sowy (bez `plusId`; pole od starszej usługi jest pomijane), odmowy doradcy, a `GET`
+  /// i migawka nie niosą już pola `plus`.
+  @Test func odpowiedzPlusDoradcaIGetBezPlus() {
     let ok = SuperagentSessionClient.parse(resp(200, ["ok": true, "result": "sent", "viaFile": true, "plusId": "pl_3f9a0c1d2e4b"]))
-    #expect(ok == .success(.init(result: .sent, viaFile: true, plusId: "pl_3f9a0c1d2e4b")))
-    let bad = SuperagentSessionClient.parse(resp(200, ["ok": true, "result": "sent", "plusId": "pl_ZZ"]))
-    #expect(bad == .success(.init(result: .sent)))
+    #expect(ok == .success(.init(result: .sent, viaFile: true)))
+    let started = SuperagentSessionClient.parse(resp(200, ["ok": true, "result": "started", "sid": "s", "day": "2026-12-16"]))
+    #expect(started == .success(.init(result: .started, sid: "s", day: "2026-12-16")))
     #expect(SuperagentSessionClient.parse(resp(409, ["error": "advisor-paused"])) == .failure(.advisorPaused))
     #expect(SuperagentSessionClient.parse(resp(409, ["error": "advisor-unknown"])) == .failure(.advisorUnknown))
     #expect(SuperagentSessionClient.sentence(.advisorPaused) == "This advisor is paused. Open the gallery to check it.")
     #expect(SuperagentSessionClient.parse(resp(400, ["error": "bad-request", "field": "shot"])) == .failure(.badRequest(field: "shot")))
-    let ready: [String: Any] = ["id": "pl_3f9a0c1d2e4b", "project": "p_1a2b3c4d", "state": "ready", "reason": NSNull(),
-                                "text": "Build a landing page."]
-    let v = SuperagentSessionClient.view(["day": "2026-12-14", "state": "idle", "live": true, "plus": ready])
-    #expect(v?.plus == SuperagentPlus(id: "pl_3f9a0c1d2e4b", project: "p_1a2b3c4d", state: .ready, text: "Build a landing page."))
-    let failed = SuperagentPlus.parse(["id": "pl_3f9a0c1d2e4b", "state": "failed", "reason": "two-blocks", "text": "leak"])
-    #expect(failed?.state == .failed && failed?.reason == .twoBlocks && failed?.text == nil, "tekst tylko przy ready")
-    #expect(SuperagentPlus.parse(["id": "x", "state": "ready"]) == nil && SuperagentPlus.parse(NSNull()) == nil)
-    // Migawka bez pola `plus` (albo `null`) = brak prośby.
-    #expect(SuperagentSessionClient.view(["day": "d", "state": "idle", "plus": NSNull()])?.plus == nil)
+    // Pole `plus` od starszej usługi nie psuje migawki.
+    let old: [String: Any] = ["id": "pl_3f9a0c1d2e4b", "state": "ready", "text": "Build a landing page."]
+    let v = SuperagentSessionClient.view(["day": "2026-12-14", "state": "idle", "live": true, "plus": old])
+    #expect(v == SuperagentSessionView(day: "2026-12-14", sid: nil, live: true, state: .idle, mode: nil, lastReply: nil,
+                                       lastReplyAt: nil))
   }
 
   /// `GET /api/superagent/session` z nagłówkiem aplikacji; odpowiedź bez `ok` albo inny status = nil.
@@ -108,11 +106,10 @@ private func resp(_ status: Int, _ o: [String: Any]) -> LocalHTTPResult { .respo
         paths.append(path); completion(answer)
       }
     }
-    let r = Reader(resp(200, ["ok": true, "day": "2026-12-14", "state": "idle", "live": true,
-                              "plus": ["id": "pl_3f9a0c1d2e4b", "state": "waiting", "reason": NSNull()]]))
+    let r = Reader(resp(200, ["ok": true, "day": "2026-12-14", "state": "working", "live": true]))
     var got: SuperagentSessionView?
     SuperagentSessionClient.get(reader: r) { got = $0 }
-    #expect(r.paths == ["/api/superagent/session"] && got?.plus?.state == .waiting)
+    #expect(r.paths == ["/api/superagent/session"] && got?.state == .working && got?.live == true)
     r.answer = resp(403, ["ok": false, "error": "peer-unknown"])
     SuperagentSessionClient.get(reader: r) { got = $0 }
     #expect(got == nil)
@@ -141,6 +138,7 @@ private func resp(_ status: Int, _ o: [String: Any]) -> LocalHTTPResult { .respo
     let cases: [(Int, [String: Any], SuperagentSessionFailure)] = [
       (409, ["error": "busy"], .busy), (409, ["error": "needs-you"], .needsYou), (409, ["error": "unsafe-mode"], .unsafeMode),
       (409, ["error": "needs-you", "reason": "draft"], .draftWaiting), (409, ["error": "needs-you", "reason": "pending"], .needsYou),
+      (409, ["error": "needs-you", "reason": "screen-unknown"], .screenUnknown),
       (409, ["error": "mode-unknown"], .modeUnknown), (409, ["error": "no-claude"], .noClaude),
       (409, ["error": "answer-unknown"], .answerUnknown), (429, ["error": "rate-limit", "retryAfterMs": 4200], .rateLimit(retryAfterMs: 4200)),
       (502, ["error": "host-error", "reason": "tcc"], .tcc), (502, ["error": "host-error"], .hostError),
@@ -155,6 +153,11 @@ private func resp(_ status: Int, _ o: [String: Any]) -> LocalHTTPResult { .respo
     let draft = SuperagentSessionClient.sentence(.draftWaiting)
     #expect(draft == SuperagentSessionCopy.draftWaiting && draft.contains("Send or clear it there") && !draft.contains("Enter"))
     #expect(draft.hasSuffix("Your message stays here.") && SuperagentSessionCopy.needsYou.hasSuffix("Your message stays here."))
+    // 2.11.1: nieczytelny ekran Terminala — własne zdanie, bez twierdzenia, że w polu stoi tekst, i bez „Enter”.
+    let screen = SuperagentSessionClient.sentence(.screenUnknown)
+    #expect(screen == SuperagentSessionCopy.screenUnknown && screen != draft)
+    #expect(!screen.contains("has text") && !screen.contains("Enter") && screen.contains("can't read"))
+    #expect(screen.hasSuffix("Your message stays here."))
   }
 
   @Test func wywolanieTrasy() {

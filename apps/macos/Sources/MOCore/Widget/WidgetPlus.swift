@@ -1,36 +1,31 @@
-// „+” przy kropkach wcięcia: nowy agent z własnym promptem człowieka albo z promptem przygotowanym przez superagenta.
-// Czysty automat bez AppKit, sieci i zegara — kontroler wykonuje efekty (`WidgetPlusEffect`) i podaje wyniki z powrotem
-// z tym samym `token`.
+// „+” przy kropkach wcięcia (WP-SUPERAGENT-CC §21, 2.11.0): jedno pole z wyborem celu. Czysty automat bez AppKit,
+// sieci i zegara — kontroler wykonuje efekty (`WidgetPlusEffect`) i podaje wyniki z powrotem z tym samym `token`.
 //
-//   „+” (widoczny tylko przy rozwiniętym wcięciu albo otwartym polu, `visible`) → pole (compose): tekst, pole wyboru
-//   „Add context from my other agents” (`assist`, pamiętane przez sterownik), folder, narzędzie.
-//   · pole wyboru odznaczone: główny przycisk „Start” → `.spawn` od razu z dosłownym tekstem pola (bez modelu,
-//     bez karty pośredniej; w trakcie pole stoi z „Starting…”, błąd wraca jednym zdaniem pod polem);
-//   · zaznaczone: główny przycisk „Prepare” → prośba do sesji dnia Superagenta (`.prepare` → `POST /api/superagent/
-//     session {from:"plus"}`, WP-SUPERAGENT-CC §16.2; wynik z pola `plus` w `GET` trasy) → „Preparing…” → karta
-//     „Prepared by your Superagent”: tekst Superagenta (niebieska obwódka) albo, gdy się nie udało, tekst człowieka
-//     bez zmian (zwykła obwódka i jedno zdanie). Odmowa sesji (zajęta, czeka na Ciebie, tryb bez zgody) zostawia tekst
-//     w polu ze zdaniem. Agent rusza dopiero po kliknięciu „Start” na karcie (Enter i spacja nic tam nie robią).
-//     „Edit” wraca do pola z treścią karty; tam głównym przyciskiem jest „Start” (dokładnie tekst z pola), a „Prepare”
-//     zostaje obok.
-//   Enter w polu = `submit()`: to samo co główny przycisk, z jednym wyjątkiem: w polu po „Edit” przy zaznaczonym polu
-//   wyboru Enter nic nie robi (tekst superagenta rusza wyłącznie kliknięciem).
+//   „+” (widoczny tylko przy rozwiniętym wcięciu albo otwartym polu, `visible`) → pole (compose): tekst, cel (pigułka
+//   z menu: pierwsza pozycja „Superagent”, potem foldery z `canSpawn` i „Choose folder…”) i narzędzie.
+//   · cel „Superagent” (domyślny przy KAŻDYM otwarciu pola): główny przycisk „Send” i Enter w polu wysyłają tekst
+//     człowieka do sesji dnia Superagenta jak sowa (`.askSuperagent` → `POST /api/superagent/session {from:"plus",
+//     text}`; usługa otwiera albo wznawia sesję na to kliknięcie i stawia prefiks `[from +]`). Narzędzia nie widać.
+//     Sukces zamyka pole; odmowa (zajęta, czeka na Ciebie, tryb…) zostawia tekst w polu z jednym zdaniem;
+//   · cel = folder: główny przycisk „Start” → `.spawn` od razu z dosłownym tekstem pola (`CommanderClient.spawnPrompt`),
+//     z `from:"plus"` — tryb startu (auto Claude Code, piaskownica Codexa) wybiera usługa, nie aplikacja. Start WYŁĄCZNIE
+//     kliknięciem: Enter i spacja przy wybranym folderze niczego nie uruchamiają.
+//   Wyjątek: „Show me” (`openExample`, ścieżka bez Claude Code) otwiera pole z domyślnym folderem jako celem.
+//   Dawne „Prepare” (pole wyboru „Add context from my other agents”, karta „Prepared by your Superagent”) zniknęło;
+//   zapamiętany stan pola wyboru (`widget.plus.addContext`) zostaje w ustawieniach nieczytany.
 //
-// Twarda zasada: `.spawn` powstaje WYŁĄCZNIE w `start()`, czyli z kliknięcia „Start” albo z Enter przy odznaczonym
-// polu wyboru. `prepare()`, wynik przygotowania, wybór folderu, pole wyboru, zamknięcie i upływ czasu nigdy go nie
-// dają. Drugi `start()` w trakcie uruchamiania nic nie robi (podwójne kliknięcie = jeden agent). Wynik o starym
-// `token` jest pomijany (Cancel przy „Preparing…”).
+// Twarda zasada: `.spawn` powstaje WYŁĄCZNIE w `start()` przy wybranym folderze, czyli z kliknięcia „Start”. `submit()`
+// (Enter), wybór celu, wysyłka do Superagenta, zamknięcie i upływ czasu nigdy go nie dają. Drugi `start()` w trakcie
+// uruchamiania nic nie robi (podwójne kliknięcie = jeden agent). Wynik o starym `token` jest pomijany.
 //
 // Pole przewodnika (`openGuide`, krok 3 okna „Get started”): widoczny i edytowalny prompt przewodnika (niezaznaczony),
-// stały folder przewodnika i Claude Code, bez pola wyboru „Add context…” i bez „Prepare”: zawsze droga bezpośrednia.
-// Enter przy nietkniętym, podstawionym tekście (przewodnik albo przykład z „Show me”) nic nie robi — startuje wyłącznie
-// kliknięcie „Start”. „Start” daje `.openSuperagent` (WP-SUPERAGENT-CC §2.2): sterownik zakłada folder i skill, potem
-// woła `POST /api/superagent/session {from:"start"}`; sesję dnia otwiera usługa w Terminal.app. Pole przewodnika nigdy
-// nie daje `.spawn`. Wynik wraca do `guideReady` z tym samym `token`.
+// stały folder przewodnika i Claude Code. Enter przy nietkniętym, podstawionym tekście (przewodnik albo przykład
+// z „Show me”) nic nie robi. „Start” daje `.openSuperagent` (WP-SUPERAGENT-CC §2.2): sterownik zakłada folder i skill,
+// potem woła `POST /api/superagent/session {from:"start"}`; sesję dnia otwiera usługa w Terminal.app. Pole przewodnika
+// nigdy nie daje `.spawn`. Wynik wraca do `guideReady` z tym samym `token`.
 // Otwarcie przewodnika nie nadpisuje tekstu, który człowiek już wpisał: szkic zostaje, a zdanie pod polem mówi dlaczego
-// (`guideBlocked` pozwala oknie „Get started” zostać otwartym i powiedzieć to samo przed otwarciem pola).
-// Folder przewodnika nigdy nie jest domyślnym folderem zwykłego pola: po polu przewodnika wraca folder sprzed niego,
-// a domyślny folder z migawki pomija projekty przewodnika (`guideFolders`), dopóki człowiek sam ich nie wybierze.
+// (`guideBlocked` pozwala oknu „Get started” zostać otwartym i powiedzieć to samo przed otwarciem pola).
+// Projekty folderu przewodnika (`guideFolders`) nie stoją na liście folderów: zastępuje je pozycja „Superagent”.
 import Foundation
 
 /// Narzędzie nowego agenta (`provider` w `POST /api/spawn`).
@@ -59,35 +54,6 @@ public struct WidgetPlusFolder: Equatable, Sendable {
   }
 }
 
-/// Karta nowego agenta przed „Start”.
-public struct WidgetPlusCard: Equatable, Sendable {
-  public var title: String
-  public var folder: WidgetPlusFolder
-  public var provider: WidgetPlusProvider
-  /// Dokładnie ten tekst idzie do `POST /api/spawn` po kliknięciu „Start”.
-  public var prompt: String
-  /// Treść przygotował superagent (niebieska obwódka); false = tekst człowieka (zwykła obwódka).
-  public var bySuperagent: Bool
-  /// Jedno zdanie, gdy model zawiódł (tekst człowieka bez zmian).
-  public var note: String?
-  /// Błąd uruchomienia albo tekstu jednym zdaniem.
-  public var error: String?
-
-  public init(title: String, folder: WidgetPlusFolder, provider: WidgetPlusProvider, prompt: String, bySuperagent: Bool,
-              note: String? = nil, error: String? = nil) {
-    self.title = title
-    self.folder = folder
-    self.provider = provider
-    self.prompt = prompt
-    self.bySuperagent = bySuperagent
-    self.note = note
-    self.error = error
-  }
-
-  /// Nagłówek karty: „New agent · <tytuł>” i osobno „in <folder>”.
-  public var heading: String { "New agent · \(title)" }
-}
-
 /// Pole „+” otwarte dla przewodnika: prompt, stały folder i zdania pod polem (bez ścieżek i bez stanu na dysku).
 public struct WidgetPlusGuide: Equatable, Sendable {
   /// Prompt podstawiony w polu (zaczyna się od wywołania skilla przewodnika).
@@ -104,65 +70,44 @@ public struct WidgetPlusGuide: Equatable, Sendable {
   }
 }
 
-/// Główny przycisk pola.
+/// Główny przycisk pola: „Send” (cel Superagent) albo „Start” (folder albo pole przewodnika).
 public enum WidgetPlusPrimary: Equatable, Sendable {
-  case start, prepare
-  public var title: String { self == .start ? "Start" : "Prepare" }
+  case start, send
+  public var title: String { self == .start ? "Start" : "Send" }
 }
 
 public enum WidgetPlusPhase: Equatable, Sendable {
-  /// Pole tekstowe z wyborem folderu i narzędzia.
+  /// Pole tekstowe z wyborem celu i narzędzia.
   case compose
-  /// Czeka na superagenta („Preparing…”, Cancel).
-  case preparing
-  /// Karta z promptem (Start, Edit, Cancel).
-  case card
-  /// „Start” kliknięty, czeka na usługę (z karty albo, gdy `direct`, prosto z pola).
+  /// Kliknięte „Start” albo „Send”: czeka na usługę (pole stoi z „Starting…” / „Sending…”).
   case starting
-}
-
-/// Wynik „Prepare” z sesji dnia Superagenta (sterownik: `POST` trasy, potem odczyt `plus` z `GET`).
-public enum WidgetPlusPrepared: Equatable, Sendable {
-  /// Gotowy prompt (`plus.state == ready`, tekst po masce usługi).
-  case ready(String)
-  /// Prośba przyjęta, ale bez promptu (brak bloku, dwa bloki, za długi, sekret, czas, zastąpiona); nil = nieznany powód.
-  case failed(SuperagentPlus.Reason?)
-  /// Trasa odmówiła wpisu (tekst zostaje w polu).
-  case refused(SuperagentSessionFailure)
 }
 
 /// Efekt do wykonania przez kontroler.
 public enum WidgetPlusEffect: Equatable, Sendable {
-  /// Prośba „Prepare” do sesji dnia Superagenta (`from:"plus"`): tekst człowieka i projekt.
-  case prepare(token: Int, message: String, project: String)
-  /// Przerwij trwające przygotowanie (Cancel, zamknięcie).
-  case cancelPrepare
-  /// `POST /api/spawn` z `confirm:true` — wyłącznie z `start()` zwykłego pola.
+  /// Tekst człowieka do sesji dnia Superagenta (`POST /api/superagent/session {from:"plus", text}`); wynik wraca do
+  /// `sent` z tym `token`.
+  case askSuperagent(token: Int, text: String)
+  /// `POST /api/spawn` z `confirm:true` i `from:"plus"` — wyłącznie z `start()` przy wybranym folderze.
   case spawn(token: Int, CommanderSpawn)
   /// Pole przewodnika po „Start”: folder i skill, potem `POST /api/superagent/session {from:"start", prompt}` (prompt
   /// tylko z zamkniętej listy trasy); wynik wraca do `guideReady` z tym `token`.
   case openSuperagent(token: Int, prompt: String)
   /// Systemowy wybór folderu i `POST /api/projects/add`.
   case chooseFolder
-  /// Zapamiętaj stan pola wyboru „Add context from my other agents” (ustawienie aplikacji).
-  case rememberAssist(Bool)
   /// Klasa do dziennika (bez treści).
   case log(String)
 }
 
 public enum WidgetPlusCopy {
-  /// Pole wyboru pod polem tekstu: prompt przygotowuje superagent.
-  public static let assist = "Add context from my other agents"
+  /// Pierwsza pozycja wyboru celu (domyślna): sesja dnia Superagenta.
+  public static let superagent = "Superagent"
+  /// Podpowiedź pola przy celu „Superagent” (bez obietnic o dawnych sesjach: te czyta dopiero po „Learn how you work”).
+  public static let placeholderSuperagent = "Ask your Superagent…"
   public static let placeholder = "What should the new agent do?"
-  public static let busy = "The superagent is busy. Try again in a moment."
-  public static let asWritten = "Couldn't add context from your other agents. This is your text as written."
-  /// Karta z tekstem Superagenta (§16.2).
-  public static let preparedBy = "Prepared by your Superagent"
-  /// Prompt Superagenta zawierał sekret: nie jest użyty.
-  public static let preparedSecret = "Your Superagent's prompt had a secret in it, so it was not used. This is your text as written."
   public static let terminal = "Opens in a new Terminal window."
-  public static let preparing = "Preparing…"
   public static let starting = "Starting…"
+  public static let sending = "Sending…"
   public static let chooseFolder = "Choose folder…"
   public static let noFolders = "No folders yet. Choose one to start an agent in."
   public static let needsFolder = "Choose a folder for the new agent."
@@ -183,10 +128,6 @@ public enum WidgetPlusLayout {
   public static let folderChars = 24
   /// Pole: najwyżej 3 linie, potem przewijanie.
   public static let fieldLines = 3
-  /// Karta: prompt do tylu linii, dłuższy z „Show more”.
-  public static let promptLines = 6
-  /// Krótki tytuł: najwyżej tyle znaków.
-  public static let titleChars = 32
 }
 
 /// Wiersz przycisków pola „+”: pigułka folderu, narzędzie, „Cancel” i przyciski główne w szerokości pola.
@@ -194,7 +135,7 @@ public enum WidgetPlusLayout {
 /// pierwsza oddaje miejsce pigułka folderu (nazwa skrócona w środku, najwyżej do `folderMin`), a gdy i tak się nie
 /// mieści — wybory idą do pierwszego wiersza, przyciski do drugiego (wyrównane do prawej).
 /// Liczba wierszy i szerokość pigułki są stałe dla danego pola: liczy je najszerszy zestaw przycisków, jaki pole może
-/// pokazać (`layout(…, buttonSets:)`), więc pole wyboru, „Starting…” ani pole po „Edit” nie przestawiają układu.
+/// pokazać (`layout(…, buttonSets:)`), więc zmiana celu, „Starting…” ani „Sending…” nie przestawiają układu.
 public struct WidgetPlusRow: Equatable, Sendable {
   /// Odstęp między elementami wiersza (`HStack(spacing:)`).
   public static let spacing: CGFloat = 8
@@ -251,13 +192,13 @@ public struct WidgetPlusRow: Equatable, Sendable {
 
 /// Miejsce pola i karty „+” w treści wcięcia.
 public enum WidgetPlusStack {
-  /// Otwarta karta pytania albo zgody ma pierwszeństwo: stoi nad polem i kartą „+”, które jej nie spychają w dół.
+  /// Otwarta karta pytania albo zgody ma pierwszeństwo: stoi nad polem „+”, które jej nie spycha w dół.
   public static func below(_ lines: WidgetLinesBody?) -> Bool { lines?.open != nil }
-  /// Wysokość, którą może zająć „+”: sufit treści pod pasem minus reszta treści. Dłuższy prompt przewija się w karcie.
+  /// Wysokość, którą może zająć „+”: sufit treści pod pasem minus reszta treści.
   public static func room(maxBody: CGFloat, rest: CGFloat) -> CGFloat { max(0, maxBody - rest) }
 }
 
-/// Porażka przygotowania folderu przewodnika (przed `POST /api/spawn`): prawdziwe zdanie pod polem.
+/// Porażka przygotowania folderu przewodnika (przed `POST /api/superagent/session`): prawdziwe zdanie pod polem.
 public struct WidgetPlusGuideFailure: Error, Equatable, Sendable {
   public var text: String
   public init(_ text: String) { self.text = text }
@@ -267,54 +208,43 @@ public struct WidgetPlus: Equatable, Sendable {
   public private(set) var open = false
   public private(set) var phase: WidgetPlusPhase = .compose
   public private(set) var draft = ""
+  /// Cel: sesja dnia Superagenta (domyślny przy każdym otwarciu pola) albo folder (`folder`).
+  public private(set) var toSuperagent = true
+  /// Folder nowego agenta, gdy celem nie jest Superagent.
   public private(set) var folder: WidgetPlusFolder?
   public private(set) var provider: WidgetPlusProvider = .claude
-  public private(set) var card: WidgetPlusCard?
-  /// Pole otwarte przez „Edit”: „Start” uruchamia dokładnie tekst z pola, bez przepisywania.
-  public private(set) var editing = false
-  /// Pole wyboru „Add context from my other agents”: zaznaczone = „Prepare” (superagent), odznaczone = „Start”.
-  /// Nie zeruje się przy zamknięciu (pamięta je też sterownik między uruchomieniami aplikacji).
-  public private(set) var assist = false
-  /// Uruchamianie poszło prosto z pola (własny prompt): w trakcie widać pole, błąd wraca do pola.
-  public private(set) var direct = false
-  /// Jedno zdanie pod polem (zajęty superagent, brak folderu, zły tekst).
+  /// Jedno zdanie pod polem (odmowa Superagenta, brak folderu, zły tekst).
   public private(set) var notice: String?
-  /// Foldery z migawki (projekty z `canSpawn`) i czy wolno wybrać Codex.
+  /// Foldery z migawki (projekty z `canSpawn`, bez folderu przewodnika) i czy wolno wybrać Codex.
   public private(set) var folders: [WidgetPlusFolder] = []
   /// Kolejność menu i domyślnego wyboru. Stara usługa bez listy narzędzi zakładała Claude Code.
   public private(set) var providers: [WidgetPlusProvider] = [.claude]
   public var codexAllowed: Bool { providers.contains(.codex) }
   public var providerAvailable: Bool { providers.contains(provider) }
+  /// Narzędzie ma znaczenie (i jest widoczne): pole przewodnika albo cel = folder. Przy Superagencie go nie ma.
+  public var showsProvider: Bool { guide != nil || !toSuperagent }
   public var showsProviderMenu: Bool {
-    guide == nil && (providers.count > 1 || (!providerAvailable && !providers.isEmpty))
+    guide == nil && !toSuperagent && (providers.count > 1 || (!providerAvailable && !providers.isEmpty))
   }
-  /// Przy utracie narzędzia nie wysyłamy szkicu do innego modelu. Na karcie do wyboru wraca się przez „Edit”.
+  /// Przy utracie narzędzia nie wysyłamy szkicu do innego modelu.
   public var providerNotice: String? {
-    guard !providerAvailable, phase != .starting else { return nil }
+    guard showsProvider, !providerAvailable, phase != .starting else { return nil }
     if guide != nil { return "The guide needs Claude Code. Check that it’s available, then try again." }
     if providers.isEmpty { return "No agent is available. Check Claude Code or Codex, then try again." }
-    return phase == .card ? "\(provider.title) is unavailable. Click Edit to choose another agent."
-      : "\(provider.title) is unavailable. Choose another agent."
+    return "\(provider.title) is unavailable. Choose another agent."
   }
   /// Nowy agent otworzy się w oknie Terminala (z migawki usługi; nil = nie wiadomo → bez zdania).
   public private(set) var opensTerminal = false
-  /// „Show more” rozwinięte na karcie.
-  public private(set) var expanded = false
   private var token = 0
   /// Folder wybrany przez człowieka (nie podmieniamy go domyślnym przy kolejnej migawce).
   private var folderChosen = false
-  /// Folder prośby z chwili „Prepare”: karta powstaje w nim, choćby migawka w czasie przygotowania zmieniła listę.
-  public private(set) var pendingProject: WidgetPlusFolder?
   /// W polu stoi przykładowe zdanie z „Show me” (zaznaczone: pisanie je zastępuje); gaśnie przy pierwszej zmianie.
   public private(set) var example = false
   /// Pole przewodnika (nil = zwykłe pole).
   public private(set) var guide: WidgetPlusGuide?
-  /// Tekst przewodnika z chwili „Start” (do `.spawn` po udanym przygotowaniu folderu).
+  /// Tekst przewodnika z chwili „Start”.
   private var guidePrompt: String?
-  /// Folder zwykłego pola sprzed otwarcia pola przewodnika (wraca po nim, także po udanym starcie przewodnika).
-  private var folderBeforeGuide: WidgetPlusFolder?
-  private var chosenBeforeGuide = false
-  /// Projekty folderu przewodnika (z migawki i z udanego startu): nigdy domyślny folder zwykłego pola.
+  /// Projekty folderu przewodnika (z migawki): nie stoją na liście folderów zwykłego pola.
   public private(set) var guideFolders: Set<String> = []
   /// Domyślny folder z ostatniej migawki.
   private var defaultId: String?
@@ -327,47 +257,57 @@ public struct WidgetPlus: Equatable, Sendable {
   }
 
   /// „+” widać (i przyjmuje kliknięcia) tylko przy rozwiniętym wcięciu — ten sam warunek, który rozwija listę — albo
-  /// przy otwartym polu lub karcie. W spoczynku jego miejsce w pasie stoi puste.
+  /// przy otwartym polu. W spoczynku jego miejsce w pasie stoi puste.
   public static func visible(expanded: Bool, open: Bool) -> Bool { expanded || open }
 
-  /// Główny przycisk pola: po „Edit” zawsze „Start” (tekst z pola), inaczej według pola wyboru.
-  public var primary: WidgetPlusPrimary { guide != nil || editing || !assist ? .start : .prepare }
+  /// Główny przycisk pola: „Send” przy celu Superagent, inaczej „Start”.
+  public var primary: WidgetPlusPrimary { guide == nil && toSuperagent ? .send : .start }
 
   /// W polu stoi podstawiony tekst, którego człowiek nie zmienił (przykład albo prompt przewodnika).
   public var untouched: Bool { example || (guide.map { draft == $0.prompt } ?? false) }
 
+  /// Podpowiedź w pustym polu.
+  public var placeholder: String { guide == nil && toSuperagent ? WidgetPlusCopy.placeholderSuperagent : WidgetPlusCopy.placeholder }
+
+  /// Napis pigułki celu: folder przewodnika, „Superagent”, folder albo „Choose folder…”.
+  public var targetLabel: String {
+    if let g = guide { return g.folderLabel }
+    if toSuperagent { return WidgetPlusCopy.superagent }
+    return folder?.label ?? WidgetPlusCopy.chooseFolder
+  }
+
   // MARK: migawka
 
   /// Dane z migawki: foldery (kolejność usługi), domyślny folder, narzędzia, okno Terminala. `guideFolders` = projekty
-  /// folderu przewodnika (pomijane przy wyborze domyślnego folderu).
+  /// folderu przewodnika (nie trafiają na listę: zastępuje je „Superagent”).
   public mutating func update(folders: [WidgetPlusFolder], defaultId: String?, claude: Bool = true, codex: Bool, opensTerminal: Bool,
                               guideFolders: Set<String> = []) {
-    self.folders = folders
+    self.guideFolders.formUnion(guideFolders)
+    self.folders = folders.filter { !self.guideFolders.contains($0.id) }
     providers = WidgetPlusProvider.allCases.filter { $0 == .claude ? claude : codex }
     // Tylko nowy lub pusty formularz dostaje automatyczny wybór. Przewodnik zawsze wymaga Claude Code.
-    if !open || (guide == nil && phase == .compose && !editing && (example || draft.isEmpty)) {
+    if !open || (guide == nil && phase == .compose && (example || draft.isEmpty)) {
       chooseAvailableProvider()
     }
     self.opensTerminal = opensTerminal
-    self.guideFolders.formUnion(guideFolders)
-    let present = folder.map { f in folders.contains { $0.id == f.id } } ?? false
-    if let f = folder, present, let fresh = folders.first(where: { $0.id == f.id }) { folder = fresh }
-    // Folder przewodnika, którego człowiek sam nie wybrał, nie zostaje w zwykłym polu.
-    let guideOwn = folder.map { self.guideFolders.contains($0.id) } ?? false
-    // Poza polem (przygotowanie, karta, uruchamianie) folder stoi: zmienia go tylko człowiek. Pole przewodnika ma
-    // własny, stały folder.
+    let present = folder.map { f in self.folders.contains { $0.id == f.id } } ?? false
+    if let f = folder, present, let fresh = self.folders.first(where: { $0.id == f.id }) { folder = fresh }
     self.defaultId = defaultId
-    if guide == nil, !present || guideOwn, !folderChosen, !open || phase == .compose { folder = usualDefault() }
+    // Brakujący folder dostaje domyślny przy zamkniętym polu albo w polu, w którym człowiek go nie wybrał; w trakcie
+    // uruchamiania i w polu przewodnika folder stoi.
+    if !present, guide == nil, !open || (!folderChosen && phase == .compose) {
+      folder = usualDefault()
+      if !open { folderChosen = false }
+    }
   }
 
   private mutating func chooseAvailableProvider() {
     if !providerAvailable, let first = providers.first { provider = first }
   }
 
-  /// Domyślny folder zwykłego pola z ostatniej migawki, bez folderu przewodnika.
+  /// Domyślny folder z ostatniej migawki.
   private func usualDefault() -> WidgetPlusFolder? {
-    let usable = folders.filter { !guideFolders.contains($0.id) }
-    return defaultId.flatMap { id in usable.first { $0.id == id } } ?? usable.first
+    defaultId.flatMap { id in folders.first { $0.id == id } } ?? folders.first
   }
 
   /// Domyślny folder: projekt najświeższego własnego agenta, inaczej pierwszy folder z listy. Projekty z `avoid`
@@ -385,37 +325,39 @@ public struct WidgetPlus: Equatable, Sendable {
 
   // MARK: pole
 
-  /// Klik w „+”: otwiera pole albo zamyka całość (jak Cancel).
+  /// Klik w „+”: otwiera pole (cel „Superagent”) albo zamyka całość (jak Cancel).
   public mutating func toggle() -> [WidgetPlusEffect] {
     if open { return cancel() }
     chooseAvailableProvider()
     open = true
     phase = .compose
     draft = ""
-    card = nil
-    editing = false
+    toSuperagent = true
     notice = nil
-    expanded = false
     example = false
     guide = nil
     return [.log("plus.open")]
   }
 
-  /// „Show me” (ostatni krok listy „Get started”): pole otwarte z jednym przykładowym zdaniem do podmiany. Niczego nie
-  /// uruchamia — agent startuje dopiero po „Start” w polu.
+  /// „Show me” (krok „Start your first agent” listy „Get started”, gdy nie ma Claude Code): pole otwarte z jednym
+  /// przykładowym zdaniem do podmiany i celem = domyślny folder (Superagent bez Claude Code nie ruszy, a przykład mówi
+  /// o folderze). Niczego nie wysyła ani nie uruchamia — Enter przy nietkniętym przykładzie nic nie robi, a „Start” jak
+  /// zawsze tylko kliknięciem.
   public mutating func openExample(_ text: String) -> [WidgetPlusEffect] {
     var fx: [WidgetPlusEffect] = []
     if !open { fx = toggle() }
-    guard phase == .compose, !editing, guide == nil else { return fx }
+    guard phase == .compose, guide == nil else { return fx }
     // Tekst wpisany przez człowieka zostaje (przykład tylko do pustego pola albo w miejsce poprzedniego przykładu).
     guard example || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return fx }
     draft = text
     example = true
+    toSuperagent = false
+    chooseAvailableProvider()
     return fx + [.log("plus.example")]
   }
 
-  /// Pole jest zajęte i pole przewodnika by go nie zastąpiło: karta, „Preparing…”, „Starting…” albo tekst, który
-  /// człowiek napisał sam.
+  /// Pole jest zajęte i pole przewodnika by go nie zastąpiło: „Starting…”, „Sending…” albo tekst, który człowiek
+  /// napisał sam.
   public var guideBlocked: Bool {
     guard open else { return false }
     guard phase == .compose else { return true }
@@ -434,11 +376,6 @@ public struct WidgetPlus: Equatable, Sendable {
     } else {
       _ = toggle()
     }
-    if guide == nil {
-      folderBeforeGuide = folder
-      chosenBeforeGuide = folderChosen
-    }
-    editing = false
     example = false
     guide = g
     draft = g.prompt
@@ -454,38 +391,35 @@ public struct WidgetPlus: Equatable, Sendable {
     if notice != nil, notice != WidgetPlusCopy.noFolders { notice = nil }
   }
 
+  /// Wybór „Superagent” w menu celu. Niczego nie wysyła.
+  public mutating func pickSuperagent() {
+    guard open, guide == nil, phase == .compose else { return }
+    toSuperagent = true
+    if notice == WidgetPlusCopy.needsFolder || notice == WidgetPlusCopy.noFolders || notice == WidgetPlusCopy.badText { notice = nil }
+  }
+
+  /// Wybór folderu w menu celu. Niczego nie uruchamia.
   public mutating func pickFolder(_ id: String) {
-    guard open, guide == nil, phase == .compose || phase == .card, let f = folders.first(where: { $0.id == id }) else { return }
+    guard open, guide == nil, phase == .compose, let f = folders.first(where: { $0.id == id }) else { return }
     folder = f
     folderChosen = true
-    if notice == WidgetPlusCopy.needsFolder { notice = nil }
+    toSuperagent = false
+    chooseAvailableProvider()
+    if notice != nil { notice = nil }
   }
 
-  /// Stan pola wyboru z ustawień (przy otwieraniu pola); niczego nie zapisuje ani nie uruchamia.
-  public mutating func restoreAssist(_ on: Bool) {
-    guard !open || phase == .compose else { return }
-    assist = on
-  }
-
-  /// Klik w pole wyboru albo w jego napis: przełącza i każe zapamiętać. Niczego nie uruchamia.
-  public mutating func toggleAssist() -> [WidgetPlusEffect] {
-    guard open, phase == .compose, guide == nil else { return [] }
-    assist.toggle()
-    return [.rememberAssist(assist)]
-  }
-
-  /// Enter w polu: to samo co główny przycisk („Start” albo „Prepare”); pusty tekst nic nie robi. W polu po „Edit”
-  /// przy zaznaczonym polu wyboru Enter nic nie robi: tekst superagenta rusza wyłącznie kliknięciem „Start”.
+  /// Enter w polu: przy celu „Superagent” wysyła tekst (jak sowa); w polu przewodnika = „Start” (tekst zmieniony przez
+  /// człowieka). Przy wybranym folderze Enter NIC nie robi: agent rusza wyłącznie kliknięciem „Start”. Pusty tekst
+  /// i nietknięty, podstawiony tekst też nic nie robią.
   public mutating func submit() -> [WidgetPlusEffect] {
     guard open, phase == .compose, !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
-    if editing && assist { return [] }
-    // Podstawiony tekst, którego człowiek nie napisał, rusza wyłącznie kliknięciem „Start”.
     if untouched { return [] }
-    return primary == .start ? start() : prepare()
+    if guide != nil { return start() }
+    return toSuperagent ? send() : []
   }
 
   public mutating func pickProvider(_ p: WidgetPlusProvider) {
-    guard open, phase == .compose, guide == nil, providers.contains(p) else { return }
+    guard open, phase == .compose, guide == nil, !toSuperagent, providers.contains(p) else { return }
     provider = p
   }
 
@@ -495,9 +429,9 @@ public struct WidgetPlus: Equatable, Sendable {
     return [.chooseFolder]
   }
 
-  /// Folder dodany trasą `projects/add`: wybrany od razu, także zanim pojawi się w migawce.
+  /// Folder dodany trasą `projects/add`: wybrany od razu jako cel, także zanim pojawi się w migawce.
   public mutating func folderAdded(_ f: WidgetPlusFolder?) {
-    guard open, guide == nil else { return }
+    guard open, guide == nil, phase == .compose else { return }
     guard let f else {
       notice = WidgetPlusCopy.folderFailed
       return
@@ -505,134 +439,52 @@ public struct WidgetPlus: Equatable, Sendable {
     if !folders.contains(where: { $0.id == f.id }) { folders.append(f) }
     folder = f
     folderChosen = true
+    toSuperagent = false
+    chooseAvailableProvider()
     notice = nil
   }
 
-  /// „Prepare” (pole wyboru zaznaczone): prośba do superagenta. Nigdy nie uruchamia agenta. Przy odznaczonym polu
-  /// wyboru nic nie robi — tekst człowieka nie idzie do modelu.
-  public mutating func prepare() -> [WidgetPlusEffect] {
-    guard open, phase == .compose, assist, guide == nil, providerAvailable else { return [] }
+  // MARK: Superagent
+
+  /// „Send” albo Enter przy celu „Superagent”: tekst człowieka do sesji dnia (usługa otwiera albo wznawia ją na to
+  /// kliknięcie). Nigdy nie uruchamia agenta w folderze.
+  public mutating func send() -> [WidgetPlusEffect] {
+    guard open, phase == .compose, guide == nil, toSuperagent else { return [] }
     let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return [] }
-    guard let f = folder else {
-      notice = folders.isEmpty ? WidgetPlusCopy.noFolders : WidgetPlusCopy.needsFolder
+    guard text.count <= SuperagentSessionClient.maxText else {
+      notice = SuperagentSessionCopy.tooLong
       return []
     }
-    token += 1
-    phase = .preparing
-    pendingProject = f
     notice = nil
-    editing = false
-    return [.log("plus.prepare"), .prepare(token: token, message: text, project: f.id)]
-  }
-
-  /// Wynik przygotowania. Gotowy prompt Superagenta = karta „Prepared by your Superagent”; odmowa sesji (zajęta, czeka
-  /// na Ciebie, tryb bez zgody…) = zdanie przy polu, tekst zostaje; reszta = karta z tekstem człowieka bez zmian.
-  /// Nigdy nie uruchamia agenta.
-  public mutating func prepared(token t: Int, _ r: WidgetPlusPrepared) -> [WidgetPlusEffect] {
-    guard open, phase == .preparing, t == token, let f = pendingProject ?? folder else { return [] }
-    pendingProject = nil
-    folder = f
-    switch r {
-    case let .ready(text):
-      if let p = CommanderClient.spawnPrompt(text), !p.lowercased().contains("knows:") {
-        card = WidgetPlusCard(title: WidgetPlus.shortTitle(reply: nil, prompt: p), folder: f,
-                              provider: provider, prompt: p, bySuperagent: true, note: WidgetPlusCopy.preparedBy)
-        phase = .card
-        expanded = false
-        return [.log("plus.prepared ok")]
-      }
-      asWritten(f)
-      return [.log("plus.prepared as-written")]
-    case let .failed(reason):
-      asWritten(f, note: reason == .secret ? WidgetPlusCopy.preparedSecret : WidgetPlusCopy.asWritten)
-      return [.log("plus.prepared fail=\(reason?.rawValue ?? "unknown")")]
-    case let .refused(e):
-      switch e {
-      case .busy, .needsYou, .draftWaiting, .unsafeMode, .modeUnknown, .noClaude, .rateLimit, .tcc, .hostError:
-        phase = .compose
-        notice = SuperagentSessionClient.sentence(e)
-        return [.log("plus.prepared refused")]
-      default:
-        asWritten(f)
-        return [.log("plus.prepared as-written")]
-      }
-    }
-  }
-
-  private mutating func asWritten(_ f: WidgetPlusFolder, note: String = WidgetPlusCopy.asWritten) {
-    let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-    let p = CommanderClient.spawnPrompt(text)
-    card = WidgetPlusCard(title: WidgetPlus.shortTitle(reply: nil, prompt: p ?? text), folder: f, provider: provider,
-                          prompt: p ?? text, bySuperagent: false, note: note,
-                          error: p == nil ? WidgetPlusCopy.badText : nil)
-    phase = .card
-    expanded = false
-  }
-
-  // MARK: karta
-
-  /// „Edit”: pole z treścią karty do poprawienia. „Start” z pola uruchamia potem dokładnie ten tekst.
-  public mutating func edit() {
-    guard open, phase == .card, let c = card else { return }
-    draft = c.prompt
-    editing = true
-    phase = .compose
-    notice = nil
-  }
-
-  public mutating func showMore() {
-    guard phase == .card || phase == .starting else { return }
-    expanded = true
-  }
-
-  /// „Start” — JEDYNA droga do `.spawn`. Z karty: jej prompt; z pola po „Edit”: dokładnie tekst z pola; z pola przy
-  /// odznaczonym polu wyboru: dosłowny tekst człowieka od razu (bez modelu i bez karty).
-  public mutating func start() -> [WidgetPlusEffect] {
-    guard open, providerAvailable else { return [] }
-    let base: WidgetPlusCard
-    switch phase {
-    case .compose where guide != nil:
-      return startGuide()
-    case .card:
-      guard let c = card else { return [] }
-      base = c
-    case .compose where !editing && !assist:
-      return startDirect()
-    case .compose where editing:
-      guard let f = folder else {
-        notice = WidgetPlusCopy.needsFolder
-        return []
-      }
-      let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !text.isEmpty else { return [] }
-      base = WidgetPlusCard(title: WidgetPlus.shortTitle(reply: card?.title, prompt: text), folder: f, provider: provider,
-                            prompt: text, bySuperagent: false)
-    default:
-      return []
-    }
-    guard let p = CommanderClient.spawnPrompt(base.prompt) else {
-      var c = base
-      c.error = WidgetPlusCopy.badText
-      card = c
-      phase = .card
-      return []
-    }
-    var c = base
-    c.prompt = p
-    c.error = nil
-    card = c
-    editing = false
     phase = .starting
     token += 1
-    return [.log("plus.start \(c.bySuperagent ? "prepared" : "as-written")"),
-            .spawn(token: token, CommanderSpawn(project: c.folder.id, projectLabel: c.folder.label, prompt: p,
-                                                provider: c.provider.rawValue))]
+    return [.log("plus.send"), .askSuperagent(token: token, text: text)]
   }
 
-  /// Własny prompt prosto z pola: ta sama normalizacja co dotąd (`CommanderClient.spawnPrompt`: jedna linia, limit
-  /// długości, bez wiodącego myślnika), tekst nie przechodzi przez model, bez karty pośredniej.
-  private mutating func startDirect() -> [WidgetPlusEffect] {
+  /// Wynik wysyłki do Superagenta: przyjęta (sesja otwarta, wznowiona, wysunięta albo tekst wpisany) = pole się
+  /// zamyka; odmowa = tekst zostaje w polu z jednym zdaniem.
+  public mutating func sent(token t: Int, _ r: Result<SuperagentSessionReply, SuperagentSessionFailure>) -> [WidgetPlusEffect] {
+    guard open, phase == .starting, t == token, guide == nil, toSuperagent else { return [] }
+    switch r {
+    case let .success(reply):
+      reset()
+      return [.log("plus.sent \(reply.result.rawValue)")]
+    case let .failure(e):
+      phase = .compose
+      notice = SuperagentSessionClient.sentence(e)
+      return [.log("plus.sent refused")]
+    }
+  }
+
+  // MARK: start
+
+  /// „Start” — JEDYNA droga do `.spawn` (i do `.openSuperagent` pola przewodnika). Przy wybranym folderze: dosłowny
+  /// tekst człowieka od razu, bez modelu i bez karty pośredniej, z `from:"plus"`. Przy celu „Superagent” nic nie robi.
+  public mutating func start() -> [WidgetPlusEffect] {
+    guard open, phase == .compose, providerAvailable else { return [] }
+    if guide != nil { return startGuide() }
+    guard !toSuperagent else { return [] }
     let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return [] }
     guard let f = folder else {
@@ -643,30 +495,24 @@ public struct WidgetPlus: Equatable, Sendable {
       notice = WidgetPlusCopy.badText
       return []
     }
-    card = WidgetPlusCard(title: WidgetPlus.shortTitle(reply: nil, prompt: p), folder: f, provider: provider, prompt: p,
-                          bySuperagent: false)
     notice = nil
-    direct = true
     phase = .starting
     token += 1
     return [.log("plus.start own"),
-            .spawn(token: token, CommanderSpawn(project: f.id, projectLabel: f.label, prompt: p, provider: provider.rawValue))]
+            .spawn(token: token, CommanderSpawn(project: f.id, projectLabel: f.label, prompt: p, provider: provider.rawValue,
+                                                from: CommanderSpawn.fromPlus))]
   }
 
   /// „Start” w polu przewodnika: tekst z pola (te same reguły co zawsze), potem przygotowanie folderu przez sterownik.
   private mutating func startGuide() -> [WidgetPlusEffect] {
-    guard let g = guide else { return [] }
     let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return [] }
     guard let p = CommanderClient.spawnPrompt(text) else {
       notice = WidgetPlusCopy.badText
       return []
     }
-    card = WidgetPlusCard(title: AgentGuideSkill.agentName, folder: WidgetPlusFolder(id: "", label: g.folderLabel),
-                          provider: .claude, prompt: p, bySuperagent: false)
     guidePrompt = p
     notice = nil
-    direct = true
     phase = .starting
     token += 1
     return [.log("plus.start guide"), .openSuperagent(token: token, prompt: p)]
@@ -681,8 +527,6 @@ public struct WidgetPlus: Equatable, Sendable {
       reset()
       return [.log("plus.guide \(reply.result.rawValue)")]
     case let .failure(e):
-      direct = false
-      card = nil
       guidePrompt = nil
       phase = .compose
       // To samo zdanie stoi już pod polem: bez powtórzenia.
@@ -691,88 +535,46 @@ public struct WidgetPlus: Equatable, Sendable {
     }
   }
 
-  /// Wynik uruchomienia: sukces zamyka pole albo kartę (agent pojawi się na liście), błąd = jedno zdanie na karcie,
-  /// a przy starcie prosto z pola — pod polem z tekstem do poprawienia. `automationDenied`: usługa rozpoznała odmowę
-  /// sterowania Terminalem (`CommanderClient.automationDenied`); tylko wtedy pole przewodnika mówi o Automation.
+  /// Wynik uruchomienia: sukces zamyka pole (agent pojawi się na liście), błąd = jedno zdanie pod polem z tekstem do
+  /// poprawienia. `automationDenied`: usługa rozpoznała odmowę sterowania Terminalem (`CommanderClient.automationDenied`).
   public mutating func started(token t: Int, _ r: Result<SpawnReply, CommanderFailure>,
                                automationDenied: Bool = false) -> [WidgetPlusEffect] {
-    guard open, phase == .starting, t == token else { return [] }
+    guard open, phase == .starting, t == token, guide == nil, !toSuperagent else { return [] }
     switch r {
     case .success:
       reset()
       return [.log("plus.started ok")]
     case let .failure(e):
-      if direct {
-        direct = false
-        card = nil
-        phase = .compose
-        guidePrompt = nil
-        notice = guide != nil && automationDenied ? WidgetPlusCopy.guideTerminal : BubbleModel.spawnText(e)
-      } else {
-        phase = .card
-        card?.error = BubbleModel.spawnText(e)
-      }
+      phase = .compose
+      notice = BubbleModel.spawnText(e)
       return [.log("plus.started error=\(BubbleModel.code(e))")]
     }
   }
 
-  /// „Cancel”, Esc albo drugi klik w „+”: zamyka bez uruchamiania; trwające przygotowanie jest przerywane.
-  /// W trakcie uruchamiania (żądanie już poszło) nic nie robi.
+  /// „Cancel”, Esc albo drugi klik w „+”: zamyka bez wysyłania i bez uruchamiania. W trakcie (żądanie już poszło) nic
+  /// nie robi.
   public mutating func cancel() -> [WidgetPlusEffect] {
     guard open, phase != .starting else { return [] }
-    let wasPreparing = phase == .preparing
     reset()
-    return (wasPreparing ? [.cancelPrepare] : []) + [.log("plus.cancel")]
+    return [.log("plus.cancel")]
   }
 
   /// Usługa przestała odpowiadać: całość znika bez uruchamiania.
   public mutating func linkLost() -> [WidgetPlusEffect] {
     guard open else { return [] }
-    let wasPreparing = phase == .preparing
     reset()
-    return wasPreparing ? [.cancelPrepare] : []
+    return []
   }
 
   private mutating func reset() {
-    // Po polu przewodnika wraca folder zwykłego pola sprzed niego (także po udanym starcie przewodnika).
-    if guide != nil {
-      folder = folderBeforeGuide ?? usualDefault()
-      folderChosen = chosenBeforeGuide && folderBeforeGuide != nil
-      folderBeforeGuide = nil
-    }
     open = false
     phase = .compose
-    pendingProject = nil
     draft = ""
-    card = nil
-    editing = false
-    direct = false
+    toSuperagent = true
     notice = nil
-    expanded = false
+    example = false
     guide = nil
     guidePrompt = nil
     token += 1
-  }
-
-  // MARK: krótki tytuł
-
-  /// Krótki tytuł karty: zdanie superagenta (najwyżej 3 słowa), inaczej reguła bez modelu: pierwsze znaczące słowo
-  /// zadania („Write the changelog entry…” → „Changelog”).
-  public static func shortTitle(reply: String?, prompt: String) -> String {
-    let clean = (reply ?? "").split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-      .trimmingCharacters(in: CharacterSet(charactersIn: " .:;,!?\"'"))
-    let words = clean.split(separator: " ")
-    if !clean.isEmpty, clean != "New agent", words.count <= 3, clean.count <= WidgetPlusLayout.titleChars,
-       !clean.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) {
-      return clean
-    }
-    let skip: Set<String> = ["write", "fix", "add", "update", "make", "create", "please", "the", "a", "an", "for", "to",
-                             "and", "of", "in", "on", "new", "check", "review", "help", "me", "with", "let's", "lets",
-                             "can", "you", "could", "should", "now", "then", "this", "that", "it"]
-    let pick = prompt.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "-" && $0 != "'" })
-      .map(String.init).first { !skip.contains($0.lowercased()) && $0.count > 1 }
-    guard let w = pick else { return "Task" }
-    let t = String(w.prefix(WidgetPlusLayout.titleChars))
-    return t.prefix(1).uppercased() + t.dropFirst()
   }
 }

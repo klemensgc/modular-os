@@ -17,7 +17,6 @@ public enum AgentOpKey: String, CaseIterable, Sendable {
   case sessionPlace = "session.place"
   case listClearFinished = "list.clear-finished"
   case listShowHidden = "list.show-hidden"
-  case plusAddContext = "plus.add-context"
   case plusAddFolder = "plus.add-folder"
   case agentsMayChange = "agents.may-change"
   case agentsSetup = "agents.setup"
@@ -259,11 +258,6 @@ public enum AgentOperations {
     .listShowHidden: AgentOpSpec(
       key: .listShowHidden, kind: .`do`, type: nil, values: [],
       min: nil, max: nil, pattern: nil, page: "session", label: "Show",
-      opClass: .local, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: nil),
-    .plusAddContext: AgentOpSpec(
-      key: .plusAddContext, kind: .set, type: .`enum`, values: ["on", "off"],
-      min: nil, max: nil, pattern: nil, page: "plus", label: "Add context from my other agents",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .plusAddFolder: AgentOpSpec(

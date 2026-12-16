@@ -8,6 +8,7 @@
  *  Main path: `Sent → Delivered → Sam’s agent started → Working N min → Answered`. Side lines say why it waits (the
  *  other Mac asleep, its app closed, the pair to reconnect, an update needed) or what the other side does (waits for
  *  Sam to allow, the agent passed it to Sam, the agent checks with Sam), and how it ended. */
+import { randomBytes } from "node:crypto";
 import type { OutboundTask } from "./types";
 
 export type AskStage =
@@ -93,4 +94,23 @@ export function askLine(p: AskPosition, rawName: string): string {
     case "canceled": return "Canceled";
     case "not-sent": return "Not sent";
   }
+}
+
+/** 12 random base32 characters (A–Z, 2–7): the tag of one block of another person's text. */
+export function dataMarker(): string {
+  const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const b = randomBytes(12);
+  let s = "";
+  for (let i = 0; i < 12; i++) s += A[b[i] & 31];
+  return s;
+}
+
+/** Another person's text between `<<<MP-<tag> <label>` and `MP-<tag> <label>>>>`, under a header line that says it is
+ *  data: the answer `ask --wait` prints and the People message for the Superagent (2.10.4). The tag is random and never
+ *  one the text already holds, so the text cannot close the block. */
+export function mpDataBlock(head: string, label: string, text: string, mk: () => string = dataMarker): string {
+  let m = mk();
+  for (let i = 0; i < 5 && text.includes(`MP-${m}`); i++) m = mk();
+  const tag = `MP-${m}`;
+  return [head, `<<<${tag} ${label}`, text, `${tag} ${label}>>>`, ""].join("\n");
 }

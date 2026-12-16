@@ -29,7 +29,7 @@
  *  (spakowany w jeden `-e`) i te same dane jadą ramką `osa` przez host.sock, a osascript uruchamia
  *  aplikacja (zgoda Automatyzacji z jej tożsamością). */
 import { execFile } from "node:child_process";
-import { claudeEditorShowsOnScreen, hasEmptyClaudePromptOnScreen, TERMINAL_UNSAFE_CHARS, type ScreenPromptOptions } from "@mc/shared";
+import { claudeEditorShowsOnScreen, hasEmptyClaudePromptOnScreen, isClaudeEditorBorder, TERMINAL_UNSAFE_CHARS, type ScreenPromptOptions } from "@mc/shared";
 
 export interface OsaResult {
   stdout: string;
@@ -329,7 +329,8 @@ export function screenPromptState(lines: readonly string[]): "empty" | "draft" |
   let idx = -1;
   for (let i = lines.length - 1; i >= 0; i--) if (lines[i].startsWith("❯")) { idx = i; break; }
   if (idx < 1) return "unknown";
-  const sep = (l: string | undefined) => l !== undefined && /^─{3,}$/.test(l.trim());
+  // Ramka edytora także z nazwą sesji (`────── Superagent`, Claude Code 2.1.347 z `-n`): reguła wspólna z @mc/shared.
+  const sep = (l: string | undefined) => isClaudeEditorBorder(l);
   if (!sep(lines[idx - 1])) return "unknown";
   return lines[idx].slice(1).trim() !== "" || !sep(lines[idx + 1]) ? "draft" : "unknown";
 }
@@ -345,16 +346,27 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 /** Tekst w argv (prompt, nazwa): bez znaków sterujących i niewidocznych, nie zaczyna się od „-” (wzięty za opcję). */
 const argText = (v: string | null | undefined) => v === null || v === undefined || (typeof v === "string" && !TERMINAL_UNSAFE_CHARS.test(v) && !v.startsWith("-"));
 
-/** Opcje wznowienia i startu sesji Superagenta (WP-SUPERAGENT-CC §2.3, W13). `mode` wyłącznie `"manual"`; `settings` =
- *  ścieżka absolutna pliku profilu (`<dockDir>/superagent/settings.json`) bez znaków sterujących. */
-export interface ResumeOptions { prompt?: string | null; name?: string | null; mode?: "manual" | null; settings?: string | null }
+/** Tryby uprawnień, które usługa sama nadaje przy starcie Claude Code (zamknięta lista): `manual` (Superagent przy
+ *  starszym Claude Code) i `auto` (Superagent od `GUIDE_AUTO_MIN_CLAUDE` oraz agent startowany z „+” albo `modularos
+ *  start`, 2.11.0). Trybów, które pomijają uprawnienia (`bypassPermissions`, `dontAsk`), nie ma na żadnej drodze. */
+export type LaunchMode = "manual" | "auto";
 
-/** Flagi trybu i profilu: `--permission-mode manual --settings '<plik>'`; null = zła wartość (nic nie składamy). */
+/** Opcje wznowienia i startu sesji Superagenta (WP-SUPERAGENT-CC §2.3, W13, §21). `mode` wyłącznie `"manual"` albo
+ *  `"auto"`; `settings` = ścieżka absolutna pliku profilu (`<dockDir>/superagent/settings.json`) bez znaków sterujących. */
+export interface ResumeOptions { prompt?: string | null; name?: string | null; mode?: LaunchMode | null; settings?: string | null }
+
+/** Flagi trybu i profilu: `--permission-mode manual|auto --settings '<plik>'`; null = zła wartość (nic nie składamy). */
 function modeFlags(mode: unknown, settings: unknown): string | null {
-  if (mode !== undefined && mode !== null && mode !== "manual") return null;
+  if (mode !== undefined && mode !== null && mode !== "manual" && mode !== "auto") return null;
   if (settings !== undefined && settings !== null && !safeAbsPath(settings)) return null;
-  return `${mode === "manual" ? " --permission-mode manual" : ""}${typeof settings === "string" ? ` --settings ${shq(settings)}` : ""}`;
+  return `${mode === "manual" || mode === "auto" ? ` --permission-mode ${mode}` : ""}${typeof settings === "string" ? ` --settings ${shq(settings)}` : ""}`;
 }
+
+/** Codex w trybie auto (2.11.0, start z „+” i `modularos start`): zwykły, piaskownicowy preset Codexa — zapis tylko
+ *  w folderze projektu (`--sandbox workspace-write`), zgoda człowieka, gdy model o nią poprosi (`--ask-for-approval
+ *  on-request`). Te same dwie flagi składa `--full-auto`; podajemy je wprost, bo alias bywa zmieniany między wersjami.
+ *  Nigdy `--dangerously-bypass-approvals-and-sandbox`, `--yolo` ani `danger-full-access`. */
+export const CODEX_AUTO_FLAGS: readonly string[] = Object.freeze(["--sandbox", "workspace-write", "--ask-for-approval", "on-request"]);
 
 /** `cd <cwd> && <claude> -r <sid> [--permission-mode manual] [--settings '<plik>'] [-n '<nazwa>'] ['<prompt>']` — null,
  *  gdy cwd/bin/settings nie są absolutne albo mają znaki sterujące (nowa linia = Enter w powłoce), sid nie jest UUID,
@@ -379,18 +391,22 @@ export function resumeOrStartCommand(cwd: string, bin: string, sid: string, opts
 }
 
 /** Nowy agent w oknie Terminal.app (WP-NOC K.5 pkt 5–6, K0-62): `cd '<cwd>' && '<claude>' --session-id <sid>
- *  [--permission-mode manual] [--settings '<plik>'] [-n '<name>'] '<prompt>'` albo `cd '<cwd>' && '<codex>' '<prompt>'`.
- *  ZAWSZE bez pomijania uprawnień (bez --dangerously-skip-permissions i --full-auto). `mode` = `"manual"` (wyłącznie ta
- *  wartość, wyłącznie claude; sesja Superagenta, WP-SUPERAGENT-CC §2.4) dokłada `--permission-mode manual`, a `settings`
- *  (ścieżka absolutna) `--settings '<plik>'`; inna wartość = null. Dawny `"auto"` przewodnika nie istnieje (2.10.0).
- *  null także, gdy cwd/bin nie są absolutne, sid nie jest UUID (claude), a prompt/nazwa mają znaki sterujące albo
- *  zaczynają się od „-” (argument wzięty za opcję). */
+ *  [--permission-mode manual|auto] [--settings '<plik>'] [-n '<name>'] '<prompt>'` albo `cd '<cwd>' && '<codex>'
+ *  [--sandbox workspace-write --ask-for-approval on-request] '<prompt>'`. ZAWSZE bez pomijania uprawnień (bez
+ *  --dangerously-skip-permissions i --dangerously-bypass-approvals-and-sandbox). `mode` (wyłącznie z `LaunchMode`, nadaje
+ *  go usługa, nigdy żądanie): dla claude `--permission-mode <mode>` (Superagent `manual`/`auto`, start z „+” `auto`,
+ *  WP-SUPERAGENT-CC §2.4, §21), dla codex wyłącznie `"auto"` = `CODEX_AUTO_FLAGS`; `settings` (ścieżka absolutna, tylko
+ *  claude) `--settings '<plik>'`; inna wartość = null. null także, gdy cwd/bin nie są absolutne, sid nie jest UUID
+ *  (claude), a prompt/nazwa mają znaki sterujące albo zaczynają się od „-” (argument wzięty za opcję). */
 export function spawnCommand(cwd: string, bin: string, provider: "claude" | "codex", sid: string | null,
-  prompt: string | null, name: string | null, mode: "manual" | null = null, settings: string | null = null): string | null {
+  prompt: string | null, name: string | null, mode: LaunchMode | null = null, settings: string | null = null): string | null {
   if (!safeAbsPath(cwd) || !safeAbsPath(bin)) return null;
   if (!argText(prompt) || !argText(name)) return null;
   const tail = prompt ? ` ${shq(prompt)}` : "";
-  if (provider === "codex") return mode === null && settings === null ? `cd ${shq(cwd)} && ${shq(bin)}${tail}` : null;
+  if (provider === "codex") {
+    if (settings !== null || (mode !== null && mode !== "auto")) return null;
+    return `cd ${shq(cwd)} && ${shq(bin)}${mode === "auto" ? " " + CODEX_AUTO_FLAGS.join(" ") : ""}${tail}`;
+  }
   if (!sid || !UUID_RE.test(sid)) return null;
   const flags = modeFlags(mode, settings);
   if (flags === null) return null;

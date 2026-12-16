@@ -133,7 +133,12 @@ export type InboundReason = "declined" | "expired" | "key-changed" | "recipient-
   /** Etap 2: the answer of this Mac's agent looked like it held a key or a token: nothing left. */
   | "secret-blocked"
   /** Etap 2: no Claude Code on this Mac for the agent that answers (etap 6: or no folder it may read). */
-  | "no-agent";
+  | "no-agent"
+  /** 2.10.5: Claude Code of the agent that answers is signed out (`claude auth status`, or what the run said). */
+  | "agent-signed-out"
+  /** 2.10.5: Claude Code of the agent that answers is older than the version that knows its flags
+   *  (`SUPERAGENT_MIN_CLAUDE`), or the run refused one of them. */
+  | "agent-claude-old";
 
 /** What a Claude Code session does about permission questions, as the card says it: it asks, or its mode is not known
  *  (a session that skips them is never an executor of another person's request). */
@@ -465,5 +470,15 @@ export interface JournalEvent {
   verdict?: string | null;
   /** An agent's work on a request: who, the sandbox, the project folder name (never a path), the outcome class and
    *  its code. Never output, commands or events of the agent. */
-  exec?: { executor: "claude-session" | "codex-task" | "superagent"; mode?: CodexMode | null; project?: string | null; outcome?: string | null; code?: string | null } | null;
+  exec?: { executor: "claude-session" | "codex-task" | "superagent"; mode?: CodexMode | null; project?: string | null; outcome?: string | null; code?: string | null;
+    /** 2.10.5, the agent that answers: which environment its process got (`login` = the login shell's, `login-fallback`
+     *  = the login shell's probe failed and the service's filtered one was used, `service` = no login shell at all). */
+    env?: "login" | "login-fallback" | "service";
+    /** 2.10.5: the checks before a run, as classes (`claude --version` and `claude auth status`). Never a version. */
+    version?: "ok" | "old" | "version-unknown";
+    auth?: "in" | "out" | "unknown";
+    /** 2.10.5: how a failed process ended (exit code, or the signal's name) and the class of what it wrote on stderr
+     *  (fixed patterns, `stderrClass`). Never the text. */
+    exit?: number | string | null;
+    stderr?: "unknown-option" | "not-logged-in" | "node-missing" | "rate-limit" | "network" | "other" | "none" } | null;
 }

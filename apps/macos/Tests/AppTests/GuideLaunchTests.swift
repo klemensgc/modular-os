@@ -50,8 +50,6 @@ import Testing
     let d = PlusAgentDriver()
     d.poster = { svc }
     d.deliver = { $0() }
-    d.loadAssist = { true }
-    d.saveAssist = { _ in Issue.record("pole wyboru zapisane z pola przewodnika") }
     d.codexOn = { false }
     d.pickFolder = { _ in Issue.record("systemowy wybór folderu w polu przewodnika") }
     d.openSuperagent = { req, prompt, poster, done in GuideLaunch.run(req, prompt: prompt, poster: poster, done: done) }
@@ -75,12 +73,11 @@ import Testing
       d.openGuide(GuideLaunchRequest(home: home, notes: nil))
       #expect(d.state.open && d.state.guide?.folderLabel == AgentGuideCopy.folderNew && d.state.guide?.note == AgentGuideCopy.noteNew)
       #expect(d.state.draft == AgentGuideSkill.prompt && d.state.primary == .start)
-      // Enter przy nietkniętym tekście, klik w pole wyboru i „Prepare”: nic.
+      // Enter przy nietkniętym tekście i „Send” (wiadomość do Superagenta nie należy do pola przewodnika): nic.
       d.submit()
-      d.toggleAssist()
-      d.prepare()
+      d.send()
       #expect(tree(home).isEmpty, "folder albo pliki przed kliknięciem Start")
-      #expect(svc.calls.isEmpty && d.spawnCalls == 0 && d.prepareCalls == 0 && d.guideLaunches == 0)
+      #expect(svc.calls.isEmpty && d.spawnCalls == 0 && d.sendCalls == 0 && d.guideLaunches == 0)
       #expect(d.lastGuideLaunchAt == nil)
       let clicked = Date(timeIntervalSince1970: 3_000_000)
       d.now = { clicked }
@@ -91,7 +88,7 @@ import Testing
       let s = svc.calls[0].body
       #expect(s["from"] as? String == "start" && s["prompt"] as? String == AgentGuideSkill.prompt)
       #expect(!s.keys.contains { $0.lowercased().contains("mode") || $0 == "cwd" || $0 == "name" }, "aplikacja nie wysyła trybu ani folderu")
-      #expect(d.prepareCalls == 0 && d.spawnCalls == 0 && d.guideLaunches == 1)
+      #expect(d.sendCalls == 0 && d.spawnCalls == 0 && d.guideLaunches == 1)
       let folder = AgentGuideSkill.folder(home: home)
       #expect(FileManager.default.fileExists(atPath: folder + "/.claude/skills/modularos-guide/SKILL.md"))
       #expect(FileManager.default.fileExists(atPath: folder + "/CLAUDE.md"))
@@ -116,7 +113,7 @@ import Testing
       d.type(AgentGuideSkill.prompt + " I mostly write docs.")
       d.submit()
       #expect(svc.sessionBodies.count == 1 && svc.sessionBodies[0]["prompt"] == nil && svc.sessionBodies[0]["from"] as? String == "start")
-      #expect(d.prepareCalls == 0 && d.spawnCalls == 0)
+      #expect(d.sendCalls == 0 && d.spawnCalls == 0)
     }
   }
 
@@ -223,12 +220,13 @@ import Testing
       // Przewodnik jest teraz najświeższym agentem.
       d.snapshot(snapshot(home: home, guideFreshest: true))
       d.toggle()
-      #expect(d.state.open && d.state.guide == nil)
+      #expect(d.state.open && d.state.guide == nil && d.state.toSuperagent)
       #expect(d.state.folder?.id == "p_89abcdef", "zwykłe pole proponuje folder przewodnika")
-      // Człowiek może go wybrać sam; wybór zostaje.
+      // 2.11.0: folderu przewodnika nie ma na liście (zastępuje go „Superagent”), więc nie da się go wybrać.
+      #expect(d.state.folders.map(\.id) == ["p_89abcdef"])
       d.pickFolderId("p_0123abcd")
       d.snapshot(snapshot(home: home, guideFreshest: true))
-      #expect(d.state.folder?.id == "p_0123abcd")
+      #expect(d.state.folder?.id == "p_89abcdef" && d.state.toSuperagent)
     }
   }
 

@@ -652,6 +652,14 @@ public enum WidgetLines {
   /// Jedyny gest karty pytania, na które odpowiada się w terminalu: otwiera terminal tej sesji.
   public static let answerInTerminal = "answer in terminal"
 
+  /// Pytanie wieloczęściowe na karcie: część ze szkicu tej decyzji, a bez szkicu (albo ze szkicem innej decyzji)
+  /// pierwsza część bez odpowiedzi.
+  public static func shownQuestion(_ q: WidgetAgentQuestion, draft: WidgetQuestionDraft?) -> WidgetAgentQuestion {
+    guard q.multiPart else { return q }
+    if let d = draft, d.matches(q) { return d.shown(q) }
+    return WidgetQuestionDraft.at(q, step: 0)
+  }
+
   /// Treść kierunku A. `reason` nil = spoczynek (bez treści).
   public static func body(model m: WidgetModel, interaction i: WidgetInteraction, link: AgentsLink,
                           follow: WidgetFollowState?, r3: WidgetR3Context, keepOpen: Bool) -> WidgetLinesBody {
@@ -921,6 +929,8 @@ public enum WidgetLines {
     func make(_ id: String, other: Bool) -> WidgetLine? {
       guard let a = m.rows[id] else { return nil }
       var r = WidgetList.row(a, pin: pin(id), now: m.daemonNow, send: i.sends[id], other: other)
+      // Pytanie wieloczęściowe: karta stoi na części ze szkicu tej decyzji (bez szkicu: na pierwszej).
+      if case let .question(q) = r.card, q.multiPart { r.card = .question(WidgetLines.shownQuestion(q, draft: i.drafts[id])) }
       let waits = r.state.waits
       if let n = (waits ? waitNames : names)[id] { r.name = n }
       r.stale = staleIds.contains(id)
@@ -947,7 +957,7 @@ public enum WidgetLines {
       l.rank = WidgetLineUrgency.rank(r, unseenDone: unseenDone)
       switch r.card {
       // Pytanie z opcjami rozkłada się zawsze (także kilka naraz i pytanie oddane do terminala: do przeczytania).
-      case let .question(q): l.action = q.steps <= 1 || q.inTerminal ? .open(id) : .terminal(id)
+      case let .question(q): l.action = q.steps <= 1 || q.inTerminal || q.answerable ? .open(id) : .terminal(id)
       case let .permission(p):
         // WIDGET-R4: zwinięta zgoda słowami (opis z wywołania narzędzia); surowa komenda dopiero po rozłożeniu.
         l.action = .open(id)

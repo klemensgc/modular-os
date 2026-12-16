@@ -343,6 +343,18 @@ private final class SuperHarness {
   @Test func powodyKoncaAgentaIEtapTamtejStrony() {
     #expect(MPSuperagentText.failed("secret-blocked") == "The answer looked like a secret · nothing went back")
     #expect(MPSuperagentText.remote("working", name: "Sam") == "Sam’s agent is looking")
+    // 2.10.5: Claude Code tutaj wylogowany albo za stary — zdanie dla tego Maca, karta i wątek.
+    let signedOut = "Your agent couldn’t answer: Claude Code is signed out. Open Terminal, run claude and sign in."
+    let old = "Your agent couldn’t answer: Claude Code is too old. Run claude update in Terminal."
+    #expect(MPSuperagentText.failed("agent-signed-out") == signedOut)
+    #expect(MPSuperagentText.failed("agent-claude-old") == old)
+    #expect(RightThread.inReason("agent-signed-out", bar: nil) == signedOut)
+    #expect(RightThread.inReason("agent-claude-old", bar: nil) == old)
+    // Druga strona widzi to samo co przy dotychczasowym „error”: samo słowo końca, bez nazwanego powodu.
+    #expect(RightThread.outReason("agent-signed-out", name: "Sam") == nil)
+    #expect(RightThread.outReason("agent-claude-old", name: "Sam") == RightThread.outReason("error", name: "Sam"))
+    // Nieznany powód (np. z nowszej usługi) nie ma zdania, ale karta zostaje.
+    #expect(MPSuperagentText.failed("agent-something-new") == nil)
     #expect(MPSuperagentText.remote("queued", name: "Sam") == "Sam’s agent is looking")
     #expect(MPSuperagentText.remote("review", name: "Sam") == "Sam is checking the answer")
     #expect(MPSuperagentText.remote("needs-owner", name: "Sam") == "Sam is checking the answer")

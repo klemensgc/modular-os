@@ -101,6 +101,7 @@
     "not-idle": QUEUED_TEXT, "pending": QUEUED_TEXT, "unstable": QUEUED_TEXT, "busy": QUEUED_TEXT,
     "rate-limited": QUEUED_TEXT, "stale-cli": QUEUED_TEXT, "not-ready": QUEUED_TEXT,
     "draft": "Queued. There is unsent text in the terminal on your Mac.",
+    "screen-unknown": "Queued. Check the terminal on your Mac.",
     "unsupported": "Can’t reach this agent: Codex doesn’t take prompts from outside yet.",
     "unsupported-terminal": "Can’t reach this agent: it runs in a terminal modularOS can’t type into.",
     "no-session": "Can’t reach this agent: it runs in a terminal modularOS can’t type into.",

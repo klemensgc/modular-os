@@ -27,14 +27,15 @@ public enum WidgetAutoOpen {
     }
   }
 
-  /// Linia samoczynna agenta rozkłada się sama: odpowiedź do dania w widgecie (`answerable`) albo pytanie z opcjami do
-  /// przeczytania, na które odpowiada się w terminalu (kilka pytań naraz, okno oddane przez usługę: treść, opcje, „1 of N”
-  /// i jeden gest do terminala). Wielokrotny wybór w jednym pytaniu i plan — jedna linia.
+  /// Linia samoczynna agenta rozkłada się sama: odpowiedź do dania w widgecie (`answerable`), pytanie wieloczęściowe,
+  /// przez które karta prowadzi część po części („1 of N”), albo pytanie z opcjami do przeczytania, na które odpowiada
+  /// się w terminalu (okno oddane przez usługę, kilka pytań ze starej usługi: treść, opcje i jeden gest do terminala).
+  /// Wielokrotny wybór w jednym pytaniu i plan — jedna linia.
   public static func opensOnItsOwn(_ a: WidgetAgent?) -> Bool {
     if answerable(a) { return true }
     guard let a, WidgetList.opensLine(a), case let .question(q) = WidgetList.row(a, pin: WidgetPin(), now: nil, send: nil,
                                                                                    other: false).card else { return false }
-    return q.inTerminal
+    return q.inTerminal || (q.multiPart && q.answerable)
   }
 
   /// Tożsamość pytania (to samo pytanie = ta sama decyzja demona; bez identyfikatora — treść).
