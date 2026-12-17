@@ -1281,8 +1281,8 @@ extension ConnectScreen {
       s.tips = codexOnly ? C.tipsCodex : C.tips
       s.primary = ConnectButton(C.continueSetup, .continueSetup)
       s.secondary = ConnectButton(C.doneForNow, .done)
-      // „Continue” prowadzi do następnej pozycji listy: Learn (krok Glauki jest schowany).
-      s.small = C.nextLearn
+      // „Continue” prowadzi do następnej pozycji listy: „Customize your notch” (krok Glauki jest schowany).
+      s.small = C.nextNotch
     }
     // Onboarding 2 (projekt §4.1): stopka Continue · Done for now · Take the tour · Undo; bez „More you can add in
     // Setup” (to już jest Set Up).
@@ -1386,7 +1386,7 @@ public enum ConnectCopy {
   public static let tour = HowItWorksCopy.link
   public static let continueSetup = "Continue"
   public static let doneForNow = "Done for now"
-  public static let nextLearn = HubCopy.connectNextLearn
+  public static let nextNotch = HubCopy.connectNextNotch
   public static let startTitle = "Connected. Now start a session."
   public static let startLead = "No agent is running yet. Start one and watch the notch."
   public static let startLeadCodex = "No session is running. Start Codex and watch the notch."

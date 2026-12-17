@@ -71,6 +71,31 @@ extension View {
   }
 }
 
+/// Wspólny przycisk podglądu i karty sterowania. Pole kliknięcia obejmuje całą ramkę
+/// przycisku, a w wyliczeniu miejsca na tytuł zostaje tylko szerokość ikony.
+struct SurfaceStopButton: View {
+  let state: OwnLiveStop
+  let action: () -> Void
+
+  var body: some View {
+    if let label = state.label {
+      let enabled = state == .active(label)
+      Button(action: action) {
+        RoundedRectangle(cornerRadius: SurfaceTokens.stopRadius, style: .continuous)
+          .fill(enabled ? SurfaceUI.text : SurfaceUI.muted)
+          .frame(width: SurfaceTokens.stopIcon, height: SurfaceTokens.stopIcon)
+          .frame(width: SurfaceTokens.stopHit, height: SurfaceTokens.stopHit)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .padding(.horizontal, -(SurfaceTokens.stopHit - SurfaceTokens.stopIcon) / 2)
+      .disabled(!enabled)
+      .help(label)
+      .accessibilityLabel(label)
+    }
+  }
+}
+
 /// Kropka stanu 6 pt.
 struct SurfaceDot: View {
   var color: Color

@@ -34,6 +34,8 @@ struct WidgetActions {
   // Pas (R2, R3, FOLLOW).
   /// Klik w pas poza elementami: terminal najpilniejszego (D3); stary demon = `shellTap`.
   var bandTap: () -> Void = {}
+  /// Klik w samą kamerę przypina lub zwija panel bez otwierania terminala.
+  var toggleKeepOpen: () -> Void = {}
   /// Klik w lewe skrzydło: terminal przypiętego (D5).
   var leftWing: () -> Void = {}
   /// Klik w kropkę tabu / grupy.
@@ -77,6 +79,17 @@ struct WidgetActions {
   var answerPart: (_ agentId: String, _ options: [Int], _ requestId: String?, _ step: Int) -> Void = { _, _, _, _ in }
   /// Pytanie wieloczęściowe: „Send” kompletu ze szkicu, kliknięty w części `step`.
   var answerSend: (_ agentId: String, _ requestId: String?, _ step: Int) -> Void = { _, _, _ in }
+  /// Pole własnej odpowiedzi (decyzja 1): klik w pole części `step` (jedyny początek pisania), tekst pola, koniec
+  /// pisania (Esc, fokus poza polem) i „Next”/„Send” przy tekście (wysyła wyłącznie klik).
+  var answerFieldBegin: (_ agentId: String, _ requestId: String?, _ step: Int) -> Void = { _, _, _ in }
+  var answerFieldText: (_ agentId: String, _ text: String) -> Void = { _, _ in }
+  var answerFieldEnd: (_ agentId: String) -> Void = { _ in }
+  var answerTextSend: (_ agentId: String, _ requestId: String?, _ step: Int) -> Void = { _, _, _ in }
+  /// Własna nazwa wiersza (2.14.1): klik ołówka (jedyny początek pisania), tekst pola, zapis (Enter) i anulowanie (Esc).
+  var renameBegin: (_ agentId: String) -> Void = { _ in }
+  var renameText: (_ agentId: String, _ text: String) -> Void = { _, _ in }
+  var renameCommit: (_ agentId: String) -> Void = { _ in }
+  var renameCancel: (_ agentId: String) -> Void = { _ in }
   var permission: (_ agentId: String, _ allow: Bool, _ requestId: String?) -> Void = { _, _, _ in }
   /// Ramki linii (układ `WidgetView.space`): najechanie i prawy klik.
   var rowFrames: (_ frames: [String: CGRect]) -> Void = { _ in }
@@ -135,6 +148,8 @@ struct WidgetCanvas: Equatable {
   /// ekranu w spoczynku i po rozwinięciu; `NotchGeometry.wingAnchors`). nil = przy bokach skorupy (zrzuty sprzed R2).
   var leftWingX: CGFloat?
   var rightWingX: CGFloat?
+  /// W trybie kompaktowym odcinek paska zajęty przez kamerę, w punktach od góry panelu.
+  var camera: CGRect?
 
   enum Motion: Equatable { case shell, wing }
 }
@@ -144,6 +159,7 @@ struct WidgetCanvas: Equatable {
 struct NotchShellShape: Shape {
   var radius: CGFloat
   var ear: CGFloat
+  var roundTop = false
 
   var animatableData: CGFloat {
     get { radius }
@@ -155,6 +171,7 @@ struct NotchShellShape: Shape {
     let s = rect.insetBy(dx: ear, dy: 0)
     guard s.width > 0, s.height > 0 else { return p }
     let r = max(0, min(radius, s.width / 2, s.height))
+    if roundTop { return Path(roundedRect: s, cornerRadius: r) }
     p.move(to: CGPoint(x: s.minX, y: s.minY))
     p.addLine(to: CGPoint(x: s.maxX, y: s.minY))
     p.addLine(to: CGPoint(x: s.maxX, y: s.maxY - r))
@@ -184,6 +201,7 @@ struct NotchShellShape: Shape {
 /// Sam korpus skorupy (bez uszu): przycięcie treści i pole kliknięcia.
 struct NotchBodyShape: Shape {
   var radius: CGFloat
+  var roundTop = false
 
   var animatableData: CGFloat {
     get { radius }
@@ -191,7 +209,7 @@ struct NotchBodyShape: Shape {
   }
 
   func path(in rect: CGRect) -> Path {
-    NotchShellShape(radius: radius, ear: 0).path(in: rect)
+    NotchShellShape(radius: radius, ear: 0, roundTop: roundTop).path(in: rect)
   }
 }
 
@@ -219,13 +237,53 @@ struct WidgetView: View {
   var plus: WidgetPlus?
   /// Miejsce na „+” w treści (`WidgetPlusStack.room`, liczy kontroler).
   var plusRoom: CGFloat = .greatestFiniteMagnitude
+  /// Tryb dopasowania (nil = zwykłe wcięcie): znaczniki podświetleń w środowisku, pierścienie nad wcięciem i podpis
+  /// „Sample sessions” pod sesjami przykładowymi.
+  var customize: CustomizeMarkContext?
 
   /// Układ współrzędnych ramek wierszy (host panelu, y w dół).
   static let space = "widget"
 
   var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      if let camera = canvas.camera {
+        // W spoczynku wszystkie znaki są poza drzewem widoku. Dotknięcie wycięcia nigdy
+        // nie uruchamia akcji jednej z niewidocznych kropek.
+        NotchBodyShape(radius: state.presentation == .resting ? canvas.radius : 0)
+          .fill(WidgetUI.shell)
+          .frame(width: camera.width, height: camera.height)
+          .contentShape(Rectangle())
+          .onTapGesture(perform: actions.toggleKeepOpen)
+          .accessibilityElement()
+          .accessibilityLabel(state.pinned ? "Collapse agents" : "Keep agents open")
+          .accessibilityAddTraits(.isButton)
+          .accessibilityAction { actions.toggleKeepOpen() }
+          .accessibilityHidden(customize != nil)
+          .offset(x: camera.minX)
+          .transaction { $0.animation = nil }
+        // Również w trakcie animacji nic poza kamerą nie wchodzi na pasek menu.
+        ZStack(alignment: .topLeading) {
+          if state.presentation == .expanded {
+            contents.transition(.opacity.combined(with: .offset(y: -10)))
+          }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .clipped()
+      } else {
+        contents
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .coordinateSpace(name: WidgetView.space)
+    .animation(animate ? (canvas.motion == .wing ? WidgetView.wingMotion : WidgetView.shellMotion) : nil, value: canvas)
+    .animation(animate ? WidgetView.shellMotion : nil, value: state.body?.kind)
+    .animation(animate ? WidgetMotion.sine(0.14) : nil, value: state.tabHover)
+    .environment(\.colorScheme, .dark)
+  }
+
+  private var contents: some View {
     ZStack(alignment: .topLeading) {
-      NotchShellShape(radius: canvas.radius, ear: canvas.ear)
+      NotchShellShape(radius: canvas.radius, ear: canvas.ear, roundTop: canvas.camera != nil)
         .fill(WidgetUI.shell)
         .frame(width: canvas.shellWidth + 2 * canvas.ear, height: canvas.shellHeight)
         .offset(x: canvas.shellX - canvas.ear)
@@ -248,6 +306,7 @@ struct WidgetView: View {
               if let l = b.lines {
                 WidgetLinesView(body_: l, voiceTarget: voiceTarget, voiceLine: voiceLine, animate: animate,
                                 actions: actions)
+                if customize != nil { sampleCaption }
                 if let p = plus, p.open, plusBelow {
                   PlusAgentView(plus: p, width: canvas.shellWidth, room: plusRoom, animate: animate, actions: actions)
                 }
@@ -264,8 +323,8 @@ struct WidgetView: View {
         .clipped()
       }
       .frame(width: canvas.shellWidth, height: canvas.shellHeight, alignment: .top)
-      .clipShape(NotchBodyShape(radius: canvas.radius))
-      .contentShape(NotchBodyShape(radius: canvas.radius))
+      .clipShape(NotchBodyShape(radius: canvas.radius, roundTop: canvas.camera != nil))
+      .contentShape(NotchBodyShape(radius: canvas.radius, roundTop: canvas.camera != nil))
       .onTapGesture { actions.shellTap() }
       .offset(x: canvas.shellX)
       // Skrzydła pasa poza przycięciem skorupy, w stałych punktach okna (D1): skorupa rośnie wokół nich.
@@ -285,12 +344,13 @@ struct WidgetView: View {
       if let gb = glauka, state.body != nil { glaukaButton(gb) }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .coordinateSpace(name: WidgetView.space)
-    .animation(animate ? (canvas.motion == .wing ? WidgetView.wingMotion : WidgetView.shellMotion) : nil, value: canvas)
-    // S4: treść pojawia się po TEJ SAMEJ krzywej co skorupa (wcześniej easeOut 0,18 s wyprzedzał ruch skorupy).
-    .animation(animate ? WidgetView.shellMotion : nil, value: state.body?.kind)
-    .animation(animate ? WidgetMotion.sine(0.14) : nil, value: state.tabHover)
-    .environment(\.colorScheme, .dark)
+    // Tryb dopasowania: pierścień 1 pt w akcencie wokół części, którą zmienia wskazane pytanie (bez trybu nikt nie
+    // zgłasza ramek, więc nic się nie rysuje).
+    .overlayPreferenceValue(CustomizeAnchorsKey.self) { anchors in
+      CustomizeRings(mark: customize?.highlight, anchors: anchors)
+        .animation(animate ? .easeOut(duration: CustomizeNotchStyle.ringIn) : nil, value: customize?.highlight)
+    }
+    .environment(\.customizeMark, customize ?? CustomizeMarkContext())
   }
 
   /// Wejście i wyjście treści przy rozwinięciu/zwinięciu (`WidgetRevealStyle`): kurtyna = treść stoi pod pasem
@@ -305,6 +365,18 @@ struct WidgetView: View {
 
   /// Tryb rundy 2 (demon z `mine`).
   private var mine: Bool { state.mine }
+
+  /// Cichy podpis pod sesjami przykładowymi trybu dopasowania (wysokość w MOCore, `CustomizeNotchLayout`).
+  private var sampleCaption: some View {
+    Text(verbatim: CustomizeNotchCopy.sample)
+      .font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.faint)
+      .lineLimit(1)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, WidgetLineLayout.rowEdge)
+      .frame(height: CustomizeNotchLayout.sampleCaption, alignment: .top)
+      .allowsHitTesting(false)
+      .accessibilityLabel(CustomizeNotchCopy.sample)
+  }
 
   /// WIDGET-R4: przycisk Glauki w punkcie z MOCore (`WidgetGlaukaButton.frame`), nad treścią; garb wystaje pod skorupę.
   private func glaukaButton(_ gb: WidgetGlaukaButtonState) -> some View {
@@ -396,6 +468,10 @@ final class WidgetStore: ObservableObject {
   /// „+”: stan pola i karty nowego agenta (nil = zamknięte).
   @Published var plus: WidgetPlus?
   @Published var plusRoom: CGFloat = .greatestFiniteMagnitude
+  /// Tryb dopasowania (nil = zwykłe wcięcie): znaczniki podświetleń; ustawia kontroler przy każdym przeliczeniu.
+  @Published var customize: CustomizeMarkContext?
+  /// Akcje wcięcia w trybie dopasowania (`CustomizeNotchActions`: kliknięcia w przykładowe wiersze nic nie robią).
+  var customizeActions = WidgetActions()
 }
 
 /// Duch kropki taba w trakcie przeciągania (x w oknie panelu).
@@ -410,10 +486,15 @@ struct WidgetHostRoot: View {
 
   var body: some View {
     WidgetView(state: store.state, canvas: store.canvas, micActive: store.micActive, micSlot: store.micSlot,
-               dictation: store.dictation, actions: actions, voiceTarget: store.voiceTarget,
+               dictation: store.dictation, actions: Self.actions(actions, store: store), voiceTarget: store.voiceTarget,
                voiceLine: store.voiceLine,
                ghost: store.ghost, reveal: store.reveal, glauka: store.glauka, plus: store.plus,
-               plusRoom: store.plusRoom)
+               plusRoom: store.plusRoom, customize: store.customize)
+  }
+
+  /// Akcje, które dostaje widok: w trybie dopasowania bezczynne akcje sesji przykładowych, inaczej akcje kontrolera.
+  static func actions(_ base: WidgetActions, store: WidgetStore) -> WidgetActions {
+    store.customize != nil ? store.customizeActions : base
   }
 }
 

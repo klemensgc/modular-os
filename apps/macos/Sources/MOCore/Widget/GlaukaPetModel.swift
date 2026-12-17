@@ -89,7 +89,11 @@ public struct GlaukaPetSnapshot: Equatable, Sendable {
 
   /// nil = zły korzeń (nie obiekt JSON). Złe wiersze pomijane, reszta zostaje.
   public static func decode(_ data: Data) -> GlaukaPetSnapshot? {
-    guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+    guard let root = try? DaemonJSON.rootObject(data) else { return nil }
+    return decode(root: root)
+  }
+
+  static func decode(root o: [String: Any]) -> GlaukaPetSnapshot {
     var s = GlaukaPetSnapshot()
     s.now = jsonDouble(o["now"])
     s.rows = (o["agents"] as? [Any] ?? []).compactMap { raw in

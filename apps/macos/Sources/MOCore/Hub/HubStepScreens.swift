@@ -471,6 +471,9 @@ public struct HubChecklist: Equatable, Sendable {
       case .attention: row.text = HubCopy.connectOutdated; row.button = HubButton(HubCopy.updateAction, .goTo(.connect))
       default: row.text = skipped ? HubCopy.skippedRow : HubCopy.connectTodo; row.button = HubButton(HubCopy.connectAction, .goTo(.connect))
       }
+    case .notch:
+      // Tytuł i jeden przycisk, bez własnego zdania (§8.5); zrobione: przycisk zostaje (okno można otworzyć znowu).
+      row.button = HubButton(CustomizeNotchCopy.button, .customizeNotch)
     case .learn:
       row.opens = true
       let l = f.onboarding?.learn

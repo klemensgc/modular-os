@@ -157,7 +157,7 @@ pobierz "$(czytaj_lock sparkle zrodlo)" "$ST" "$SS"
 SD=$(katalog_sparkle)
 rm -rf "$SD"; mkdir -p "$SD"; tar -xJf "$ST" -C "$SD"
 for p in Sparkle.framework/Versions/B/Sparkle Sparkle.framework/Versions/B/Autoupdate Sparkle.framework/Versions/B/Updater.app \
-         Sparkle.framework/Modules/module.modulemap bin/generate_keys bin/generate_appcast bin/sign_update LICENSE; do
+         Sparkle.framework/Modules/module.modulemap bin/generate_keys bin/generate_appcast bin/sign_update bin/BinaryDelta LICENSE; do
   [ -e "$SD/$p" ] || koniec "no $p in the Sparkle archive (fix the paths in the scripts)"
 done
 printf '%s\n' "$SS" > "$SD/.archive-sha256"

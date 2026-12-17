@@ -5,6 +5,44 @@ import Testing
 @testable import moduleONE
 
 @MainActor @Suite struct PeopleWithoutNotchTests {
+  @Test func ikonaBezBudowaniaPodmenuDajeTaSamaPodpowiedzILicznik() {
+    let saved = GitUpdater.sources.enabled
+    defer { GitUpdater.sources.enabled = saved }
+    var checks = 0
+    GitUpdater.sources.enabled = { checks += 1; return false }
+    let menu = StatusMenu.shared
+    var icon = menu.iconInput()
+    #expect(checks == 0)
+    var full = menu.input()
+    #expect(icon.notchLayout == .default && icon.update == nil && icon.secretsActive == nil)
+    #expect(full.notchLayout == NotchLayoutStore.shared.value)
+    #expect(icon.waitingCount == full.waitingCount && icon.keepMenuBarClear == full.keepMenuBarClear)
+    #expect(icon.agents == full.agents && icon.hooks == full.hooks && icon.daemon == full.daemon)
+    #expect(icon.routinesDue == full.routinesDue)
+    for clear in [true, false] {
+      for count in [0, 1, 15] {
+        icon.keepMenuBarClear = clear
+        full.keepMenuBarClear = clear
+        icon.waitingCount = count
+        full.waitingCount = count
+        #expect(StatusMenuLayout.badge(icon) == StatusMenuLayout.badge(full))
+        #expect(StatusMenuLayout.iconLine(icon) == StatusMenuLayout.iconLine(full))
+      }
+    }
+  }
+
+  @Test func prosbaNieRozszerzaIkonyAWPodmenuDzialajaTeSameAkcje() throws {
+    let icon = StatusMenu.loadIcon()
+    let compact = StatusMenu.withWaitingDot(icon)
+    #expect(compact.size == icon.size && compact.isTemplate)
+    #expect(compact.tiffRepresentation != nil)
+    let item = StatusMenuItems.make(.help(items: [.showGuide, .separator, .checkUpdates]), target: StatusMenu.shared)
+    let menu = try #require(item.submenu)
+    #expect(menu.autoenablesItems)
+    #expect(menu.items.first?.action == #selector(StatusMenu.showGuide(_:)))
+    #expect(menu.items.last?.action == #selector(StatusMenu.checkUpdates(_:)))
+  }
+
   @Test func wejscieDoPeopleTakzeBezParIPytan() {
     var i = StatusMenuInput()
     i.widgetShown = false

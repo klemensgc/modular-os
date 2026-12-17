@@ -148,7 +148,7 @@ import Testing
     for v in Self.views { #expect((perView[v] ?? 0) > 0, "\(v): skan nic nie znalazł") }
     // Kotwice: wiersze, które dziś stoją w kodzie (gdyby skan przestał je widzieć, test pokrycia byłby pusty).
     for r in ["SettingsRows.general/name", "SettingsRows.plugins/plugin:*", "SettingsRows.remote/pending:*",
-              "SettingsRows.notch/sounds", "MPAction.grantRole", "AboutRow.reports", "SetupConsentID.gmail",
+              "SettingsRows.notificationRules/sounds", "MPAction.grantRole", "AboutRow.reports", "SetupConsentID.gmail",
               "CustomizeActions.setDots", "VoiceKeyActions.save", "MultiplayerClassicView/invite.createAndCopy",
               "MultiplayerAgentAnswerActions.askInstall", "MultiplayerAgentAnswerActions.askUninstall"] {
       #expect(rows[r] != nil, "\(r) nie znaleziony w źródłach")

@@ -56,9 +56,18 @@ public enum AgentsPollFailure: Equatable, Sendable {
   }
 }
 
+/// Jeden odczyt JSON dla pasa, Glauki, People i głosu. Słownik Foundation nie opuszcza kolejki odczytu.
+public struct AgentsPollSnapshot: Equatable, Sendable {
+  public let agents: AgentsSnapshot
+  public let pet: GlaukaPetSnapshot
+  public let runs: [MPRunLine]
+  public let session: SuperagentSessionView?
+}
+
 public final class AgentsPoller {
-  /// Żądanie GET: ścieżka, limit ms, wynik raz.
-  public typealias Fetch = (_ path: String, _ timeoutMs: Int, _ done: @escaping (LocalHTTPResult) -> Void) -> Void
+  public typealias Response = Result<AgentsPollSnapshot, AgentsPollFailure>
+  /// Żądanie GET: ścieżka, limit ms, rozkodowany wynik raz na kolejce sterownika.
+  public typealias Fetch = (_ path: String, _ timeoutMs: Int, _ done: @escaping (Response) -> Void) -> Void
   /// Odroczenie: po `delayMs` wołaj `fire`; zwraca anulowanie.
   public typealias Schedule = (_ delayMs: Int, _ fire: @escaping () -> Void) -> () -> Void
 
@@ -93,9 +102,7 @@ public final class AgentsPoller {
   public var path: String { AgentsSnapshot.path(filter: filter) }
 
   /// Każda poprawna migawka (także identyczna z poprzednią; porównanie robi odbiorca).
-  public var onSnapshot: ((AgentsSnapshot) -> Void)?
-  /// Surowe bajty udanego odczytu (R3: mostek W1 → W2 `onSnapshotData`), wołane przed `onSnapshot`.
-  public var onData: ((Data) -> Void)?
+  public var onSnapshot: ((AgentsPollSnapshot) -> Void)?
   /// Zmiana `link` (bez powtórek).
   public var onLinkChange: ((AgentsLink) -> Void)?
 
@@ -141,15 +148,15 @@ public final class AgentsPoller {
     }
   }
 
-  private func finish(_ result: LocalHTTPResult, generation gen: Int) {
+  private func finish(_ result: Response, generation gen: Int) {
     guard gen == generation, running else { return }
     inFlight = false
-    switch AgentsPoller.interpret(result) {
+    switch result {
     case .success(let snap):
       failures = 0
       lastFailure = nil
       setLink(.up)
-      if case let .response(_, body) = result { onData?(body) }
+      guard gen == generation, running else { return } // onLinkChange mógł zmienić filtr lub zatrzymać odczyt
       onSnapshot?(snap)
     case .failure(let f):
       failures += 1
@@ -179,15 +186,18 @@ public final class AgentsPoller {
   }
 
   /// Wynik HTTP → migawka albo klasa porażki.
-  public static func interpret(_ r: LocalHTTPResult) -> Result<AgentsSnapshot, AgentsPollFailure> {
+  public static func interpret(_ r: LocalHTTPResult) -> Response {
     switch r {
     case .failed(let timeout):
       return .failure(timeout ? .timeout : .unreachable)
     case .response(let status, let body):
       guard status == 200 else { return .failure(.status(status)) }
       guard body.count <= LocalHTTP.maxBody else { return .failure(.tooLarge) }
-      guard let s = try? AgentsSnapshot.decode(body) else { return .failure(.badJSON) }
-      return .success(s)
+      guard let root = try? DaemonJSON.rootObject(body) else { return .failure(.badJSON) }
+      return .success(AgentsPollSnapshot(agents: AgentsSnapshot.decode(root: root),
+                                         pet: GlaukaPetSnapshot.decode(root: root),
+                                         runs: MPRunLine.decode(root["mpRuns"]),
+                                         session: SuperagentSessionClient.view(root["superagentSession"])))
     }
   }
 }
@@ -199,7 +209,13 @@ public extension AgentsPoller {
   static func live(port: @escaping () -> Int, schedule: AgentsPollSchedule = AgentsPollSchedule(),
                    http: LocalHTTP = .shared) -> AgentsPoller {
     AgentsPoller(schedule: schedule, fetch: { path, timeoutMs, done in
-      http.get(port: port(), path: path, timeoutMs: timeoutMs) { r in DispatchQueue.main.async { done(r) } }
+      http.get(port: port(), path: path, timeoutMs: timeoutMs) { r in
+        // Nie blokuj ani AppKit, ani kolejki odpowiedzi współdzielonej sesji HTTP.
+        DispatchQueue.global(qos: .utility).async {
+          let result = AgentsPoller.interpret(r)
+          DispatchQueue.main.async { done(result) }
+        }
+      }
     }, after: { delayMs, fire in
       let item = DispatchWorkItem(block: fire)
       DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delayMs), execute: item)

@@ -227,6 +227,35 @@ test("monitor=1 tylko przy hoście: odczyt /api/agents przez AGENTS_URL, bez dru
   assert.equal(HTML.split("monitor=1").length - 1, 1);
 });
 
+test("tablica w przeglądarce: ukryty start, odczyt po akcji i spóźniona odpowiedź nie wznawiają odpytywania", async () => {
+  const main = mainScript(), start = main.indexOf("var pollT ="), end = main.indexOf("  function status()", start);
+  assert.ok(start > 0 && end > start);
+  let visibility = () => {}, timers = 0, renders = 0;
+  const calls: Array<() => void> = [];
+  const document = { hidden: true, addEventListener(event: string, fn: () => void) {
+    assert.equal(event, "visibilitychange"); visibility = fn;
+  } };
+  const poll = vm.runInNewContext(main.slice(start, end) + "\npoll", {
+    document, moHost: () => false, demo: { on: false }, AGENTS_URL: "/api/agents",
+    clearTimeout() {}, setTimeout() { timers++; },
+    fetch: () => new Promise(resolve => calls.push(() => resolve({ ok: true, json: () => ({}) }))),
+    applyHooks() { renders++; }, status() {}, fails: 0, tab: "agents",
+  }) as () => void;
+  poll();
+  assert.equal(calls.length, 0);
+  document.hidden = false; visibility();
+  assert.equal(calls.length, 1);
+  document.hidden = true; visibility();
+  poll(); // dodatkowy odczyt zaplanowany jeszcze przed ukryciem
+  assert.equal(calls.length, 1);
+  document.hidden = false; visibility();
+  assert.equal(calls.length, 2);
+  calls[0]();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(renders, 0);
+  assert.equal(timers, 0);
+});
+
 test("tr(): pl i en mają te same klucze i te same zmienne, każdy klucz użyty w stronie jest w tabeli", () => {
   const main = mainScript();
   const m = /\n  var TR = (\{[\s\S]*?\n  \});\n/.exec(main);

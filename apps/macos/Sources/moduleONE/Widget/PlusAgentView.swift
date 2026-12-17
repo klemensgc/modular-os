@@ -4,6 +4,9 @@
 // od razu). Bez sowy, bez paska akcentu z lewej, bez legend klawiszy: Esc = Cancel; Enter w polu wysyła wyłącznie do
 // Superagenta (`actions.plusSubmit`). Agent w folderze startuje WYŁĄCZNIE kliknięciem „Start” (`actions.plusStart`):
 // przycisk nie bierze fokusu i nie ma skrótu klawiszowego, więc Enter ani spacja go nie naciśną.
+// Decyzja z 2.13.0 (WP-SUPERAGENT-CC §23): Enter przy celu Superagent wysyła zawsze, także pierwszy raz (usługa otwiera
+// sesję dnia) — świadomy wyjątek właściciela, tylko „+” → Superagent. Pigułka silnika stoi też przy Superagencie:
+// „Claude Code”, a jej menu ma Codex wyszarzony z dopiskiem „Soon” (niewybieralny).
 // Pole przewodnika (`WidgetPlus.guide`): ten sam układ ze stałą pigułką folderu przewodnika (bez menu), napisem
 // „Claude Code” i zdaniami pod polem (okno Terminala i folder; ewentualnie ostrzeżenie).
 // Prompt przewodnika nie jest zaznaczony i pole nie bierze fokusu samo, więc pisanie ani Enter go nie kasują.
@@ -111,6 +114,8 @@ enum PlusAgentLayout {
   static let slack: CGFloat = 2
   /// Pigułka wyboru: odstęp i daszek po napisie, wcięcia boczne.
   static let pillChrome: CGFloat = 5 + 8 + 2 * 10
+  /// Logo silnika przed napisem pigułki silnika (11 pt) i odstęp 5 pt.
+  static let pillLogo: CGFloat = WidgetRowFaceLayout.pillLogo + 5
 
   static func buttonWidth(_ b: PlusRowButton) -> CGFloat {
     switch b.role {
@@ -137,12 +142,12 @@ enum PlusAgentLayout {
     return String(s.prefix(head)) + "…" + String(s.suffix(tail))
   }
 
-  /// Przy wyborze narzędzia rezerwujemy najszerszą pigułkę. Jedyny dostawca to stały napis; przy Superagencie narzędzia
-  /// nie ma.
+  /// Przy wyborze narzędzia rezerwujemy najszerszą pigułkę (także przy Superagencie: pigułka „Claude Code” z menu
+  /// silników, decyzja 5). Jedyny dostawca bez menu to stały napis.
   static func toolWidth(_ p: WidgetPlus) -> CGFloat {
     guard p.showsProvider else { return 0 }
-    return p.showsProviderMenu ? WidgetPlusProvider.allCases.map { pillWidth($0.title, mono: false) }.max() ?? 0
-      : textWidth(p.provider.title, size: 13) + slack
+    return p.showsProviderMenu ? (WidgetPlusProvider.allCases.map { pillWidth($0.title, mono: false) }.max() ?? 0) + pillLogo
+      : textWidth(p.shownProvider.title, size: 13) + slack
   }
 
   /// Wszystkie zestawy przycisków, które pole może pokazać: Send, Start, „Sending…” i „Starting…”. Układ liczy
@@ -331,20 +336,24 @@ struct PlusAgentView: View {
     if !plus.showsProvider {
       EmptyView()
     } else if plus.showsProviderMenu {
-      Button { actions.plusMenu(false) } label: { pill(plus.provider.title, mono: false) }
+      // Przy Superagencie: „Claude Code”, menu z Codexem „Soon” (decyzja 5).
+      Button { actions.plusMenu(false) } label: {
+        pill(plus.shownProvider.title, mono: false, logo: plus.shownProvider == .codex ? .codex : .claude)
+      }
         .buttonStyle(.plain)
         .focusable(false)
         .fixedSize()
-        .accessibilityLabel("Agent: \(plus.provider.title)")
+        .accessibilityLabel("Agent: \(plus.shownProvider.title)")
     } else {
-      Text(verbatim: plus.provider.title).font(WidgetUI.sans(13)).foregroundStyle(WidgetUI.dim)
+      Text(verbatim: plus.shownProvider.title).font(WidgetUI.sans(13)).foregroundStyle(WidgetUI.dim)
         .lineLimit(1).fixedSize()
     }
   }
 
   /// Pigułka wyboru w szerokości napisu: daszek zawsze tuż za napisem.
-  private func pill(_ text: String, mono: Bool) -> some View {
+  private func pill(_ text: String, mono: Bool, logo: WidgetEngine? = nil) -> some View {
     HStack(spacing: 5) {
+      if let e = logo { EngineLogo(engine: e, size: WidgetRowFaceLayout.pillLogo) }
       Text(verbatim: text).font(mono ? WidgetUI.mono(12) : WidgetUI.sans(13)).foregroundStyle(WidgetUI.tx)
         .lineLimit(1).truncationMode(.middle)
       ChevronDown().stroke(WidgetUI.dim, style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))

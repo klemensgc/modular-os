@@ -7,7 +7,7 @@ import Testing
 
 /// Atrapa: żądania czekają na ręczną odpowiedź, zegar to lista odroczeń.
 private final class Rig {
-  var requests: [(path: String, timeoutMs: Int, done: (LocalHTTPResult) -> Void)] = []
+  var requests: [(path: String, timeoutMs: Int, done: (AgentsPoller.Response) -> Void)] = []
   var timers: [(delayMs: Int, fire: () -> Void, cancelled: Bool)] = []
   var snapshots: [AgentsSnapshot] = []
   var links: [AgentsLink] = []
@@ -18,7 +18,7 @@ private final class Rig {
                            self.timers.append((delayMs, fire, false))
                            return { [unowned self] in self.timers[i].cancelled = true }
                          })
-    p.onSnapshot = { [unowned self] s in self.snapshots.append(s) }
+    p.onSnapshot = { [unowned self] s in self.snapshots.append(s.agents) }
     p.onLinkChange = { [unowned self] l in self.links.append(l) }
     return p
   }()
@@ -28,7 +28,7 @@ private final class Rig {
   /// Odpowiada na najstarsze żądanie.
   func respond(_ r: LocalHTTPResult) {
     let q = requests.removeFirst()
-    q.done(r)
+    q.done(AgentsPoller.interpret(r))
   }
 
   /// Odpala ostatni nieanulowany zegar.
@@ -42,6 +42,47 @@ private final class Rig {
 private let okBody = widgetAgentsJSON(rows: [widgetRowJSON(id: "c:aaaaaaaa-1", name: "A", group: "working")])
 
 @Suite struct AgentsPollerTests {
+  @Test func jednaMigawkaDlaWszystkichOdbiorcow() throws {
+    let data = Data("""
+    {"now":100,"agents":[{"id":"c:a","group":"working","name":"A"},{"name":"bez id"}],
+     "mine":{"visible":["c:a"],"cards":["c:a"],"cardNames":{"c:a":"Karta"}},
+     "mpRuns":[{"taskId":"r","name":"K","state":"working","since":29}],
+     "superagentSession":{"day":"2026-01-01","state":"idle","lastReply":"OK","lastReplyAt":90}}
+    """.utf8)
+    let s = try AgentsPoller.interpret(.response(status: 200, body: data)).get()
+    #expect(s.agents == (try AgentsSnapshot.decode(data)))
+    #expect(s.agents.droppedRows == 1 && s.agents.agents.first?.name == "Karta")
+    #expect(s.pet == GlaukaPetSnapshot.decode(data) && s.pet.rows.first?.name == "A" && s.pet.answering)
+    #expect(s.runs == MPRunLine.decode(snapshot: data) && s.runs.first?.taskId == "r")
+    #expect(s.session == SuperagentSessionClient.view(agentsJSON: data) && s.session?.lastReply == "OK")
+  }
+
+  @Test func opcjonalneSekcjeNiePsujaOdczytu() throws {
+    let body = Data(#"{"mpRuns":false,"superagentSession":{"state":"unknown"},"przyszle":1}"#.utf8)
+    let s = try AgentsPoller.interpret(.response(status: 200, body: body)).get()
+    #expect(s.runs.isEmpty && s.session == nil && s.pet.rows.isEmpty && s.agents.agents.isEmpty)
+    #expect(AgentsPoller.interpret(.response(status: 200, body: Data("[]".utf8))) == .failure(.badJSON))
+  }
+
+  @Test func zmianaFiltraOdrzucaTakzeGotowyWynik() {
+    let rig = Rig()
+    rig.poller.start()
+    let result = AgentsPoller.interpret(.response(status: 200, body: okBody))
+    rig.poller.filter = "nowy"
+    rig.requests.removeFirst().done(result)
+    #expect(rig.snapshots.isEmpty && rig.links.isEmpty && rig.pendingTimers.isEmpty)
+    rig.requests.removeFirst().done(result)
+    #expect(rig.snapshots.count == 1 && rig.links == [.up] && rig.pendingTimers == [2_000])
+  }
+
+  @Test func zatrzymaniePrzyZmianieStanuWstrzymujeMigawke() {
+    let rig = Rig()
+    rig.poller.onLinkChange = { [weak rig] link in if link == .up { rig?.poller.stop() } }
+    rig.poller.start()
+    rig.respond(.response(status: 200, body: okBody))
+    #expect(rig.snapshots.isEmpty && rig.pendingTimers.isEmpty && !rig.poller.running)
+  }
+
   @Test func rytmIOdstepy() {
     let s = AgentsPollSchedule()
     #expect(s.delayMs(expanded: false, failures: 0) == 2_000)

@@ -5,7 +5,7 @@
 # Maca: skrypt go nie zna, nie generuje i nigdzie nie zapisuje. Nic nie wysyła; wynik to plik do załączenia do wydania.
 #
 # Użycie:
-#   apps/macos/scripts/wpis-appcastu.sh --kanal stable|candidate <katalog wydania>
+#   apps/macos/scripts/wpis-appcastu.sh --kanal stable|candidate [--delta-from <stara.app>] <katalog wydania>
 #     <katalog wydania>: wynik zbuduj-dmg.sh z notaryzacją (WYDANIE.tsv, moduleONE.app, modularOS-<wersja>.dmg,
 #     notary-dmg.json). Wynik: <katalog wydania>/appcast.xml.
 # Zmienne: MO_SPARKLE_KONTO (konto klucza w pęku; domyślnie to, którego używa generate_keys).
@@ -21,7 +21,7 @@ set -euo pipefail
 source "$(dirname "$0")/release-appcast.sh"     # lib-app.sh, eddsa, klucz_publiczny, klucz_testowy (tylko funkcje)
 
 pomoc_wpisu() { cat <<'EOF'
-Usage: apps/macos/scripts/wpis-appcastu.sh --kanal stable|candidate <release folder>
+Usage: apps/macos/scripts/wpis-appcastu.sh --kanal stable|candidate [--delta-from <old.app>] <release folder>
 
 Writes <release folder>/appcast.xml for a notarized image from zbuduj-dmg.sh: one entry (version, minimum macOS,
 release attachment address, length and EdDSA signature of the image) and a signature of the whole feed.
@@ -32,6 +32,9 @@ Refuses, and writes nothing, unless: the channel matches the build, the image is
 unchanged since the build, the app asks the appcast address of this channel, the app carries the first-run
 marker ("firstRunReady": true in BUILDINFO.json), and both signatures verify with the public key inside the app.
 
+  --delta-from  Also build, apply, verify and sign a smaller patch for this exact old app.
+                Keep the full image for all other builds. Use a copy from a previous release of
+                the same channel, with Sparkle 2.7 or later. Omit this option for a full update only.
   MO_SPARKLE_KONTO  keychain account of the key (default: the one generate_keys uses)
 
 Exit codes: 0 done, 1 a check failed, 2 bad call.
@@ -39,10 +42,13 @@ EOF
 }
 odmowa() { blad "$1"; exit 2; }
 
-KANAL=""; D=""
+KANAL=""; D=""; STARA=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --kanal) [ $# -ge 2 ] && [ -n "$2" ] || odmowa "after --kanal give stable or candidate"; KANAL=$2; shift ;;
+    --delta-from)
+      [ -z "$STARA" ] && [ $# -ge 2 ] && [ -n "$2" ] || odmowa "give one older moduleONE.app after --delta-from"
+      STARA=${2%/}; shift ;;
     -h|--help) pomoc_wpisu; exit 0 ;;
     -*) odmowa "unknown option: $1" ;;
     *) [ -z "$D" ] || odmowa "one release folder only"; D=${1%/} ;;
@@ -50,8 +56,9 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -n "$KANAL" ] || odmowa "--kanal is required (stable or candidate): it must match the channel the image was built for"
-[ -n "$D" ] || odmowa "usage: apps/macos/scripts/wpis-appcastu.sh --kanal stable|candidate <release folder>"
+[ -n "$D" ] || odmowa "usage: apps/macos/scripts/wpis-appcastu.sh --kanal stable|candidate [--delta-from <old.app>] <release folder>"
 [ -d "$D" ] || odmowa "no such folder: $D"
+D=$(cd -- "$D" && pwd -P)
 kanal_wydania "$KANAL" || exit 2
 
 # Plik z katalogu wydania: zwykły (nie dowiązanie, nie potok), niepusty i mały.
@@ -105,26 +112,51 @@ if [ -z "$SU" ]; then SU="$(katalog_sparkle)/bin/sign_update"; fi
 SUA=()
 [ -z "${MO_SPARKLE_KONTO:-}" ] || SUA+=(--account "$MO_SPARKLE_KONTO")
 if [ -n "${MO_SPARKLE_KLUCZ_PLIK:-}" ]; then SUA+=(--ed-key-file "$MO_SPARKLE_KLUCZ_PLIK"); uwaga "key from MO_SPARKLE_KLUCZ_PLIK: tests only, never a release"; fi
-WYN=$("$SU" ${SUA[@]+"${SUA[@]}"} "$DMG" 2>&1) \
-  || koniec "sign_update could not sign $NAZWA (no key in the keychain? Sparkle generate_keys creates it)"
-SIG=$(sed -nE 's/.*sparkle:edSignature="([A-Za-z0-9+/]{86}==)".*/\1/p' <<<"$WYN" | head -1)
-LEN=$(sed -nE 's/.*length="([0-9]+)".*/\1/p' <<<"$WYN" | head -1)
-[ -n "$SIG" ] && [ -n "$LEN" ] || koniec "sign_update printed no edSignature and length"
-[ "$LEN" = "$(stat -f %z "$DMG")" ] || koniec "sign_update length $LEN ≠ size of $NAZWA"
-E=$(eddsa plik "$DMG" "$SIG" "$PUB") || koniec "the image signature does not match the app's SUPublicEDKey ($E): the keychain holds a different key than the one built into the app"
-ok "$NAZWA: sparkle:edSignature ${SIG:0:12}…, length $LEN; verified with the app's public key"
+podpisz_plik() {  # <ścieżka> <opis> → SIG, LEN po weryfikacji
+  local WYN E
+  WYN=$("$SU" ${SUA[@]+"${SUA[@]}"} "$1" 2>&1) \
+    || koniec "sign_update could not sign $2 (no key in the keychain? Sparkle generate_keys creates it)"
+  SIG=$(sed -nE 's/.*sparkle:edSignature="([A-Za-z0-9+/]{86}==)".*/\1/p' <<<"$WYN" | head -1)
+  LEN=$(sed -nE 's/.*length="([0-9]+)".*/\1/p' <<<"$WYN" | head -1)
+  [ -n "$SIG" ] && [ -n "$LEN" ] || koniec "sign_update printed no edSignature and length"
+  [ "$LEN" = "$(stat -f %z "$1")" ] || koniec "sign_update length $LEN ≠ size of $2"
+  E=$(eddsa plik "$1" "$SIG" "$PUB") || koniec "the $2 signature does not match the app's SUPublicEDKey ($E): the keychain holds a different key than the one built into the app"
+  ok "$2: sparkle:edSignature ${SIG:0:12}…, length $LEN; verified with the app's public key"
+}
+podpisz_plik "$DMG" "image"
+DMG_SIG=$SIG; DMG_LEN=$LEN
+WORK=$(mktemp -d "$D/.appcast.XXXXXX")
+trap 'rm -rf "$WORK"' EXIT
+TMP="$WORK/appcast.xml"
+BASE="https://github.com/$KW_REPO/releases/download/v$VER"
+PATCH=""
+if [ -n "$STARA" ]; then
+  source "$EKRANIK_ROOT/scripts/lib-delta.sh"
+  [ ! -L "$STARA" ] || koniec "use a copy of the old app instead of a symlink"
+  STARA=$(cd -- "$STARA" && pwd -P) || koniec "delta source is not an app folder"
+  META=$(tozsamosc_delty "$STARA" "$APP" "$CFV") || koniec "incompatible delta source"
+  read -r FROM SPARKLE_SIZE <<<"$META"
+  PATCH="modularOS-$VER-from-$FROM.delta"
+  zbuduj_delte "$STARA" "$APP" "$DMG" "$WORK/$PATCH" "$WORK"
+  plik_wydania "$WORK/$PATCH" "$((DMG_LEN - 1))" || koniec "delta must be smaller than the image"
+  podpisz_plik "$WORK/$PATCH" "delta"
+fi
 
 krok "3. appcast.xml"
-URL="https://github.com/$KW_REPO/releases/download/v$VER/$NAZWA"
-TMP="$D/.appcast-tmp.xml"; rm -f "$TMP"   # rozszerzenie .xml: po nim sign_update rozpoznaje kanał
-trap 'rm -f "$TMP"' EXIT
+URL="$BASE/$NAZWA"
 {
   printf '<?xml version="1.0" encoding="utf-8"?>\n'
   printf '<rss version="2.0" xmlns:sparkle="%s">\n  <channel>\n    <title>modularOS</title>\n' "$MO_SPARKLE_NS"
   printf '    <item>\n      <title>modularOS %s</title>\n      <pubDate>%s</pubDate>\n' "$VER" "$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')"
   printf '      <sparkle:version>%s</sparkle:version>\n      <sparkle:shortVersionString>%s</sparkle:shortVersionString>\n' "$CFV" "$VER"
   printf '      <sparkle:minimumSystemVersion>%s</sparkle:minimumSystemVersion>\n' "$MIN"
-  printf '      <enclosure url="%s" length="%s" type="application/octet-stream" sparkle:edSignature="%s"/>\n' "$URL" "$LEN" "$SIG"
+  printf '      <enclosure url="%s" length="%s" type="application/octet-stream" sparkle:edSignature="%s"/>\n' "$URL" "$DMG_LEN" "$DMG_SIG"
+  if [ -n "$PATCH" ]; then
+    printf '      <sparkle:deltas>\n'
+    printf '        <enclosure url="%s/%s" length="%s" type="application/octet-stream" sparkle:deltaFrom="%s" sparkle:deltaFromSparkleExecutableSize="%s" sparkle:edSignature="%s"/>\n' \
+      "$BASE" "$PATCH" "$LEN" "$FROM" "$SPARKLE_SIZE" "$SIG"
+    printf '      </sparkle:deltas>\n'
+  fi
   printf '    </item>\n  </channel>\n</rss>\n'
 } > "$TMP"
 _xml_ok "$TMP" || koniec "the generated appcast is not valid XML"
@@ -132,11 +164,21 @@ _xml_ok "$TMP" || koniec "the generated appcast is not valid XML"
 E=$(eddsa feed "$TMP" "$PUB") || koniec "the appcast signature does not verify with the app's public key ($E)"
 [ "$(_ile_pozycji "$TMP")" = 1 ] && [ "$(_pole "$TMP" 1 version)" = "$CFV" ] && [ "$(_atr "$TMP" 1 url)" = "$URL" ] \
   || koniec "the signed appcast lost its entry"
+if [ -n "$PATCH" ]; then
+  DELTA="/rss/channel/item/$(_sp deltas)/enclosure"
+  [ "$(_xp "$TMP" "string($DELTA/@url)")" = "$BASE/$PATCH" ] &&
+    [ "$(_xp "$TMP" "string($DELTA/@$(_sp deltaFrom))")" = "$FROM" ] &&
+    [ "$(_xp "$TMP" "string($DELTA/@$(_sp edSignature))")" = "$SIG" ] &&
+    [ "$(_xp "$TMP" "string($DELTA/@length)")" = "$LEN" ] || koniec "the signed appcast lost its delta"
+  [ ! -e "$D/$PATCH" ] && [ ! -L "$D/$PATCH" ] || koniec "delta already exists. Keep the original or use a clean folder"
+  mv "$WORK/$PATCH" "$D/$PATCH"
+fi
 mv -f "$TMP" "$D/appcast.xml"
 ok "appcast.xml: 1 entry ($VER, $CFV), signed feed verified with the app's public key"
 
 krok "Next (by hand, nothing was sent)"
-echo "  Attach both files to release v$VER in $KW_REPO (not marked as pre-release, so releases/latest finds it):"
+echo "  Attach these files to release v$VER in $KW_REPO (not marked as pre-release, so releases/latest finds it):"
 echo "    gh release create v$VER --repo $KW_REPO --title \"modularOS $VER\" --notes-file <notes> \\"
+if [ -n "$PATCH" ]; then echo "      \"$D/$PATCH\" \\"; fi
 echo "      \"$DMG\" \"$DMG.sha256\" \"$D/appcast.xml\""
 echo "  Check: curl -sIL $KW_FEED | head -1   and   curl -sIL $URL | head -1"

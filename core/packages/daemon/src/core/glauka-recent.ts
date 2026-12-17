@@ -71,7 +71,7 @@ export class RecentPrompts {
     const pool = commands ? all.all.concat(all.cmds).sort((a, b) => b.at - a.at) : all.all;
     const entries = pool.slice(0, n);
     const w = windowOf(n, entries);
-    this.o.log?.("glauka.recent get", { n, found: entries.length, ms: Date.now() - started });
+    this.o.log?.("glauka.recent.get", { n, found: entries.length, ms: Date.now() - started });
     return w;
   }
 

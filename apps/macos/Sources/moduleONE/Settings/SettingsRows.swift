@@ -534,7 +534,9 @@ enum SettingsRows {
 
   static func widget(_ s: SettingsState, _ a: SettingsActions) -> SettingsItem {
     toggle("widget", "widget in the notch", s.widget.widgetEnabled,
-           help: s.classic ? "Dots next to the camera. Hover to look." : "Dots next to the camera. Hover to look, click to keep it open.",
+           help: s.keepMenuBarClear && s.physicalNotch
+             ? "Hover over the notch to see agents. Click to keep the list open."
+             : "Hover over the dots next to the notch to see agents.",
            a.setWidget)
   }
 
@@ -631,7 +633,7 @@ enum SettingsRows {
 
   // MARK: Notch (okno klasyczne: sekcja customize na stronie Notch)
 
-  static let notchLead = "What you see next to the camera."
+  static let notchLead = "Choose how the widget looks and what its dots show."
   static let soundHelp = "A short sound when a pinned agent asks or finishes."
   static let interruptHelp = "Only for turns longer than this. Quick replies stay quiet."
   static let projectsHelp = "Folders are grouped by repo."
@@ -644,13 +646,10 @@ enum SettingsRows {
       : names.joined(separator: ", ") + ". Pinned agents sit \(sides.followOnLeft ? "left" : "right") of the camera and show their progress."
   }
 
-  /// Strona Notch: (usługa z „Restart”, gdy nie działa), widget, kropki, przypięci agenci z „Unpin all”, dźwięk, próg
-  /// przerwania, projekty. Stan progu, dźwięku i przypiętych pochodzi z reguł powiadomień (`s.notifications`); bez usługi
-  /// wiersze są wygaszone.
+  /// Wygląd widgetu, przypięci agenci i projekty.
   static func notch(_ s: SettingsState, _ a: SettingsActions) -> SettingsRowsModel {
     let c = s.customize
     let n = s.notifications
-    let r = n.shown
     let live = c.available
     var items: [SettingsItem] = []
     // Usługa agentów nie działa: wiersz z „Restart” na górze strony (jak na Notifications).
@@ -659,6 +658,16 @@ enum SettingsRows {
                           SettingsAct(NotificationsPane.restart.lowercased(), restart)))
     }
     items.append(widget(s, a))
+    // Bez fizycznego wcięcia nie ma czego dopasować (pas zastępczy zostaje szeroki): wiersza nie ma, jak w „Customize
+    // your notch” i w prawym kliku na widgecie.
+    if s.physicalNotch {
+      items.append(toggle("position", NotchVisibilityCopy.keepMenuBarClear.lowercased(), s.keepMenuBarClear,
+                          help: "Show agent dots only in the open list. A dot replaces the request count in the menu bar.",
+                          a.setKeepMenuBarClear))
+    }
+    // Tryb dopasowania „Customize your notch” na wcięciu (WP-NOTCH-DOPASOWANIE §8): które agenty, co pierwsze, ciche sesje, „+” i części wiersza.
+    items.append(action("customizeNotch", CustomizeNotchCopy.settingsLabel, help: [AboutHelpLine(CustomizeNotchCopy.settingsHelp)],
+                        SettingsAct(CustomizeNotchCopy.settingsButton) { a.customize.openCustomizeNotch() }))
     items.append(choice("dots", "dots show", CustomizePane.dotsOptions(pluginConnected: c.pluginConnected).map {
       SettingsOption(id: $0.id, word: $0.label.lowercased(), enabled: $0.enabled)
     }, selected: c.setting.rawValue,
@@ -671,6 +680,30 @@ enum SettingsRows {
                         help: [AboutHelpLine(pinnedSentence(names, sides: c.sides))] + failed(n.failed == "focus", NotificationsPane.saveFailed),
                         enabled: n.reachable,
                         names.isEmpty ? nil : SettingsAct(WidgetFollowCopy.unfollowAll.lowercased(), a.notifications.clearFocus)))
+    items.append(action("newProject", "projects",
+                        help: [AboutHelpLine(projectsHelp)] + failed(c.failed == "projects", c.failedText ?? CustomizePane.saveFailed),
+                        enabled: live, SettingsAct("new project…") { a.customize.newProject() }))
+    for p in c.customProjects {
+      items.append(action("project:\(p.id)", p.label.isEmpty ? "project" : p.label,
+                          help: [AboutHelpLine(CustomizePane.folders(p.folders.count))], enabled: live,
+                          SettingsAct("edit") { a.customize.editProject(p) }))
+    }
+    var lead = [AboutHelpLine(notchLead)]
+    if !live { lead.append(AboutHelpLine(CustomizePane.serviceDown)) }
+    if !n.reachable { lead.append(AboutHelpLine(NotificationsPane.serviceDown)) }
+    return SettingsRowsModel(lead: lead, items: items)
+  }
+
+  /// Powiadomienia zebrane w jednym miejscu. Wyłączona usługa nie blokuje lokalnego dźwięku.
+  static func notificationRules(_ s: SettingsState, _ a: SettingsActions) -> SettingsRowsModel {
+    let n = s.notifications
+    let r = n.shown
+    let live = n.reachable
+    var items: [SettingsItem] = []
+    if !live, let restart = a.notifications.restartService {
+      items.append(action("service", "agents service", value: "not running", help: [AboutHelpLine(NotificationsPane.serviceDown)],
+                          SettingsAct(NotificationsPane.restart.lowercased(), restart)))
+    }
     items.append(toggle("sounds", "sound when an agent needs you", s.widget.soundsOn, help: soundHelp, a.notifications.setSounds))
     let custom = NotificationRules.minTurnOptions.contains(r.minTurnMs) ? [] : [AboutHelpLine(NotificationsPane.interruptCustom(ms: r.minTurnMs))]
     items.append(choice("minTurn", "interrupt after", options(NotificationsPane.minTurnOptions),
@@ -687,41 +720,7 @@ enum SettingsRows {
                         help: [AboutHelpLine(NotificationsPane.awayNotch)] + failed(n.failed == "away", NotificationsPane.saveFailed),
                         enabled: n.reachable) { id in if let v = Int(id) { a.notifications.setAway(v) } })
     // Projekty: wiersz „Projects” z „New project…”, pod nim każdy projekt własny z „Edit”.
-    items.append(action("newProject", "projects",
-                        help: [AboutHelpLine(projectsHelp)] + failed(c.failed == "projects", c.failedText ?? CustomizePane.saveFailed),
-                        enabled: live, SettingsAct("new project…") { a.customize.newProject() }))
-    for p in c.customProjects {
-      items.append(action("project:\(p.id)", p.label.isEmpty ? "project" : p.label,
-                          help: [AboutHelpLine(CustomizePane.folders(p.folders.count))], enabled: live,
-                          SettingsAct("edit") { a.customize.editProject(p) }))
-    }
-    var lead = [AboutHelpLine(notchLead)]
-    if !live { lead.append(AboutHelpLine(CustomizePane.serviceDown)) }
-    if !n.reachable { lead.append(AboutHelpLine(NotificationsPane.serviceDown)) }
-    return SettingsRowsModel(lead: lead, items: items)
-  }
-
-  /// Strona Notifications w oknie klasycznym: reguła przerywania jako zdania nad wierszami, banery, podsumowanie po
-  /// powrocie, usługa (gdy nie działa). Dźwięk, próg i przypięci stoją na stronie Notch.
-  static func notificationRules(_ s: SettingsState, _ a: SettingsActions) -> SettingsRowsModel {
-    let n = s.notifications
-    let r = n.shown
-    let live = n.reachable
-    var items: [SettingsItem] = []
-    if !live, let restart = a.notifications.restartService {
-      items.append(action("service", "agents service", value: "not running", help: [AboutHelpLine(NotificationsPane.serviceDown)],
-                          SettingsAct(NotificationsPane.restart.lowercased(), restart)))
-    }
-    var banners = toggle("banners", "banners", r.banners, help: NotificationsPane.bannersSub, enabled: live, a.notifications.setBanners)
-    banners.help += failed(n.failed == "banners", NotificationsPane.saveFailed)
-    items.append(banners)
-    items.append(choice("away", "welcome-back summary", options(NotificationsPane.awayOptions),
-                        selected: NotificationsPane.selected(r.awayAfterMs, in: NotificationRules.awayOptions),
-                        help: [AboutHelpLine(NotificationsPane.awaySub)] + failed(n.failed == "away", NotificationsPane.saveFailed),
-                        enabled: live) { id in if let v = Int(id) { a.notifications.setAway(v) } })
-    let lead = [AboutHelpLine(NotificationsPane.ruleIntro), AboutHelpLine("1  " + NotificationsPane.ruleOne(follow: n.follow)),
-                AboutHelpLine("2  " + NotificationsPane.ruleTwo(minTurnMs: r.minTurnMs)), AboutHelpLine(NotificationsPane.ruleOutro)]
-    return SettingsRowsModel(lead: lead + (live ? [] : [AboutHelpLine(NotificationsPane.serviceDown)]), items: items)
+    return SettingsRowsModel(lead: live ? [] : [AboutHelpLine(NotificationsPane.serviceDown)], items: items)
   }
 
   // MARK: notifications

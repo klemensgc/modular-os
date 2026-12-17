@@ -15,7 +15,7 @@
     "test:daemon": "npm --workspace packages/daemon run test",
     "test:multiplayer": "npm --workspace packages/daemon run test:multiplayer",
     "build": "npm run build:shared && npm run build:daemon && npm run build:mcp-google && npm run build:plugin",
-    "test:plugin": "npm --workspace packages/plugin run test"
+    "test:plugin": "npm --workspace packages/mcp-google run test && npm --workspace packages/plugin run test"
   },
   "devDependencies": {
     "7zip-bin": "^5.2.0"

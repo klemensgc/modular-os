@@ -216,7 +216,7 @@ private func katalog() -> String {
     #expect(TelemetryMapping.settingsSection(.plugins) == "general")             // zamknięta lista schematu bez zmian
     // Bez filtra dodatków podpis i wynik jak dotąd.
     #expect(SettingsSection.visible(remote: true, multiplayer: true) == SettingsSection.allCases)
-    #expect(SettingsPage.sidebar.map(\.title) == ["Notch", "Agents", "Plugins", "General", "About"])
+    #expect(SettingsPage.sidebar.map(\.title) == ["Notch", "Notifications", "Agents", "Plugins", "General", "About"])
     #expect(SettingsSection.customize.page == .notch)
     #expect(Set(SettingsPage.allCases.flatMap(\.sections)) == Set(SettingsSection.allCases))
   }

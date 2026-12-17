@@ -313,6 +313,15 @@ export interface HookIntakeOptions {
    *  noted as a candidate, the window evidence for it and the signs the person refused or moved on are passed on. It
    *  only watches: nothing here changes an answer of a hook. */
   askApprovals?: () => AskApprovalSink | null;
+  /** WP-SUPERAGENT-CC §24 (2.13.1): sesja, której okno zgody na pewno stoi w terminalu — sesja dnia Superagenta (zawsze
+   *  interaktywny Claude Code w Terminal.app, nigdy `claude -p`). Jej prośba nie czeka na dowód okna (Notification
+   *  `permission_prompt`) i nie jest zwalniana jako „unattended”: karta pod wcięciem stoi do odpowiedzi z karty albo
+   *  w terminalu (kto pierwszy), do limitu hooka. Brak = żadna sesja. */
+  windowKnown?: (sid: string) => boolean;
+  /** §24: dziennik usługi (dockd.log). Tylko dla sesji z `windowKnown`: wiersz `hook.guard` (werdykt strażnika
+   *  w PreToolUse) i `hook.decide` (przyjęta prośba o zgodę, karta pod wcięciem) z 8 znakami sid, bez treści polecenia —
+   *  po wdrożeniu widać, czy Claude Code wysłał PermissionRequest po oknie z reguły albo strażnika. */
+  log?: (event: string, fields?: Record<string, string | number | boolean | null>) => void;
 }
 
 /** Uchwyt decyzji hostowanej dla runnera zadań. */
@@ -481,6 +490,8 @@ export class HookIntake {
   private readonly hookPids: Pick<HookPids, "note">;
   private readonly turns: Pick<AgentTurns, "vouchEvent" | "onEvent"> | null;
   private readonly askApprovals: () => AskApprovalSink | null;
+  private readonly windowKnown: (sid: string) => boolean;
+  private readonly log: (event: string, fields?: Record<string, string | number | boolean | null>) => void;
 
   constructor(private readonly bridge: ControlBridge, private readonly sessions: SessionStore | null,
     private readonly now: () => number = Date.now, options: HookIntakeOptions = {}) {
@@ -500,6 +511,8 @@ export class HookIntake {
     this.hookPids = options.hookPids ?? AGENT_HOOK_PIDS;
     this.turns = options.turns ?? null;
     this.askApprovals = () => { try { return options.askApprovals?.() ?? null; } catch { return null; } };
+    this.windowKnown = (sid) => { try { return options.windowKnown?.(sid) === true; } catch { return false; } };
+    this.log = (event, fields) => { try { options.log?.(event, fields); } catch { /* dziennik jest dodatkiem */ } };
     // Każde wyparcie z reduktora (prompt, Stop, koniec sesji/procesu — także z dispatchy
     // spoza serwera) rozstrzyga decyzję pustą odpowiedzią — poza hostowanymi.
     this.unsubscribe = sessions
@@ -839,6 +852,10 @@ export class HookIntake {
       let gone = false;
       void guideGuardVerdict(raw, this.guideEnv).then((v) => v, (): GuardVerdict | null => null).then((v) => {
         if (gone) return;
+        const sid = String(raw.session_id ?? "");
+        if (v && v.kind !== "none" && this.windowKnown(sid)) {
+          this.log("hook.guard", { sid: sid.slice(0, 8), verdict: v.kind, reason: v.kind === "ask" ? v.reason : "form" });
+        }
         if (v?.kind === "deny") { answer(guidePreToolDenyOutput(v.reason)); return; }
         try { observe(); } catch { /* stan jest pomocniczy */ }
         // WP-SUPERAGENT-CC §10.8: `ask` = Claude Code shows its own window for this command (never `allow`).
@@ -1007,8 +1024,12 @@ export class HookIntake {
       // Zgoda Codexa: trzymanie najwyżej CODEX_HOLD_MS (także gdy widz zniknie); potem `{}` i Codex pyta sam.
       entry.probation = setTimeout(() => this.endCodexHold(entry), this.codexHoldMs);
       entry.probation.unref?.();
+    } else if (this.windowKnown(entry.sid)) {
+      // §24: dowód dojścia prośby sesji dnia (karta pod wcięciem czeka bez odliczania „unattended”).
+      this.log("hook.decide", { sid: entry.sid.slice(0, 8), event: String(raw.hook_event_name ?? ""), tool: String(raw.tool_name ?? ""), windowKnown: true, viewer: this.viewerActive() });
     } else if (!this.viewerActive()) {
-      // Nikt nie patrzy na tablicę: trzymamy, dopóki terminal nie potwierdzi okna (Notification).
+      // Nikt nie patrzy na tablicę: trzymamy, dopóki terminal nie potwierdzi okna (Notification). Sesja dnia Superagenta
+      // (§24) ma okno w Terminalu zawsze, więc trzymamy ją bez tego dowodu.
       entry.probation = setTimeout(() => this.endProbation(entry), this.windowEvidenceMs);
       entry.probation.unref?.();
     }
@@ -1091,6 +1112,8 @@ export class HookIntake {
     // Wyjątek czekającego (np. zapis na stdin zadania) nie przerywa rozstrzygnięcia ani timera mostka.
     for (const w of waiters) { try { w(output, how); } catch { /* czekający nie zmienia wyniku */ } }
     const answered = obj(output) && "hookSpecificOutput" in output;
+    // §24: jak skończyła się prośba sesji dnia (karta, terminal, limit), bez treści odpowiedzi.
+    if (!entry.hosted && this.windowKnown(entry.sid)) this.log("hook.decide.settled", { sid: entry.sid.slice(0, 8), how: String(how), answered });
     // WP-SUPERAGENT-CC §4.2 pkt 4: an approval lives only while the person said yes (the card's `allow`, or the command
     // ran after the terminal's window); any other end drops it.
     if (!entry.hosted && entry.agent === "claude" && !(how === "terminal" || (answered && allowed(output)))) {

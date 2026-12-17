@@ -20,6 +20,7 @@
   ],
   "scripts": {
     "build": "node esbuild.config.mjs",
+    "test": "node --test test/clients.test.mjs",
     "type-check": "tsc --noEmit"
   },
   "dependencies": {

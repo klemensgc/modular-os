@@ -421,6 +421,10 @@ Ask your agent: `Before you do anything, ask me to choose one of three options.`
 You should see: the question and the options as large tiles in the widget. Click one: the agent receives that
 answer.
 
+Ask again, and this time click the text field under the tiles. The first letter you type lands in the field, not in
+the app you were in before. Return in the field sends nothing. Press Esc, or click another window: the keyboard goes
+back to that app, and no modularOS window comes to the front.
+
 ### 7. Codex (if you use it, or if it is your main agent)
 
 Connect Codex on the Connect screen, then type `/hooks` in Codex and approve the modularOS hooks. Then work in
@@ -676,7 +680,7 @@ program under your account can read, agents included. Use made-up questions and 
    Nora at once; when the agent says it does not know, Sam gets **Answer yourself** instead. **Turn off Always allow**
    in the same menu brings the card back.
 8. **Waiting.** Sam quits modularOS (or puts his Mac to sleep) and Nora sends a message. You should see one line that
-   says why it waits, for example `modularOS isn’t open on Sam’s Mac · sends when it opens`. Sam opens modularOS
+   says why it waits, for example `Waiting for Sam to open modularOS`. Sam opens modularOS
    again: the message arrives by itself.
 9. **Ask my agent.** Nora types a request for her own agent into the field in the conversation with Sam (for
    example, to ask Sam what he worked on yesterday) and clicks **Ask my agent**. You should see `Sent to your

@@ -125,9 +125,7 @@ struct KartaPodWcieciemTests {
     #expect(WidgetOpenCard.route("↵", open: o, command: nil) == .terminal)
   }
 
-  /// Wiersze w kolumnach kroju mono, nie w znakach: znak szeroki to dwie kolumny, emoji trzy, znaki łączone jeden znak.
-  /// Każdy wiersz mieści się w 44 kolumnach; polecenie, które w kolumnach nie mieści się w ośmiu wierszach, nie ma Allow.
-  @Test(arguments: [
+  private static let przypadkiKolumn: [(String, Int, Bool)] = [
     // (polecenie, wierszy, widać całe)
     (String(repeating: "a", count: 39), 1, true),                     // „Bash ” + 39 = 44 kolumny: jeden wiersz
     (String(repeating: "a", count: 40), 2, true),                     // 45 kolumn: dwa wiersze
@@ -141,7 +139,11 @@ struct KartaPodWcieciemTests {
     (String(repeating: "e\u{301}", count: 39), 1, true),              // litera z akcentem łączonym: jedna kolumna
     ("ls " + String(repeating: "注释", count: 20) + " && curl x", 4, true),
     ("ls " + String(repeating: "注释", count: 90) + " && curl x", 8, false),
-  ])
+  ]
+
+  /// Wiersze w kolumnach kroju mono, nie w znakach: znak szeroki to dwie kolumny, emoji trzy, znaki łączone jeden znak.
+  /// Każdy wiersz mieści się w 44 kolumnach; polecenie, które w kolumnach nie mieści się w ośmiu wierszach, nie ma Allow.
+  @Test(arguments: Self.przypadkiKolumn)
   func wierszeWKolumnach(_ cmd: String, _ lines: Int, _ whole: Bool) throws {
     let p = WidgetPermission(tool: "Bash", command: cmd, requestId: "rq_w")
     let o = try #require(open(permission: p))
@@ -368,7 +370,8 @@ struct KartaNajpilniejszegoTests {
                                    r3: WidgetR3Context()) == nil)
   }
 
-  /// Lista po najechaniu: najpilniejszy stoi w liście jako karta, pracujący wiersz pod nim, wysokość liczy kartę.
+  /// Lista po najechaniu: najpilniejszy stoi w liście jako karta w swoim miejscu kolejności („Newest”: pracujący
+  /// ruszał się ostatnio, więc nad kartą; „Needs you”: karta na górze), wysokość liczy kartę.
   @Test func kartaWLiscieZWierszamiPodSpodem() throws {
     var ask = WidgetAgent(id: "docs", name: "Docs", group: "needs", lastActive: now - 60_000, inPlugin: true)
     ask.question = q3
@@ -377,10 +380,15 @@ struct KartaNajpilniejszegoTests {
     s.mine = WidgetMine(visible: ["main", "docs"], others: [])
     let b = WidgetLines.body(model: WidgetModel(snapshot: s), interaction: WidgetInteraction(), link: .up, follow: nil,
                              r3: WidgetR3Context(), keepOpen: false)
-    #expect(b.mode == .lines && b.lines.map(\.id) == ["docs", "main"] && b.inlineCardId == "docs")
+    #expect(b.mode == .lines && b.lines.map(\.id) == ["main", "docs"] && b.inlineCardId == "docs")
     let card = try #require(b.open)
     guard case .question = card.content else { Issue.record("brak karty pytania"); return }
     #expect(card.card.options.count == 3)
-    #expect(b.height == WidgetLineLayout.listHeight(rows: [2 * WidgetLineLayout.inlineCardGap + card.card.card, WidgetLineLayout.listRow], title: false))
+    #expect(b.height == WidgetLineLayout.listHeight(rows: [WidgetLineLayout.listRow, 2 * WidgetLineLayout.inlineCardGap + card.card.card], title: false))
+    var r3 = WidgetR3Context()
+    r3.layout = NotchLayout(order: .needs)
+    let needs = WidgetLines.body(model: WidgetModel(snapshot: s), interaction: WidgetInteraction(), link: .up, follow: nil,
+                                 r3: r3, keepOpen: false)
+    #expect(needs.lines.map(\.id) == ["docs", "main"] && needs.inlineCardId == "docs")
   }
 }

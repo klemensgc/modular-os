@@ -103,15 +103,12 @@ public enum SettingsSection: String, CaseIterable, Sendable, Identifiable {
   }
 }
 
-/// Pozycje paska bocznego okna Ustawień; dzisiejsze sekcje są ich treścią. Kolejność paska: Notch, Agents, Plugins,
-/// General, About. „Notifications” zostaje stroną (sekcja i jej kod żyją dalej), ale pasek boczny jej nie pokazuje
-/// (`sidebar`); wiersze Notifications stoją na stronie Notch.
+/// Widoczne strony ustawień w kolejności paska bocznego.
 public enum SettingsPage: String, CaseIterable, Sendable, Identifiable {
   case notch, notifications, agents, plugins, general, about
   public var id: String { rawValue }
 
-  /// Pozycje paska bocznego: wszystkie strony poza „Notifications”.
-  public static let sidebar: [SettingsPage] = allCases.filter { $0 != .notifications }
+  public static let sidebar: [SettingsPage] = allCases
 
   public var title: String {
     switch self {

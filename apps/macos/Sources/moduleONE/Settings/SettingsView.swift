@@ -34,6 +34,10 @@ struct SettingsState: Equatable {
   /// Arkusz potwierdzenia nad oknem.
   var sheet: SettingsSheet?
   var widget = WidgetSettings()
+  var keepMenuBarClear = NotchVisibilityStore.positionDefault
+  /// Jest ekran z fizycznym wcięciem (`WidgetScreenWatcher.hasPhysicalNotch`). Bez niego „Fit to notch” nie ma czego
+  /// dopasować: wiersz znika, a opis widgetu mówi o kropkach obok pasa (jak w „Customize your notch”).
+  var physicalNotch = true
   /// `glauka` z demona (komentarze po zdarzeniach); nil = demon bez przełącznika albo jeszcze nie odczytany.
   var glauka: Bool?
   /// Brak Claude Code: na górze panelu Glauki jedno zdanie, że ustawienia zadziałają po instalacji.
@@ -139,8 +143,6 @@ struct SettingsState: Equatable {
 
   /// Strona i dodatek, pod którymi sekcja się pokazuje (wejście spoza okna, np. `show(section: .multiplayer)`).
   static func place(_ s: SettingsSection) -> (page: SettingsPage, plugin: PluginID?) {
-    // Notifications nie ma pozycji w pasku bocznym: jej wiersze stoją na stronie Notch.
-    if s == .notifications { return (.notch, nil) }
     if s.page == .plugins, s != .plugins, let p = PluginID.allCases.first(where: { detailSections($0).contains(s) }) {
       return (.plugins, p)
     }
@@ -169,6 +171,7 @@ struct SettingsActions {
   /// Nawigacja i fokus w oknie (`SettingsNav`).
   var nav: (SettingsNav) -> Void = { _ in }
   var setWidget: (Bool) -> Void = { _ in }
+  var setKeepMenuBarClear: (Bool) -> Void = { _ in }
   var setGlauka: (Bool) -> Void = { _ in }
   /// Autopilot etap 1: cała postać (lokalnie).
   var setGlaukaCharacter: (Bool) -> Void = { _ in }
@@ -539,6 +542,13 @@ struct SettingsClassicView: View {
         .accessibilityAddTraits(p == state.page ? [.isButton, .isSelected] : .isButton)
       }
       Spacer(minLength: 0)
+      Button { actions.about.perform(.openReport) } label: {
+        Text(verbatim: ReportCopy.menuItem).font(UI.body()).foregroundStyle(UI.sideText)
+          .padding(.vertical, 7).padding(.horizontal, 10)
+          .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .help(ReportCopy.aboutHelp)
     }
     .padding(.vertical, 10).padding(.horizontal, 8)
     .frame(width: WindowTokens.Classic.sidebarWidth)

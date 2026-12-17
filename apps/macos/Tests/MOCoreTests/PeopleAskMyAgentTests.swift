@@ -1,6 +1,6 @@
 // „Ask my agent” w polu People (WP-SUPERAGENT-CC §1.2, §10.1): tekst z pola idzie trasą sesji dnia z `from: "people"`
-// i `peerId`, pole czyści się wyłącznie po przyjęciu przez sesję, przy `busy`/`needs-you` tekst zostaje i stoi „Your
-// Superagent is busy · Open”. Enter w polu wysyła wiadomość do osoby, nigdy „Ask my agent” (P-3 A). Atrapa trasy bez sieci; nic nie startuje.
+// i `peerId`, pole czyści się wyłącznie po przyjęciu przez sesję. Przy `busy`/`needs-you` tekst zostaje.
+// Enter w polu wysyła wiadomość do osoby, nigdy „Ask my agent” (P-3 A). Atrapa trasy bez sieci, nic nie startuje.
 import Foundation
 import Testing
 @testable import MOCore
@@ -9,6 +9,48 @@ private let nora = "peer_0000000000000001"
 private let t0: Double = 1_800_000_000_000
 
 @MainActor @Suite struct PeopleAskMyAgentTests {
+  @Test func poznaOdpowiedzNieKasujeKolejnegoSzkicu() {
+    final class Delayed: DaemonPoster, @unchecked Sendable {
+      var finish: (@Sendable (LocalHTTPResult) -> Void)?
+      func postJSON(path: String, body: Data, timeoutMs: Int, completion: @escaping @Sendable (LocalHTTPResult) -> Void) {
+        finish = completion
+      }
+    }
+    let p = Delayed()
+    let a = PeopleAskMyAgent(session: PeopleSuperagentSession(poster: p), clock: { t0 })
+    var cleared = false
+    a.ask(text: "first", peerId: nora) { cleared = true }
+    #expect(a.busy)
+    a.forget()
+    p.finish?(.response(status: 200, body: Data(#"{"ok":true,"result":"sent"}"#.utf8)))
+    // Nowszy szkic zostaje, ale zdanie mówi, że polecenie doszło (bez niego drugi klik wysłałby je drugi raz).
+    #expect(!a.busy && !cleared)
+    #expect(a.line(for: nora, now: t0)?.text == "Sent to your Superagent")
+    // Dalsze pisanie nie zjada potwierdzenia; gaśnie samo po `sentMs`.
+    a.forget()
+    #expect(a.line(for: nora, now: t0)?.text == "Sent to your Superagent")
+    #expect(a.line(for: nora, now: t0 + PeopleCompose.sentMs + 1) == nil)
+  }
+
+  /// Odmowa po zmianie pola też zostaje zdaniem (tekst nie zniknął, więc nic nie poszło dwa razy).
+  @Test func poznaOdmowaPoZmianiePolaZostajeZdaniem() {
+    final class Delayed: DaemonPoster, @unchecked Sendable {
+      var finish: (@Sendable (LocalHTTPResult) -> Void)?
+      func postJSON(path: String, body: Data, timeoutMs: Int, completion: @escaping @Sendable (LocalHTTPResult) -> Void) {
+        finish = completion
+      }
+    }
+    let p = Delayed()
+    let a = PeopleAskMyAgent(session: PeopleSuperagentSession(poster: p), clock: { t0 })
+    var cleared = false
+    a.ask(text: "first", peerId: nora) { cleared = true }
+    a.forget()
+    p.finish?(.response(status: 409, body: Data(#"{"ok":false,"error":"busy"}"#.utf8)))
+    #expect(!cleared && a.line(for: nora, now: t0)?.text == "Your Superagent is busy")
+    a.forget()
+    #expect(a.line == nil)
+  }
+
   private func body(_ p: SessionPoster, _ i: Int = 0) throws -> [String: Any] {
     try #require(try JSONSerialization.jsonObject(with: p.calls[i].body) as? [String: Any])
   }
@@ -32,15 +74,17 @@ private let t0: Double = 1_800_000_000_000
   }
 
   @Test func zajetySuperagentZostawiaTekstIOpen() {
-    for code in ["busy", "needs-you"] {
+    for (code, message) in [("busy", "Your Superagent is busy"), ("needs-you", "Not sent. Your agent needs you in Terminal.")] {
       let p = SessionPoster(status: 409, body: ["ok": false, "error": code])
       let a = PeopleAskMyAgent(session: PeopleSuperagentSession(poster: p), clock: { t0 })
       var cleared = 0
       a.ask(text: "check it", peerId: nora) { cleared += 1 }
       #expect(cleared == 0)
       let l = a.line(for: nora, now: t0 + 60_000)
-      #expect(l?.text == "Your Superagent is busy" && l?.open == true && l?.until == nil)
+      #expect(l?.text == message && l?.open == true && l?.until == nil)
     }
+    #expect(!PeopleCompose.line("mode-unknown").open)
+    #expect(PeopleCompose.line("unsafe-mode").open)
     // Inne odmowy też zostawiają tekst.
     for (status, code) in [(409, "unsafe-mode"), (409, "no-claude"), (429, "rate-limit"), (501, "superagent-session-unavailable"),
                            (502, "host-error")] {
@@ -132,7 +176,8 @@ private let t0: Double = 1_800_000_000_000
       (409, ["ok": false, "error": "needs-you", "reason": "screen-unknown"], SuperagentSessionCopy.screenUnknown, true),
       (409, ["ok": false, "error": "busy"], PeopleCompose.busyLine, true),
       (409, ["ok": false, "error": "message-unknown"], PeopleCompose.messageGoneLine, false),
-      (409, ["ok": false, "error": "unsafe-mode"], "Your Superagent isn’t in a mode that asks first", true)] {
+      (409, ["ok": false, "error": "mode-unknown"], "Not sent. Can’t verify agent mode yet. Try again.", false),
+      (409, ["ok": false, "error": "unsafe-mode"], "Not sent. Switch your agent to Default or Plan.", true)] {
       let p = SessionPoster(status: status, body: body)
       let a = PeopleAskMyAgent(session: PeopleSuperagentSession(poster: p), clock: { t0 })
       var cleared = 0

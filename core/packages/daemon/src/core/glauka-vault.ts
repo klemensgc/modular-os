@@ -165,7 +165,7 @@ export class Vault {
     this.running = this.steps(st).catch((e) => {
       if (e instanceof VaultError && e.code === "paused") return;
       this.job = { ...this.job, state: "failed", error: e instanceof VaultError ? e.code : "model-failed" };
-      this.o.log?.("glauka.vault failed", { code: this.job.error ?? "x" });
+      this.o.log?.("glauka.vault.failed", { code: this.job.error ?? "x" });
     }).finally(() => { this.running = null; });
   }
 
@@ -193,7 +193,7 @@ export class Vault {
   }
   private pause(until: number): VaultError {
     this.job = { ...this.job, state: "paused", resumeAt: until };
-    this.o.log?.("glauka.vault paused", { inMin: Math.round((until - this.now()) / 60_000) });
+    this.o.log?.("glauka.vault.paused", { inMin: Math.round((until - this.now()) / 60_000) });
     const resume = () => { if (this.job.state === "paused") void this.resume(); };
     if (this.o.schedule) this.o.schedule(resume, Math.max(0, until - this.now()));
     else { const t = setTimeout(resume, Math.max(1000, until - this.now())); t.unref?.(); }
@@ -234,7 +234,7 @@ export class Vault {
       st.done.push(i);
       await writeAtomic(join(this.build, "state.json"), JSON.stringify(st));
       this.job.done = st.done.length;
-      this.o.log?.("glauka.vault batch", { n: i + 1, of: st.batches.length, found: cands.length, ms: this.now() - t0 });
+      this.o.log?.("glauka.vault.batch", { n: i + 1, of: st.batches.length, found: cands.length, ms: this.now() - t0 });
     }
     // Scalanie (kod) + tematy projektów policzone kodem.
     this.job.phase = "merge";
@@ -262,7 +262,7 @@ export class Vault {
     this.job.phase = "write";
     const files = renderVault(merged, { prompts: st.prompts, from: st.from, to: st.to, builtAt: this.now() });
     const issues = lintAll(files);
-    if (issues.length) { this.o.log?.("glauka.vault lint", { issues: issues.length }); throw new VaultError(500, "lint-failed"); }
+    if (issues.length) { this.o.log?.("glauka.vault.lint", { issues: issues.length }); throw new VaultError(500, "lint-failed"); }
     const next = join(this.build, "next");
     await rm(next, { recursive: true, force: true });
     for (const f of files) await writeAtomic(join(next, f.rel), f.text);
@@ -275,7 +275,7 @@ export class Vault {
     await writeAtomic(join(this.build, "state.json"), JSON.stringify(st));
     for (const f of await this.batchFiles()) await rm(join(this.build, f), { force: true });
     this.job = { ...this.job, state: "done", phase: "pending", done: st.batches.length };
-    this.o.log?.("glauka.vault built", { files: files.length, calls: this.job.callsUsed ?? 0, ms: this.now() - started });
+    this.o.log?.("glauka.vault.built", { files: files.length, calls: this.job.callsUsed ?? 0, ms: this.now() - started });
   }
 
   private async loadBatches(n: number): Promise<Candidate[]> {
@@ -350,7 +350,7 @@ export class Vault {
     if (!applied) await writeAtomic(join(this.build, "applied.json"), JSON.stringify(man));
     if (!unreadable.length) await rm(next, { recursive: true, force: true });
     this.job = { state: "idle", done: 0, total: 0 };
-    this.o.log?.("glauka.vault apply", { files: applied, kept: kept.length, unreadable: unreadable.length });
+    this.o.log?.("glauka.vault.apply", { files: applied, kept: kept.length, unreadable: unreadable.length });
     return { applied, kept, ...(unreadable.length ? { unreadable } : {}) };
   }
 
@@ -424,7 +424,7 @@ export class Vault {
       if (!link) await rmdir(this.dir).catch(() => undefined);
       this.job = { state: "idle", done: 0, total: 0 };
     }
-    this.o.log?.("glauka.vault delete", { notes, work, ...(link ? { link: true } : {}) });
+    this.o.log?.("glauka.vault.delete", { notes, work, ...(link ? { link: true } : {}) });
     return { notes, work: removed };
   }
 
@@ -433,12 +433,12 @@ export class Vault {
     try { return (await readdir(this.dir)).filter((n) => n !== "work"); }
     catch (e) {
       if (errCode(e) === "ENOENT") return [];
-      this.o.log?.("glauka.vault delete-failed", { code: errCode(e) });
+      this.o.log?.("glauka.vault.delete-failed", { code: errCode(e) });
       throw new VaultError(500, "delete-failed", "The notes folder could not be read. Check its permissions and try again.");
     }
   }
   private deleteFailed(left: number): VaultError {
-    this.o.log?.("glauka.vault delete-failed", { left });
+    this.o.log?.("glauka.vault.delete-failed", { left });
     return new VaultError(500, "delete-failed", `${left} ${left === 1 ? "item" : "items"} could not be deleted. Check the folder's permissions and try again.`);
   }
 

@@ -23,15 +23,16 @@ struct WciecieSzufladaRamkiAppTests {
     return a
   }
 
-  /// Pięć wierszy listy i `extra` agentów pod „Others” (rozwiniętą).
+  /// Pięć wierszy listy i `extra` cichych agentów (ponad dwie godziny bez ruchu) pod „Others” (rozwiniętą).
   private func state(extra: Int) -> (WidgetViewState, WidgetCanvas, NotchGeometry) {
     let g = NotchGeometry(screen: Self.screen)!
-    var all = [agent("w1", "working", "Deck", now: "Reading the style guide", last: 600_000),
-               agent("main", "working", "Main", now: "Editing pricing-page.ts", last: 700_000),
-               agent("job", "working", "Background job", now: "Rebuilding the search index", last: 640_000),
-               agent("notes", "idle", "Notes", last: 100_000), agent("inv", "done", "Invoices", last: 150_000)]
+    let shift = 2 * WidgetQuiet.after
+    var all = [agent("w1", "working", "Deck", now: "Reading the style guide", last: shift + 600_000),
+               agent("main", "working", "Main", now: "Editing pricing-page.ts", last: shift + 700_000),
+               agent("job", "working", "Background job", now: "Rebuilding the search index", last: shift + 640_000),
+               agent("notes", "idle", "Notes", last: shift + 100_000), agent("inv", "done", "Invoices", last: shift + 150_000)]
     for i in 0..<extra { all.append(agent("x\(i)", "idle", "Agent \(i)", last: 90_000 - Double(i) * 1_000)) }
-    var s = AgentsSnapshot(now: 1_000_000, agents: all)
+    var s = AgentsSnapshot(now: shift + 1_000_000, agents: all)
     s.mine = WidgetMine(visible: all.map { $0.id }, others: [], pins: [:])
     s.mine?.unseenKnown = true
     s.glauka = false

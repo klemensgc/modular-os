@@ -95,6 +95,8 @@ public struct WidgetListRow: Equatable, Sendable, Identifiable {
   public var via: String?
   /// Skończył krótką turę (`shortTurn` demona): zielony, ale bez pierwszeństwa przed pracującym.
   public var shortTurn: Bool = false
+  /// Silnik sesji (logo w wierszu, filtr „Which agents?”).
+  public var engine: WidgetEngine = .claude
 
   public init(id: String, name: String, state: WidgetRowState, status: String, corner: String? = nil,
               pinned: Bool = false, bell: Bool = false, card: WidgetCard, send: WidgetSendState? = nil,
@@ -133,6 +135,10 @@ public struct WidgetInteraction: Equatable, Sendable {
   public var sends: [String: WidgetSendState] = [:]
   /// Szkice odpowiedzi na pytania wieloczęściowe po id wiersza (`WidgetQuestionDraft`): karta pokazuje część szkicu.
   public var drafts: [String: WidgetQuestionDraft] = [:]
+  /// Pole własnej odpowiedzi w karcie (decyzja 1): pisanie w toku i bufory części po decyzji.
+  public var answerField = WidgetAnswerField()
+  /// Pole nazwy wiersza (ołówek, 2.14.1): wiersz w trakcie zmiany nazwy i tekst pola.
+  public var rename = WidgetRenameField()
   /// Przypięcie/dzwonek ustawione kliknięciem, zanim demon je potwierdzi (D6: wiersz od razu wjeżdża na górę).
   public var pinOverrides: [String: WidgetPin] = [:]
   /// „Skończył” obejrzany (klik w lewe skrzydło): klucz `id@lastActive` (D5: gaśnie po wejściu).
@@ -242,7 +248,8 @@ public enum WidgetList {
     let st = state(a)
     let waitMs: Double? = (now != nil && a.lastActive != nil) ? max(0, now! - a.lastActive!) : nil
     // Etykieta wiersza: terminal wtyczki ma własną nazwę; sesja spoza niego (Terminal, aplikacja) — projekt albo folder.
-    let label = a.inPlugin == true ? nil : a.placeLabel
+    // Własna nazwa sesji (2.14.1) zastępuje całą etykietę.
+    let label = a.inPlugin == true || a.isRenamed ? nil : a.placeLabel
     var status = ""
     var corner: String?
     let card: WidgetCard
@@ -306,6 +313,7 @@ public enum WidgetList {
                           bell: pin.bell, card: card, send: send, other: other)
     r.canStop = st == .working && a.canInterrupt == true
     r.shortTurn = st == .done && a.shortTurn
+    r.engine = .of(a)
     return r
   }
 
@@ -321,7 +329,7 @@ public enum WidgetList {
   /// więc stały między odczytami): „a · Fix the… 1”, „a · Fix the… 2”.
   public static func distinctNames(_ agents: [WidgetAgent], limit: Int = labeledNameMax) -> [String: String] {
     var byLabel: [String: [WidgetAgent]] = [:]
-    for a in agents where a.inPlugin != true {
+    for a in agents where a.inPlugin != true && !a.isRenamed {
       guard let l = a.placeLabel else { continue }
       byLabel[l, default: []].append(a)
     }

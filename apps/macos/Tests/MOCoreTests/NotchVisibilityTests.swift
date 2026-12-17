@@ -66,6 +66,57 @@ private func macsIn(_ s: WidgetViewState) -> (cells: [MacWingCell], more: Int) {
 }
 
 @Suite struct NotchVisibilityTests {
+  @Test func domyslnieKropkiObokWcieciaAWyborPrzetrwaRestart() throws {
+    let defaults = Defaults()
+    let store = NotchVisibilityStore(storage: defaults.d)
+    var changes = 0
+    let id = store.observe { changes += 1 }
+    #expect(!store.keepMenuBarClear && !NotchVisibilityStore.positionDefault)
+    #expect(NotchVisibilityCopy.keepMenuBarClear == "Fit to notch")
+    store.toggle(.position)
+    #expect(changes == 1 && NotchVisibilityStore(storage: defaults.d).keepMenuBarClear)
+    store.removeObserver(id)
+    store.setPeople(hidden: true)
+    let m = try #require(NotchMenu.make(people: true, macs: [], macsOn: true, visibility: store.value))
+    #expect(m.items.map(\.checked) == [false] && store.keepMenuBarClear)
+    store.toggle(.position)
+    #expect(!store.keepMenuBarClear && store.value.peopleHidden && changes == 1)
+    #expect(!NotchVisibilityStore(storage: defaults.d).keepMenuBarClear)
+  }
+
+  /// „Fit to notch” domyślnie wyłączone (2.14.2): bez zapisu false; jawnie zapisany wybór zostaje, także true zapisane
+  /// przez 2.14.0/2.14.1, gdy domyślnie było włączone. Zmiana domyślnej niczego w ustawieniach nie zapisuje.
+  @Test func bezZapisuWylaczoneZapisanyWyborZostaje() {
+    let empty = Defaults()
+    #expect(empty.d.object(forKey: NotchVisibilityStore.positionKey) == nil)
+    let fresh = NotchVisibilityStore(storage: empty.d)
+    #expect(!fresh.keepMenuBarClear && !fresh.fitsNotch(physicalNotch: true))
+    #expect(empty.d.object(forKey: NotchVisibilityStore.positionKey) == nil, "odczyt domyślnej niczego nie zapisuje")
+
+    let on = Defaults()
+    on.d.set(true, forKey: NotchVisibilityStore.positionKey)
+    let kept = NotchVisibilityStore(storage: on.d)
+    #expect(kept.keepMenuBarClear && kept.fitsNotch(physicalNotch: true))
+
+    let off = Defaults()
+    off.d.set(false, forKey: NotchVisibilityStore.positionKey)
+    #expect(!NotchVisibilityStore(storage: off.d).keepMenuBarClear)
+  }
+
+  /// „Fit to notch” bez fizycznego wcięcia niczego nie dopasowuje: ikona w pasku menu zostaje przy liczbie próśb, tak
+  /// jak geometria zostaje przy pasie zastępczym (`NotchGeometry.fitsNotch`).
+  @Test func dopasowanieTylkoPrzyFizycznymWcieciu() {
+    let defaults = Defaults()
+    let store = NotchVisibilityStore(storage: defaults.d)
+    #expect(!store.fitsNotch(physicalNotch: true))
+    store.setKeepMenuBarClear(true)
+    #expect(store.keepMenuBarClear)
+    #expect(store.fitsNotch(physicalNotch: true))
+    #expect(!store.fitsNotch(physicalNotch: false))
+    store.setKeepMenuBarClear(false)
+    #expect(!store.fitsNotch(physicalNotch: true) && !store.fitsNotch(physicalNotch: false))
+  }
+
   /// Hide na znaku Maca: tylko ten znak schodzi, pozostałe zostają z tymi samymi etykietami; `+N` przeliczone; stan
   /// przeżywa restart (nowy magazyn na tej samej domenie ustawień); „Show” z menu przywraca.
   @Test func hideMacaPrzetrwaRestart() {
@@ -189,9 +240,11 @@ private func macsIn(_ s: WidgetViewState) -> (cells: [MacWingCell], more: Int) {
     #expect(people.owl(count: 0)?.pairing == false)
   }
 
-  /// Podmenu „Visible in the notch”: People, potem Maki w kolejności z Ustawień; znacznik = widać; klik przełącza;
-  /// przy wyłączonym dodatku Other Macs Maki nieaktywne z jednym zdaniem; bez par pozycji nie ma (także w menu ikony).
-  @Test func podmenuVisibleInTheNotch() {
+  /// Sekcja „Visible in the notch” okna „Customize your notch” (dawne podmenu, WP-NOTCH-DOPASOWANIE §8.4): People,
+  /// potem Maki w kolejności z Ustawień; zaznaczony = widać; klik przełącza (te same klucze); przy wyłączonym dodatku
+  /// Other Macs Maki nieaktywne z jednym zdaniem; bez par i bez Multiplayera sekcji nie ma. W menu ikony podmenu już nie
+  /// ma: stoi tam „Customize notch…”.
+  @Test func sekcjaVisibleInTheNotchWOknie() {
     let macs = [NotchMenu.Mac(peerId: pMini, name: "Mac mini"), NotchMenu.Mac(peerId: pStudio, name: "Studio")]
     #expect(NotchMenu.make(people: false, macs: [], macsOn: true, visibility: NotchVisibility()) == nil)
     let v = NotchVisibility(hiddenMacs: [pStudio], peopleHidden: false)
@@ -215,11 +268,14 @@ private func macsIn(_ s: WidgetViewState) -> (cells: [MacWingCell], more: Int) {
                                               peer(pStudio, "Studio", state: "paused", same: true)]), intents: [:])
     #expect(own == [NotchMenu.Mac(peerId: pMini, name: "Mac mini")])
 
-    // Menu ikony: pozycja jest tylko przy parze.
-    var i = StatusMenuInput()
-    #expect(!StatusMenuLayout.entries(i).contains { if case .notch = $0 { return true }; return false })
-    i.notch = m
-    #expect(StatusMenuLayout.entries(i).contains(.notch(m)))
+    // Bez Multiplayera sekcji nie ma; zapis na tych samych kluczach co dawne podmenu.
+    #expect(NotchMenu.build(multiplayerOn: false, macsPlugin: true, bandMacs: macs, peers: nil, intents: [:], people: true,
+                            store: store) == nil)
+    #expect(NotchVisibilityStore.macsKey == "notch.hiddenMacs" && NotchVisibilityStore.peopleKey == "notch.peopleHidden")
+    #expect(CustomizeNotchCopy.visibleTitle == "Visible in the notch")
+    // Menu ikony: „Customize notch…” zamiast podmenu, przy parze i bez.
+    let e = StatusMenuLayout.entries(StatusMenuInput())
+    #expect(e.contains(.customizeNotch) && StatusMenuLayout.customizeNotch == "Customize notch…")
   }
   /// Ukryta sowa i zaproszenie od osoby przy wyłączonym przyjmowaniu pytań od ludzi: strona Ustawień go nie pokazuje
   /// w „Waiting for you”, więc nic nie czeka; po włączeniu przyjmowania zaproszenie stoi w „Waiting for you”, czeka
@@ -270,7 +326,7 @@ private func macsIn(_ s: WidgetViewState) -> (cells: [MacWingCell], more: Int) {
   }
 
   /// Usunięta para czyści wpis ukrycia także przy wyłączonym dodatku Other Macs (`GET own` nie jest wtedy czytany):
-  /// podmenu „Visible in the notch” czyści go odczytem wszystkich par (`GET peers` przez `RightPeopleDriver`). Para
+  /// sekcja „Visible in the notch” okna „Customize your notch” czyści go odczytem wszystkich par (`GET peers` przez `RightPeopleDriver`). Para
   /// w innym stanie zostaje; brak odczytu niczego nie zmienia.
   @Test func usunietaParaCzysciPrzyWylaczonymDodatku() {
     let box = Defaults()
@@ -292,9 +348,10 @@ private func macsIn(_ s: WidgetViewState) -> (cells: [MacWingCell], more: Int) {
     #expect(store.value.hiddenMacs.isEmpty && NotchVisibilityStore(storage: box.d).value.hiddenMacs.isEmpty)
   }
 
-  /// Podpięcie czyszczenia w podmenu (`NotchMenu.build`, woła je `StatusMenu.notchMenu()`): przy wyłączonym dodatku
-  /// Other Macs budowa podmenu usuwa wpis pary, której już nie ma, i bierze Maki z listy par; przy włączonym zostawia
-  /// wpisy (czyści je `GET own`) i bierze znaki pasa; bez Multiplayera nie ma podmenu ani czyszczenia.
+  /// Podpięcie czyszczenia w sekcji panelu (`NotchMenu.build`, woła je `CustomizeNotchMode.visibility()` przy każdym
+  /// wejściu w tryb z menu; wywołanie z modelu trybu: `CustomizeWidocznoscAppTests`): przy wyłączonym dodatku
+  /// Other Macs budowa sekcji usuwa wpis pary, której już nie ma, i bierze Maki z listy par; przy włączonym zostawia
+  /// wpisy (czyści je `GET own`) i bierze znaki pasa; bez Multiplayera nie ma sekcji ani czyszczenia.
   @Test func budowaPodmenuCzysciWpisyPrzyWylaczonymDodatku() {
     let box = Defaults()
     let store = NotchVisibilityStore(storage: box.d)
@@ -310,7 +367,7 @@ private func macsIn(_ s: WidgetViewState) -> (cells: [MacWingCell], more: Int) {
     #expect(on?.items.map(\.enabled) == [true])
     let off = NotchMenu.build(multiplayerOn: true, macsPlugin: false, bandMacs: [], peers: list, intents: [:], people: false,
                               store: store)
-    #expect(store.value.hiddenMacs == [pMini], "wpis usuniętej pary znika przy budowie podmenu")
+    #expect(store.value.hiddenMacs == [pMini], "wpis usuniętej pary znika przy budowie sekcji")
     #expect(NotchVisibilityStore(storage: box.d).value.hiddenMacs == [pMini], "zapisane w ustawieniach")
     #expect(off?.items.map(\.title) == ["Mini"])
     #expect(off?.items.first?.checked == false && off?.note == NotchVisibilityCopy.macsOff)

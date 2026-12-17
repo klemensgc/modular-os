@@ -67,6 +67,25 @@ private let feed = "https://moduleone.receptionos.com/appcast.xml"
     #expect(UpdaterGate.evaluate(sparkleCompiled: true, teamID: "AB12CD34EF", publicEDKey: key32, feedURL: nil) == [.noFeedURL])
   }
 
+  /// Kopia właściciela zbudowana na jego Macu i podpisana Developer ID (`scripts/zbuduj.sh --tozsamosc "Developer ID
+  /// Application: …"`, także budowa w tle): ma Team ID i prawdziwy kanał z szablonu `Resources/Info.plist`, ale klucz
+  /// EdDSA zostaje napisem zastępczym (wydanie wstrzykuje go przez `make-app.sh --sparkle-klucz`). Bramka musi zostać
+  /// zamknięta: taka kopia śledzi prywatne `main` przez budowę w tle i nie może przejść na publiczny appcast Sparkle.
+  /// Prawdziwy klucz w szablonie otworzyłby ją — wtedy ten test pada (i `sprawdz_budowe_developer_id` odmawia budowy).
+  @Test func kopiaLokalnaZDeveloperIDMaWylaczonySparkle() throws {
+    let plist = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().appendingPathComponent("Resources/Info.plist")
+    let d = try #require(NSDictionary(contentsOf: plist) as? [String: Any])
+    let key = d["SUPublicEDKey"] as? String, feedURL = d["SUFeedURL"] as? String
+    #expect(key == UpdaterGate.placeholderKey)
+    #expect(UpdaterGate.isFeedURL(feedURL))   // kanał prawdziwy: o zamknięciu decyduje wyłącznie klucz
+    #expect(UpdaterGate.evaluate(sparkleCompiled: true, teamID: "THF3K3B48Q", publicEDKey: key, feedURL: feedURL)
+            == [.noPublicKey])
+    // Budowa w tle zostaje włączona, bo Sparkle nie wystartował.
+    #expect(GitUpdateGate.enabled(sparkleStarted: false, scriptPresent: true, buildCommit: "1f2e3d4c5b6a", inApplications: true))
+    #expect(!GitUpdateGate.enabled(sparkleStarted: true, scriptPresent: true, buildCommit: "1f2e3d4c5b6a", inApplications: true))
+  }
+
   @Test func teamID() {
     #expect(UpdaterGate.isTeamID("HMU42KYSV9"))
     for bad in [nil, "", "hmu42kysv9", "HMU42KYSV", "HMU42KYSV90", "HMU42-YSV9", "ĄMU42KYSV9"] as [String?] {

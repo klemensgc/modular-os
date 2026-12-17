@@ -525,6 +525,9 @@ export interface DockServerHooks {
   /** WP-SUPERAGENT-CC §10.3: the field `superagentSession` of `GET /api/agents` (the shape of `GET
    *  /api/superagent/session` without `ok`; null = no session today). Absent = no field (an older service). */
   superagentSnapshot?: () => Record<string, unknown> | null;
+  /** WP-SUPERAGENT-CC §24: sid sesji dnia Superagenta (null = dziś jej nie było). Jej zgody trzymają kartę pod wcięciem
+   *  bez dowodu okna (`HookIntakeOptions.windowKnown`). Brak = żadna sesja. */
+  superagentSid?: () => string | null;
   /** „Hide” przy wcięciu: wyciszenie sesji ukrytego agenta (`POST /api/agents/mute`; DockCore: `r3.mutes`). */
   r3?: { readonly mutes: SessionMutes };
   /** Hide this row until its group changes. False when the row is unknown. */
@@ -909,6 +912,9 @@ export function startDockServer(port: number, hooks: DockServerHooks, options: D
       { turns, viewerActive: () => { viewer.prune(); return viewer.active(); }, windowEvidenceMs: options.windowEvidenceMs, codexHoldMs: options.codexHoldMs,
         // WP-SUPERAGENT-CC §4.2: the Multiplayer bridge watches Bash requests for questions to other people.
         askApprovals: () => options.agent?.askBridge?.() ?? null,
+        // §24: okno zgody sesji dnia Superagenta zawsze stoi w Terminalu — karta czeka bez dowodu okna.
+        windowKnown: (sid) => { const sa = hooks.superagentSid?.() ?? null; return !!sa && typeof sid === "string" && sid.toLowerCase() === sa.toLowerCase(); },
+        ...(options.agent?.log ? { log: options.agent.log } : {}),
         codexGraceMs: options.codexGraceMs,
         // Zgoda Codexa: wystarczy podłączona aplikacja (widget czyta listę co 1–2 s), bez rozłożonej karty — karta
         // pojawia się dopiero, gdy usługa trzyma decyzję. Widz nie zmienia przy tym banerów ani decyzji Claude Code.

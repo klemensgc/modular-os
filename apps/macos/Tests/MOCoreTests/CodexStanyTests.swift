@@ -50,8 +50,8 @@ private func row(_ state: WidgetRowState, status: String) -> WidgetListRow {
     #expect(ConnectCopy.tipsCodex[2] == ConnectTip(title: "Jump to the question",
                                                   text: "When Codex asks, its line says answer in Codex. Click it."))
     #expect(ConnectCopy.restartTextCodex == "They started before modularOS, so they show after their next step. Sessions you start from now on report live.")
-    #expect(ConnectCopy.nextLearn == "Next: learn how you work, 1 minute. Every step can be skipped, and Get started keeps your place.")
-    #expect(HubCopy.connectNextLearn == ConnectCopy.nextLearn)
+    #expect(ConnectCopy.nextNotch == "Next: customize your notch, four quick questions. Every step can be skipped, and Get started keeps your place.")
+    #expect(HubCopy.connectNextNotch == ConnectCopy.nextNotch)
   }
 
   /// §2.3: okno Set Up, „Meet Glauka” i „Try this now”.
@@ -121,7 +121,7 @@ private func row(_ state: WidgetRowState, status: String) -> WidgetListRow {
   @Test func zadenTekstNieMowiYetSoonNotSupported() {
     let all: [String] = [
       ConnectCopy.claudeMissingWithCodex, ConnectCopy.codexOff, ConnectCopy.turnCodexOn, ConnectCopy.startLeadCodex,
-      ConnectCopy.terminalOpenTextCodex, ConnectCopy.restartTextCodex, ConnectCopy.nextLearn,
+      ConnectCopy.terminalOpenTextCodex, ConnectCopy.restartTextCodex, ConnectCopy.nextNotch,
     ] + ConnectCopy.tipsCodex.flatMap { [$0.title, $0.text] } + [
       HubCopy.glaukaNeedsClaude, HubCopy.tryNeedsClaude, HubCopy.try2Codex, HubCopy.try2CodexText,
       HubCopy.learnLeadNoClaude, HubCopy.readsFromCodex, HubCopy.sendsValueNoClaude, HubCopy.nextIfNoClaude,
@@ -218,13 +218,14 @@ private func row(_ state: WidgetRowState, status: String) -> WidgetListRow {
     let rows = HubSteps.derive(HubFacts(claude: false, codexOnly: true))
     #expect(rows.first { $0.id == .glauka }?.label == "Needs Claude or Codex")
     #expect(rows.first { $0.id == .advisors }?.label == "Needs Claude or Codex")
-    #expect(HubSteps.next(after: .connect, HubFacts(claude: false, codexOnly: true)) == .learn, "Continue omija Glaukę")
+    #expect(HubSteps.next(after: .connect, HubFacts(claude: false, codexOnly: true)) == .notch, "Continue omija Glaukę")
     #expect(!HubStepID.core.contains(.glauka), "Glauka poza listą Get started")
   }
 
   @Test func krokiZClaudeBezZmian() {
     #expect(GlaukaStep.make(GlaukaStepInput()).primary?.action == .showGlauka)
-    #expect(HubSteps.next(after: .connect, HubFacts()) == .learn, "lista Get started: po Connect zawsze Learn")
+    #expect(HubSteps.next(after: .connect, HubFacts()) == .notch, "lista Get started: po Connect „Customize your notch”")
+    #expect(HubSteps.next(after: .notch, HubFacts()) == .learn, "potem Learn")
     let t = TryNow.make(glaukaReady: true, advisorsReady: true)
     #expect(t.allText.contains(HubCopy.try2) && t.allText.contains(HubCopy.try3Text) && t.allText.contains(HubCopy.try5Text))
   }
@@ -315,7 +316,7 @@ private func row(_ state: WidgetRowState, status: String) -> WidgetListRow {
     _ = f.handle(.hookEvents(1)); _ = f.handle(.hookEvents(2))
     s = ConnectScreen.make(f)
     #expect(f.scene == .firstDot)
-    #expect(s.small == ConnectCopy.nextLearn && s.tips == ConnectCopy.tipsCodex)
+    #expect(s.small == ConnectCopy.nextNotch && s.tips == ConnectCopy.tipsCodex)
   }
 
   /// C6: „Start a session” u osoby z samym Codexem buduje polecenie Codexa (bez uruchamiania), tak jak dla Claude Code.

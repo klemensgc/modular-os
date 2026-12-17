@@ -1,4 +1,4 @@
-// Settings after the owner's look: no Notifications page (its rows on Notch, the rule sentences gone), no
+// Settings: separate Notifications page with short descriptions, no
 // "Approve file reads automatically" row on Agents, "Your prompts" and "What I learned about you" with Open, and the
 // word "superagent" instead of the persona's name in every text of the window. Actions go the real way: the row model
 // the window draws, the controller's actions, a stand-in service that records every request.
@@ -47,18 +47,17 @@ private final class RecordingPoster: DaemonPoster, @unchecked Sendable {
 
 private final class Opened { var targets: [AgentsLearnPane.Target] = [] }
 
-// MARK: pasek boczny i strona Notch
+// MARK: pasek boczny i strona Notifications
 
-@Test func sidebarHasFivePagesWithoutNotifications() {
-  #expect(SettingsPage.sidebar == [.notch, .agents, .plugins, .general, .about])
-  // The page and its code stay; entering it from outside lands on Notch.
+@Test func sidebarOpensNotificationsDirectly() {
+  #expect(SettingsPage.sidebar == [.notch, .notifications, .agents, .plugins, .general, .about])
   #expect(SettingsPage.allCases.contains(.notifications))
-  #expect(SettingsState.place(.notifications).page == .notch)
+  #expect(SettingsState.place(.notifications).page == .notifications)
 }
 
-@Test func bannersAndWelcomeBackSummaryWorkFromTheNotchPage() throws {
-  var s = classicState(.notch)
-  s.section = .customize
+@Test func bannersAndWelcomeBackSummaryWorkFromNotifications() throws {
+  var s = classicState(.notifications)
+  s.section = .notifications
   s.notifications.reachable = true
   var banners: [Bool] = []
   var away: [Int] = []
@@ -88,11 +87,11 @@ private final class Opened { var targets: [AgentsLearnPane.Target] = [] }
   #expect(failed.help.last?.text == NotificationsPane.saveFailed)
 }
 
-@MainActor @Test func notificationsSectionFromOutsideOpensTheNotchPage() {
+@MainActor @Test func notificationsSectionFromOutsideOpensNotifications() {
   let store = tempStore()
   let c = SettingsController(store: store, plugins: Plugins(storage: MemFlags(), widget: store))
   c.actions.select(.notifications)
-  #expect(c.state.page == .notch && c.state.shown == [.customize])
+  #expect(c.state.page == .notifications && c.state.shown == [.notifications])
 }
 
 // MARK: Agents

@@ -38,6 +38,65 @@ private let mac14 = builtin(1512, 982, notch: 186, top: 32)
 private let mac16 = builtin(1728, 1117, notch: 200, top: 32)
 
 @Suite struct NotchGeometryTests {
+  @Test func wMenuTylkoWciecieNawetPrzyPelnychSkrzydlach() throws {
+    var mac = builtin(1728, 1117, notch: 185, top: 32)
+    mac.menuBarHeight = 33
+    let dots = 6 * WidgetLayout.dot + 5 * WidgetLayout.dotGap
+    let wide = try #require(NotchGeometry(screen: mac))
+    let centers: [CGFloat] = [668, 707, 743.5, 1007.75]
+    func collisions(_ r: CGRect) -> Int {
+      centers.filter { NotchGeometry.shellContains(CGPoint(x: $0, y: 1101), shell: r, radius: 14) }.count
+    }
+    #expect(collisions(wide.restingShell(left: dots, right: 0)) == 3)
+    #expect(collisions(wide.expandedShell(left: dots, right: 0)) == 4)
+
+    var metrics = NotchMetrics()
+    metrics.fitToNotch = true
+    let g = try #require(NotchScreenPick.choose([external, mac], metrics: metrics))
+    #expect(!g.isVirtual && g.notch == wide.notch)
+    for left in [CGFloat(0), dots, 180] {
+      for right in [CGFloat(0), SurfaceTokens.macWingBudget(screenWidth: mac.frame.width)] {
+        let rest = g.shellFrames(expanded: false, bodyHeight: 180, left: left, right: right)
+        #expect(rest.shell == g.notch && rest.camera == g.notch)
+        #expect(g.restingWidth(left: left, right: right) == 185)
+        #expect(g.panelFrame(forShell: rest.shell) == g.notch.integral)
+        let open = g.shellFrames(expanded: true, bodyHeight: 180, left: left, right: right)
+        let camera = try #require(open.camera)
+        #expect(camera.midX == g.notch.midX && camera.width == g.notch.width)
+        #expect(camera.maxY == mac.frame.maxY && camera.minY == open.shell.maxY)
+        #expect(open.shell.maxY == mac.frame.maxY - mac.menuBarHeight)
+        #expect(open.shell.midX == g.notch.midX && open.shell.width >= metrics.expandedWidth)
+        #expect(collisions(rest.shell) + collisions(camera) + collisions(open.shell) == 0)
+        #expect(g.panelFrame(forShell: open.shell) == camera.union(open.shell).integral)
+        let wings = g.wingAnchors(left: left, right: right)
+        #expect(wings.left.maxY == open.shell.maxY && wings.right.maxY == open.shell.maxY)
+        #expect(wings.left.minX >= open.shell.minX && wings.right.maxX <= open.shell.maxX)
+        #expect(wings.left.maxX + metrics.notchGap <= wings.right.minX)
+        let anchor = RightSurfaceAnchor(geometry: g, leftWing: left, rightWing: right)
+        #expect(anchor.bandBottom == wings.left.minY)
+        let people = RightSurfacePlacement.frame(anchor, height: 520, size: .people).rect
+        #expect(people.maxY < anchor.bandBottom && mac.frame.contains(people))
+        #expect(!people.intersects(open.shell))
+      }
+    }
+  }
+
+  @Test func automatycznieUkryteMenuZmienionaSkalaIMonitorBezKamery() throws {
+    var metrics = NotchMetrics()
+    metrics.fitToNotch = true
+    for s in [mac16more, builtin(1512, 982, notch: 186, top: 32, origin: CGPoint(x: -1512, y: -300), relativeAux: true)] {
+      let g = try #require(NotchGeometry(screen: s, metrics: metrics))
+      #expect(g.restingShell(wing: 80) == g.notch)
+      #expect(g.expandedShell().maxY == g.notch.minY)
+      #expect(g.panelFrame(forShell: g.expandedShell()).maxY == s.frame.maxY)
+    }
+    let flat = try #require(NotchScreenPick.choose([external], metrics: metrics))
+    let old = try #require(NotchGeometry.virtual(screen: external))
+    #expect(flat.isVirtual && !flat.fitsNotch)
+    #expect(flat.restingShell == old.restingShell && flat.expandedShell() == old.expandedShell())
+    #expect(flat.shellFrames(expanded: true, bodyHeight: 180, left: 80, right: 20).camera == nil)
+  }
+
   // MARK: brak wcięcia → nil
 
   @Test func ekranBezSafeAreaToNil() {
@@ -313,6 +372,7 @@ private func kod(_ rel: String) throws -> String {
     let wiring = try kod("Sources/moduleONE/App/DesktopWiring.swift")
     #expect(!wiring.contains("isFloatingPanel"))
     let watcher = try kod("Sources/moduleONE/Widget/WidgetScreenWatcher.swift")
-    #expect(!watcher.contains("visibleFrame") && watcher.contains("frame: s.frame"))
+    #expect(watcher.contains("frame: s.frame,") && !watcher.contains("frame: s.visibleFrame"))
+    #expect(watcher.contains("s.frame.maxY - s.visibleFrame.maxY"), "widoczny obszar tylko do pomiaru menu")
   }
 }

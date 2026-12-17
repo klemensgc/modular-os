@@ -72,6 +72,28 @@ private final class KeyTarget: RightPeopleKeyTarget {
     #expect(target.actions == [.ask])
   }
 
+  @Test func edytorDostajeKlawiatureIPozostawiaWysylkePanelowi() {
+    let target = KeyTarget()
+    var k = target.keyboard
+    k.editingMessage = { true }
+    for event in [key(0, "a", .command), key(8, "c", .command), key(9, "v", .command), key(7, "x", .command),
+                  key(123, "\u{F702}", .shift), key(126, "\u{F700}", .shift), key(125, "\u{F701}"),
+                  key(51, "\u{7F}"), key(14, "e"), key(36, "\r", .shift)] {
+      #expect(!k.handle(event, content: .none))
+    }
+    k.composing = { true }
+    #expect(!k.handle(key(36, "\r"), content: .none))
+    #expect(!k.handle(key(53, "\u{1B}"), content: .none))
+    k.composing = { false }
+    #expect(k.handle(key(36, "\r", repeat: true), content: .none))
+    #expect(target.actions.isEmpty)
+    #expect(k.handle(key(36, "\r"), content: .none))
+    #expect(target.actions == [.ask])
+    target.inviteOpen = true
+    #expect(k.handle(key(36, "\r"), content: .none))
+    #expect(target.actions == [.ask])
+  }
+
   /// Poza polem wiadomości (pole zamknięte, np. karta zgody albo lista osób) Enter i spacja nie wysyłają i niczego
   /// nie zatwierdzają: przechodzą dalej, a przyciski zgody nie biorą fokusu klawiatury.
   @Test func enterISpacjaPozaPolemNicNieWysylaja() {

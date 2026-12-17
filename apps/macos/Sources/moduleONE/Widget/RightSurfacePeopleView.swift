@@ -1,14 +1,14 @@
 // Powierzchnia People pod wcięciem (etap 3, MULTIPLAYER-OD-NOWA §2.3–2.6): szerszy panel (560 pt, najmniej 440,
 // wysokość 300–520) z wąską kolumną osób po lewej (głowa, imię, nazwa Maca drobno, jeden sygnał; „+ Invite” i stopka
 // „Sam removed · Undo” na dole) i rozmową po prawej. Klik w sowę otwiera ostatnią rozmowę od razu. Rozmowa: nagłówek
-// (imię, Mac drobno, tarcza tożsamości, menu „⋯” osoby), dymki (moje po prawej, ich po lewej), jedna linia stanu pod
+// (imię, Mac drobno, tarcza tożsamości, menu „Options” osoby), dymki (moje po prawej, ich po lewej), jedna linia stanu pod
 // moją ostatnią wiadomością, dymek-zastępca, gdy agent pracuje, odpowiedź agenta z metką sesji, „1 item hidden · Show”
 // pod wiadomością z zakrytym fragmentem, wpisy próśb (Let my agent answer · Always for Nora · Decline; szkic: Send ·
 // Edit · Don’t send; „nie wiem”: Answer yourself · Don’t send) i jedno pole na dole z „Ask my agent” i „Send”
 // (WP-SUPERAGENT-CC §1.2, §16: „Ask my agent” tylko kursorem; Enter w polu wysyła wiadomość do osoby jak „Send”, `PeopleCompose.enterSends`). Nakładka „+ Invite” (Maki tej samej sieci), karta „Connect with” po otwarciu
 // linku i karta pierwszego startu stoją w tym samym panelu. Etap 4 (`/ask`): prośba agenta tego Maca czekająca na
 // „Send” to wpis rozmowy jak karta prośby (Send · Not now), osoba z taką prośbą ma kropkę w kolumnie, a „Install /ask”
-// (jedno zdanie o skutku, potem „Undo”) stoi pod „⋯” w stopce kolumny obok „+ Invite”. Model, odczyty i wysyłka: `RightPeople`, `RightThread`,
+// (jedno zdanie o skutku, potem „Undo”) stoi pod „/ask” w stopce kolumny obok „+ Invite”. Model, odczyty i wysyłka: `RightPeople`, `RightThread`,
 // `RightThreadConsent`, `MPRemoveUndo`, `RightPeopleSetup` (MOCore); tu tylko rysunek i kliki. Paleta wcięcia: czerń,
 // ciepła szarość, krem; żaden przycisk nie bierze fokusu klawiatury.
 import AppKit
@@ -18,6 +18,7 @@ import SwiftUI
 struct RightSurfacePeopleActions {
   /// Klik w osobę w kolumnie: rozmowa z nią (z polem wiadomości).
   var person: (String) -> Void = { _ in }
+  var editMessage: (_ peerId: String, _ text: String) -> String? = { _, _ in nil }
   /// „Send” w polu: zwykła wiadomość do osoby (`ask-person`).
   var ask: () -> Void = {}
   /// „Ask my agent” w polu: tekst idzie do sesji dnia Superagenta jako polecenie tej osoby (§1.2).
@@ -33,7 +34,7 @@ struct RightSurfacePeopleActions {
   var askSend: (String, String?) -> Void = { _, _ in }
   var askDecline: (String) -> Void = { _ in }
   /// Etap 4: „Install /ask” (skill i hook dla Claude Code, pytania agentów włączone) i „Undo” w stopce kolumny pod
-  /// „⋯”; `more` otwiera i zamyka tę stopkę.
+  /// „/ask”; `more` otwiera i zamyka tę stopkę.
   var askInstall: () -> Void = {}
   var askUndo: () -> Void = {}
   var more: () -> Void = {}
@@ -69,7 +70,7 @@ struct RightSurfacePeopleActions {
   var scope: (String) -> Void = { _ in }
   /// „More…”, „Reply myself”, „Reply”: pełna karta prośby.
   var card: (String) -> Void = { _ in }
-  /// „⋯” w nagłówku rozmowy: menu osoby.
+  /// „Options” w nagłówku rozmowy: menu osoby.
   var personMenu: (String) -> Void = { _ in }
   /// „Undo” po „Remove”.
   var undo: (String) -> Void = { _ in }
@@ -179,7 +180,7 @@ struct RightSurfacePeopleView: View {
   var connect: RightPeopleConnectCard?
   /// Karta pierwszego startu (nil = nie stoi).
   var setup: MultiplayerSetupFlow?
-  /// Etap 4: stan „Install /ask” (`AskCommandInstall.shared.phase`) i stopka „⋯” kolumny otwarta.
+  /// Etap 4: stan „Install /ask” (`AskCommandInstall.shared.phase`) i stopka „/ask” kolumny otwarta.
   var askPhase: AskCommandModel.Phase = .unknown
   /// Część Codexa z ostatniego `ask-link` (zdanie po instalacji obiecuje `$ask` tylko z nią).
   var askCodex: String?
@@ -281,13 +282,13 @@ struct RightSurfacePeopleView: View {
           .accessibilityLabel("Invite someone")
           if Self.askOffered(askPhase) {
             Button { actions.more() } label: {
-              Text(verbatim: "⋯").font(WidgetUI.sans(15, .semibold)).foregroundStyle(moreOpen ? WidgetUI.tx : WidgetUI.dim)
-                .frame(width: 24, height: P.row).contentShape(Rectangle())
+              Text(verbatim: "/ask").font(WidgetUI.sans(12, .medium)).foregroundStyle(moreOpen ? WidgetUI.tx : WidgetUI.tx2)
+                .frame(width: 36, height: P.row).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .focusable(false)
-            .help(moreOpen ? "Close" : "Ask from your agent")
-            .accessibilityLabel(moreOpen ? "Close more" : "More")
+            .help(moreOpen ? "Close /ask setup" : "Set up /ask in your agent")
+            .accessibilityLabel(moreOpen ? "Close /ask setup" : "Set up /ask in your agent")
           }
         }
       }
@@ -299,6 +300,7 @@ struct RightSurfacePeopleView: View {
   private func personRow(_ r: RightPeopleColumnRow) -> some View {
     let selected = model.threadPeer == r.peerId
     let key = "p:" + r.peerId
+    let subtitle = r.subtitle
     return Button { if !r.invited { actions.person(r.peerId) } } label: {
       HStack(spacing: 6) {
         PersonHead(head: MPHead(metal: r.metal, outline: r.invited))
@@ -306,11 +308,12 @@ struct RightSurfacePeopleView: View {
           .opacity(r.invited ? 0.6 : 1)
         VStack(alignment: .leading, spacing: 0) {
           Text(verbatim: r.name).font(WidgetUI.sans(12, .semibold))
-            .foregroundStyle(r.invited ? WidgetUI.dim : WidgetUI.tx).lineLimit(1).truncationMode(.tail)
-          if !r.detail.isEmpty {
-            Text(verbatim: r.detail).font(WidgetUI.sans(12))
+            .foregroundStyle(r.invited ? WidgetUI.dim : WidgetUI.tx)
+            .lineLimit(subtitle == nil ? 2 : 1).truncationMode(.middle).minimumScaleFactor(0.92)
+          if let subtitle {
+            Text(verbatim: subtitle).font(WidgetUI.sans(12))
               .foregroundStyle(r.stateWord && !r.invited ? WidgetUI.tx2 : WidgetUI.dim)
-              .lineLimit(1).truncationMode(.tail)
+              .lineLimit(1).truncationMode(.middle)
           }
         }
         Spacer(minLength: 0)
@@ -326,8 +329,9 @@ struct RightSurfacePeopleView: View {
     .focusable(false)
     .disabled(r.invited)
     .onHover { h in hover = h ? key : (hover == key ? nil : hover) }
-    .help(r.invited ? "Waiting for \(r.name) to accept" : "Open the conversation")
+    .help(r.invited ? "Waiting for \(r.name) to accept" : [r.name, r.detail].filter { !$0.isEmpty }.joined(separator: "\n"))
     .accessibilityLabel(r.invited ? "\(r.name), invited" : "Conversation with \(r.name)")
+    .accessibilityValue(r.invited ? "" : r.detail)
   }
 
   /// Jeden sygnał przy osobie: prośba czeka (miedź), nowa odpowiedź (krem), coś w drodze (pusta kropka).
@@ -340,8 +344,8 @@ struct RightSurfacePeopleView: View {
     }
   }
 
-  /// Etap 4: pod „⋯” stoi coś tylko wtedy, gdy „/ask” nie jest zainstalowane albo instalacja trwa, właśnie się
-  /// skończyła lub nie wyszła (zainstalowane wcześniej i stan nieznany: bez „⋯”).
+  /// Etap 4: pod „/ask” stoi coś tylko wtedy, gdy „/ask” nie jest zainstalowane albo instalacja trwa, właśnie się
+  /// skończyła lub nie wyszła (zainstalowane wcześniej i stan nieznany: bez „/ask”).
   static func askOffered(_ p: AskCommandModel.Phase) -> Bool {
     switch p {
     case .offer, .working, .removing, .done, .failed, .removalFailed, .filesOnly: return true
@@ -349,7 +353,7 @@ struct RightSurfacePeopleView: View {
     }
   }
 
-  /// Etap 4: stopka „⋯” — „Install /ask” z jednym zdaniem o skutku; po instalacji zdanie i „Undo”; przy błędzie
+  /// Etap 4: stopka „/ask” — „Install /ask” z jednym zdaniem o skutku; po instalacji zdanie i „Undo”; przy błędzie
   /// zdanie i „Try again”. Jedno tło, bez ramki.
   private var askFooter: some View {
     VStack(alignment: .leading, spacing: 6) {
@@ -682,7 +686,7 @@ struct RightSurfacePeopleView: View {
       VStack(alignment: .leading, spacing: 8) {
         cards
         threadHeader(t)
-        if t.identityOpen, let id = t.identity { identityCard(id) }
+        if t.identityOpen, let id = t.identity { identityCard(id, mac: t.mac) }
       }
       .background(GeometryReader { g in Color.clear.preference(key: ThreadFixedKey.self, value: g.size.height) })
       ScrollViewReader { proxy in
@@ -727,13 +731,15 @@ struct RightSurfacePeopleView: View {
     .accessibilityLabel("Conversation with \(t.name)")
   }
 
-  /// Imię, nazwa Maca drobno, tarcza (klik pokazuje, kto to jest) i „⋯” (menu osoby).
+  /// Imię, nazwa Maca drobno, tarcza (klik pokazuje, kto to jest) i „Options” (menu osoby).
   private func threadHeader(_ t: RightThreadView) -> some View {
     HStack(spacing: 6) {
       Text(verbatim: t.name).font(WidgetUI.sans(14, .semibold)).foregroundStyle(WidgetUI.tx).lineLimit(1)
+        .truncationMode(.middle).help(t.name)
         .layoutPriority(1)
-      if !t.mac.isEmpty, t.mac != t.name {
-        Text(verbatim: t.mac).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim).lineLimit(1).truncationMode(.tail)
+      if let mac = RightPeople.deviceDetail(t.mac, for: t.name) {
+        Text(verbatim: mac).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim).lineLimit(1).truncationMode(.middle)
+          .help(mac)
       }
       if t.identity != nil {
         Button { actions.shield() } label: {
@@ -748,21 +754,31 @@ struct RightSurfacePeopleView: View {
       }
       Spacer(minLength: 6)
       Button { actions.personMenu(t.peerId) } label: {
-        Text(verbatim: "⋯").font(WidgetUI.sans(15, .semibold)).foregroundStyle(WidgetUI.tx2)
-          .frame(width: 24, height: 20).contentShape(Rectangle())
+        HStack(spacing: 4) {
+          Text(verbatim: "Options").font(WidgetUI.sans(12, .medium))
+          Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium))
+        }
+        .fixedSize().foregroundStyle(WidgetUI.tx2).frame(height: P.row).contentShape(Rectangle())
       }
       .buttonStyle(.plain)
       .focusable(false)
       .help("Your agent for \(t.name), mute, remove")
-      .accessibilityLabel("More for \(t.name)")
+      .accessibilityLabel("Options for \(t.name)")
     }
     .frame(height: P.row)
   }
 
   /// Tożsamość pod tarczą: „Verified by Tailscale”, konto i kod słowny.
-  private func identityCard(_ id: RightThreadIdentity) -> some View {
+  private func identityCard(_ id: RightThreadIdentity, mac: String) -> some View {
     VStack(alignment: .leading, spacing: 2) {
       Text(verbatim: RightThreadIdentity.verified).font(WidgetUI.sans(12, .semibold)).foregroundStyle(WidgetUI.tx)
+      if !mac.isEmpty {
+        HStack(alignment: .top, spacing: 0) {
+          Text(verbatim: "device").font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim).frame(width: T.identityLabel, alignment: .leading)
+          Text(verbatim: mac).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx2).textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
       HStack(alignment: .top, spacing: 0) {
         Text(verbatim: "account").font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim).frame(width: T.identityLabel, alignment: .leading)
         Text(verbatim: id.login).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx2).textSelection(.enabled)
@@ -797,6 +813,8 @@ struct RightSurfacePeopleView: View {
       Text(verbatim: text).font(WidgetUI.sans(12)).foregroundStyle(self.tone(tone))
         .fixedSize(horizontal: false, vertical: true)
         .multilineTextAlignment(mine ? .trailing : .leading)
+        .padding(.horizontal, T.bubblePadH)
+        .padding(.top, -3).padding(.bottom, 5)
         .frame(width: room, alignment: mine ? .trailing : .leading)
     case let .hidden(id, text, action):
       HStack(spacing: 4) {
@@ -930,7 +948,10 @@ struct RightSurfacePeopleView: View {
   /// Bez ramki: jedno tło karty.
   private func requestEntry(_ e: RightThreadEntry, _ v: RightThreadConsentView?) -> some View {
     VStack(alignment: .leading, spacing: 6) {
-      if let v {
+      if let approval = v?.approval {
+        Text(verbatim: approval.rawValue).font(WidgetUI.sans(13)).foregroundStyle(WidgetUI.tx)
+          .fixedSize(horizontal: false, vertical: true)
+      } else if let v {
         if let t = v.title {
           // „Nora’s agent asks: …” nad zgodą, „Answer for Nora · from: …” nad szkicem, „Your agent doesn’t know.”
           Text(verbatim: t).font(WidgetUI.sans(12, .medium))
@@ -1135,33 +1156,35 @@ struct RightSurfacePeopleView: View {
 
   /// Jedno pole na dole rozmowy: tekst, kursor, „Ask my agent” i „Send” (klik, bez fokusu, §1.2) i zdania stanu pod nim.
   @ViewBuilder private func threadField(_ t: RightThreadView) -> some View {
-    let a = ask ?? RightPeopleAsk(peerId: t.peerId, name: t.name, text: "", placeholder: RightThread.placeholder(t.name),
-                                  editable: false, canAsk: false)
+    let a = ask.flatMap { $0.peerId == t.peerId ? $0 : nil }
+      ?? RightPeopleAsk(peerId: t.peerId, name: t.name, text: "", placeholder: RightThread.placeholder(t.name),
+                        editable: false, canAsk: false)
     VStack(alignment: .leading, spacing: 6) {
+      PeopleEditor(text: a.text, placeholder: a.placeholder, editable: a.editable && inviteSheet == nil,
+                   edit: { actions.editMessage(a.peerId, $0) })
+        .id(a.peerId)
+        .frame(width: room - 2 * T.fieldPadLeading, height: PeopleEditor.height(a.text, width: room - 2 * T.fieldPadLeading))
+        .padding(.horizontal, T.fieldPadLeading)
+        .padding(.vertical, T.fieldPadV)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(WidgetUI.option))
       HStack(alignment: .center, spacing: 8) {
-        fieldText(a)
         Button(PeopleCompose.askMyAgent) { actions.askAgent() }
-          .moButton(.secondary, size: .small, arrow: false)
-          .fullOutline()
+          .moButton(.quiet, size: .small, arrow: false)
           .fixedSize()
           .focusable(false)
           .disabled(!a.canAskAgent)
-          .help("Your Superagent works on this for \(a.name)")
+          .help("Send this instruction to your agent")
           .accessibilityLabel(PeopleCompose.askMyAgent)
+        Spacer(minLength: 0)
         Button(PeopleCompose.send) { actions.ask() }
           .moButton(.primary, size: .small, arrow: false)
           .fixedSize()
           .focusable(RightQuestion.takesKeyboardFocus(.sendQuestion))
           .disabled(!a.canAsk)
-          .help("Send to \(a.name)")
+          .help("Send to \(a.name) (Return)")
           .accessibilityLabel("Send to \(a.name)")
       }
-      .padding(.leading, T.fieldPadLeading)
-      .padding(.trailing, T.fieldPadTrailing)
-      .padding(.vertical, T.fieldPadV)
       .frame(width: room, alignment: .leading)
-      .frame(minHeight: T.fieldMin)
-      .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(WidgetUI.option))
       if let s = a.sentence {
         Text(verbatim: s).font(WidgetUI.sans(12)).foregroundStyle(tone(a.sentenceTone))
           .fixedSize(horizontal: false, vertical: true)
@@ -1183,26 +1206,6 @@ struct RightSurfacePeopleView: View {
         }
       }
     }
-  }
-
-  /// Tekst pola krojem zwykłym, zawijany (najwyżej kilka ostatnich wierszy), kremowy kursor przy pisaniu.
-  private func fieldText(_ a: RightPeopleAsk) -> some View {
-    HStack(alignment: .firstTextBaseline, spacing: 0) {
-      if a.text.isEmpty {
-        Rectangle().fill(WidgetUI.tx).frame(width: 1.5, height: 15).opacity(a.editable ? 1 : 0)
-        Text(verbatim: a.placeholder).font(WidgetUI.sans(13)).foregroundStyle(WidgetUI.dim).padding(.leading, 2).lineLimit(1)
-      } else {
-        (Text(verbatim: a.text).foregroundColor(WidgetUI.tx)
-          + Text(verbatim: a.editable ? "▏" : "").foregroundColor(WidgetUI.tx))
-          .font(WidgetUI.sans(13))
-          .lineLimit(T.fieldLines)
-          .truncationMode(.head)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-      Spacer(minLength: 0)
-    }
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel(a.text.isEmpty ? a.placeholder : a.text)
   }
 
   /// Szacunek wierszy tekstu przy szerokości karty (decyzja o „Show more” na karcie prośby).

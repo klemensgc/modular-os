@@ -127,7 +127,7 @@ final class RightSurfaceStore: ObservableObject {
   /// Link otwarty w People. Wklejanie w Settings ma własną kartę.
   @Published private(set) var incomingLink = false
   private var waitingForStatus: (after: Int, deadline: TimeInterval)?
-  /// Etap 4: stopka „⋯” kolumny osób otwarta („Install /ask”).
+  /// Etap 4: stopka „/ask” kolumny osób otwarta („Install /ask”).
   @Published private(set) var moreOpen = false
   /// Etap 3: prowadzony pierwszy start (karta w People); nil = nie stoi.
   @Published private(set) var setup: MultiplayerSetupFlow?
@@ -200,6 +200,7 @@ final class RightSurfaceStore: ObservableObject {
     people.setRemoving(undo.hidden)
     consent.changed = { [weak self] in self?.consentRev &+= 1; self?.changed() }
     consent.reread = { [weak self] in self?.people.rereadThread() }
+    consent.approved = { [weak self] id in self?.people.approved(id) }
     steps.changed = { [weak self] in self?.stepsRev &+= 1; self?.changed() }
     undo.changed = { [weak self] in
       guard let self else { return }
@@ -422,7 +423,7 @@ final class RightSurfaceStore: ObservableObject {
       MultiplayerInviteBox.shared.entrance.switched(true)
       // WP-MP6 (S9): karta zapowiada instalację /ask lub $ask. Polecenie instaluje się wyłącznie po
       // udanym włączeniu (ta sama droga co „Install /ask”). Pęk zablokowany, odczyt pęku w toku, zapis nieudany:
-      // Multiplayer wyłączony, nic nie trafia do ~/.claude ani ~/.codex. Błąd instalacji otwiera stopkę „⋯” kolumny
+      // Multiplayer wyłączony, nic nie trafia do ~/.claude ani ~/.codex. Błąd instalacji otwiera stopkę „/ask” kolumny
       // („/ask didn’t install” i „Try again”), widoczną od razu po zamknięciu karty pierwszego startu.
       if on, !TestRun.isActive {
         AskCommandInstall.shared.install { [weak self] ok in
@@ -469,7 +470,7 @@ final class RightSurfaceStore: ObservableObject {
     changed()
   }
 
-  /// „⋯” w stopce kolumny osób: „Install /ask” z jednym zdaniem o skutku (drugi klik zamyka).
+  /// „/ask” w stopce kolumny osób: „Install /ask” z jednym zdaniem o skutku (drugi klik zamyka).
   func toggleMore() {
     moreOpen.toggle()
     if moreOpen { AskCommandInstall.shared.refresh() }
@@ -618,6 +619,7 @@ final class RightSurfaceStore: ObservableObject {
   /// Pole zamknięte (`esc`, powrót z wątku, zamknięcie People). Gest „Send” w drodze przepada.
   func closeAsk() {
     guard askOpen || askTimer != nil else { return }
+    askAgent.forget()
     askFlow?.disarm()
     askTimer?.invalidate(); askTimer = nil
     askPoll?.invalidate(); askPoll = nil
@@ -637,6 +639,13 @@ final class RightSurfaceStore: ObservableObject {
     out?.agentLine = askAgent.line(for: a.peerId, now: Date().timeIntervalSince1970 * 1000)
     out?.agentBusy = askAgent.busy
     return out
+  }
+
+  func editMessage(peerId: String, text: String) -> String? {
+    guard peopleOpen, askOpen, !inviteOpen, !incomingLink, people.model.threadPeer == peerId,
+          let value = askFlow?.replaceText(text, peerId: peerId) else { return nil }
+    askAgent.forget()
+    return value
   }
 
   /// „Ask my agent”: tekst pola idzie do sesji dnia Superagenta jako polecenie tej osoby; pole czyści się dopiero, gdy
@@ -933,7 +942,7 @@ final class RightSurfacePanel: NSPanel {
   init<Root: View>(root: Root) {
     super.init(contentRect: NSRect(x: 0, y: 0, width: SurfaceTokens.width, height: 100),
                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-    collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+    collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .stationary, .ignoresCycle, .fullScreenAuxiliary]
     hidesOnDeactivate = false
     isMovable = false
     becomesKeyOnlyIfNeeded = false
@@ -1017,7 +1026,7 @@ final class RightSurfacePanel: NSPanel {
                                         question: question?.key, people: people,
                                         composing: { [weak self] in
                                           (self?.firstResponder as? NSTextView)?.hasMarkedText() == true
-                                        })
+                                        }, editingMessage: { [weak self] in self?.firstResponder is PeopleTextView })
     onKey = { [weak self] e in keyboard.handle(e, content: content(), draft: self?.draftKey) }
   }
 }
@@ -1034,7 +1043,7 @@ struct RightSurfaceHost: View {
   /// Etap 3: Maki sieci dla nakładki „+ Invite” i karta linku z `modularos://`.
   @ObservedObject var nearby: MultiplayerNearbyBox = .shared
   @ObservedObject var invite: MultiplayerInviteBox = .people
-  /// Etap 4: stan „Install /ask” dla stopki „⋯” kolumny osób.
+  /// Etap 4: stan „Install /ask” dla stopki „/ask” kolumny osób.
   @ObservedObject var askCommand: AskCommandInstall = .shared
   var body: some View {
     Group {
@@ -1158,7 +1167,7 @@ final class RightSurfaceController {
   func presentPeople(fromMenu: Bool = false, pick: Bool = true) -> Bool {
     guard hasRoom(.people), OwnDraftStore.multiplayerOn() || store.setupWanted else { return false }
     if store.peopleOpen {
-      if panel?.isVisible == true { panel?.makeKey() }
+      layout(cause: .openPeople)
       return true
     }
     store.closeQuestion()
@@ -1199,6 +1208,7 @@ final class RightSurfaceController {
     let make = RightSurfaceStore.makeAsk
     return RightSurfacePeopleActions(
       person: { id in s.openThread(id, make: make) },
+      editMessage: { id, text in s.editMessage(peerId: id, text: text) },
       ask: { s.askFlow?.ask() },
       askAgent: { s.askMyAgent() },
       openSuperagent: { s.askAgent.open() },
@@ -1244,7 +1254,7 @@ final class RightSurfaceController {
       setupDismiss: { s.setupDismiss() })
   }
 
-  /// Menu „⋯” osoby (zwykłe menu macOS pod kursorem): ustawienia agenta dla tej osoby, wyciszenie, „Remove” z „Undo”.
+  /// Menu „Options” osoby (zwykłe menu macOS pod kursorem): ustawienia agenta dla tej osoby, wyciszenie, „Remove” z „Undo”.
   static func showPersonMenu(_ peerId: String, store s: RightSurfaceStore) {
     guard let p = s.peopleModel.peers?.first(where: { $0.peerId == peerId }) else { return }
     let client = MultiplayerClient(transport: LocalMultiplayerTransport(port: { AppConfig.paths.port }))
@@ -1418,7 +1428,24 @@ final class RightSurfaceController {
 
   /// Okno stoi tylko tam, gdzie wskaże `RightSurfacePlacement.window` (widoczna powierzchnia, włączony Multiplayer,
   /// widget na ekranie).
-  private func layout() {
+  enum LayoutCause {
+    case refresh, spaceChange, openPeople
+
+    func raise(visible: Bool, active: @autoclosure () -> Bool, covered: @autoclosure () -> Bool) -> Bool {
+      !visible || self == .openPeople || (self == .spaceChange && (!active() || covered()))
+    }
+
+    func takeKeyboard(requested: Bool) -> Bool {
+      self == .openPeople || (self == .refresh && requested)
+    }
+  }
+
+  func restoreAfterSpaceChange() {
+    guard panel != nil, lastShown == store.shown else { return }
+    layout(cause: .spaceChange)
+  }
+
+  private func layout(cause: LayoutCause = .refresh) {
     let s = store.surface
     let height: ((CGFloat) -> CGFloat)?
     var size = RightSurfacePlacement.Size.standard
@@ -1462,7 +1489,9 @@ final class RightSurfaceController {
     if place.standalone != (anchor == nil) { place.standalone = anchor == nil }
     let p = panel ?? makePanel()
     p.place(surface: w.rect)
-    if !p.isVisible { p.stageFrontRegardless() }
+    if cause.raise(visible: p.isVisible, active: p.isOnActiveSpace, covered: !p.occlusionState.contains(.visible)) {
+      p.stageFrontRegardless()
+    }
     // Przejście na szkic przy kluczowym oknie (lista → szkic po wyborze adresata): zdarzenia kluczowości nie będzie,
     // więc fokus dostaje szkic teraz.
     let shownNow = store.shown
@@ -1478,7 +1507,7 @@ final class RightSurfaceController {
     default: wantsKey = store.live?.focused == true
     }
     lastShown = shownNow
-    if wantsKey, !p.isKeyWindow { p.makeKey() }
+    if cause.takeKeyboard(requested: wantsKey), !p.isKeyWindow { p.makeKey() }
     // Kursor karty wiadomości idzie za prawdziwą klawiaturą okna: znacznik fokusu ustawiony przy otwarciu karty nie
     // może obiecywać kursora, gdy okno nie zostało kluczowe (i odwrotnie, §19).
     if store.shown == .other(.question) { store.questionWindowKey(p.isKeyWindow) }

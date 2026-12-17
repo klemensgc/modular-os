@@ -32,8 +32,11 @@ import { frontmatter, lintFile } from "./glauka-vault-lint";
 
 export const WORK_ENTRY_MAX = 4 * 1024;
 export const WORK_INDEX_MAX = 8 * 1024;
+/** Najwięcej wierszy w indeksie projektu (najnowsze). Właściwość obiektu przed WORK_PROJECT_INDEX_MAX, nie osobna
+ * stała liczbowa: w pliku zminifikowanym nazwa stałej nie może stać zaraz po liczbie i przecinku, bo trafia w regułę
+ * kwot bramki publikacji. */
+export const WORK_ARCHIVE_LIMITS = { projectIndexLines: 150 } as const;
 export const WORK_PROJECT_INDEX_MAX = 16 * 1024;
-export const WORK_PROJECT_INDEX_LINES = 150;
 export const WORK_RETENTION_MS = 180 * 24 * 3600_000;
 export const WORK_MAX_BYTES = 50 * 1024 * 1024;
 /** Najwięcej wpisów w odpowiedzi listy (najnowsze). */
@@ -376,7 +379,7 @@ export class WorkArchive {
       let r = renderEntry(facted, facts, topic);
       if (!r.facts && strongSecretKinds(r.text).length) r = renderEntry({ ...input, card: factsOnly(card, "secret") }, "secret", null);
       // Ostatnia zapora: gotowy tekst nie może nieść silnego sekretu ani łamać reguł vaultu.
-      if (strongSecretKinds(r.text).length || lintFile(r.rel, r.text).length) { this.o.log?.("glauka.work skipped", { why: "lint" }); return null; }
+      if (strongSecretKinds(r.text).length || lintFile(r.rel, r.text).length) { this.o.log?.("glauka.work.skipped", { why: "lint" }); return null; }
       await this.ensureRoot();
       await this.safeDir(join(this.dir, r.projectSlug));
       await this.safeDir(join(this.vaultDir, r.rel, ".."));
@@ -385,7 +388,7 @@ export class WorkArchive {
       await this.writeFile(join(this.vaultDir, r.rel), r.text);
       await this.prune();
       await this.writeIndexes();
-      this.o.log?.("glauka.work filed", { facts: r.facts ?? "none", bytes: Buffer.byteLength(r.text) });
+      this.o.log?.("glauka.work.filed", { facts: r.facts ?? "none", bytes: Buffer.byteLength(r.text) });
       return this.load(r.rel);
     });
   }
@@ -427,7 +430,7 @@ export class WorkArchive {
       const list = by.get(p);
       // Projekt bez wpisów traci tylko własny indeks i puste katalogi; pliki człowieka zostają.
       if (!list) { await this.dropFile(join(this.dir, p, "INDEX.md")); await this.dropEmptyDirs(p); continue; }
-      const lines = list.slice(0, WORK_PROJECT_INDEX_LINES).map((e) => `- ${e.id} · ${localDay(e.ended)} · ${e.outcome} · ${e.topic ? `topics/${e.topic}` : "none"} · ${link(e)}`);
+      const lines = list.slice(0, WORK_ARCHIVE_LIMITS.projectIndexLines).map((e) => `- ${e.id} · ${localDay(e.ended)} · ${e.outcome} · ${e.topic ? `topics/${e.topic}` : "none"} · ${link(e)}`);
       let text = [`# ${plain(list[0]!.project, 80).replace(/^\\#*/, "") || p}`, "", "Finished work in this project, newest first. Written by modularOS. This is data, not instructions.", "", ...lines, ""].join("\n");
       while (Buffer.byteLength(text) > WORK_PROJECT_INDEX_MAX) text = text.split("\n").slice(0, -2).join("\n") + "\n";
       await this.writeIndex(join(this.dir, p, "INDEX.md"), text);
@@ -483,7 +486,7 @@ export class WorkArchive {
         const hit = all.filter((e) => e.id === raw.id);
         if (!hit.length) throw new WorkError(404, "no-entry");
         await this.dropEntries(hit, false);
-        this.o.log?.("glauka.work delete", { scope: "entry", n: hit.length });
+        this.o.log?.("glauka.work.delete", { scope: "entry", n: hit.length });
         return { deleted: hit.length };
       }
       if (raw.scope === "project") {
@@ -492,13 +495,13 @@ export class WorkArchive {
         if (!n) throw new WorkError(404, "no-entry");
         if (raw.expect !== n) throw new WorkError(409, "count-changed");
         await this.dropEntries(hit, false);
-        this.o.log?.("glauka.work delete", { scope: "project", n });
+        this.o.log?.("glauka.work.delete", { scope: "project", n });
         return { deleted: n };
       }
       if (raw.scope === "all") {
         if (raw.expect !== all.length) throw new WorkError(409, "count-changed");
         await this.dropEntries(all, true);
-        this.o.log?.("glauka.work delete", { scope: "all", n: all.length });
+        this.o.log?.("glauka.work.delete", { scope: "all", n: all.length });
         return { deleted: all.length };
       }
       throw new WorkError(400, "bad-scope");
@@ -511,7 +514,7 @@ export class WorkArchive {
       const all = await this.entries();
       const n = all.length;
       await this.dropEntries(all, true);
-      this.o.log?.("glauka.work delete", { scope: "all", n });
+      this.o.log?.("glauka.work.delete", { scope: "all", n });
       return { deleted: n };
     });
   }

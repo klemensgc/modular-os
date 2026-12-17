@@ -147,6 +147,9 @@ final class HubController: ObservableObject {
     case let .desk(t): GlaukaDeskWindow.show(tab: t)
     }
   }
+  /// „Customize” (krok „Customize your notch”, pozycja „What's new”) → tryb dopasowania na prawdziwym wcięciu, panel
+  /// w trybie onboarding (tylko kliknięciem, bez okna).
+  static var openCustomize: () -> Void = { CustomizeNotchMode.show(.onboarding) }
 
   /// Źródła spoza okna: usługa (POST i GET), Sejf i zdalny dostęp. Uprząż podmienia je na atrapy przed zbudowaniem
   /// kontrolera (bez pęku kluczy i bez portu usługi).
@@ -617,6 +620,7 @@ final class HubController: ObservableObject {
     case .telemetrySettings:
       leaveTelemetryNotice()
       SettingsWindow.show(section: .about)
+    case .customizeNotch: Self.openCustomize()
     }
   }
 
@@ -1127,6 +1131,7 @@ final class HubController: ObservableObject {
     facts.obsidianOn = Self.sources.obsidianOn()
     facts.whatsNewPending = !WhatsNew.pending(seenLevel: HubFlags.seenLevel(storage)).isEmpty || telemetryNotice != nil
     facts.flags = HubFlags.load(storage)
+    facts.notchOnboarded = storage.object(forKey: NotchLayoutStore.onboardedKey) as? Bool ?? false
     if let o = facts.onboarding { facts.claude = o.claudeAvailable }
     facts.codexOnly = facts.claude == false && codexFound
   }
@@ -1139,6 +1144,9 @@ final class HubController: ObservableObject {
     var drawn: TelemetryNoticeVariant?
     switch selected {
     case .connect: screen = nil
+    case .notch:
+      // Tytuł i jeden przycisk włączający tryb dopasowania wcięcia (panel w trybie onboarding), bez własnego zdania (§8.5).
+      screen = HubScreen(title: HubCopy.stepNotch, primary: HubButton(CustomizeNotchCopy.button, .customizeNotch))
     case .glauka:
       screen = GlaukaStep.make(GlaukaStepInput(used: facts.onboarding?.glaukaUsed ?? false, needsClaude: facts.needsClaude,
                                                consent: GlaukaPermissionsSheet.statuses()))

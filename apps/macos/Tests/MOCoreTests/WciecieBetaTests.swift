@@ -13,7 +13,14 @@ private func agent(_ id: String, _ group: String = "working") -> WidgetAgent {
               lastActive: now - 60_000, inPlugin: true)
 }
 
-private func model(_ rows: [WidgetAgent]) -> WidgetModel {
+/// `quiet`: tylu ostatnich kończy się ciszą (skończeni ponad godzinę temu) — od prototypu B tylko oni idą do „Others”.
+private func model(_ rows: [WidgetAgent], quiet: Int = 0) -> WidgetModel {
+  var rows = rows
+  for i in rows.indices.suffix(quiet) {
+    rows[i].group = "done"
+    rows[i].elapsedMs = nil
+    rows[i].lastActive = now - 2 * WidgetQuiet.after
+  }
   var s = AgentsSnapshot(now: now, agents: rows)
   s.mine = WidgetMine(visible: rows.map(\.id), others: [])
   return WidgetModel(snapshot: s)
@@ -31,10 +38,10 @@ private func body(_ m: WidgetModel, open: Bool, freeze: WidgetLineFreeze = Widge
 
 @Suite("Wcięcie wersji testowej · Others w miejscu, prawe skrzydło, słowa przypinania")
 struct WciecieBetaTests {
-  /// Zwinięta szuflada: pięć wierszy i „Others · 2”; rozwinięta: ci sami dwaj pod listą, w kolejności demona,
+  /// Zwinięta szuflada: pięć wierszy i „Others · 2” (dwaj cisi); rozwinięta: ci sami dwaj pod listą, w kolejności demona,
   /// wysokość = lista + szuflada, tryb zostaje `.lines` (żadnego widoku z filtrami).
   @Test func othersRozwijaSieWMiejscu() {
-    let m = model((0..<7).map { agent("a\($0)") })
+    let m = model((0..<7).map { agent("a\($0)") }, quiet: 2)
     let closed = body(m, open: false)
     #expect(closed.mode == .lines && closed.lines.count == 5 && closed.more?.count == 2 && closed.more?.open == false)
     #expect(closed.drawer.isEmpty && closed.moreView == nil)
@@ -52,7 +59,7 @@ struct WciecieBetaTests {
 
   /// Dwanaście agentów przy niskim suficie: treść nie wychodzi pod sufit, szuflada przewija się w środku.
   @Test func dwunastuAgentowPodSufitem() {
-    let m = model((0..<12).map { agent("a\($0)") })
+    let m = model((0..<12).map { agent("a\($0)") }, quiet: 7)
     let ceiling: CGFloat = 340
     let open = body(m, open: true, ceiling: ceiling)
     let bodyMax = WidgetLineLayout.bodyMax(band: WidgetR3Context().bandHeight, ceiling: ceiling)
@@ -66,7 +73,7 @@ struct WciecieBetaTests {
 
   /// Zamrożona lista przy rozwiniętej skorupie: rozwinięcie szuflady nie przestawia wierszy nad nią.
   @Test func szufladaNiePrzestawiaZamrozonychWierszy() {
-    let m = model((0..<7).map { agent("a\($0)") })
+    let m = model((0..<7).map { agent("a\($0)") }, quiet: 2)
     var f = WidgetLineFreeze()
     f.hold(body(m, open: false))
     let before = body(m, open: false, freeze: f).lines.map(\.id)

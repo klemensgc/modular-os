@@ -733,7 +733,9 @@ public extension WidgetViewState {
     s.sides = r3.sides
     // GLAUKA-AUTOPILOT F2: głowa schowanej Glauki zależy od lokalnej postaci, nie od komentarzy po zdarzeniach (`m.glauka`).
     let sleeping: WidgetBandItem? = (r3.petActive || !r3.glaukaCharacter) ? nil : .motif(.sleeping)
-    let fw = WidgetFollowWing.compose(model: m, follow: follow, sleeping: sleeping, hidden: r3.hidden)
+    // „Which agents?”: śledzone sesje ukrytego silnika nie stoją w kropkach nad listą (grupy zostają).
+    let fw = WidgetFollowWing.compose(model: m, follow: follow.showing(r3.layout, rows: m.rows), sleeping: sleeping,
+                                      hidden: r3.hidden)
     let dots: [WidgetBandItem]
     if let g = m.groups {
       dots = WidgetGroupDots.items(g, follow: follow, dragging: i.draggingTab)
@@ -835,12 +837,17 @@ public struct WidgetR3Context: Equatable, Sendable {
   }
   /// Sufit skorupy z pasem (`WidgetLineLayout.ceiling(screenHeight:)`).
   public var ceiling: CGFloat = WidgetLineLayout.listCeiling
+  /// Karta najpilniejszego (pytanie, zgoda) stoi w liście w swoim miejscu kolejności. false = same wiersze: sesje
+  /// przykładowe trybu dopasowania „Customize your notch” (bez przycisków odpowiedzi, bez lease widza).
+  public var inlineCards = true
   /// Agenci, których pytanie rozwinięto przyciskiem „Show more”.
   public var showMore: Set<String> = []
   /// Znaki workflowów zdjęte z pasa (dwuklik, „Dismiss”).
   public var hidden = WidgetHiddenWorkflows()
   /// Wiersze ukryte przy wcięciu („Hide”): tylko w „Others”, nigdy na górze listy ani jako karta w liście.
   public var hiddenAgents: Set<String> = []
+  /// Ustawienia wcięcia (`NotchLayoutStore`, WP-NOTCH-DOPASOWANIE §7): silniki, kolejność, ciche, „+”, części wiersza.
+  public var layout = NotchLayout.default
 
   public init(focus: WidgetFocusModeState? = nil, petActive: Bool = false) {
     self.focus = focus

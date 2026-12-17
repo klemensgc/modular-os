@@ -39,6 +39,8 @@ export interface ThreadItem {
   /** Outgoing only: the status ladder as `GET outbox` gives it; null on an incoming item. */
   ladder: { label: string; at: number | null }[] | null;
   declineText: string | null;
+  /** Tylko potwierdzony stan operacji. Tekst odmowy może napisać rozmówca. */
+  stop?: "interrupt-confirmed" | "interrupt-unconfirmed";
   /** Incoming and still open: the time left to decide; null otherwise. */
   remainingMs: number | null;
   answer: ThreadAnswer | null;
@@ -177,6 +179,7 @@ function outItem(d: ThreadDeps, t: OutboundTask): ThreadItem {
   const returned: ThreadReturned | null = ask?.returned ? (via?.via === "superagent" ? "superagent" : "session") : null;
   return { id: t.id, dir: "out", kind: t.kind, via: via?.via ?? "people", ...(via?.asUpdate ? { asUpdate: true } : {}),
     quote: t.quote, at: t.createdAt, state: t.state, ladder: d.ladder(t),
+    ...(t.state === "declined" && (t.stop === "interrupt-confirmed" || t.stop === "interrupt-unconfirmed") ? { stop: t.stop } : {}),
     declineText: t.declineText ?? null, remainingMs: null, answer: answer ? { ...answer, returned } : null,
     ...(wait ? { wait } : {}), ...(decideBy !== null ? { decideBy } : {}), ...(t.note === "update" ? { note: "update" as const } : {}),
     // Etap 6: also while `working` (the other person reviews the draft: `needs-person`), for any executor that says so.

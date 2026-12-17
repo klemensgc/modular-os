@@ -118,7 +118,7 @@ struct TestRunSoundTests {
     _ = ctl
   }
 
-  /// Polecenie z odbiorcą dochodzi do niego jak dotąd (Escape → `cancel:` w kontrolerze okna), bez licznika.
+  /// Polecenie z odbiorcą dochodzi do kontrolera okna bez zwiększenia licznika.
   @Test func polecenieZOdbiorcaDzialaJakDotad() {
     _ = NSApplication.shared
     let c = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 160, height: 100), styleMask: [.titled], backing: .buffered,
@@ -127,7 +127,10 @@ struct TestRunSoundTests {
     let ctl = CancelController(window: c)
     c.stageFrontRegardless()
     let before = TestRun.unhandledKeys
-    c.sendEvent(keyDown(c, code: 53, chars: "\u{1b}"))
+    // W nieaktywnej aplikacji na macOS 27 Escape może trafić do noResponder bez doCommand.
+    // Tutaj testujemy podmianę doCommand, a nie mapę klawiszy. Zdarzenia Escape są sprawdzane powyżej.
+    #expect(c.nextResponder === ctl)
+    c.doCommand(by: #selector(CancelController.cancel(_:)))
     c.orderOut(nil)
     #expect(ctl.cancels == 1)
     #expect(TestRun.unhandledKeys == before)

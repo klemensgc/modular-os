@@ -179,6 +179,7 @@ public enum AgentOperations {
   /// Strony: id → droga w aplikacji.
   public static let pages: [String: [String]] = [
     "notch": ["Settings…", "Notch"],
+    "notifications": ["Settings…", "Notifications"],
     "session": ["Notch"],
     "plus": ["Notch", "+"],
     "agents": ["Settings…", "Agents"],
@@ -193,7 +194,7 @@ public enum AgentOperations {
     "sources": ["Repair modularOS"],
   ]
   /// Ekrany, które `modularos show` może otworzyć.
-  public static let screens: [String] = ["notch", "agents", "plugins", "glauka", "voice", "phone", "multiplayer", "general", "superagent", "about", "sources", "past-prompts", "connect", "installed", "this-mac", "tailscale", "add-folder", "report", "tour"]
+  public static let screens: [String] = ["notch", "notifications", "agents", "plugins", "glauka", "voice", "phone", "multiplayer", "general", "superagent", "about", "sources", "past-prompts", "connect", "installed", "this-mac", "tailscale", "add-folder", "report", "tour"]
   public static let specs: [AgentOpKey: AgentOpSpec] = [
     .notchWidget: AgentOpSpec(
       key: .notchWidget, kind: .set, type: .`enum`, values: ["on", "off"],
@@ -217,22 +218,22 @@ public enum AgentOperations {
       card: nil, button: nil, value: .plain, show: nil),
     .notchSound: AgentOpSpec(
       key: .notchSound, kind: .set, type: .`enum`, values: ["on", "off"],
-      min: nil, max: nil, pattern: nil, page: "notch", label: "sound when an agent needs you",
+      min: nil, max: nil, pattern: nil, page: "notifications", label: "sound when an agent needs you",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .notchInterruptAfter: AgentOpSpec(
       key: .notchInterruptAfter, kind: .set, type: .`enum`, values: ["0", "30", "60", "120", "300"],
-      min: nil, max: nil, pattern: nil, page: "notch", label: "interrupt after",
+      min: nil, max: nil, pattern: nil, page: "notifications", label: "interrupt after",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .notchBanners: AgentOpSpec(
       key: .notchBanners, kind: .set, type: .`enum`, values: ["on", "off"],
-      min: nil, max: nil, pattern: nil, page: "notch", label: "banners",
+      min: nil, max: nil, pattern: nil, page: "notifications", label: "banners",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .notchWelcomeBack: AgentOpSpec(
       key: .notchWelcomeBack, kind: .set, type: .`enum`, values: ["0", "300", "900"],
-      min: nil, max: nil, pattern: nil, page: "notch", label: "welcome-back summary",
+      min: nil, max: nil, pattern: nil, page: "notifications", label: "welcome-back summary",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .sessionPinned: AgentOpSpec(

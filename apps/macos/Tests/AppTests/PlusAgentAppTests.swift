@@ -183,7 +183,7 @@ struct PlusAgentAppTests {
     #expect(c.plus.state.open && c.plus.state.phase == .compose)
     #expect(c.machine.presentation == .expanded)
     #expect(c.store.plus?.open == true)
-    #expect(c.plus.state.toSuperagent && c.plus.state.primary == .send && !c.plus.state.showsProvider)
+    #expect(c.plus.state.toSuperagent && c.plus.state.primary == .send && c.plus.state.showsProvider)
     #expect(c.plus.state.folders.map(\.id) == ["p_89abcdef", "p_0123abcd"])
     #expect(!c.plus.state.codexAllowed)
     // Menu celu: pierwsza pozycja „Superagent” (zaznaczona), potem foldery i na końcu „Choose folder…”; menu narzędzia
@@ -192,7 +192,8 @@ struct PlusAgentAppTests {
     #expect(folderMenu.items.map { $0.isSeparatorItem ? "—" : $0.title }
       == [WidgetPlusCopy.superagent, "—"] + c.plus.state.folders.map(\.label) + ["—", WidgetPlusCopy.chooseFolder])
     #expect(folderMenu.items.filter { $0.state == .on }.map(\.title) == [WidgetPlusCopy.superagent])
-    #expect(c.plusMenu(folders: false).items.map(\.title) == ["Claude Code"])
+    // Menu silnika przy Superagencie (decyzja 5): Claude Code zaznaczony, Codex wyszarzony „Soon”, nawet bez Codexa.
+    #expect(c.plusMenu(folders: false).items.map(\.title) == ["Claude Code", "Codex  Soon"])
     // Drugi klik w „+” zamyka bez żadnego żądania.
     c.makeActions().plus()
     #expect(!c.plus.state.open && c.store.plus == nil)
@@ -204,12 +205,58 @@ struct PlusAgentAppTests {
     #expect(svc.calls.isEmpty)
   }
 
+  /// Decyzja 5 (2.13.0): menu silnika przy Superagencie — „Claude Code” zaznaczony bez akcji, „Codex” wyszarzony
+  /// z dopiskiem „Soon”; klik w Codex nic nie zmienia; przy folderze menu jak w 2.12.0. Pigułka „Claude Code” ma
+  /// zarezerwowane miejsce, a wysokość pola liczy model przed rysowaniem (jeden rząd, gdy się mieści; inaczej dwa).
+  @Test func superagentMenuSilnikowCodexSoon() throws {
+    for codex in [false, true] {
+      let (c, _, g) = try controller()
+      c.plus.codexOn = { codex }
+      var s = snapshot(projects: true)
+      s.spawnProviders = codex ? ["claude", "codex"] : ["claude"]
+      c.received(s)
+      c.makeActions().plus()
+      #expect(c.plus.state.toSuperagent && c.plus.state.showsProvider && c.plus.state.shownProvider == .claude)
+      let menu = c.plusMenu(folders: false)
+      #expect(menu.items.map(\.title) == ["Claude Code", "Codex  Soon"])
+      #expect(menu.items.map(\.state) == [.on, .off])
+      #expect(menu.items.map(\.isEnabled) == [true, false])
+      #expect(menu.items[1].attributedTitle?.string == "Codex  Soon")
+      // Wybór z menu (gdyby doszedł) nic nie zmienia: silnik Superagenta zostaje Claude Code.
+      for item in menu.items { (item.target as? WidgetMenuTarget)?.fire() }
+      #expect(c.plus.state.shownProvider == .claude && c.plus.state.toSuperagent)
+      // Próg zależy od metryk kroju dostępnego na Macu. Sprawdzamy oba jego brzegi z pełnymi napisami
+      // i logo, także dla najszerszego stanu przycisków w trakcie wysyłki.
+      let p = c.plus.state
+      let tool = PlusAgentLayout.pillWidth("Claude Code", mono: false) + PlusAgentLayout.pillLogo
+      #expect(PlusAgentLayout.toolWidth(p) == tool)
+      let target = PlusAgentLayout.pillWidth(WidgetPlusCopy.superagent, mono: false)
+      let fixed = try #require(PlusAgentLayout.buttonSets.map {
+        WidgetPlusRow.fixed(tool: tool, buttons: $0.map(PlusAgentLayout.buttonWidth))
+      }.max())
+      let minimum = 2 * PlusAgentLayout.edge + target + fixed
+      #expect(PlusAgentLayout.composeRow(p, width: minimum) == WidgetPlusRow(twoRows: false, folderWidth: target))
+      #expect(PlusAgentLayout.composeRow(p, width: minimum - 1).twoRows)
+      for width in [WidgetR3Context().listWidth + 2 * WidgetLineLayout.rowEdge, g.expandedWidth] {
+        let row = PlusAgentLayout.composeRow(p, width: width)
+        #expect(PlusAgentLayout.height(p, width: width)
+          == PlusAgentLayout.height(p, width: 800) + (row.twoRows ? WidgetPlusRow.rowGap + PlusAgentLayout.row : 0))
+      }
+      // Folder: menu jak dotąd (dostępne silniki, bez „Soon”, wybór działa).
+      c.plus.pickFolderId("p_89abcdef")
+      let folderMenu = c.plusMenu(folders: false)
+      #expect(folderMenu.items.map(\.title) == (codex ? ["Claude Code", "Codex"] : ["Claude Code"]))
+      #expect(folderMenu.items.allSatisfy(\.isEnabled) && folderMenu.items.allSatisfy { $0.attributedTitle == nil })
+      c.makeActions().plusCancel()
+    }
+  }
+
   @Test func superagentDomyslnyEnterISendTylkoDoSesjiDnia() throws {
     let (c, svc, _) = try controller()
     svc.reply = { path, _ in path == "/api/superagent/session" ? Self.sent : nil }
     let a = c.makeActions()
     a.plus()
-    #expect(c.plus.state.toSuperagent && c.plus.state.primary == .send && !c.plus.state.showsProvider)
+    #expect(c.plus.state.toSuperagent && c.plus.state.primary == .send && c.plus.state.showsProvider)
     // Pusty tekst: Send i Enter nic nie robią.
     a.plusSend()
     a.plusSubmit()
@@ -301,6 +348,34 @@ struct PlusAgentAppTests {
     let done = try #require(svc.held.first)
     done(Self.spawned)
     #expect(!c.plus.state.open && c.store.plus == nil && svc.spawns.count == 1)
+  }
+
+  /// Ustawienie „What should + do?” (WP-NOTCH-DOPASOWANIE §7): „project” otwiera pole od razu z folderem — ostatnio
+  /// użytym, a bez niego pierwszym z listy — i przyciskiem Start (nic nie rusza bez kliknięcia); „off” chowa „+”
+  /// i zamyka otwarte pole bez żadnego żądania; powrót do „superagent” przywraca dzisiejsze zachowanie.
+  @Test func plusZUstawieniaProjektIOff() throws {
+    let (c, svc, g) = try controller()
+    let a = c.makeActions()
+    c.layoutStore.update { $0.plus = .project }
+    a.plus()
+    #expect(c.plus.state.open && !c.plus.state.toSuperagent && c.plus.state.folder?.id == "p_89abcdef")
+    #expect(c.plus.state.primary == .start && c.plus.state.provider == .claude)
+    try pick(c, id: "p_0123abcd")
+    a.plusCancel()
+    a.plus()
+    #expect(c.plus.state.folder?.id == "p_0123abcd" && !c.plus.state.toSuperagent, "ostatnio użyty folder")
+    // „off”: „+” znika z pasa, otwarte pole się zamyka.
+    c.toggleKeepOpen()
+    c.layoutStore.update { $0.plus = .off }
+    #expect(!c.plusShown && !c.plus.state.open && !c.viewState.plusVisible)
+    #expect(plusPoint(c, g) == nil)
+    // Z powrotem „superagent”: pole z celem Superagent.
+    c.layoutStore.update { $0.plus = .superagent }
+    #expect(c.plusShown && c.viewState.plusVisible)
+    a.plus()
+    #expect(c.plus.state.open && c.plus.state.toSuperagent)
+    a.plusCancel()
+    #expect(svc.calls.isEmpty)
   }
 
   @Test func bladStartuJednymZdaniemWPolu() throws {
@@ -475,8 +550,8 @@ struct PlusAgentAppTests {
             case .start: #expect(titles == ["Cancel", "Start"])
             case .starting: #expect(titles == ["Cancel", WidgetPlusCopy.starting])
             }
-            // Przy Superagencie bez narzędzia.
-            #expect((PlusAgentLayout.toolWidth(p) == 0) == (k == .send || k == .sending))
+            // Pigułka silnika zawsze, także przy Superagencie (decyzja 5): miejsce zarezerwowane.
+            #expect(PlusAgentLayout.toolWidth(p) > 0)
             // Pigułka celu nie schodzi poniżej skrótu do 10 znaków, chyba że w drugim wierszu brakuje miejsca.
             let f = PlusAgentLayout.folderText(p)
             let natural = PlusAgentLayout.pillWidth(f.text, mono: f.mono)
@@ -534,8 +609,8 @@ struct PlusAgentAppTests {
     #expect(row.twoRows)
     #expect(!PlusAgentLayout.composeRow(p, width: 800).twoRows)
     #expect(PlusAgentLayout.height(p, width: 360) == PlusAgentLayout.height(p, width: 800) + WidgetPlusRow.rowGap + PlusAgentLayout.row)
-    // Cel „Superagent” (bez narzędzia) mieści się w jednym wierszu nawet w najwęższym wcięciu.
+    // Cel „Superagent” z pigułką „Claude Code” (decyzja 5): w najwęższym wcięciu dwa rzędy, w szerokim jeden.
     let sa = try field("modular-context", codex: true, .send)
-    #expect(!PlusAgentLayout.composeRow(sa, width: 360).twoRows)
+    #expect(PlusAgentLayout.composeRow(sa, width: 360).twoRows && !PlusAgentLayout.composeRow(sa, width: 800).twoRows)
   }
 }

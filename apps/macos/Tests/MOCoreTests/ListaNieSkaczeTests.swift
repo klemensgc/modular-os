@@ -1,6 +1,7 @@
 // ListaNieSkaczeTests (lista nie może przeskakiwać pod kursorem, żeby dało się kliknąć agenta): przy rozwiniętej skorupie kolejność i skład linii są zamrożone
-// (`WidgetLineFreeze`), aktualizuje się tylko treść; nowy agent i świeżo pilny idą do „More · N”; zniknięty zostaje
-// wyszarzony w swoim miejscu; po zwinięciu ranking liczy się od nowa. To samo w widoku „More”, dopóki jest otwarty.
+// (`WidgetLineFreeze`), aktualizuje się tylko treść; nowy agent listy głównej dochodzi na jej dół (prototyp B, nie do
+// „Others”); zniknięty zostaje wyszarzony w swoim miejscu; po zwinięciu kolejność „Newest” liczy się od nowa. To samo
+// w widoku „More”, dopóki jest otwarty.
 // Testy odtwarzają pętlę kontrolera: budowa treści → `freeze.hold(narysowane)` → następna migawka demona.
 import CoreGraphics
 import Foundation
@@ -39,10 +40,13 @@ private func frame(_ m: WidgetModel, _ i: inout WidgetInteraction) -> WidgetLine
 private let q = WidgetAgentQuestion(text: "Which test runner?", options: [
   WidgetQuestionOption(label: "Vitest"), WidgetQuestionOption(label: "Jest")])
 
-/// Siedmiu agentów: pięciu pracuje (a najstarszy), dwóch bezczynnych → wiersze a…e i „Others · 2”.
+/// Ponad godzinę bez ruchu: skończony albo bezczynny jest cichy i stoi pod „Others” (WP-NOTCH-DOPASOWANIE §6.3).
+private let quietAgo = 2 * WidgetQuiet.after
+
+/// Siedmiu agentów: pięciu pracuje („a” ruszał się ostatnio), dwóch cichych → wiersze a…e i „Others · 2”.
 private let start = [agent("a", "working", last: 1_000), agent("b", "working", last: 2_000),
                      agent("c", "working", last: 3_000), agent("d", "working", last: 4_000),
-                     agent("e", "working", last: 5_000), agent("f", "idle", last: 6_000), agent("g", "idle", last: 7_000)]
+                     agent("e", "working", last: 5_000), agent("f", "idle", last: quietAgo), agent("g", "idle", last: quietAgo + 1)]
 private let five = ["a", "b", "c", "d", "e"]
 
 @Suite("Lista nie skacze")
@@ -56,39 +60,38 @@ struct ListaNieSkaczeTests {
     #expect(!WidgetLineFreeze.holds(expanded: true, keepOpen: true, cursorOver: false), "Keep open bez kursora żyje")
   }
 
-  /// Sekwencja migawek z przetasowaną pilnością przy rozwiniętej skorupie → te same linie w tych samych miejscach,
-  /// świeża treść; po zwinięciu → nowa kolejność (czekający, pracujący, reszta).
+  /// Sekwencja migawek z przetasowanym ruchem przy rozwiniętej skorupie → te same linie w tych samych miejscach,
+  /// świeża treść, nowy na dole; po zwinięciu → nowa kolejność (najświeższy u góry).
   @Test func przetasowanaPilnoscNieRuszaLinii() {
     var i = WidgetInteraction()
     let b0 = frame(model(start), &i)
     #expect(b0.lines.map(\.id) == five && b0.more?.count == 2 && b0.more?.waiting == false)
     #expect(i.freeze.lines?.map(\.id) == five)
 
-    // Migawka 2: „g” pyta, „d” ma błąd, „c” skończył, „a” bezczynny. Bez zamrożenia góra to g, d, b, e, c.
-    let m2 = model([agent("a", "idle", last: 1_000), agent("b", "working", last: 2_000), agent("c", "done", last: 3_000),
-                    agent("d", "needs", last: 4_000, failed: true), agent("e", "working", last: 5_000),
-                    agent("f", "idle", last: 6_000), agent("g", "needs", last: 7_000, question: q)])
-    #expect(build(m2, WidgetInteraction()).lines.map(\.id) == ["g", "d", "b", "e", "c"])
+    // Migawka 2: „g” wraca i pyta, „d” ma błąd, „c” skończył, „a” bezczynny. Bez zamrożenia góra to g, d, b, c, e, a.
+    let m2 = model([agent("a", "idle", last: 9_000), agent("b", "working", last: 2_000), agent("c", "done", last: 3_000),
+                    agent("d", "needs", last: 800, failed: true), agent("e", "working", last: 5_000),
+                    agent("f", "idle", last: quietAgo), agent("g", "needs", last: 500, question: q)])
+    #expect(build(m2, WidgetInteraction()).lines.map(\.id) == ["g", "d", "b", "c", "e", "a"])
     let b1 = frame(m2, &i)
-    #expect(b1.lines.map(\.id) == five)
+    #expect(b1.lines.map(\.id) == five + ["g"], "„g” wyszedł z ciszy: dochodzi na dół, nic nad nim się nie rusza")
     #expect(b1.lines[0].dimDot && b1.lines[0].hue == .dim, "treść linii „a” świeża (bezczynny)")
     #expect(b1.lines[2].hue == WidgetRowState.done.hue)
-    #expect(b1.more?.count == 2 && b1.more?.waiting == true, "pytanie spoza linii: bursztyn przy „Others”, bez skoku")
-    #expect(b1.height == b0.height)
+    #expect(b1.inlineCardId == "g" && b1.more?.count == 1 && b1.more?.waiting == false)
 
-    // Migawka 3: znowu inaczej — „b” pyta, reszta pracuje.
+    // Migawka 3: znowu inaczej — „b” pyta, wszyscy pracują (także cisi „f” i „g”).
     let m3 = model([agent("a", "working", last: 1_000), agent("b", "needs", last: 2_000, question: q),
                     agent("c", "working", last: 3_000), agent("d", "working", last: 4_000),
                     agent("e", "working", last: 5_000), agent("f", "working", last: 6_000),
                     agent("g", "working", last: 7_000)])
     let b2 = frame(m3, &i)
-    #expect(b2.lines.map(\.id) == five && b2.lines[1].strong && b2.lines[1].opens)
+    #expect(b2.lines.map(\.id) == five + ["g", "f"] && b2.lines[1].strong && b2.lines[1].opens)
 
-    // Zwinięcie (kontroler kasuje zamrożenie) → następne najechanie liczy ranking od nowa.
+    // Zwinięcie (kontroler kasuje zamrożenie) → następne najechanie liczy kolejność od nowa.
     i.freeze = WidgetLineFreeze()
     let b3 = frame(m2, &i)
-    #expect(b3.lines.map(\.id) == ["g", "d", "b", "e", "c"])
-    #expect(i.freeze.lines?.map(\.id) == ["g", "d", "b", "e", "c"])
+    #expect(b3.lines.map(\.id) == ["g", "d", "b", "c", "e", "a"])
+    #expect(i.freeze.lines?.map(\.id) == ["g", "d", "b", "c", "e", "a"])
   }
 
   /// Agent znika (zamknięty przez demona albo schowany „Close”) → linia zostaje wyszarzona w swoim miejscu, bez akcji
@@ -102,7 +105,7 @@ struct ListaNieSkaczeTests {
     let g = b1.lines[1]
     #expect(g.gone && g.faded && g.dimDot && g.action == .none && g.row == nil && g.hoverControls.isEmpty)
     #expect(g.name == "B", "ostatnia znana treść")
-    #expect(b1.more?.count == 2, "„f” i „g” nadal pod „Others”, nikt nie wskoczył na miejsce „b”")
+    #expect(b1.more?.count == 2, "cisi „f” i „g” nadal pod „Others”, nikt nie wskoczył na miejsce „b”")
     // Kursor nad wyszarzoną linią: bez tła i pinezki.
     var h = i
     h.hoverRow = "b"
@@ -115,57 +118,57 @@ struct ListaNieSkaczeTests {
     j.dismissed = ["a"]
     let d = frame(model(start), &j)
     #expect(d.lines.map(\.id) == five && d.lines[0].gone)
-    // Zwinięcie: duch znika, wchodzi następny.
+    // Zwinięcie: duch znika, cisi zostają pod „Others”.
     i.freeze = WidgetLineFreeze()
-    #expect(frame(bez, &i).lines.map(\.id) == ["a", "c", "d", "e", "f"])
+    #expect(frame(bez, &i).lines.map(\.id) == ["a", "c", "d", "e"])
   }
 
-  /// Nowy agent (także z pytaniem) przy rozwiniętej skorupie → linie bez zmian, rośnie tylko „Others · N”.
+  /// Nowy agent (także z pytaniem) przy rozwiniętej skorupie → dochodzi na dół listy, wiersze nad nim stoją.
   @Test func nowyAgent() {
     var i = WidgetInteraction()
     _ = frame(model(start), &i)
-    let b1 = frame(model(start + [agent("n", "needs", last: 9_000, question: q)]), &i)
-    #expect(b1.lines.map(\.id) == five && b1.more?.count == 3 && b1.more?.waiting == true)
-    // Pięciu agentów bez „Others”: szósty dopisuje „Others · 1” pod wierszami, wiersze stoją.
+    let b1 = frame(model(start + [agent("n", "needs", last: 500, question: q)]), &i)
+    #expect(b1.lines.map(\.id) == five + ["n"] && b1.more?.count == 2 && b1.more?.waiting == false)
+    // Pięciu agentów bez „Others”: szósty dochodzi pod wiersze, bez „Others”.
     let fiveAgents = Array(start.prefix(5))
     var j = WidgetInteraction()
     let t0 = frame(model(fiveAgents), &j)
     #expect(t0.more == nil)
     let t1 = frame(model(fiveAgents + [agent("n", "working", last: 500)]), &j)
-    #expect(t1.lines.map(\.id) == five && t1.more?.count == 1)
-    #expect(t1.height == t0.height + WidgetLineLayout.othersRow && t1.title == nil, "nowy wiersz tylko pod listą")
-    // Po zwinięciu nowy wchodzi wg pilności.
+    #expect(t1.lines.map(\.id) == five + ["n"] && t1.more == nil)
+    #expect(t1.height == t0.height + WidgetLineLayout.listRow && t1.title == nil, "nowy wiersz tylko pod listą")
+    // Po zwinięciu nowy wchodzi wg ostatniego ruchu (najświeższy u góry).
     i.freeze = WidgetLineFreeze()
-    #expect(frame(model(start + [agent("n", "needs", last: 9_000, question: q)]), &i).lines.first?.id == "n")
+    #expect(frame(model(start + [agent("n", "needs", last: 500, question: q)]), &i).lines.first?.id == "n")
   }
 
   /// Widok „More”: kolejność listy i Recent zamrożona, dopóki widok jest otwarty; nowy agent na końcu swojej sekcji,
   /// zniknięty wyszarzony; powrót do linii zwalnia zamrożenie „More”.
   @Test func widokMoreZamrozony() {
-    let rows = start + [agent("r1", "idle", last: 8_000), agent("r2", "idle", last: 9_000)]
+    let rows = start + [agent("r1", "idle", last: quietAgo), agent("r2", "idle", last: quietAgo)]
     let m0 = model(rows, others: ["r1", "r2"])
     var i = WidgetInteraction(mode: .more)
     let b0 = frame(m0, &i)
-    #expect(b0.moreView?.rows.map(\.id) == ["a", "b", "c", "d", "e", "f", "g"] && b0.moreView?.recent.map(\.id) == ["r1", "r2"])
-    #expect(i.freeze.moreRows?.count == 7 && i.freeze.lines == nil)
+    #expect(b0.moreView?.rows.map(\.id) == five && b0.moreView?.recent.map(\.id) == ["f", "g", "r1", "r2"])
+    #expect(i.freeze.moreRows?.count == 5 && i.freeze.lines == nil)
     // Przetasowanie + zniknięcie „c” + nowy „n” z pytaniem + „r2” wraca do pracy (nadal w Recent u demona).
-    let m1 = model([agent("a", "idle", last: 1_000), agent("b", "working", last: 2_000),
-                    agent("d", "needs", last: 4_000, question: q), agent("e", "working", last: 5_000),
-                    agent("f", "idle", last: 6_000), agent("g", "idle", last: 7_000),
-                    agent("r1", "idle", last: 8_000), agent("r2", "working", last: 9_000),
-                    agent("n", "needs", last: 10_000, question: q)], others: ["r1", "r2"])
+    let m1 = model([agent("a", "idle", last: 9_000), agent("b", "working", last: 2_000),
+                    agent("d", "needs", last: 800, question: q), agent("e", "working", last: 5_000),
+                    agent("f", "idle", last: quietAgo), agent("g", "idle", last: quietAgo),
+                    agent("r1", "idle", last: quietAgo), agent("r2", "working", last: 9_500),
+                    agent("n", "needs", last: 500, question: q)], others: ["r1", "r2"])
     #expect(build(m1, WidgetInteraction(mode: .more)).moreView?.rows.map(\.id).first == "n")
     let b1 = frame(m1, &i)
-    #expect(b1.moreView?.rows.map(\.id) == ["a", "b", "c", "d", "e", "f", "g", "n"])
-    #expect(b1.moreView?.rows[2].gone == true && b1.moreView?.recent.map(\.id) == ["r1", "r2"])
+    #expect(b1.moreView?.rows.map(\.id) == ["a", "b", "c", "d", "e", "n"])
+    #expect(b1.moreView?.rows[2].gone == true && b1.moreView?.recent.map(\.id) == ["f", "g", "r1", "r2"])
     #expect(b1.moreView?.rows[3].strong == true, "treść „d” świeża (pyta)")
-    // Powrót do linii („‹”): linie liczą się z bieżącej pilności, zamrożenie „More” znika.
+    // Powrót do linii („‹”): linie liczą się od nowa (najświeższy u góry), zamrożenie „More” znika.
     i.mode = .lines
     let l = frame(m1, &i)
-    #expect(l.lines.map(\.id) == ["n", "d", "b", "e", "a"] && i.freeze.moreRows == nil)
+    #expect(l.lines.map(\.id) == ["n", "d", "b", "e", "a", "r2"] && i.freeze.moreRows == nil)
     // Ponowne otwarcie „More” liczy kolejność od nowa (zamrożone są już tylko linie).
     i.mode = .more
-    #expect(frame(m1, &i).moreView?.rows.map(\.id) == ["n", "d", "b", "e", "a", "f", "g"])
+    #expect(frame(m1, &i).moreView?.rows.map(\.id) == ["n", "d", "b", "e", "a", "r2"])
   }
 
   /// Alarm agenta z widocznych linii: mignięcie w miejscu, bez skoku na górę.
@@ -174,9 +177,9 @@ struct ListaNieSkaczeTests {
     _ = frame(model(start), &i)
     i.blink = ["c"]
     let b = frame(model([agent("a", "working", last: 1_000), agent("b", "working", last: 2_000),
-                         agent("c", "needs", last: 3_000, question: q), agent("d", "working", last: 4_000),
-                         agent("e", "working", last: 5_000), agent("f", "idle", last: 6_000),
-                         agent("g", "idle", last: 7_000)]), &i)
+                         agent("c", "needs", last: 500, question: q), agent("d", "working", last: 4_000),
+                         agent("e", "working", last: 5_000), agent("f", "idle", last: quietAgo),
+                         agent("g", "idle", last: quietAgo)]), &i)
     #expect(b.lines.map(\.id) == five && b.lines[2].blink && b.lines[2].strong)
     #expect(i.freeze.lines?.allSatisfy { !$0.blink } == true, "mignięcie nie zapisuje się w zamrożeniu")
   }

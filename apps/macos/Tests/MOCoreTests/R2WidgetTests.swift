@@ -136,11 +136,12 @@ private let screen16 = NotchScreenInfo(displayID: 1, isBuiltin: true, frame: CGR
 }
 
 @Suite struct R2ListaTests {
-  /// MINIMAL-A §3.2: kolejność pilności zamiast „przypięci na górze” i szuflady; Recent pod „More · N”.
+  /// Prototyp B (WP-NOTCH-DOPASOWANIE §6.2): kolejność „Newest” (remis: przypięty, potem kolejność usługi); sesja
+  /// z Recent usługi, skończona przed chwilą, stoi na liście (pod „Others” tylko cisi, ukryci i tło).
   @Test func pilnoscIRecentPodMore() throws {
     let l = try #require(make(mineSnap(), reason: .hover).body?.lines)
-    #expect(l.lines.map(\.id) == ["deck", "rel", "main", "idle"], "czekający najdłużej pierwszy, potem pracujący")
-    #expect(l.more?.count == 1)
+    #expect(l.lines.map(\.id) == ["main", "idle", "tty", "rel", "deck"], "najświeższy pierwszy, czekający najdłużej na dole")
+    #expect(l.more == nil)
   }
 
   /// MINIMAL-A §4.5: rozkłada się tylko kliknięta linia; kursor nad linią nie rozkłada niczego.
@@ -284,13 +285,13 @@ private let screen16 = NotchScreenInfo(displayID: 1, isBuiltin: true, frame: CGR
     // Wiersz listy ma jeden wiersz tekstu (kadr B7): notka zastępuje zdanie (pełna w `full`), widać jej początek.
     let deck = a.lines.first { $0.id == "deck" }
     #expect(deck?.full == AgentFocus.noTerminalText && deck?.sentence.hasPrefix("No terminal") == true
-            && deck?.height == WidgetLineLayout.listRow && a.looseNote == nil)
+            && deck?.height == WidgetLineLayout.askRow && a.looseNote == nil)
     r3.note = WidgetNote(text: "Following 5 already. Unfollow one first.")
     let b = WidgetLines.body(model: m, interaction: WidgetInteraction(), link: .up, follow: nil, r3: r3, keepOpen: false)
     let plain = WidgetLines.body(model: m, interaction: WidgetInteraction(), link: .up, follow: nil, r3: WidgetR3Context.twoMacs,
                                  keepOpen: false)
-    #expect(b.looseNote != nil && b.more != nil && b.height == plain.height + WidgetLineLayout.row
-            && b.height == drawnRows(b).reduce(0, +) + 22 + WidgetLineLayout.othersRow + 10, "notka osobnym wierszem pod listą")
+    #expect(b.looseNote != nil && b.more == nil && b.height == plain.height + WidgetLineLayout.row
+            && b.height == drawnRows(b).reduce(0, +) + 22 + 10, "notka osobnym wierszem pod listą")
     let down = WidgetLines.body(model: m, interaction: WidgetInteraction(), link: .down(failures: 2), follow: nil,
                                 r3: WidgetR3Context.twoMacs, keepOpen: false)
     #expect(down.lines.first?.sentence == RemarkModel.Template.down)

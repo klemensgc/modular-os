@@ -1519,6 +1519,7 @@ public final class MultiplayerPanel {
   /// Tylko pole tej osoby i tylko, gdy nic nie jest w drodze (podgląd, wysyłka, wycofanie); niczego nie wysyła.
   public func clearPersonText(_ peerId: String) {
     guard let a = input.person, a.peerId == peerId, canEdit(a), a.canceling == nil else { return }
+    askDrafts.edited(a)
     dropRetry()
     setA { $0.text = ""; $0.preview = nil; $0.sentence = nil; $0.retry = false; $0.again = false; $0.focus = .field }
   }
@@ -1543,12 +1544,26 @@ public final class MultiplayerPanel {
 
   private func typeAsk(_ text: String) {
     guard let a = input.person, a.focus == .field, canEdit(a), MultiplayerPersonPane.askable(peer(a.peerId), input) else { return }
+    let clean = MultiplayerQuestionPane.cleanMultiline(text.replacingOccurrences(of: "\r\n", with: "\n"))
+    editAsk(a, text: a.text + clean)
+  }
+
+  /// Edytor oddaje cały szkic po zamianie zaznaczenia, wklejeniu lub cofnięciu.
+  /// Spóźniona zmiana z pola poprzedniej rozmowy nie może trafić do innej osoby.
+  func replacePersonText(_ text: String, peerId: String) -> String? {
+    guard let a = input.person, a.peerId == peerId, a.kind == .person, a.focus == .field,
+          input.agent == nil, input.question == nil, a.canceling == nil, canEdit(a),
+          MultiplayerPersonPane.askable(peer(peerId), input) else { return nil }
+    let clean = MultiplayerQuestionPane.cleanMultiline(text.replacingOccurrences(of: "\r\n", with: "\n"))
+    if clean != a.text { editAsk(a, text: clean) }
+    return input.person?.peerId == peerId ? input.person?.text : nil
+  }
+
+  private func editAsk(_ a: MPAskState, text: String) {
     askDrafts.edited(a)
     dropRetry()
-    // Wpisany tekst jest tekstem człowieka; znaki sterujące poza łamaniem wiersza i tabulatorem odpadają.
-    let clean = MultiplayerQuestionPane.cleanMultiline(text.replacingOccurrences(of: "\r\n", with: "\n"))
     setA {
-      $0.text = String(($0.text + clean).prefix(MultiplayerPersonPane.quoteMax + 1_000))
+      $0.text = String(text.prefix(MultiplayerPersonPane.quoteMax + 1_000))
       $0.preview = nil; $0.sentence = nil; $0.retry = false; $0.again = false
     }
   }

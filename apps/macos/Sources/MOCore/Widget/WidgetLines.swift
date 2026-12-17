@@ -59,8 +59,11 @@ public enum WidgetLineLayout {
   /// Promień dolnych rogów, ten sam w spoczynku i po rozwinięciu.
   public static let radius: CGFloat = 14
 
-  /// Najwięcej wierszy listy po najechaniu; reszta pod „› Others · N”.
-  public static let maxLines = 5
+  /// Wierszy listy liczonych obok karty w liście, zanim karta zacznie oddawać miejsce (dłuższa lista się przewija;
+  /// limit wierszy listy już nie istnieje — „Others” to tylko ciche, ukryte gestem i przebiegi w tle).
+  public static let cardKeeps = 4
+  /// Wiersz czekającej sesji z linią pytania (prototyp B): 50 pt.
+  public static var askRow: CGFloat { WidgetRowFaceLayout.askRow }
 
   // Lista w skorupie (wspólny język powierzchni): wiersz tytułu 22 pt i 3 pt pod nim, wiersze 22 pt (39 pt przy dwóch
   // wierszach tekstu, tylko linia samoczynna; wiersze listy zawsze jeden), krawędź 14 pt, góra 0, dół 10. Linia
@@ -275,6 +278,12 @@ public struct WidgetLine: Equatable, Sendable, Identifiable {
   public var stackRows = 0
   /// Wiersz pochodzenia pod agentem (Mac docelowy): agent wykonuje prompt z innego Twojego Maca.
   public var origin: WidgetLineOrigin?
+  /// Silnik sesji (logo w wierszu).
+  public var engine: WidgetEngine = .claude
+  /// Twarz wiersza listy z prototypu B (części według ustawień); nil = linia bez agenta.
+  public var face: WidgetRowFace?
+  /// Zmiana nazwy w toku (ołówek, 2.14.1): tekst pola w miejscu nazwy; nil = bez pola.
+  public var rename: String?
 
   public init(id: String, kind: Kind, agentId: String? = nil, name: String = "", hue: WidgetHue = .dim,
               sentence: String = "") {
@@ -289,7 +298,8 @@ public struct WidgetLine: Equatable, Sendable, Identifiable {
   /// Wiersz agenta bez wiersza pochodzenia i przebiegów: 22 pt (linia samoczynna), 34 pt (wiersz listy), 39 pt (dwa
   /// wiersze tekstu).
   public var headHeight: CGFloat {
-    tall ? WidgetLineLayout.rowTall : (listRow ? WidgetLineLayout.listRow : WidgetLineLayout.row)
+    if listRow, !tall, face?.ask != nil, kind == .agent { return WidgetLineLayout.askRow }
+    return tall ? WidgetLineLayout.rowTall : (listRow ? WidgetLineLayout.listRow : WidgetLineLayout.row)
   }
 
   /// Wysokość wiersza plus wiersz pochodzenia (22 pt) i przebiegi workflowu (17 pt na wiersz).
@@ -507,6 +517,10 @@ public struct WidgetLinesBody: Equatable, Sendable {
   /// Wysokość szuflady (pod sufitem); `drawerScrolls` = nie mieści się cała i przewija się w środku.
   public var drawerHeight: CGFloat = 0
   public var drawerScrolls = false
+  /// Tryb `lines`: wysokość wierszy listy głównej (z kartą w liście) pod sufitem; `linesScrolls` = lista nie mieści
+  /// się cała i przewija się w miejscu z wygaszonym dołem.
+  public var linesHeight: CGFloat = 0
+  public var linesScrolls = false
   /// Szara linia bez agenta w miejscu „More · N” (4 s) albo jako ostatnia linia, gdy „More” nie ma.
   public var looseNote: String?
   public var moreView: WidgetMoreView?
@@ -655,9 +669,21 @@ public enum WidgetLines {
   /// Pytanie wieloczęściowe na karcie: część ze szkicu tej decyzji, a bez szkicu (albo ze szkicem innej decyzji)
   /// pierwsza część bez odpowiedzi.
   public static func shownQuestion(_ q: WidgetAgentQuestion, draft: WidgetQuestionDraft?) -> WidgetAgentQuestion {
-    guard q.multiPart else { return q }
+    guard q.draftable else { return q }
     if let d = draft, d.matches(q) { return d.shown(q) }
-    return WidgetQuestionDraft.at(q, step: 0)
+    return q.multiPart ? WidgetQuestionDraft.at(q, step: 0) : q
+  }
+
+  /// Pytanie na karcie wiersza `id` z polem własnej odpowiedzi: część ze szkicu i tekst pola (bufor pisania tej części
+  /// albo tekst zapisany w szkicu).
+  public static func cardQuestion(_ q: WidgetAgentQuestion, id: String, interaction i: WidgetInteraction) -> WidgetAgentQuestion {
+    var out = shownQuestion(q, draft: i.drafts[id])
+    guard out.fieldShown, let rid = out.requestId else { return out }
+    var held: String?
+    if case let .text(t)? = out.stepAnswer { held = t }
+    out.fieldText = i.answerField.text(requestId: rid, step: out.step) ?? held
+    out.fieldEditing = i.answerField.isEditing(agentId: id, requestId: rid, step: out.step)
+    return out
   }
 
   /// Treść kierunku A. `reason` nil = spoczynek (bez treści).
@@ -743,26 +769,32 @@ public enum WidgetLines {
     var shown: [WidgetLine]
     if let held = i.freeze.lines {
       // Rozwinięta skorupa: te same linie w tych samych miejscach, świeża tylko treść; zniknięty agent zostaje
-      // wyszarzony, nowy i świeżo pilny idą do „More · N” (lista nie przeskakuje).
+      // wyszarzony, nowy na liście głównej dochodzi na jej dół (nie do „Others”), więc nic nad nim się nie rusza.
       // Każdy wiersz listy ma jeden wiersz tekstu (22 pt), także zamrożony: treść dopasowuje się wielokropkiem.
       // liczba mini-wierszy stosu też zamrożona (treść stosu się odświeża, wiersze nie skaczą).
       // Wiersz pochodzenia też: nowy ślad nie wchodzi pod kursor, kończący się zostaje do zwinięcia.
+      let heldIds = Set(held.map(\.id))
       shown = held.map { h in
         all.byId[h.id].map { var x = $0; x.stackRows = h.stackRows; x.origin = h.origin == nil ? nil : (x.origin ?? h.origin)
                              x.listRow = true
                              return shape(x, forced: false) } ?? gone(h)
       }
+      shown += all.candidates.filter { !heldIds.contains($0.id) }.map { var x = shape($0, forced: false); x.listRow = true; return x }
     } else {
-      shown = all.chosen(WidgetLineLayout.maxLines)
+      // Cała lista główna (bez limitu wierszy): pod sufitem przewija się w miejscu (`linesScrolls`).
       // Wiersze listy równe, po jednym wierszu tekstu (22 pt): za długie zdanie kończy się wielokropkiem, całość
       // pokazuje rozłożona karta albo terminal.
-      shown = shown.map { var x = shape($0, forced: false); x.listRow = true; return x }
-      // stosy przebiegów w granicach sufitu (pierwsze narysowanie; potem trzyma zamrożenie).
+      shown = all.candidates.map { var x = shape($0, forced: false); x.listRow = true; return x }
+      // stosy przebiegów w granicach sufitu (pierwsze narysowanie; potem trzyma zamrożenie). Lista, która i tak się
+      // przewija, trzyma stosy.
       let more = all.universe.count > shown.count
       let fixed = (r3.note != nil ? WidgetLineLayout.row : 0)
         + CGFloat(b.mpRuns.count) * WidgetLineLayout.line
         + (more ? WidgetLineLayout.othersRow : 0)
-      shown = fitStacks(shown, bodyMax: bodyMax - fixed, more: more)
+      let flat = shown.map { var x = $0; x.stackRows = 0; return x }
+      if WidgetLineLayout.listHeight(rows: flat.map(\.height), title: false) <= bodyMax - fixed {
+        shown = fitStacks(shown, bodyMax: bodyMax - fixed, more: more)
+      }
     }
     b.lines = shown.map { l in
       var x = l
@@ -798,32 +830,40 @@ public enum WidgetLines {
     b.dictation = r3.dictation
     // Lista bez wiersza tytułu (także przy kilku Makach): resztę zwija wiersz „› Others · N” pod listą.
     var heights = b.lines.map(\.height)
-    heights += b.mpRuns.map { _ in WidgetLineLayout.line }
-    if b.looseNote != nil { heights.append(WidgetLineLayout.row) }
-    if b.title == nil, b.more != nil { heights.append(WidgetLineLayout.othersRow) }
+    var fixed = b.mpRuns.map { _ in WidgetLineLayout.line }.reduce(0, +)
+    if b.looseNote != nil { fixed += WidgetLineLayout.row }
+    if b.title == nil, b.more != nil { fixed += WidgetLineLayout.othersRow }
+    let chrome = WidgetLineLayout.listPadTop + (b.title != nil ? WidgetLineLayout.titleBlock : 0) + WidgetLineLayout.listPadBottom
     // Szuflada dostaje najmniej jeden wiersz przed kartą, resztę miejsca pod sufitem po niej.
     let drawerFull = drawer.map(\.height).reduce(0, +)
     let drawerMin = min(drawerFull, drawer.first?.height ?? 0)
     // Najpilniejszy (pytanie albo zgoda do odpowiedzi we wcięciu) stoi w liście jako karta, w swoim miejscu kolejności;
-    // reszta wierszy pod nią. Karta dostaje miejsce, które zostaje pod sufitem.
-    if let k = b.lines.firstIndex(where: { $0.kind == .agent && $0.rank == 0 && $0.opens && !$0.gone && $0.row != nil }),
+    // reszta wierszy pod nią. Karta dostaje miejsce, które zostaje pod sufitem obok najwyżej `cardKeeps` wierszy
+    // (dłuższa lista się przewija).
+    // Sesje przykładowe trybu dopasowania (`inlineCards == false`) stoją samymi wierszami, bez karty.
+    if r3.inlineCards,
+       let k = b.lines.firstIndex(where: { $0.kind == .agent && $0.rank == 0 && $0.opens && !$0.gone && $0.row != nil }),
        let row = b.lines[k].row {
-      let rest = WidgetLineLayout.listHeight(rows: heights, title: b.title != nil) - heights[k] + drawerMin
+      let others = min(heights.reduce(0, +) - heights[k], CGFloat(WidgetLineLayout.cardKeeps) * WidgetLineLayout.listRow)
       let gaps = 2 * WidgetLineLayout.inlineCardGap
-      if let o = cardLine(b.lines[k], row: row, r3: r3, room: bodyMax - rest - gaps) {
+      if let o = cardLine(b.lines[k], row: row, r3: r3, room: bodyMax - chrome - fixed - others - drawerMin - gaps) {
         b.open = o
         b.inlineCardId = o.line.id
         heights[k] = gaps + o.card.card
       }
     }
+    // Lista główna pod sufitem: przewija się w miejscu, dół wygaszony (`WidgetRowFaceLayout.fade`).
+    let natural = heights.reduce(0, +)
+    let avail = max(WidgetLineLayout.listRow, bodyMax - chrome - fixed - drawerMin)
+    b.linesScrolls = natural > avail
+    b.linesHeight = min(natural, avail)
     if !drawer.isEmpty {
-      let room = max(drawerMin, bodyMax - WidgetLineLayout.listHeight(rows: heights, title: b.title != nil))
+      let room = max(drawerMin, bodyMax - chrome - fixed - b.linesHeight)
       b.drawer = drawer
       b.drawerHeight = min(drawerFull, room)
       b.drawerScrolls = drawerFull > b.drawerHeight
-      heights.append(b.drawerHeight)
     }
-    b.height = min(bodyMax, WidgetLineLayout.listHeight(rows: heights, title: b.title != nil))
+    b.height = min(bodyMax, chrome + fixed + b.linesHeight + b.drawerHeight)
     b.hoverId = i.hoverRow.flatMap { id in b.drawnLines.contains { $0.id == id && !$0.gone } ? id : nil }
     return b
   }
@@ -878,24 +918,12 @@ public enum WidgetLines {
 
   struct Built {
     var byId: [String: WidgetLine] = [:]
-    /// Kandydaci do linii listy w kolejności rysowania.
+    /// Lista główna w kolejności rysowania (`NotchLayout.order`; przy `quiet = keep` ciche na końcu).
     var candidates: [WidgetLine] = []
-    /// Tryb kart: ilu pierwszych kandydatów to czekający na człowieka i wiersz pochodzenia (zawsze pierwsi na liście).
-    var head = 0
-    /// Tryb kart: kandydaci za `head` w kolejności WYBORU (pracujący, śledzeni wprost, reszta; w grupie kolejność kart).
-    /// nil poza trybem kart: tam kolejność rysowania jest kolejnością wyboru.
-    var pick: [WidgetLine]?
-
-    /// Pierwsze `k` miejsc listy. Poza trybem kart i przy kandydatach mieszczących się w `k` = `candidates.prefix(k)`.
-    /// W trybie kart o wejściu decyduje `pick`, a wybrani stoją w kolejności kart (lista odpowiada kartom wtyczki).
-    func chosen(_ k: Int) -> [WidgetLine] {
-      guard let pick, candidates.count > k, k > head else { return Array(candidates.prefix(k)) }
-      let ids = Set(pick.prefix(k - head).map(\.id))
-      return Array(candidates.prefix(head)) + candidates.dropFirst(head).filter { ids.contains($0.id) }
-    }
-    /// `mine.visible ∪ mine.others` bez filtra i bez schowanych gestem — do `N`.
+    /// `mine.visible ∪ mine.others` bez schowanych gestem, bez sesji ukrytego silnika i (przy `quiet = hide`) bez
+    /// cichych — do `N`.
     var universe: [String] = []
-    /// Widoczni bieżącego filtra (posortowani) i Recent bieżącego filtra.
+    /// Lista główna i reszta („Others”) — widok wszystkich agentów.
     var visible: [WidgetLine] = []
     var recent: [WidgetLine] = []
     var filterName: String?
@@ -930,7 +958,8 @@ public enum WidgetLines {
       guard let a = m.rows[id] else { return nil }
       var r = WidgetList.row(a, pin: pin(id), now: m.daemonNow, send: i.sends[id], other: other)
       // Pytanie wieloczęściowe: karta stoi na części ze szkicu tej decyzji (bez szkicu: na pierwszej).
-      if case let .question(q) = r.card, q.multiPart { r.card = .question(WidgetLines.shownQuestion(q, draft: i.drafts[id])) }
+      // Pole własnej odpowiedzi: tekst części z bufora albo ze szkicu (decyzja 1).
+      if case let .question(q) = r.card { r.card = .question(WidgetLines.cardQuestion(q, id: id, interaction: i)) }
       let waits = r.state.waits
       if let n = (waits ? waitNames : names)[id] { r.name = n }
       r.stale = staleIds.contains(id)
@@ -1019,6 +1048,14 @@ public enum WidgetLines {
       }
       if r3.note?.agentId == id { l.progress = nil; l.glyph = nil }
       l.full = l.sentence
+      // Prototyp B: logo silnika, projekt · zadanie, status (domyślnie wyłączony), wiek, linia pytania. Notka po
+      // kliknięciu stoi w statusie zawsze (inaczej przy wyłączonym statusie odpowiedź na klik byłaby niewidoczna).
+      l.engine = r.engine
+      var face = WidgetRowFace.make(a, row: r, status: l.progress?.text ?? l.sentence, now: m.daemonNow,
+                                    parts: r3.layout.row)
+      if let n = r3.note, n.agentId == id { face.status = n.text }
+      l.face = face
+      if i.rename.isEditing(id) { l.rename = i.rename.text }
       return shape(l)
     }
 
@@ -1030,61 +1067,39 @@ public enum WidgetLines {
 
     let followedDirect: (String) -> Bool = { id in fol?.contains(id) ?? pin(id).pinned }
     let lastActive: (String) -> Double? = { m.rows[$0]?.lastActive }
-    func sort(_ ls: [WidgetLine]) -> [WidgetLine] {
-      WidgetLineUrgency.sorted(ls, lastActive: lastActive, followed: followedDirect, order: { order[$0] ?? Int.max })
-    }
-    let fVisible = (flt?.visible ?? visibleIds).filter { lines[$0] != nil }
-    let fOthers = (flt?.others ?? othersIds).filter { lines[$0] != nil && !fVisible.contains($0) }
-    // Ukryty („Hide”) nie wchodzi do widocznych żadną drogą: zostaje w „Others”, także czekający.
+    // Lista przy wcięciu z prototypu B (WP-NOTCH-DOPASOWANIE §6.2–§6.4): aplikacja składa ją sama z `mine.visible ∪
+    // mine.others`, a nie z podziału usługi. Sesje drugiego silnika (`agents`) znikają z listy, „Others” i kart; na
+    // liście głównej stoją sesje interaktywne, które nie są ciche i nie są ukryte gestem „Hide”; w „Others” ciche (przy
+    // `fold`), ukryte gestem i przebiegi w tle. Tryb kart wtyczki nie spycha już nikogo do „Others”.
+    let lay = r3.layout
     let hid = r3.hiddenAgents
-    var cand = fVisible.filter { !hid.contains($0) }
-    for id in mn.othersWaiting where lines[id] != nil && !cand.contains(id) && !hid.contains(id) { cand.append(id) }
-    if flt != nil {
-      for id in out.universe where !cand.contains(id) && !hid.contains(id) && (lines[id]?.rank ?? 5) <= 1 { cand.append(id) }
+    func background(_ id: String) -> Bool { m.rows[id]?.client == "background" }
+    func quiet(_ id: String) -> Bool {
+      guard let l = lines[id], let r = l.row, l.origin == nil, let a = m.rows[id] else { return false }
+      return WidgetQuiet.isQuiet(state: r.state, pinned: pin(id).pinned, followed: followedDirect(id),
+                                 decision: a.question != nil || a.permission != nil, now: m.daemonNow, lastActive: a.lastActive)
     }
-    // Agent z wierszem pochodzenia zawsze wchodzi do widocznych: zaraz po tych, którzy czekają na Ciebie.
-    for id in out.universe where lines[id]?.origin != nil && !cand.contains(id) && !hid.contains(id) { cand.append(id) }
-    let ranked = sort(cand.compactMap { lines[$0] })
-    // Tryb kart (karty wtyczki z agentem, `cardOrder`): poza czekającymi na człowieka i wierszem pochodzenia lista idzie
-    // w kolejności kart z usługi, nie pilności.
-    let cardMode = visibleIds.contains { m.rows[$0]?.cardOrder != nil }
-    // Agent w śledzonej grupie (przypięty tab albo projekt): przy wyborze miejsc w trybie kart liczy się jak śledzony
-    // wprost, więc nie schodzi pod „Others” przed nieśledzonymi.
-    func followedGroup(_ id: String) -> Bool {
-      guard cardMode, let via = m.rows[id]?.followedVia, let f = fol else { return false }
-      return f.contains(via)
+    let listed = (visibleIds + othersIds).filter { lines[$0] != nil && lay.shows(m.rows[$0]) }
+    let quietIds = Set(listed.filter { !hid.contains($0) && !background($0) && quiet($0) })
+    out.universe = lay.quiet == .hide ? listed.filter { !quietIds.contains($0) } : listed
+    // Filtr projektu: jego sesje na liście, a czekający na człowieka (pytanie, zgoda, błąd) także spoza niego.
+    let inFilter: Set<String>? = flt.map { Set($0.visible + $0.others) }
+    func passes(_ id: String) -> Bool {
+      guard let f = inFilter else { return true }
+      return f.contains(id) || (lines[id]?.rank ?? 5) <= 1 || lines[id]?.origin != nil
     }
-    // Kolejność listy: czekający na człowieka (pytanie, zgoda, błąd), agent z wierszem pochodzenia, pracujący,
-    // śledzeni wprost (w trybie kart także przez grupę), reszta; w każdej grupie kolejność pilności.
-    func pickTier(_ l: WidgetLine) -> Int {
-      if l.rank <= 1 { return 0 }
-      if l.origin != nil { return 1 }
-      if l.rank == 3 { return 2 }
-      let id = l.agentId ?? l.id
-      return followedDirect(id) || followedGroup(id) ? 3 : 4
+    let mainIds = out.universe.filter { !hid.contains($0) && !background($0) && !quietIds.contains($0) && passes($0) }
+    var main = WidgetLineOrder.sorted(mainIds.compactMap { lines[$0] }, order: lay.order, lastActive: lastActive,
+                                      pinned: followedDirect, demon: { order[$0] ?? Int.max })
+    if lay.quiet == .keep {
+      let kept = out.universe.filter { quietIds.contains($0) && passes($0) }.compactMap { lines[$0] }
+      main += WidgetLineOrder.oldestLast(kept, lastActive: lastActive)
     }
-    // W trybie kart grupy 2–4 rysują się razem w kolejności kart; o tym, kto się mieści, decyduje `pickTier` (`chosen`).
-    func tier(_ l: WidgetLine) -> Int {
-      let t = pickTier(l)
-      return cardMode && t >= 2 ? 4 : t
-    }
-    func inOrder(_ ls: [WidgetLine]) -> [WidgetLine] {
-      ls.enumerated().sorted { l, r in
-        let a = order[l.element.agentId ?? l.element.id] ?? Int.max, b = order[r.element.agentId ?? r.element.id] ?? Int.max
-        return a != b ? a < b : l.offset < r.offset
-      }.map(\.element)
-    }
-    out.candidates = (0...4).flatMap { t in
-      let ls = ranked.filter { tier($0) == t }
-      return cardMode && t == 4 ? inOrder(ls) : ls
-    }
-    if cardMode {
-      out.head = out.candidates.filter { tier($0) < 2 }.count
-      let tail = Array(out.candidates.dropFirst(out.head))
-      out.pick = (2...4).flatMap { t in tail.filter { pickTier($0) == t } }
-    }
-    out.visible = cardMode ? inOrder(fVisible.compactMap { lines[$0] }) : sort(fVisible.compactMap { lines[$0] })
-    out.recent = fOthers.compactMap { lines[$0] }
+    out.candidates = main
+    let mainSet = Set(main.map(\.id))
+    out.visible = main
+    // Recent widoku wszystkich agentów: przy filtrze tylko sesje projektu (reszta jest poza filtrem, nie w Recent).
+    out.recent = out.universe.filter { !mainSet.contains($0) && (inFilter?.contains($0) ?? true) }.compactMap { lines[$0] }
     if mn.tidy {
       let local = gone.filter { id in out.universe.contains(id) || (visibleIds + othersIds).contains(id) }
         .filter { ["done", "idle"].contains(m.rows[$0]?.group ?? "") }

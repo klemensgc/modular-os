@@ -106,7 +106,9 @@ info "architectures: $(xcrun lipo -archs "$APP/Contents/MacOS/Ekranik"), build n
 
 krok "Signing"
 if [ -n "${EKRANIK_SIGN_ID:-}" ]; then
-  security find-identity -p codesigning 2>/dev/null | grep -qF -- "$EKRANIK_SIGN_ID" \
+  # Całe wyjście naraz, nie potok do grep -q: przy pipefail SIGPIPE piszącego security dałby błąd mimo trafienia.
+  TOZSAMOSCI=$(security find-identity -p codesigning 2>/dev/null) || TOZSAMOSCI=""
+  case "$TOZSAMOSCI" in *"$EKRANIK_SIGN_ID"*) ;; *) false ;; esac \
     || koniec "The keychain has no signing certificate \"${EKRANIK_SIGN_ID}\". scripts/zbuduj.sh creates a local one. Without EKRANIK_SIGN_ID the app is signed ad hoc."
   info "identity: $EKRANIK_SIGN_ID (macOS may ask once for access to the keychain)"
   codesign --force --sign "$EKRANIK_SIGN_ID" --identifier "$LABEL" --timestamp=none "$APP"

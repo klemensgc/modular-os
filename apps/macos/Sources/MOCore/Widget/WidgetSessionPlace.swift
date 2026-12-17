@@ -7,10 +7,12 @@
 //   · wiersz narysowany na liście (nie wyszarzony) → `on-list`;
 //   · ukryty gestem „Hide” → `under-others/hidden`;
 //   · wiersz w zbiorze „moich” usługi, ale nie na liście:
+//       – silnik ukryty ustawieniem „Which agents?” → `not-listed`;
+//       – przebieg w tle (`client: background`) → `under-others/not-a-card`;
 //       – filtr jednego projektu i wiersz spoza niego → `under-others/other-project`;
-//       – usługa trzyma go w „Others”: tryb kart i wiersz bez karty albo poza kartami wiersz spoza terminala wtyczki
-//         (Terminal.app, sesja w tle) → `under-others/not-a-card`; inaczej cisza → `under-others/quiet`;
-//       – usługa daje go na listę, a nie zmieścił się: rozwinięta lista trzyma swoje wiersze → `under-others/list-open`,
+//       – cicha sesja (`WidgetQuiet`: skończona albo bezczynna, > 60 min) → `under-others/quiet` (przy `quiet = hide`
+//         → `not-listed`);
+//       – reszta stoi na liście; rozwinięta lista trzyma swoje wiersze (nowy wiersz w zamrożeniu) → `under-others/list-open`,
 //         inaczej → `under-others/list-full`;
 //   · wiersz zamknięty przez człowieka („Close”, „clear finished”) → `closed-by-person`;
 //   · reszta (brak wiersza, sesja zagnieżdżona, zbyt stara) → `not-listed`.
@@ -69,17 +71,24 @@ public enum WidgetSessionPlaces {
   static func one(_ id: String, model m: WidgetModel, mine mn: WidgetMine, interaction i: WidgetInteraction,
                   r3: WidgetR3Context, drawn: Set<String>) -> WidgetSessionPlace {
     if drawn.contains(id) { return .onList }
-    if r3.hiddenAgents.contains(id) { return .hidden }
     let listed = mn.visible.contains(id) || mn.others.contains(id)
     guard listed else { return i.dismissed.contains(id) ? .closedByPerson : .notListed }
     if i.dismissed.contains(id) { return .closedByPerson }
-    if let f = m.filter, f.projectId == r3.filterProject, !f.visible.contains(id) { return .otherProject }
-    guard mn.visible.contains(id) else {
-      let a = m.rows[id]
-      let cardMode = mn.visible.contains { m.rows[$0]?.cardOrder != nil }
-      if cardMode { return a?.cardOrder == nil ? .notACard : .quiet }
-      let mainEligible = id.hasPrefix("p:") || a?.provider == "codex"
-      return mainEligible ? .quiet : .notACard
+    let a = m.rows[id]
+    // Silnik ukryty ustawieniem „Which agents?”: sesji nie ma przy wcięciu (ani na liście, ani w „Others”).
+    if !r3.layout.shows(a) { return .notListed }
+    if r3.hiddenAgents.contains(id) { return .hidden }
+    // Przebieg w tle (`claude -p`, sędzia, pod-agent) zawsze pod „Others”.
+    if a?.client == "background" { return .notACard }
+    if let f = m.filter, f.projectId == r3.filterProject, !(f.visible + f.others).contains(id) { return .otherProject }
+    // Ta sama reguła co lista (`WidgetQuiet`): cicha sesja pod „Others” (albo wcale przy `quiet = hide`).
+    if let a {
+      let st = WidgetList.state(a)
+      let pinned = mn.pin(id).pinned || m.follow?.contains(id) == true
+      if WidgetQuiet.isQuiet(state: st, pinned: pinned, followed: pinned, decision: a.question != nil || a.permission != nil,
+                             now: m.daemonNow, lastActive: a.lastActive) {
+        return r3.layout.quiet == .hide ? .notListed : .quiet
+      }
     }
     return i.freeze.lines != nil ? .listOpen : .listFull
   }

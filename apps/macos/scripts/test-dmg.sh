@@ -116,7 +116,7 @@ if (!kf) { console.error("no key in the keychain"); process.exit(1); }
 const seed = Buffer.from(fs.readFileSync(kf, "utf8").trim(), "base64");
 const key = c.createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), seed]), format: "der", type: "pkcs8" });
 const inny = (p) => p ? c.createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.from(fs.readFileSync(p, "utf8").trim(), "base64")]), format: "der", type: "pkcs8" }) : key;
-const data = fs.readFileSync(f), sig = c.sign(null, data, f.endsWith(".xml") ? inny(process.env.SU_KANAL_KLUCZ) : inny(process.env.SU_OBRAZ_KLUCZ)).toString("base64");
+const data = fs.readFileSync(f), sig = c.sign(null, data, f.endsWith(".xml") ? inny(process.env.SU_KANAL_KLUCZ) : inny(f.endsWith(".delta") ? process.env.SU_DELTA_KLUCZ : process.env.SU_OBRAZ_KLUCZ)).toString("base64");
 if (f.endsWith(".xml")) fs.appendFileSync(f, `<!-- sparkle-signatures:\nedSignature: ${sig}\nlength: ${data.length}\n-->\n`);
 else console.log(`sparkle:edSignature="${sig}" length="${data.length}"`);
 JS
@@ -150,6 +150,74 @@ sprawdz "appcast: feed signature and image signature verify with the app key" ba
   eddsa feed "$2/appcast.xml" "$3" >/dev/null &&
   s=$(xmllint --nonet --xpath "string(/rss/channel/item/enclosure/@*[local-name()=\"edSignature\"])" "$2/appcast.xml") &&
   eddsa plik "$2/modularOS-1.0.0-beta.6.dmg" "$s" "$3" >/dev/null' _ "$S" "$W" "$PUB"
+sprawdz "no delta by default" bash -c '! grep -q "sparkle:deltas" "$1/appcast.xml"' _ "$W"
+
+# Delta opcjonalna. Podpisy Ed25519 prawdziwe, dwie aplikacje i narzędzia systemowe zastąpione atrapami.
+D_BIN="$T/test-tools/Sparkle-$(czytaj_lock sparkle wersja)/bin"
+OLD="$T/old build/moduleONE.app"
+mkdir -p "$D_BIN" "$T/old build"
+cat > "$D_BIN/hdiutil" <<'MOCK'
+#!/bin/bash
+case "$1" in
+  attach) [ "$3 $4 $5 $6" = "-nobrowse -readonly -noautoopen -mountpoint" ] && cp -R "$FAKE_TARGET" "$7/moduleONE.app" ;;
+  detach) echo detached >>"$FAKE_LOG" ;;
+  *) exit 1 ;;
+esac
+MOCK
+cat > "$D_BIN/codesign" <<'MOCK'
+#!/bin/bash
+if [ "$1" = -dv ]; then echo TeamIdentifier=ABCDEFGHIJ; else test -d "$4"; fi
+MOCK
+cat > "$D_BIN/BinaryDelta" <<'MOCK'
+#!/bin/bash
+case "$1" in
+  create) [ "$2 $3 $4 $5" = "--version 4 --compression lzma" ] || exit 1
+          if [ -n "${BIG_PATCH:-}" ]; then printf '%04096d' 0 >"$8"; else printf 'patch' >"$8"; fi ;;
+  apply) cp -R "$FAKE_TARGET" "$3" || exit 1
+         if [ -n "${BAD_PATCH:-}" ]; then printf 'bad' >>"$3/Contents/Info.plist"; fi ;;
+  *) exit 1 ;;
+esac
+MOCK
+chmod 755 "$D_BIN"/{BinaryDelta,codesign,hdiutil}
+delta_wpis() {
+  PATH="$D_BIN:$PATH" MO_VENDOR_DIR="$T/test-tools" FAKE_TARGET="$W/moduleONE.app" FAKE_LOG="$T/mount.log" \
+    wpis --kanal candidate --delta-from "$OLD" "$W"
+}
+P="$W/moduleONE.app/Contents/Info.plist"
+SP="$OLD/Contents/Frameworks/Sparkle.framework/Versions/B"
+OP="$OLD/Contents/Info.plist"
+DELTA="$W/modularOS-1.0.0-beta.6-from-1.0.0.5.delta"
+/usr/libexec/PlistBuddy -c 'Add :CFBundleIdentifier string example.test' "$P"
+cp -R "$W/moduleONE.app" "$OLD"; mkdir -p "$SP/Resources"
+printf abc > "$SP/Sparkle"; chmod 755 "$SP/Sparkle"
+/usr/libexec/PlistBuddy -c 'Add :CFBundleShortVersionString string 2.10.1' "$SP/Resources/Info.plist" >/dev/null
+odmawia "delta from the current build" 1 "must be an older build" delta_wpis
+/usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 1.0.0.5' -c 'Set :CFBundleShortVersionString 1.0.0-beta.5' -c 'Set :SUFeedURL https://example.org' "$OP"
+odmawia "different delta channel" 1 "different SUFeedURL" delta_wpis
+/usr/libexec/PlistBuddy -c "Set :SUFeedURL $FEED_C" "$OP"
+/usr/libexec/PlistBuddy -c 'Set :CFBundleShortVersionString 2.6.1' "$SP/Resources/Info.plist"
+odmawia "old Sparkle cannot apply v4" 1 "requires Sparkle 2.7" delta_wpis
+/usr/libexec/PlistBuddy -c 'Set :CFBundleShortVersionString 2.10.1' "$SP/Resources/Info.plist"
+cp "$W/appcast.xml" "$T/original.xml"
+BAD_PATCH=1 odmawia "damaged delta after apply" 1 "patched app differs" delta_wpis
+sprawdz "unmount on failure" grep -q detached "$T/mount.log"
+BIG_PATCH=1 odmawia "delta no smaller than the DMG" 1 "must be smaller than the image" delta_wpis
+SU_DELTA_KLUCZ="$KL2" odmawia "wrong delta signature" 1 "delta signature does not match" delta_wpis
+SU_KANAL_KLUCZ="$KL2" odmawia "wrong feed signature after delta" 1 "appcast signature does not verify" delta_wpis
+sprawdz "old feed untouched" cmp "$T/original.xml" "$W/appcast.xml"
+sprawdz "no partial delta" test ! -e "$DELTA"
+sprawdz "optional delta for one exact build" delta_wpis
+sprawdz "signed feed, full image first, separate matching signed delta" bash -c '
+  source "$1/release-appcast.sh"
+  f="$2/appcast.xml"; p="/rss/channel/item/$(_sp deltas)/enclosure"
+  [ "$(_ile_pozycji "$f")" = 1 ] && [ "$(_atr "$f" 1 length)" = 4096 ] &&
+  [ "$(_xp "$f" "string($p/@url)")" = "https://github.com/klemensgc/modular-os-beta/releases/download/v1.0.0-beta.6/${4##*/}" ] &&
+  [ "$(_xp "$f" "string($p/@$(_sp deltaFrom))")" = 1.0.0.5 ] &&
+  [ "$(_xp "$f" "string($p/@$(_sp deltaFromSparkleExecutableSize))")" = 3 ] &&
+  [ "$(_xp "$f" "string($p/@length)")" = 5 ] &&
+  eddsa feed "$f" "$3" && eddsa plik "$2/modularOS-1.0.0-beta.6.dmg" "$(_podpis_poz "$f" 1)" "$3" &&
+  eddsa plik "$4" "$(_xp "$f" "string($p/@$(_sp edSignature))")" "$3"' _ "$S" "$W" "$PUB" "$DELTA"
+
 wydanie "$W"
 odmawia "the stable channel for a candidate image: refused, no appcast" 1 'built for channel "candidate", not stable' wpis --kanal stable "$W"
 sprawdz "  … and nothing written" test ! -e "$W/appcast.xml"

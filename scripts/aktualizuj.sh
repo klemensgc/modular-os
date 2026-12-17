@@ -76,8 +76,9 @@
 # it switches a copy); `off` removes both. --przywroc may also put back a backup signed with exactly that recorded
 # local identity (the copy from before the switch), which is how the switch is undone; a backup signed with any other
 # local identity, or no record, is refused. --przywroc takes the newest backup: after updates with the Developer ID
-# that is the previous Developer ID version, so the way back is then scripts/zbuduj.sh --instaluj --zmien-podpis with
-# the local identity, then --developer-id off. Switching an existing copy from the local identity:
+# that is the previous Developer ID version, so the way back is then scripts/zbuduj.sh --tozsamosc "<local identity>"
+# --instaluj --zmien-podpis (without --tozsamosc zbuduj.sh follows the installed copy's identity), then
+# --developer-id off. Switching an existing copy from the local identity:
 # scripts/zbuduj.sh --tozsamosc "<identity>" --instaluj --zmien-podpis (INSTALL.md).
 #
 # Machine lines (read by the app, MOCore/Updates/GitUpdate.swift): "@@ <word> [values]".
@@ -1496,7 +1497,7 @@ developer_id() {
     { [ -e "$PLIK_POPRZEDNIA" ] || [ -L "$PLIK_POPRZEDNIA" ]; } && rm -f "$PLIK_POPRZEDNIA"
     echo "Off: the updater accepts only apps signed with a local identity again."
     echo "An app already signed with a Developer ID is not updated from the source code any more. To go back to the"
-    echo "local identity first, run --przywroc before turning this off (or rebuild with scripts/zbuduj.sh --instaluj --zmien-podpis)."
+    echo "local identity first, run --przywroc before turning this off (or rebuild with scripts/zbuduj.sh --tozsamosc \"<local identity>\" --instaluj --zmien-podpis)."
     znacznik koniec gotowe
     return 0
   fi
@@ -1525,7 +1526,7 @@ developer_id() {
   echo "Nothing was built or replaced. To switch this Mac's copy to that identity once (it makes a backup first):"
   echo "  quit modularOS, then: scripts/zbuduj.sh --tozsamosc \"$DEVID_ARG\" --instaluj --zmien-podpis"
   echo "To go back: aktualizuj.sh --przywroc, then aktualizuj.sh --developer-id off (right after the switch). After updates"
-  echo "with the Developer ID: scripts/zbuduj.sh --instaluj --zmien-podpis (local identity), then aktualizuj.sh --developer-id off"
+  echo "with the Developer ID: scripts/zbuduj.sh --tozsamosc \"${POPRZEDNIA:-<local identity>}\" --instaluj --zmien-podpis, then aktualizuj.sh --developer-id off"
   znacznik koniec gotowe
 }
 

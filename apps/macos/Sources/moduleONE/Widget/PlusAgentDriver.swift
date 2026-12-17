@@ -80,7 +80,9 @@ final class PlusAgentDriver {
   // MARK: akcje widoku
 
   /// Klik w „+”: pole z celem „Superagent” albo zamknięcie.
-  func toggle() { perform(state.toggle()) }
+  func toggle(_ target: NotchLayout.Plus = .superagent, engine: WidgetEngine = .claude) {
+    perform(state.toggle(target, engine: engine))
+  }
   /// „Show me” z okna „Get started”: pole z przykładowym zdaniem; bez `POST /api/spawn` (ten idzie tylko ze „Start”).
   func openExample(_ text: String) { perform(state.openExample(text)) }
   /// „Set up with Claude” (krok 3) albo temat z karty propozycji: pole z promptem przewodnika

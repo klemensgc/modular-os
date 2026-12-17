@@ -2,7 +2,7 @@
 // w części „podmenu Mode”). Czysta funkcja: stan → lista pozycji z tekstami; `StatusMenu` (cel aplikacji) zamienia ją
 // na `NSMenuItem`. Kolejność (§3.3):
 //
-//   nagłówek (szary, jedno zdanie §3.2; klik = widget, gdy widać go przy wcięciu — `StatusMenu`)
+//   Show agents z bieżącym stanem albo sam stan, gdy widget jest wyłączony
 //   [N requests are waiting for you ●]   Multiplayer: prośby czekające na Ciebie (`waitingCount`, z ukrytą sową People
 //                                         i bez); klik otwiera prośbę (People pod wcięciem albo Settings › Multiplayer)
 //   [podpowiedź „Follow agents in the widget to keep them on your list”]   są tylko agenci spoza listy (FOLLOW §2.5)
@@ -18,14 +18,17 @@
 //                                         dawnej białej kropki na ikonie)
 //   [wiersz modułu]                       tylko w trybie `device`
 //   ───
-//   Sounds: Off | On                      klik przełącza
+//   [Open People…] [Open Superagent…]     bezpośrednio pod sprawami wymagającymi decyzji
+//   [Glauka] [Agent Gallery…]
 //   [Following: … ▸]                      demon z `follow` (FOLLOW §2.5); stary demon: to samo słowo nad tabami skupienia
-//   [Visible in the notch ▸]              co z prawego skrzydła widać przy wcięciu (sowa People, Twoje Maki); tylko
-//                                         przy co najmniej jednej parze (`NotchMenu.make`)
+//   Customize notch…                      tryb dopasowania na wcięciu (WP-NOTCH-DOPASOWANIE §8.6); dawne podmenu
+//                                         „Visible in the notch” (sowa People, Twoje Maki) jest sekcją jego panelu
 //   ───
-//   [Secrets…] · Settings… ⌘, · [Open Superagent…] · Get started… · How modularOS works · [Check for Updates…]   (Onboarding 2, kadr 7.1:
-//                                         bez „Help ▸”, „Set Up This Mac…” i „Health Check…” — wszystko w jednym oknie
-//                                         „Get started”; „How modularOS works” = pokaz w tym oknie)
+//   Agents  [Claude Code | Codex | Both]  przełączniki w wierszu menu (`NSMenuItem.view`): klik działa od razu na
+//   First   [Newest | Needs you]          wcięcie, menu zostaje otwarte
+//   ───
+//   [Secrets…]
+//   Settings… ⌘, · Get started… · Help & updates ▸ (sam pokaz, gdy nie ma sprawdzania aktualizacji)
 //   ───
 //   Quit modularOS ⌘Q
 //
@@ -34,7 +37,7 @@
 // albo wysuwa sesję dnia Superagenta w Terminal.app (`POST /api/superagent/session {from:"menu"}`).
 // Separator nigdy pierwszy, ostatni ani dwa razy z rzędu. Teksty po angielsku (K0-87), tu, bo są testowane.
 //
-// Liczba obok ikony (`badge`): czekające prośby Multiplayera (`waitingCount`), bo „Hide” sowy People chowa ją zawsze
+// Przy oczekujących prośbach Multiplayera ikona dostaje kropkę lub liczbę, również po ukryciu sowy People
 // (MULTIPLAYER-OD-NOWA §3); zaległe rutyny są ukryte (`showsRoutineCount = false`) i niczego nie dokładają.
 import Foundation
 
@@ -167,8 +170,13 @@ public enum StatusMenuEntry: Equatable, Sendable {
   /// „Open Superagent…”: sesja dnia Superagenta (otwarcie, wznowienie albo wysunięcie okna). Nazwa przypadku zostaje
   /// dla zgodności selektora menu.
   case askClaude
-  /// „Visible in the notch ▸”: sowa People i Twoje Maki z ✓ (znacznik = widać przy wcięciu), klik przełącza.
-  case notch(NotchMenu)
+  /// „Customize notch…” (WP-NOTCH-DOPASOWANIE §8.6): tryb dopasowania na wcięciu, panel z pięcioma pytaniami i sekcją
+  /// „Visible in the notch” (dawne podmenu sowy People i Maków).
+  case customizeNotch
+  /// Przełącznik „Agents” [Claude Code | Codex | Both] w jednym wierszu menu; klik działa od razu, menu zostaje.
+  case notchAgents(NotchLayout.Agents)
+  /// Przełącznik „First” [Newest | Needs you].
+  case notchOrder(NotchLayout.Order)
   /// „1 request is waiting for you” / „N requests are waiting for you” (Multiplayer, z kropką): klik otwiera prośbę.
   case peopleWaiting(Int)
   /// Drogi niezależne od widoczności widgetu i sowy.
@@ -182,7 +190,8 @@ public enum StatusMenuEntry: Equatable, Sendable {
     case let .module(m): return m == .noDriver
     case .restartService, .hooks, .installUpdate, .updateApp, .restartToUpdate, .prepareFailed, .waiting, .sounds, .focus,
          .following, .restartForMode, .showGuide, .setupMac, .healthCheck, .settings, .checkUpdates, .quit, .glauka,
-         .glaukaDesk, .help, .secrets, .setUp, .notesReady, .askClaude, .notch, .peopleWaiting, .openPeople, .sessions:
+         .glaukaDesk, .help, .secrets, .setUp, .notesReady, .askClaude, .customizeNotch, .notchAgents, .notchOrder,
+         .peopleWaiting, .openPeople, .sessions:
       return true
     }
   }
@@ -193,7 +202,7 @@ public enum StatusMenuEntry: Equatable, Sendable {
   public var symbol: String? {
     switch self {
     case .header, .hint, .moreWaiting, .separator, .restartService, .installUpdate, .waiting, .restartForMode,
-         .pendingRequests, .preparingUpdate, .learning, .peopleWaiting: return nil
+         .pendingRequests, .preparingUpdate, .learning, .peopleWaiting, .notchAgents, .notchOrder: return nil
     case .updateApp: return "arrow.down.circle"
     case .restartToUpdate: return "arrow.clockwise.circle"
     case .prepareFailed: return "exclamationmark.circle"
@@ -214,7 +223,7 @@ public enum StatusMenuEntry: Equatable, Sendable {
     case .setUp: return "checklist"
     case .notesReady: return "sparkles"
     case .askClaude: return "bubble.left"
-    case .notch: return "eye"
+    case .customizeNotch: return "eye"
     case .openPeople: return "person.2"
     case .sessions: return "rectangle.on.rectangle"
     }
@@ -266,14 +275,15 @@ public struct StatusMenuInput: Equatable, Sendable {
   public var agentSwitch: Bool = false
   /// Claude Code na tym Macu (pozycja „Open Superagent…” tylko z nim).
   public var claudeCode: Bool = false
-  /// Podmenu „Visible in the notch” (nil = żadnej pary, pozycji nie ma).
-  public var notch: NotchMenu? = nil
+  /// Ustawienia wcięcia (`NotchLayoutStore`): stan przełączników „Agents” i „First” pod „Customize notch…”.
+  public var notchLayout = NotchLayout.default
   /// Prośby Multiplayera czekające na Ciebie (`NotchVisibility.waitingCount`; 0 bez Multiplayera): wiersz u góry menu
-  /// i liczba obok ikony, także przy ukrytej sowie People.
+  /// i sygnał na pasku, także przy ukrytej sowie People.
   public var waitingCount: Int = 0
   /// Sam dodatek wystarczy do otwarcia pierwszego kroku People. Akcje nadal wymagają osobnych zgód.
   public var multiplayer = false
   public var widgetShown = true
+  public var keepMenuBarClear = false
   public var focusNotice: String?
   /// Zaległe przypomnienia rutyn (`/api/health` → `routines.due`); przy ikonie tylko przy `showsRoutineCount`.
   public var routinesDue: Int = 0
@@ -330,7 +340,9 @@ public enum StatusMenuLayout {
     if i.remoteSignIn { out.append(.hint(remoteSignIn)) }
     if i.notesReady { out.append(.notesReady) } else if let p = i.learnProgress { out.append(.learning(percent: p)) }
     if i.runsDevice { out.append(.module(i.modulePresent == false ? .absent : i.module)) }
-    // Galeria 1A (projekt §2): cztery grupy MECE — Now · Glauka · Agents · App. „Sounds” jest w Settings › Notifications.
+    if i.multiplayer { out.append(.openPeople) }
+    if i.claudeCode { out.append(.askClaude) }
+    // Po rozmowach: Glauka, agenci, przełączniki wcięcia i ustawienia aplikacji.
     // Wyłączony dodatek nie zostawia pozycji w menu.
     out.append(.separator)
     if i.glauka { out.append(.glauka) }
@@ -342,20 +354,23 @@ public enum StatusMenuLayout {
     } else if running, (a.pluginConnected && !a.tabs.isEmpty) || !a.focusNames.isEmpty {
       out.append(.focus(title: focusTitle(a.focusNames), tabs: a.tabs))
     }
-    if i.multiplayer { out.append(.openPeople) }
-    if let n = i.notch { out.append(.notch(n)) }
+    // „Customize notch…” i dwa najczęstsze przełączniki bez otwierania okna (prototyp B, menu z sygnetu).
+    out.append(.customizeNotch)
+    out.append(.separator)
+    out.append(.notchAgents(i.notchLayout.agents))
+    out.append(.notchOrder(i.notchLayout.order))
     out.append(.separator)
     // Sejf (2A) w grupie App, nad Settings (scalenie onboarding-2).
     if let n = i.secretsActive { out.append(.secrets(active: n)) }
     out.append(.settings)
-    if i.claudeCode { out.append(.askClaude) }
-    // Onboarding 2 (kadr 7.1): „Set Up…” zamiast podmenu „Help ▸”; „Check for Updates…” wraca do grupy App.
     out.append(.setUp)
-    // Pokaz „How modularOS works” (dawny selektor „Show Guide”): zawsze, niczego nie uruchamia.
-    out.append(.showGuide)
-    if i.update == .check || ({ if case .preparing? = i.update { return true }; if case .prepareFailed? = i.update { return true }; if case .devBuild? = i.update { return true }; return false })() {
-      out.append(.checkUpdates)
-      if let v = i.version { out.append(.hint(v)) }
+    switch i.update {
+    case .check?, .preparing?, .prepareFailed?, .devBuild?:
+      var help: [StatusMenuEntry] = [.showGuide, .separator, .checkUpdates]
+      if let v = i.version { help.append(.hint(v)) }
+      out.append(.help(items: help))
+    default:
+      out.append(.showGuide)
     }
     out.append(.quit)
     return compact(out)
@@ -385,9 +400,10 @@ public enum StatusMenuLayout {
   /// Liczba zaległych rutyn przy ikonie: rutyny są ukryte w interfejsie (kod i licznik z `/api/health` zostają).
   public static let showsRoutineCount = false
 
-  /// Tekst obok ikony w pasku menu: „ N” przy czekających prośbach Multiplayera, inaczej pusto (rutyny tylko przy
-  /// `showsRoutineCount`, dziś wyłączonym).
+  /// „Fit to notch” mieści kropkę w ikonie. Przy wyłączonej opcji liczba próśb pojawia się obok ikony.
+  /// Liczba rutyn jest widoczna tylko przy `showsRoutineCount`, dziś wyłączonym.
   public static func badge(_ i: StatusMenuInput) -> String {
+    if i.keepMenuBarClear { return "" }
     if i.waitingCount > 0 { return " \(i.waitingCount)" }
     return showsRoutineCount && i.routinesDue > 0 ? " \(i.routinesDue)" : ""
   }
@@ -455,12 +471,13 @@ public enum StatusMenuLayout {
   public static let setupMac = SetupCopy.menuItem
   public static let healthCheck = "Health Check…"
   public static let checkUpdates = "Check for Updates…"
-  public static let help = "Help"
+  public static let help = "Help & updates"
   public static let setUp = HubCopy.menuItem
   public static func learning(_ p: Int) -> String { HubCopy.menuLearning(p) }
   public static let notesReady = HubCopy.menuNotesReady
   public static let askClaude = SuperagentSessionCopy.menuItem
   public static let openPeople = "Open People…"
+  public static let customizeNotch = CustomizeNotchCopy.menuItem
   public static let openSession = "Open Session"
   /// Dawny tekst pola przewodnika z menu (do 2.9). Skill przewodnika nadal rozpoznaje po nim rozmowę z menu: jedno
   /// pytanie, bez pierwszej konfiguracji (sesja ze starszej wersji albo wpisany ręcznie).

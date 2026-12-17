@@ -9,9 +9,11 @@
 #                       The previous version is first moved to ~/modularOS-kopie/. Refuses while it is running.
 #   --cel <folder>      (target) /Applications (default) or ~/Applications. Anything else is refused: the app
 #                       only runs from these two folders.
-#   --tozsamosc <name>  (identity) local signing identity (default "modularOS Local Signing"; created if missing).
-#                       Or your Developer ID, exactly "Developer ID Application: <name> (<TEAMID>)": see "Source
-#                       builds signed with your Developer ID" below.
+#   --tozsamosc <name>  (identity) local signing identity. Default: the identity the installed app (in the target
+#                       folder) is signed with, when it is in the keychain (a Developer ID only when valid, and never
+#                       taken from the downloadable app from the .dmg); otherwise "modularOS Local Signing", created
+#                       if missing. Or your Developer ID, exactly "Developer ID Application: <name> (<TEAMID>)": see
+#                       "Source builds signed with your Developer ID" below.
 #   --zmien-podpis      (change signature) allow replacing an app signed with a different certificate (see
 #                       "Signature guard" below).
 #   --sterownik <file>  (driver) bundles the moduleONE display driver package, which is not part of this
@@ -48,13 +50,19 @@
 #
 # Source builds signed with your Developer ID: --tozsamosc "Developer ID Application: <name> (<TEAMID>)" (the
 # identity must already be in the keychain; this script never creates one). The app is built and checked as a local
-# build (signed "modularOS Local Signing" first), then signed again with the Developer ID, inside out, with the same
-# entitlements, and checked: every level signed by that identity with that Team ID, the designated requirement with
-# the Team ID, no ready-app markers, no real Sparkle key. It is not notarized and Sparkle stays off. With --instaluj
-# the downloadable app from the .dmg is never replaced, and over an app of the same identity the designated
-# requirement must not change (the same text, and codesign --verify -R passes). Switching a copy from the local
-# identity once: add --instaluj --zmien-podpis; the local identity of the replaced copy is recorded in the updater's
-# state folder (developer-id-poprzednia), and aktualizuj.sh --przywroc goes back only to a backup signed with it.
+# build first, signed with the local identity this Mac already uses (that of the installed app, else the one recorded
+# in the updater's developer-id-poprzednia, else "modularOS Local Signing"; each only when it is in the keychain), so a
+# background update never meets a keychain window for a key it has not used before. Then it is signed again with the
+# Developer ID, inside out, with the same entitlements, and checked: every level signed by that identity with that
+# Team ID, the designated requirement with the Team ID, no ready-app markers, no real Sparkle key. It is not notarized
+# and Sparkle stays off. With --instaluj the downloadable app from the .dmg is never replaced, and over an app of the
+# same identity the designated requirement must not change (the same text, and codesign --verify -R passes).
+# Switching a copy from the local identity once: add --instaluj --zmien-podpis; the local identity of the replaced
+# copy is recorded in the updater's state folder (developer-id-poprzednia), and aktualizuj.sh --przywroc goes back
+# only to a backup signed with it.
+# Background updates of a Developer ID copy need the updater's setting once: aktualizuj.sh --developer-id "<identity>"
+# (this script reminds you when it is missing). The first Developer ID copy makes macOS ask for each key in the
+# keychain and the permissions one last time; later builds signed with the same Developer ID keep those answers.
 #
 # Exit codes: 0 done · 1 build or tool error · 2 bad option · 3 refused by the guard or the app is running
 #             · 4 the macOS SDK of these Command Line Tools can't build the app and no macOS 26 SDK is installed.
@@ -78,11 +86,11 @@ START_SH="$ROOT/start.sh"; case "$START_SH" in "$HOME"/*) START_SH="~/${START_SH
 brak()  { blad "$1"; echo "       Easiest: bash $START_SH installs whatever is missing (INSTALL.md)." >&2; exit 1; }
 pomoc() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
 
-PKG=""; BEZ_GPG=0; INSTALUJ=0; NPM_CI=1; SPRAWDZ=0; TESTY=0; NAZWA="modularOS Local Signing"; CEL_ARG=/Applications; ZMIEN=0
+PKG=""; BEZ_GPG=0; INSTALUJ=0; NPM_CI=1; SPRAWDZ=0; TESTY=0; NAZWA=$DOMYSLNA_TOZSAMOSC; CEL_ARG=/Applications; ZMIEN=0; TOZ_JAWNA=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --sterownik|--pkg) [ $# -ge 2 ] && [ -n "$2" ] || koniec "after $1 give the path to UsbDisplayV1.2.0.pkg" 2; PKG=$2; shift ;;
-    --tozsamosc) [ $# -ge 2 ] && [ -n "$2" ] || koniec "after --tozsamosc give a name" 2; NAZWA=$2; shift ;;
+    --tozsamosc) [ $# -ge 2 ] && [ -n "$2" ] || koniec "after --tozsamosc give a name" 2; NAZWA=$2; TOZ_JAWNA=1; shift ;;
     --cel) [ $# -ge 2 ] && [ -n "$2" ] || koniec "after --cel give /Applications or ~/Applications" 2; CEL_ARG=$2; shift ;;
     --zmien-podpis) ZMIEN=1 ;;
     --bez-gpg) BEZ_GPG=1 ;;
@@ -103,13 +111,18 @@ if [ -n "$PKG" ]; then
   case "$PKG" in /*) ;; *) PKG="$PWD/$PKG" ;; esac
   [ -f "$PKG" ] || koniec "no such file: $PKG" 2
 fi
+# Bez --tozsamosc: tożsamość zainstalowanej kopii, gdy jest w pęku (jak instalator modularos-setup); inaczej domyślna.
+ZA_KOPIA=""
+if [ $TOZ_JAWNA = 0 ]; then ZA_KOPIA=$(tozsamosc_zainstalowanej "$CEL_APP" 2>/dev/null) || ZA_KOPIA=""; fi
+[ -z "$ZA_KOPIA" ] || NAZWA=$ZA_KOPIA
 DEVID=""; TEAM=""
 case "$NAZWA" in
   -) koniec "--tozsamosc: \"-\" is an ad hoc signature, not an identity" 2;;
   "Developer ID Application: "*)
     TEAM=$(zespol_developer_id "$NAZWA") \
       || koniec "--tozsamosc: give the exact Developer ID, \"Developer ID Application: <name> (<TEAMID>)\" (as security find-identity -v -p codesigning shows it)" 2
-    DEVID=$NAZWA; NAZWA="modularOS Local Signing" ;;   # budowa lokalna, potem przepodpisanie (krok 5b)
+    # budowa lokalna tożsamością, której ten Mac już używa, potem przepodpisanie (krok 5b)
+    DEVID=$NAZWA; NAZWA=$(tozsamosc_posrednia "$CEL_APP" "$STAN_AKT") ;;
 esac
 TOZ_POKAZ=${DEVID:-$NAZWA}
 STER_ARGS=(--bez-sterownika); [ -n "$PKG" ] && STER_ARGS=()
@@ -170,13 +183,21 @@ fi
 if [ -n "$PKG" ]; then ok "module driver: $PKG"; else ok "\"Notch only\" build: no module driver (add it with --sterownik)"; fi
 
 VENDOR_OK=0; "$APP_DIR/scripts/fetch-vendor.sh" --sprawdz ${STER_ARGS[@]+"${STER_ARGS[@]}"} >/dev/null 2>&1 && VENDOR_OK=1
-TOZ=0; /usr/bin/security find-identity -p codesigning 2>/dev/null | grep -qF -- "\"$NAZWA\"" && TOZ=1
+# Pęk czyta w_peku (lib-zbuduj.sh): całe wyjście security naraz, nie potok do grep -q. Przy pipefail grep -q kończy się
+# na pierwszym trafieniu, a security piszące dalej dostaje SIGPIPE i cały potok wychodzi błędem mimo trafienia.
+TOZ=0; w_peku "$NAZWA" && TOZ=1
 if [ -n "$DEVID" ]; then
   # Developer ID: ważna tożsamość z pęku (find-identity -v); ten skrypt jej nie tworzy. MO_SECURITY: atrapa w testach.
-  "${MO_SECURITY:-/usr/bin/security}" find-identity -v -p codesigning 2>/dev/null | grep -qF -- "\"$DEVID\"" \
+  w_peku "$DEVID" -v \
     || koniec "\"${DEVID}\" is not a valid signing identity in the keychain (security find-identity -v -p codesigning)"
   ok "Developer ID \"${DEVID}\" (Team ID $TEAM) is in the keychain"
+  info "the local build before the Developer ID signature is signed \"${NAZWA}\""
+  if ! aktualizator_zna_developer_id "$STAN_AKT" "$DEVID"; then
+    uwaga "Background updates of a copy signed with this Developer ID stay off until you allow it once:"
+    uwaga "  bash $ROOT/scripts/aktualizuj.sh --developer-id \"$DEVID\""
+  fi
 fi
+[ -z "$ZA_KOPIA" ] || ok "signing identity: »${ZA_KOPIA}«, the one the installed $CEL_APP is signed with (no --tozsamosc given)"
 
 # Miejsce docelowe: sprawdzane PRZED budową, żeby odmowa nie kosztowała kilku minut.
 if [ $INSTALUJ = 1 ]; then
@@ -275,7 +296,7 @@ EOF
       -T /usr/bin/codesign >/dev/null
   ) || koniec "could not create the signing identity (openssl or security import); the login keychain must be unlocked"
   rm -rf "$TMP"; trap - EXIT
-  /usr/bin/security find-identity -p codesigning 2>/dev/null | grep -qF -- "\"$NAZWA\"" \
+  w_peku "$NAZWA" \
     || koniec "the identity \"${NAZWA}\" did not show up in security find-identity -p codesigning"
   ok "created in the login keychain"
 fi
@@ -323,7 +344,7 @@ podsumowanie() {
 # ── 6. Instalacja (opcjonalnie) ────────────────────────────────────────────────────────────────────────────────
 if [ $INSTALUJ = 0 ]; then
   info "Not installed. Started from dist/, the app shows only the \"Move\" screen (it runs only from /Applications"
-  info "or ~/Applications). Install it: scripts/zbuduj.sh --bez-npm-ci --instaluj$([ "$TOZ_POKAZ" != "modularOS Local Signing" ] && echo " --tozsamosc \"$TOZ_POKAZ\"")"
+  info "or ~/Applications). Install it: scripts/zbuduj.sh --bez-npm-ci --instaluj$([ "$TOZ_POKAZ" != "$DOMYSLNA_TOZSAMOSC" ] && echo " --tozsamosc \"$TOZ_POKAZ\"")"
   podsumowanie "$APP"
   exit 0
 fi
@@ -365,4 +386,8 @@ fi
 ditto "$APP" "$CEL_APP" || koniec "could not copy to $CEL (permissions?)"
 codesign --verify --strict "$CEL_APP" >/dev/null 2>&1 || koniec "$CEL_APP fails codesign --verify after the copy"
 ok "installed: $CEL_APP"
+if [ -n "$DEVID" ] && ! aktualizator_zna_developer_id "$STAN_AKT" "$DEVID"; then
+  uwaga "Background updates of this copy stay off until you allow its Developer ID once (nothing is rebuilt):"
+  uwaga "  bash $ROOT/scripts/aktualizuj.sh --developer-id \"$DEVID\""
+fi
 podsumowanie "$CEL_APP"

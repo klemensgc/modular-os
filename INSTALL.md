@@ -20,7 +20,7 @@ branch; none of them needs a GitHub account.
 - A paid Claude plan (Pro or Max) with Claude Code. The installer installs Claude Code and asks you to sign in.
   If Codex is already on your Mac, Claude Code is optional: the installer leaves it out unless you choose it. The
   notes in Agent Gallery and the end-of-turn cards then think with Codex (`codex exec`, read-only, on your Codex
-  sign-in). The owl, Look, the advisors and **Prepare** talk to your Superagent, which is a Claude Code session, and
+  sign-in). The owl, Look, the advisors and **+** talk to your Superagent, which is a Claude Code session, and
   writing your notes in Learn how you work also needs Claude Code.
 - An internet connection for the first build (Homebrew packages, npm dependencies, and about 44 MB of app
   components: the Node runtime embedded in the app and the Sparkle framework).
@@ -163,17 +163,43 @@ Turn it on (once):
    updates of a copy signed with exactly this identity. It writes that setting and notes the local identity of the
    installed copy (the only one a way back with `--przywroc` accepts); it builds and replaces nothing.
 3. Quit modularOS, then `cd ~/modularos && scripts/zbuduj.sh --tozsamosc "Developer ID Application: <name> (<TEAMID>)" --instaluj --zmien-podpis`.
-   The old app goes to `~/modularOS-kopie/` first. macOS asks for the permissions and the keys one last time.
+   The old app goes to `~/modularOS-kopie/` first. Before signing with the Developer ID the script builds and tests
+   the app signed with the local identity your Mac already uses (the installed copy's), so no new key is involved.
+   This step records that local identity too (in the updater's `developer-id-poprzednia`), and refuses to install
+   when it can't. Later background builds sign their intermediate build with it, whichever Applications folder the
+   app is in; without a record they use "modularOS Local Signing".
 
-From then on updates build, sign with the same identity and refuse a new version whose identity, Team ID or
-designated requirement differs (macOS also checks that the new version meets the running app's requirement).
+The switch, once: the first copy signed with the Developer ID is new to macOS, so it asks one last time.
+
+- The keychain: one window per key the app reads (the Multiplayer key, the phone access record, voice API keys), each
+  asking for your Mac login password. Type it and click **Always Allow**, not **Allow**. **Always Allow** now holds
+  for every later build signed with the same Developer ID.
+- The system permissions (microphone, accessibility, screen recording, automation) may ask again once.
+- A keychain window for the Developer ID key itself only if `codesign` was never allowed to use it (signing a public
+  release already allows it).
+
+From then on there are no more windows. Updates build in the background, sign with the same identity and refuse a
+new version whose identity, Team ID or designated requirement differs (macOS also checks that the new version meets
+the running app's requirement). `scripts/zbuduj.sh --instaluj` without `--tozsamosc` follows the installed copy's
+identity, so it keeps the Developer ID too (only a valid one, and never one taken from the downloadable app). If
+step 2 was skipped, `scripts/zbuduj.sh` reminds you: without that setting background updates of this copy stay off.
+
+Sparkle stays off in these copies: they have a Team ID and the release feed address, but no Sparkle key (only a
+release gets one), and the app starts Sparkle only with all three. A build that somehow carries a real key is refused
+before it is installed.
+
+What this trusts: background updates now sign with your Developer ID without you. `codesign` already has access to
+that key (that is how releases are signed); the updater uses it only for the build of your own copy, from the
+channel's branch, checked like any other update. Anything running as your macOS user could already ask `codesign` to
+sign with it, with or without this setting. The key never leaves the keychain and nothing is notarized or published.
 
 Go back right after the switch, before any update: `bash ~/modularos/scripts/aktualizuj.sh --przywroc` puts back
 the backup signed with the local identity noted at the switch (a backup signed with any other local identity is
 refused), then `bash ~/modularos/scripts/aktualizuj.sh --developer-id off`. After updates with the Developer ID,
 `--przywroc` puts back the newest backup, which is the previous Developer ID version. Then go back by rebuilding:
-quit modularOS, `cd ~/modularos && scripts/zbuduj.sh --instaluj --zmien-podpis` (the local identity, or
-`--tozsamosc "<your local identity>"`), then `bash ~/modularos/scripts/aktualizuj.sh --developer-id off`.
+quit modularOS, `cd ~/modularos && scripts/zbuduj.sh --tozsamosc "<your local identity>" --instaluj --zmien-podpis`
+(name it: without `--tozsamosc` the script follows the installed copy, which now has the Developer ID), then
+`bash ~/modularos/scripts/aktualizuj.sh --developer-id off`.
 
 ## Undo and uninstall
 

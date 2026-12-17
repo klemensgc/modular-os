@@ -58,10 +58,14 @@ struct ListaWSkorupieWygladTests {
     #expect(!WidgetR3Context().keyHints, "legendy klawiszy domyślnie wyłączone")
   }
 
-  /// Bez wiersza tytułu „this Mac” i licznika „N of M” przy jednym i przy kilku Makach; resztę zwija wiersz
-  /// „Others · N” liczony do wysokości.
+  /// Bez wiersza tytułu „this Mac” i licznika „N of M” przy jednym i przy kilku Makach; cichych (dwie godziny bez
+  /// ruchu) zwija wiersz „Others · N” liczony do wysokości.
   @Test func wierszTytuluTylkoPrzyKilkuMakach() {
-    let seven = model((0..<7).map { agent("a\($0)") })
+    let seven = model((0..<7).map { n in
+      var a = agent("a\(n)", n < 5 ? "working" : "done")
+      if n >= 5 { a.lastActive = now - 2 * WidgetQuiet.after }
+      return a
+    })
     for macs in [1, 2, 3] {
       let b = body(seven, macs: macs)
       #expect(b.title == nil && b.lines.count == 5 && b.more?.count == 2 && b.more?.others == "Others · 2")

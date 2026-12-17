@@ -152,6 +152,19 @@ public struct WidgetAutoLines: Equatable, Sendable {
     if inside, current != nil { cursorSeen = true }
   }
 
+  /// Bieżąca linia schodzi z ekranu niewidziana i wraca na początek kolejki (tryb dopasowania zasłania wcięcie): bez
+  /// potwierdzenia powrotu i bez liczenia do „requeued”; pokaże się znów przez `resume`.
+  public mutating func suspend() {
+    guard let k = current else { return }
+    current = nil
+    cursorSeen = false
+    pending.insert(k, at: 0)
+    while pending.count > WidgetAutoLines.maxPending {
+      let worst = pending.map(\.priority).max() ?? 5
+      if let i = pending.lastIndex(where: { $0.priority == worst }) { pending.remove(at: i) }
+    }
+  }
+
   /// Wszystko od nowa (zerwane łącze, `stop()`).
   public mutating func reset() { self = WidgetAutoLines() }
 

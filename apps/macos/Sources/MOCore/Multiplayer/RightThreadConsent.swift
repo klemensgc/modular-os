@@ -17,6 +17,11 @@ import Foundation
 
 /// Wpis prośby do rysunku.
 public struct RightThreadConsentView: Equatable, Sendable {
+  public enum Approval: String, Sendable {
+    case sending = "Sending approval…"
+    case confirmed = "Approved. Waiting for your agent…"
+  }
+  public var approval: Approval?
   public var entry: RightThreadEntry
   /// Przy szkicu karta jest gotowa dopiero z tekstem do przejrzenia.
   public var loaded: Bool
@@ -98,7 +103,11 @@ public final class RightThreadConsent {
     var seen = false
     var scopeOpen = false
     var busy = false
+    var approval: RightThreadConsentView.Approval?
     var said: String?
+    /// Zgoda bez potwierdzenia (`.failed`: np. limit czasu): przyciski czekają na odczyt karty, który rozstrzyga,
+    /// czy usługa ją przyjęła.
+    var checking = false
   }
 
   private let client: MultiplayerClient
@@ -108,6 +117,7 @@ public final class RightThreadConsent {
   public var changed: () -> Void = {}
   /// Wątek czyta się od razu (po geście).
   public var reread: () -> Void = {}
+  public var approved: (String) -> Void = { _ in }
 
   public init(client: MultiplayerClient, clock: @escaping () -> Double) {
     self.client = client
@@ -172,6 +182,7 @@ public final class RightThreadConsent {
     client.inboxCard(id: id) { [weak self] r in
       // Po zamknięciu i ponownym otwarciu rozmowy może wrócić starszy odczyt tego samego zadania.
       guard let self, self.cards[id]?.readID == readID else { return }
+      if self.cards[id]?.checking == true { self.settleCheck(id, r) }
       guard case let .success(card) = r, card.id == id,
             entry.draftPeerId == nil || entry.draftPeerId == card.peerId,
             need != .send || card.heldDraft(for: id) != nil || card.needsOwner else {
@@ -196,6 +207,24 @@ public final class RightThreadConsent {
       self.changed()
     }
   }
+
+  /// Odczyt karty po zgodzie bez potwierdzenia: karta nadal czeka na decyzję (`received`) albo odczyt się nie udał =
+  /// zgoda nie przeszła, przyciski wracają; inny stan = usługa ją przyjęła, karta czeka na odpowiadającego, a ponowny
+  /// odczyt wątku zdejmie wpis.
+  private func settleCheck(_ id: String, _ r: Result<MultiplayerInboxCard, MultiplayerCallError>) {
+    cards[id]?.checking = false
+    if case let .success(card) = r, card.id == id, card.state != "received" {
+      cards[id]?.approval = .confirmed
+      cards[id]?.said = nil
+      return
+    }
+    cards[id]?.busy = false
+    cards[id]?.said = Self.notConfirmed
+    changed()
+  }
+
+  static let checkingStatus = "Approval not confirmed. Checking status…"
+  static let notConfirmed = "Approval not confirmed. Try again."
 
   /// Wpis do rysunku.
   public func view(_ e: RightThreadEntry) -> RightThreadConsentView {
@@ -238,6 +267,7 @@ public final class RightThreadConsent {
                                    alwaysOn: sa?.alwaysAllow == true, bar: e.need == .decide ? bar : nil, text: text,
                                    busy: c?.busy ?? false, said: c?.said)
     v.canRetryDraft = c?.retryDraftAt != nil
+    v.approval = c?.approval
     if e.need == .send, text != nil, !needsOwner { v.draftID = c?.readID }
     v.title = title
     v.source = source?.text
@@ -260,7 +290,17 @@ public final class RightThreadConsent {
     guard let c = cards[id], !c.busy, c.entry.need == .decide, let card = c.card, let sa = card.superagent, sa.available,
           RightThread.barLine(sa.why ?? c.entry.bar) == nil,
           let hash = sa.contentHash, hash == c.hash, clock() - c.shownAt >= Self.allowDelayMs else { return }
-    gesture(id) { done in self.client.allowSuperagent(id: id, contentHash: hash, always: always, done) }
+    cards[id]?.approval = .sending
+    gesture(id) { done in
+      self.client.allowSuperagent(id: id, contentHash: hash, always: always) { [weak self] result in
+        // Nieznany skutek (`.failed`) też mógł przejść: People pilnuje tej prośby tak samo (kropka przy błędzie agenta).
+        switch result {
+        case .ok, .failed: self?.approved(id)
+        case .refused: break
+        }
+        done(result)
+      }
+    }
   }
 
   /// „Decline” (karta zgody) i „Don’t send” (szkic, „nie wiem”) bez kroku powodu. Przed zgodą i przy szkicu trasą
@@ -302,9 +342,17 @@ public final class RightThreadConsent {
     changed()
     call { [weak self] r in
       guard let self, self.cards[id]?.readID == readID else { return }
+      // Po potwierdzeniu następny odczyt zastąpi kartę wynikiem albo szkicem do przejrzenia.
+      // W międzyczasie poprzednie przyciski nie mogą po raz drugi zdecydować o tej samej prośbie.
+      let approving = self.cards[id]?.approval == .sending
+      self.cards[id]?.approval = nil
       self.cards[id]?.busy = false
       switch r {
-      case .ok: break
+      case .ok:
+        if approving {
+          self.cards[id]?.approval = .confirmed
+          self.cards[id]?.busy = true
+        }
       case let .refused(_, code):
         if code == "content-changed" || code == "state-changed" || code == "expired" { self.read(id) }
         switch code {
@@ -315,7 +363,15 @@ public final class RightThreadConsent {
           self.cards[id]?.said = RightThread.barLine(code) ?? "That didn’t go through. Try again."
         }
       case .failed:
-        self.cards[id]?.said = "That didn’t go through. Try again."
+        if approving {
+          // Skutek nieznany: przyciski nie wracają, dopóki odczyt karty nie powie, czy zgoda przeszła (`settleCheck`).
+          self.cards[id]?.said = Self.checkingStatus
+          self.cards[id]?.busy = true
+          self.cards[id]?.checking = true
+          self.read(id)
+        } else {
+          self.cards[id]?.said = "That didn’t go through. Try again."
+        }
       }
       self.changed()
       self.reread()

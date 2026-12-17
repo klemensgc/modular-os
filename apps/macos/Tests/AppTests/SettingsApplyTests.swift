@@ -72,8 +72,14 @@ private func controller() -> (SettingsController, FakeService) {
                 "autoApproveReadsBody(", "\"/api/glauka/models\", body"] {
       #expect(!window.contains(own), "okno ma własny zapis: \(own)")
     }
-    // Okno aplikacji pracuje na wspólnym wykonawcy.
-    #expect(window.contains("store === WidgetSettingsStore.app && plugins == nil ? .shared"))
+  }
+
+  @MainActor @Test func defaultSettingsUseTheSharedWriter() {
+    let c = SettingsController()
+    #expect(c.apply === SettingsApply.shared)
+    #expect(c.apply.visibility === NotchVisibilityStore.shared)
+    let (isolated, _) = controller()
+    #expect(isolated.apply !== SettingsApply.shared)
   }
 
   // MARK: zmiana z zewnątrz w otwartym oknie

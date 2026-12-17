@@ -398,6 +398,23 @@ async function runVariant(cdp, file, v, report) {
     const cfg = await configCalls();
     if (v.expect.config) check('zapas języka: jedno GET /api/config z X-MC-Dock: 1', cfg.length === 1 && cfg[0].method === 'GET' && cfg[0].dock === '1', JSON.stringify(cfg));
     else check('język od hosta: bez GET /api/config', cfg.length === 0, JSON.stringify(cfg));
+    if (v.name === 'query' || v.name === 'nolang') {
+      // Zwykłe GET odnawia obecność widza przez 20 s. Odczyty monitorujące hosta jej nie zmieniają.
+      const visibility = (hidden) => ev(`(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: ${hidden} });
+        document.dispatchEvent(new Event('visibilitychange'));
+        return __t3.calls.filter(c => c.url.startsWith('/api/agents')).length;
+      })()`);
+      const before = await visibility(true);
+      await sleep(2200); // dłużej niż jeden okres odczytu (1500 ms)
+      const during = (await agentCalls()).length;
+      const resumed = await visibility(false);
+      if (v.mo) check('host: niewidoczność nie zatrzymuje odczytów monitorujących', during > before);
+      else {
+        check('ukryta karta przeglądarki nie odnawia obecności widza', during === before, String(during - before));
+        check('powrót do karty natychmiast odświeża tablicę raz', resumed === during + 1, String(resumed - during));
+      }
+    }
     if (v.quick) return;
     if (v.flow === 'voice') { await voiceFlow(tools); return; }
     if (v.flow === 'ambient' || v.flow === 'ambmod') { await ambientFlow(v, tools); return; }
@@ -889,7 +906,10 @@ const DEMO_VIEW = `(function () {
     input: document.getElementById("m-in").value, search: location.search, mark: window.__t3mark === 1 };
 })()`;
 const DEMO_LS = `(function () { var o = {}; for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (/^mc-dock/.test(k)) o[k] = localStorage.getItem(k); } return JSON.stringify(o); })()`;
-const DEMO_PL = { a: 'Testy dostępności', b: 'Module One · strona', aDone: 'Formularz dostępny · 14/14 testów', bBuild: 'Buduje stronę główną · ', bDone: 'Strona główna gotowa · ', say: 'Jedna kolumna, a zrzuty w galerii na dole', cmd: 'Sprawdź formularz rejestracji na telefonie' };
+const DEMO_PL = { done: 'gotowe', option: 'Jedna kolumna', a: 'Testy dostępności', b: 'Module One · strona', aDone: 'Formularz dostępny · 14/14 testów', bBuild: 'Buduje stronę główną · ', bDone: 'Strona główna gotowa · ', say: 'Jedna kolumna, a zrzuty w galerii na dole', cmd: 'Sprawdź formularz rejestracji na telefonie' };
+const DEMO_EN = { done: 'done', option: 'Single column', a: 'Accessibility QA', b: 'Module One · website',
+  aDone: 'Form accessible · 14/14 tests', bBuild: 'Building the homepage · ', bDone: 'Homepage ready · ' };
+const demoLabels = v => v.expect.lang === 'en' ? DEMO_EN : DEMO_PL;
 const rowHas = (id, text) => `(function () { var r = document.querySelector('#list .r[data-id="${id}"]'); return !!r && r.textContent.indexOf(${JSON.stringify(text)}) >= 0; })()`;
 const AMB = `document.getElementById("stage").classList.contains("ambient")`;
 /** Demo v2: siedmiu agentów z narzędziem (logo w przeglądzie i w wierszach), oś 2 min, żadnego napisu „demo” na tablicy. */
@@ -934,9 +954,10 @@ async function demoToQuestion(v, { ev, until, check, frame }, fromHome) {
   await ev(`window.__t3.skip(3000), true`);
   check(`demo t=3 s: ${fromHome ? 'ekran główny' : 'wygaszacz'} → lista`, await until(LISTED, 3000), JSON.stringify(await ev(DEMO_VIEW)));
   await ev(`window.__t3.skip(3200), true`);
-  const aDone = await until(rowHas('demo:1', DEMO_PL.aDone), 4000);
-  const toast = await until(`document.getElementById("toast").textContent === "Testy dostępności — gotowe"`, 2000);
-  check('demo t=6 s: A „Testy dostępności” kończy — wiersz z wynikiem, toast „Testy dostępności — gotowe”', aDone && toast, JSON.stringify(await ev(DEMO_VIEW)));
+  const labels = demoLabels(v), done = labels.a + ' — ' + labels.done;
+  const aDone = await until(rowHas('demo:1', labels.aDone), 4000);
+  const toast = await until(`document.getElementById("toast").textContent === ${JSON.stringify(done)}`, 2000);
+  check(`demo t=6 s: wiersz z wynikiem i komunikat „${done}”`, aDone && toast, JSON.stringify(await ev(DEMO_VIEW)));
   const look = await ev(DEMO_LOOK);
   check('demo v2: 3 agentów z logo narzędzia w wierszach (2× Claude Code, Codex), oś 2 min, bez chipa i bez napisu „demo” na tablicy',
     look.marks === 3 && look.lanes === 3 && look.span === 120000 && look.tools.claude === 2 && look.tools.codex === 1 && !look.chip && !look.demoText.length, JSON.stringify(look));
@@ -945,7 +966,8 @@ async function demoToQuestion(v, { ev, until, check, frame }, fromHome) {
   const asked = await until(`document.getElementById("ask").classList.contains("on")`, 5000);
   await sleep(450);   // the card rises in (.2 s) and the bar fades out (.35 s)
   const vw = await ev(DEMO_VIEW);
-  check('demo t=10,5 s: B „Module One · strona” pyta — karta nad listą, kropka „czeka”, linia przekazania od A', asked && vw.name === DEMO_PL.b && vw.wt === 'pulse' && /Testy dostępności — gotowe · \d+ s/.test(vw.prev),
+  check('demo t=10,5 s: B pyta — karta nad listą, kropka „czeka”, linia przekazania od A',
+    asked && vw.name === labels.b && vw.wt === 'pulse' && vw.prev.replace(/\d+ s$/, '…') === '✓ ' + done + ' · …',
     JSON.stringify({ ask: vw.ask, name: vw.name, wt: vw.wt, prev: vw.prev }));
   const kb = v.expect.surface === 'window';
   check(kb ? 'demo/okno: karta pytania z polem tekstowym (klawiatura Maca)' : 'demo/moduł: karta pytania bez pola tekstowego, duży przycisk „Przytrzymaj i odpowiedz głosem”',
@@ -956,12 +978,13 @@ async function demoToQuestion(v, { ev, until, check, frame }, fromHome) {
 
 /** Odpowiedź wysłana: B pracuje z odpowiedzią po 1,5 s, kończy po 9 s, wygaszacz 20 s później bez dotyku. */
 async function demoAfterAnswer(v, { ev, until, check, frame }, answer) {
+  const labels = demoLabels(v), done = labels.b + ' — ' + labels.done;
   await ev(`window.__t3.skip(1600), true`);
-  check(`demo R+1,5 s: B wraca do pracy z odpowiedzią („${answer}”)`, await until(rowHas('demo:2', DEMO_PL.bBuild + answer.slice(0, 39)), 4000), String((await ev(DEMO_VIEW)).b));
+  check(`demo R+1,5 s: B wraca do pracy z odpowiedzią („${answer}”)`, await until(rowHas('demo:2', labels.bBuild + answer.slice(0, 39)), 4000), String((await ev(DEMO_VIEW)).b));
   await frame('demo-4-pracuje');
   await ev(`window.__t3.skip(7600), true`);
-  const bDone = await until(rowHas('demo:2', DEMO_PL.bDone), 4000);
-  check('demo R+9 s: B kończy, toast „Module One · strona — gotowe” (bez słowa „demo”)', bDone && await until(`document.getElementById("toast").textContent === "Module One · strona — gotowe"`, 2000), JSON.stringify(await ev(DEMO_VIEW)));
+  const bDone = await until(rowHas('demo:2', labels.bDone), 4000);
+  check(`demo R+9 s: komunikat „${done}” (bez słowa „demo”)`, bDone && await until(`document.getElementById("toast").textContent === ${JSON.stringify(done)}`, 2000), JSON.stringify(await ev(DEMO_VIEW)));
   await frame('demo-5-koniec');
   await ev(`window.__t3.skip(21000), true`);
   check('demo R+29 s: bez dotyku wygaszacz domyka pętlę', await until(AMB, 3000));
@@ -1066,7 +1089,7 @@ async function demoUrlFlow(v, { ev, until, check, clickAt, shot, s, hold, releas
     await frame('demo-0-home');
   }
   await demoToQuestion(v, { ev, until, check, frame }, !script);
-  let answer = 'Jedna kolumna';
+  let answer = demoLabels(v).option;
   if (script) {
     const a0 = await ev(`(function () { var m = document.querySelector("#ask .amic"); return { dim: m.classList.contains("dim"), opacity: getComputedStyle(m).opacity }; })()`);
     check('demo/skrypt: mikrofon karty wygląda na czynny (opacity 1 mimo braku głosu hosta)', a0.opacity === '1', JSON.stringify(a0));
@@ -1459,10 +1482,10 @@ const VARIANTS = [
   { name: 'legacy', mo: null, config: { status: 200, body: { owner: { name: null }, language: 'en' } }, launcher: false,
     expect: { surface: null, lang: 'en', monitor: false, config: true } },
   { name: 'nolang', mo: { surface: 'window', build: BUILD }, config: { status: 403, body: { ok: false, error: 'peer-unknown' } }, quick: true,
-    expect: { surface: 'window', lang: 'pl', monitor: true, config: true } },
+    expect: { surface: 'window', lang: 'en', monitor: true, config: true } },
   // test w przeglądarce bez hosta (spec D1 §6.3): ?surface=window daje style okna, ale lease dalej prowadzi odczyt strony (bez monitor=1)
   { name: 'query', mo: null, query: '?surface=window', config: { status: 501, body: { ok: false, error: 'config unavailable' } }, quick: true,
-    expect: { surface: 'window', lang: 'pl', monitor: false, config: true } },
+    expect: { surface: 'window', lang: 'en', monitor: false, config: true } },
   // WP1-F2: głos przy hoście (pola D1 §7.7 z błędnymi typami obok poprawnych), ambient w oknie i na module
   { name: 'voice', mo: { surface: 'window', lang: 'pl', build: BUILD, voice: false, voiceInfo: { backend: 'auto', engine: null, reason: 'mic-denied', maxMs: 60000, partial: true },
       shot: 'yes', shotInfo: 'granted', pick: 1 }, flow: 'voice',
@@ -1482,7 +1505,7 @@ const VARIANTS = [
   { name: 'demo', group: 'demo', mo: { surface: 'module', lang: 'pl', build: BUILD, voice: true, voiceInfo: VOICE_ON }, flow: 'demo',
     expect: { surface: 'module', lang: 'pl', monitor: true, config: false } },
   { name: 'demowin', group: 'demo', mo: null, query: '?demo=1&surface=window', config: { status: 200, body: { owner: { name: null }, language: 'en' } }, flow: 'demourl',
-    expect: { surface: 'window', lang: 'pl', monitor: false } },
+    expect: { surface: 'window', lang: 'en', monitor: false } },
   { name: 'demoscript', group: 'demo', mo: { surface: 'module', lang: 'pl', build: BUILD, voice: false, voiceInfo: { backend: 'auto', engine: null, reason: 'no-engine', maxMs: 60000 } },
     query: '?demo=1&ambient=1', flow: 'demourl', expect: { surface: 'module', lang: 'pl', monitor: true } },
   // NOC-B (WP-NOC K.9): projekty, uruchamianie agentów, Stop turn; demon bez pól projektów

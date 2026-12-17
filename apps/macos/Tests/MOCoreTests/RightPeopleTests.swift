@@ -95,6 +95,20 @@ private final class AskFlowHarness {
 }
 
 @Suite struct RightPeopleTests {
+  @Test func niePowtarzaNazwyMacaAleRozrozniaUrzadzeniaIStan() {
+    let name = "MacBook Pro (Nora)"
+    #expect(RightPeople.deviceDetail("macbook-pro-nora", for: name) == nil)
+    #expect(RightPeople.deviceDetail("", for: name) == nil)
+    #expect(RightPeople.deviceDetail("macbook-pro-nora-2", for: name) == "macbook-pro-nora-2")
+    #expect(RightPeople.deviceDetail("macbook-pro-nora", for: "Nora") == "macbook-pro-nora")
+    #expect(RightPeople.deviceDetail("anna", for: "Anna!") == "anna")
+    var row = RightPeopleColumnRow(peerId: nora, name: "Invited", detail: "invited",
+                                   metal: "", signal: .none, invited: true, stateWord: true)
+    #expect(row.subtitle == "invited")
+    row.stateWord = false
+    #expect(row.subtitle == nil && row.detail == "invited")
+  }
+
   @Test func szkiceWOsobnychWatkachDoZamknieciaPeople() {
     let a = AskFlowHarness()
     a.t.ok("GET peers", ["ok": true, "peers": [peer(nora, "Nora"), peer(sam, "Sam")]])
@@ -603,6 +617,22 @@ private final class AskFlowHarness {
     a.flow.ask()
     #expect(a.sends.count == 1 && a.sends[0]["confirm"] as? String == confirmA, "druga zgoda tylko klikiem")
     #expect(sent.count == 1 && sent[0].1 == typed && sent[0].2)
+  }
+
+  @Test func edycjaZaznaczeniaUniewazniaPodgladIChroniInnyWatek() {
+    let a = AskFlowHarness()
+    a.open()
+    a.t.ok("POST outbox/preview", preview("A [redacted:key]", hits: 1))
+    a.type("A abc")
+    a.flow.ask(byKey: true)
+    #expect(a.panel.input.person?.preview?.hits == 1)
+    #expect(a.flow.replaceText("Mój\r\nszkic\u{202E} 🦉", peerId: nora) == "Mój\nszkic 🦉")
+    #expect(a.panel.input.person?.preview == nil && !a.flow.armed)
+    #expect(a.flow.replaceText("inny tekst", peerId: sam) == nil)
+    #expect(a.panel.input.person?.text == "Mój\nszkic 🦉")
+    #expect(a.flow.replaceText("", peerId: nora) == "")
+    #expect(a.panel.input.person?.text == "")
+    #expect(a.previews.count == 1 && a.sends.isEmpty)
   }
 
   /// Klawisze pisania przed staniem pola nie docierają do sekcji Multiplayera (połknięte, żadnego wywołania usługi).

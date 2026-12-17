@@ -37,9 +37,9 @@ public struct WhatsNewItem: Equatable, Sendable, Identifiable {
 }
 
 public enum WhatsNew {
-  /// Bieżący poziom nowości tej wersji aplikacji (3, 4, 5, a 6 = lista Get started). Podnosi go wersja, która ma coś
-  /// nowego do pokazania.
-  public static let currentLevel = 6
+  /// Bieżący poziom nowości tej wersji aplikacji (3, 4, 5, 6 = lista Get started, 7 = „Customize your notch”). Podnosi
+  /// go wersja, która ma coś nowego do pokazania.
+  public static let currentLevel = 7
 
   public static let all: [WhatsNewItem] = [
     WhatsNewItem(level: 3, title: "Advisors for Glauka", text: "Four advisors who give a second opinion from one angle.",
@@ -58,10 +58,12 @@ public enum WhatsNew {
     WhatsNewItem(level: 5, title: "Click Glauka to pick who answers", text: "Hover over her for Write and Speak. Write also has a shortcut, \(GlaukaHotkey.writeDefault.display) by default.", action: nil),
     WhatsNewItem(level: 5, title: "Glauka's card on her left", text: "Her answers and drafts share one surface. With several drafts, ↑↓ picks one and Return sends only that one.", action: nil),
     WhatsNewItem(level: 5, title: "Your list of agents", text: "“this Mac” and a count on top. Click the count to see all agents. Hover a line to follow it.", action: nil),
-    WhatsNewItem(level: 6, title: "Get started", text: "One list of five things to set up, in any order. Each one can be skipped. Reopen it from the menu bar.",
+    WhatsNewItem(level: 6, title: "Get started", text: "One list of \(HubCopy.number(HubStepID.core.count)) things to set up, in any order. Each one can be skipped. Reopen it from the menu bar.",
                  action: HubButton("Open the list", .showList)),
     WhatsNewItem(level: 6, title: "Who to ask", text: "Learn how you work now also writes down who should be asked about what. Nothing is written until you say yes.",
                  action: HubButton("Open Learn", .goTo(.learn))),
+    WhatsNewItem(level: 7, title: CustomizeNotchCopy.stepTitle, text: CustomizeNotchCopy.whatsNew,
+                 action: HubButton(CustomizeNotchCopy.button, .customizeNotch)),
   ]
 
   /// Nowości powyżej obejrzanego poziomu (pusta = okno nie otwiera się samo).

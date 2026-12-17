@@ -118,6 +118,8 @@ struct WidgetWingView: View {
       // przesuwa); niewidoczny nie przyjmuje kliknięć ani podpowiedzi, a klik trafia w pas pod nim.
       PlusBandMark(open: actions.plusOpen())
         .frame(width: WidgetPlusLayout.hit, height: WidgetPlusLayout.hit)
+        // Tryb dopasowania: pierścień pytania 4 i najechanie → pytanie 4 (poza trybem nic).
+        .customizeMark(.plus)
         .contentShape(Rectangle())
         .onTapGesture { actions.plus() }
         .help("New agent")

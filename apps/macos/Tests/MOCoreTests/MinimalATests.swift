@@ -56,6 +56,9 @@ private func working(_ n: Int, prefix: String = "w") -> [WidgetAgent] {
   (0..<n).map { agent("\(prefix)\($0)", "working", last: Double($0 + 1) * 1000) }
 }
 
+/// Ponad godzinę bez ruchu: bezczynny albo skończony jest cichy i od prototypu B stoi pod „Others” (WP-NOTCH-DOPASOWANIE §6.3).
+private let quietAgo = 2 * WidgetQuiet.after
+
 private let q3 = WidgetAgentQuestion(text: "Which test runner?", options: [
   WidgetQuestionOption(label: "Vitest"), WidgetQuestionOption(label: "Jest"), WidgetQuestionOption(label: "Node")])
 
@@ -89,27 +92,29 @@ struct MinimalAGeometryTests {
     }
   }
 
-  /// 2. Narzut listy: bez wiersza tytułu (także przy dwóch Makach), dół 10 pt; ponad pięć wierszy „› Others · N” 34 pt.
+  /// 2. Narzut listy: bez wiersza tytułu (także przy dwóch Makach), dół 10 pt; bez limitu wierszy (prototyp B), więc
+  /// pracujący nie schodzą pod „› Others · N”.
   @Test func narzut() {
     #expect(WidgetLineLayout.listPadTop + WidgetLineLayout.listPadBottom == 10 && WidgetLineLayout.titleBlock == 25)
     for n in 1...12 {
       let b = lines(model(working(n)))
       let l = CGFloat(b.lines.count)
       #expect(b.title == nil)
-      #expect(b.height - 34 * l == (n > 5 ? 44 : 10), "dół 10 pt, „Others” 34 pt")
+      #expect(b.height - 34 * l == 10 && l == CGFloat(n) && b.more == nil, "dół 10 pt, wszyscy na liście")
     }
   }
 
-  /// 3. Wiersz listy 34 pt; 1 / 3 / 5 wierszy → 44 / 112 / 180 pod pasem; 7 i 12 agentów → 5 wierszy i „Others”.
+  /// 3. Wiersz listy 34 pt; 1 / 3 / 5 wierszy → 44 / 112 / 180 pod pasem; 7 i 12 pracujących → 7 i 12 wierszy bez
+  /// „Others” (prototyp B: bez limitu, pod sufitem lista się przewija).
   @Test func linieIWysokosci() {
     #expect(WidgetLineLayout.row == 22 && WidgetLineLayout.listRow == 34)
     #expect(lines(model(working(1))).height == 44)
     #expect(lines(model(working(3))).height == 112)
     #expect(lines(model(working(5))).height == 180 && lines(model(working(5))).more == nil)
     let seven = model(working(7))
-    #expect(lines(seven).height == 214 && lines(seven).lines.count == 5 && lines(seven).more?.count == 2)
+    #expect(lines(seven).height == 248 && lines(seven).lines.count == 7 && lines(seven).more == nil)
     let twelve = model(working(12), others: [])
-    #expect(lines(twelve).height == 214 && lines(twelve).more?.count == 7 && lines(twelve).title == nil)
+    #expect(lines(twelve).height == 418 && lines(twelve).more == nil && lines(twelve).title == nil && !lines(twelve).linesScrolls)
     #expect(WidgetLineLayout.autoHeight == 32)
   }
 
@@ -181,7 +186,8 @@ struct MinimalAGeometryTests {
 
 @Suite("MINIMAL-A · model")
 struct MinimalAModelTests {
-  /// 8. Kolejność pilności: sześć rang i remisy; śledzony nie przeskakuje czekającego.
+  /// 8. Sześć rang pilności (kolor, karta) i kolejność listy z prototypu B: „Newest” po ostatnim ruchu (remis: kolejność
+  /// usługi), „Needs you” najpierw czekających na odpowiedź.
   @Test func pilnosc() {
     let rows = [
       agent("idle", "idle", last: 10_000),
@@ -200,15 +206,14 @@ struct MinimalAModelTests {
     var r3 = WidgetR3Context.twoMacs
     r3.follow = m.follow
     let built = WidgetLines.agentLines(model: m, interaction: WidgetInteraction(), follow: m.follow, r3: r3)
-    // Kolejność listy: czekający na człowieka, pracujący, śledzeni wprost, reszta (w grupie kolejność pilności).
-    #expect(built.candidates.map(\.id) == ["ask1", "ask2", "err", "work1", "work2", "fresh", "older", "seen", "idle"])
-    #expect(built.candidates.map(\.rank) == [0, 0, 1, 3, 3, 2, 2, 4, 5])
-    // Śledzony wprost, który nie pracuje, stoi zaraz za pracującymi.
-    let fm = model(rows, unseen: ["fresh", "older"]) { s in
-      s.follow = WidgetFollowState(items: [WidgetFollowItem(key: "agent:idle", kind: .agent, id: "idle")])
-    }
-    let fb = WidgetLines.agentLines(model: fm, interaction: WidgetInteraction(), follow: fm.follow, r3: r3)
-    #expect(fb.candidates.map(\.id) == ["ask1", "ask2", "err", "work2", "work1", "idle", "fresh", "older", "seen"])
+    // „Newest”: ostatni ruch malejąco, remis „older”/„ask2” w kolejności usługi; rangi bez zmian.
+    #expect(built.candidates.map(\.id) == ["fresh", "older", "ask2", "work2", "work1", "seen", "err", "ask1", "idle"])
+    #expect(built.candidates.map(\.rank) == [2, 2, 0, 3, 3, 4, 1, 0, 5])
+    // „Needs you”: czekający na odpowiedź pierwsi (między sobą też najświeższy), reszta jak „Newest”.
+    var nr3 = r3
+    nr3.layout = NotchLayout(order: .needs)
+    let fb = WidgetLines.agentLines(model: m, interaction: WidgetInteraction(), follow: m.follow, r3: nr3)
+    #expect(fb.candidates.map(\.id) == ["ask2", "ask1", "fresh", "older", "work2", "work1", "seen", "err", "idle"])
     // Demon bez `unseen`: każdy `done` bez wejścia = ranga 2; wejście w terminal = ranga 4.
     let old = model([agent("d", "done")])
     #expect(lines(old).lines.first?.rank == 2)
@@ -217,33 +222,34 @@ struct MinimalAModelTests {
     #expect(lines(old, i).lines.first?.rank == 4)
   }
 
-  /// 9. Najpilniejszych 5, `N`; czekający z Recent i spoza filtra wchodzi (linii superagenta nie ma, §16.3).
+  /// 9. Wszyscy niecisi na liście, pod „Others” tylko cisi; czekający z Recent i spoza filtra wchodzi (linii
+  /// superagenta nie ma, §16.3).
   @Test func najpilniejsze3() {
-    let m = model(working(12) + [agent("r0", "idle"), agent("r1", "idle")], others: ["r0", "r1"])
+    let m = model(working(12) + [agent("r0", "idle", last: quietAgo), agent("r1", "idle", last: quietAgo)], others: ["r0", "r1"])
     let b = lines(m)
-    #expect(b.lines.count == 5 && b.more?.count == 9, "7 + Recent 2")
-    let s = lines(m, r3: WidgetR3Context.twoMacs)
-    #expect(s.lines.count == 5 && s.height == 5 * 34 + 34 + 10)
-    // Czekający z Recent wchodzi do linii.
+    #expect(b.lines.count == 12 && b.more?.count == 2, "cisi z Recent")
+    #expect(b.height == 12 * 34 + 34 + 10 && !b.linesScrolls)
+    // Czekający z Recent wchodzi do linii (karta w swoim miejscu kolejności).
     let rec = model(working(5) + [agent("waits", "needs", question: q3)], others: ["waits"]) { s in
       s.mine?.othersWaiting = ["waits"]
     }
-    #expect(lines(rec).lines.first?.id == "waits")
+    #expect(lines(rec).lines.map(\.id).contains("waits") && lines(rec).inlineCardId == "waits")
     // Spoza filtra z rangą 0–1 wchodzi do linii.
     let f = model([agent("a", "working", project: "p1"), agent("b", "needs", question: q3, project: "p2")]) { s in
       s.filter = WidgetFilterState(projectId: "p1", label: "P1", visible: ["a"])
     }
     var fr = WidgetR3Context.twoMacs
     fr.filterProject = "p1"
-    #expect(lines(f, r3: fr).lines.map(\.id) == ["b", "a"])
+    #expect(lines(f, r3: fr).lines.map(\.id) == ["a", "b"])
   }
 
-  /// 10. „More” wtedy i tylko wtedy, gdy `N > 0`; aktywny filtr, który chowa agentów, daje `N > 0`.
+  /// 10. „Others” wtedy i tylko wtedy, gdy `N > 0` (cisi, ukryci, tło); aktywny filtr, który chowa agentów, daje `N > 0`.
   @Test func moreTylkoGdyN() {
-    for n in 1...7 {
-      let b = lines(model(working(n)))
-      #expect((b.more != nil) == (n > 5))
-      if let more = b.more { #expect(more.count == n - 5 && more.others == "Others · \(n - 5)") }
+    for n in 0...3 {
+      let quiet = (0..<n).map { agent("q\($0)", "done", last: quietAgo) }
+      let b = lines(model(working(7) + quiet))
+      #expect((b.more != nil) == (n > 0) && b.lines.count == 7)
+      if let more = b.more { #expect(more.count == n && more.others == "Others · \(n)") }
     }
     let f = model([agent("a", "working", project: "p1"), agent("b", "working", project: "p2")]) { s in
       s.filter = WidgetFilterState(projectId: "p1", label: "P1", visible: ["a"])
@@ -255,17 +261,17 @@ struct MinimalAModelTests {
     // Brak agentów: „No agents yet.” (32 pt); sami agenci w Recent: sam wiersz „Others · 1” (44 pt). Nigdy tytułu.
     let empty = lines(model([]))
     #expect(empty.lines.first?.sentence == WidgetLines.noAgents && empty.height == 32 && empty.title == nil)
-    let recentOnly = lines(model([agent("r", "idle")], others: ["r"]))
+    let recentOnly = lines(model([agent("r", "idle", last: quietAgo)], others: ["r"]))
     #expect(recentOnly.lines.isEmpty && recentOnly.more?.count == 1 && recentOnly.height == 44 && recentOnly.title == nil)
   }
 
-  /// 11. Widok „More”: widoczni wg pilności, „Recent · n”, „Clear finished” tylko przy `tidyable > 0`, bez chipów < 2 projektów.
+  /// 11. Widok „More”: widoczni wg kolejności listy („Newest”, remis = kolejność usługi), „Recent · n”, „Clear finished” tylko przy `tidyable > 0`, bez chipów < 2 projektów.
   @Test func widokMore() {
-    let rows = [agent("w", "working"), agent("q", "needs", question: q3), agent("old", "idle")]
+    let rows = [agent("w", "working"), agent("q", "needs", question: q3), agent("old", "idle", last: quietAgo)]
     var m = model(rows, others: ["old"], tidy: true) { s in s.mine?.tidyable = 2 }
     var b = lines(m, WidgetInteraction(mode: .more))
     #expect(b.mode == .more)
-    #expect(b.moreView?.rows.map(\.id) == ["q", "w"] && b.moreView?.recent.map(\.id) == ["old"])
+    #expect(b.moreView?.rows.map(\.id) == ["w", "q"] && b.moreView?.recent.map(\.id) == ["old"])
     #expect(b.moreView?.recentTitle == "recent" && b.moreView?.tidyable == 2 && b.moreView?.chips == nil)
     let expected: CGFloat = 0 + 25 + 68 + 25 + 34 + 10
     #expect(b.title?.name == WidgetListTitle.allAgents, "widok wszystkich bez „this Mac”, także przy dwóch Makach")
@@ -598,15 +604,15 @@ struct MinimalAOldDaemonTests {
 
 @Suite("MINIMAL-A · runda poprawek")
 struct MinimalAPoprawkiTests {
-  /// Must 2 (po §16.3 bez linii superagenta): 5 agentów = 5 linii bez „Others”; 6 = 5 linii + „Others · 1”.
+  /// Must 2 (po §16.3 bez linii superagenta, prototyp B bez limitu): 5 agentów = 5 linii, 6 = 6 linii, bez „Others”.
   @Test func pieciuBezMore() {
     let r3 = WidgetR3Context.twoMacs
     let b5 = lines(model(working(5)), r3: r3)
     #expect(b5.lines.count == 5 && b5.more == nil && b5.height == 5 * 34 + 10)
     let plain = lines(model(working(6)))
-    #expect(plain.lines.count == 5 && plain.more?.count == 1)
-    // Jedyny niepokazany jest tylko w Recent (nie czeka): „More · 1” zostaje — Recent żyje w widoku „More”.
-    let rec = lines(model(working(2) + [agent("r0", "idle")], others: ["r0"]), r3: r3)
+    #expect(plain.lines.count == 6 && plain.more == nil)
+    // Jedyny niepokazany jest cichy: „Others · 1” zostaje.
+    let rec = lines(model(working(2) + [agent("r0", "idle", last: quietAgo)], others: ["r0"]), r3: r3)
     #expect(rec.lines.count == 2 && rec.more?.count == 1)
     // Aktywny filtr: „More” zostaje (powrót do „All” o jeden klik).
     let f = model([agent("a", "working", project: "p1"), agent("b", "working", project: "p1"),

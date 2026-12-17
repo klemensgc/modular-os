@@ -11,10 +11,11 @@ private func agent(_ id: String, _ group: String, name: String? = nil, lastActiv
               inPlugin: true)
 }
 
-/// Główna: pracuje, skończył (nieobejrzany), bezczynny, przypięty; Recent: stare pytanie, bezczynny w tle.
+/// Główna: pracuje, skończył (nieobejrzany), bezczynny, przypięty; Recent usługi: stare pytanie, bezczynny od dwóch
+/// godzin (cichy, więc od prototypu B jedyny pod „Others”; stare pytanie czeka, więc stoi na liście).
 private func snap(tidy: Bool = true) -> AgentsSnapshot {
   let rows = [agent("work", "working"), agent("done", "done"), agent("idle", "idle"), agent("pin", "idle"),
-              agent("oldq", "needs"), agent("bg", "idle")]
+              agent("oldq", "needs"), agent("bg", "idle", lastActive: 1_000_000 - 2 * WidgetQuiet.after)]
   var s = AgentsSnapshot(now: 1_000_000, watched: [], alarms: [], agents: rows)
   var m = WidgetMine(visible: ["done", "work", "idle", "pin"], others: ["oldq", "bg"], pins: ["pin": WidgetPin(pinned: true)])
   if tidy {
@@ -52,7 +53,7 @@ struct SprzatanieKontraktTests {
   }
 }
 
-/// Widok „More” (MINIMAL-A §4.4): pełna lista wg pilności, Recent, „Clear finished”.
+/// Widok „More” (MINIMAL-A §4.4): pełna lista w kolejności listy, Recent (cisi), „Clear finished”.
 private func more(_ s: AgentsSnapshot, _ i: WidgetInteraction = WidgetInteraction()) -> WidgetMoreView? {
   WidgetLines.body(model: WidgetModel(snapshot: s), interaction: WidgetInteraction(mode: .more, tabHover: nil).with(i),
                    link: .up, follow: nil, r3: WidgetR3Context(), keepOpen: false).moreView
@@ -70,8 +71,8 @@ private extension WidgetInteraction {
 struct SprzatanieListaTests {
   @Test func recentStareIClose() throws {
     let b = try #require(more(snap()))
-    #expect(b.rows.map(\.id) == ["done", "work", "pin", "idle"], "pilność; remis: śledzony (przypięty) pierwszy")
-    #expect(b.recent.map(\.id) == ["oldq", "bg"])
+    #expect(b.rows.map(\.id) == ["pin", "done", "work", "idle", "oldq"], "remis ruchu: śledzony (przypięty) pierwszy")
+    #expect(b.recent.map(\.id) == ["bg"])
     let all = Dictionary(uniqueKeysWithValues: (b.rows + b.recent).map { ($0.id, $0) })
     #expect(all["oldq"]?.faded == true && all["bg"]?.faded == false)
     #expect(all["pin"]?.row?.canDismiss == false, "przypiętego nie da się schować")
@@ -84,8 +85,8 @@ struct SprzatanieListaTests {
     var i = WidgetInteraction()
     i.dismissed = ["done", "bg", "pin"]
     let b = try #require(more(snap(), i))
-    #expect(b.rows.map(\.id) == ["work", "pin", "idle"], "przypięty nie znika nawet przy lokalnym schowaniu")
-    #expect(b.recent.map(\.id) == ["oldq"])
+    #expect(b.rows.map(\.id) == ["pin", "work", "idle", "oldq"], "przypięty nie znika nawet przy lokalnym schowaniu")
+    #expect(b.recent.isEmpty)
     #expect(b.tidyable == 1, "dwa schowane lokalnie już się nie liczą")
   }
 

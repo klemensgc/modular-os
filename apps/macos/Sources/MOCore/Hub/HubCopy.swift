@@ -21,6 +21,7 @@ public enum HubCopy {
   public static let tryAgain = "Try again", stop = "Stop", close = "Close", gotIt = "Got it"
 
   // nazwy kroków (pasek)
+  public static let stepNotch = CustomizeNotchCopy.stepTitle
   public static let stepConnect = "Connect your agents", stepGlauka = "Meet Glauka", stepLearn = "Learn how you work"
   public static let stepAdvisors = "Pick your advisors", stepTry = "Try this now", stepPhone = "Phone"
   public static let stepSecrets = "Secrets", stepObsidian = "Obsidian", stepThisMac = "This Mac", stepWhatsNew = "What's new"
@@ -109,7 +110,8 @@ public enum HubCopy {
   // Connect (zmiany)
   public static let connectNext = "Next: meet Glauka, 1 minute. Every step can be skipped, and " + windowTitle + " keeps your place."
   /// Bez Claude Code „Continue” omija Glaukę i prowadzi do Learn.
-  public static let connectNextLearn = "Next: learn how you work, 1 minute. Every step can be skipped, and " + windowTitle + " keeps your place."
+  /// Pod „Continue” po pierwszej kropce: następna pozycja listy to „Customize your notch” (WP-NOTCH-DOPASOWANIE §8.5).
+  public static let connectNextNotch = "Next: customize your notch, four quick questions. Every step can be skipped, and " + windowTitle + " keeps your place."
   public static let takeTour = "Take the tour · 1 min"
   public static let undo = "Undo"
   public static let hooksOutdatedLead = "modularOS changed in the last update. Update the connection so new sessions keep reporting."
@@ -345,9 +347,14 @@ public enum HubCopy {
   public static let whatsNewTitle = "What's new in modularOS"
   /// „This update added four things. …” — liczba z pokazanej listy (po beta.4 → beta.5 cztery, po starszej wersji więcej).
   public static func whatsNewLead(_ n: Int) -> String {
-    let words = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
-    let what = n == 1 ? "one thing" : "\(n < words.count ? words[n] : String(n)) things"
+    let what = n == 1 ? "one thing" : "\(number(n)) things"
     return "This update added \(what). None of them is required. Your widget works as before."
+  }
+
+  /// Liczba słowem do dwunastu („six”), wyżej cyframi.
+  public static func number(_ n: Int) -> String {
+    let words = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
+    return n >= 0 && n < words.count ? words[n] : String(n)
   }
   public static let whatsNewSilent = "One thing changed without asking. ⌥G now shows or hides Glauka."
 

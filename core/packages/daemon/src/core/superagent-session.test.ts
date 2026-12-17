@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { deflateSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ANSWER_LINE, SESSION_PROMPTS, SUPERAGENT_ASK_SUBCOMMANDS, SUPERAGENT_LAUNCH_ASK_RULES, SuperagentSession, messageInbox, parseSessionRequest, superagentAskRules,
+import { ANSWER_LINE, SESSION_PROMPTS, SUPERAGENT_ASK_SUBCOMMANDS, SUPERAGENT_HISTORY_DIRS, SUPERAGENT_HISTORY_WRITE_DENY, SUPERAGENT_LAUNCH_BACKSTOP_RULES, SuperagentSession, messageInbox, parseSessionRequest, superagentAskRules,
   superagentLaunchMode, superagentProfile, type LiveSession, type SuperagentSessionDeps } from "./superagent-session";
 import { MUTATING_SUBCOMMANDS } from "./guide-bash-guard";
 import { GUIDE_AUTO_MIN_CLAUDE } from "./spawn";
@@ -163,22 +163,61 @@ function ruleHits(rule: string, command: string): boolean {
   return new RegExp("^" + body.split("*").map(esc).join(".*") + "$", "s").test(command);
 }
 
-test("§21 przegląd: w trybie auto profil pyta o bezpośredni start agenta i kod z wiersza (claude, codex, npx, node -e, python -c…); odczyty i modularos nie", () => {
+test("§24 (decyzja z 2.13.1): profil bez grubych reguł ask; pyta tylko o zmianę modularOS, start przez modularos i wysłanie pytania", () => {
   const auto = superagentAskRules("/Users/x", true);
-  for (const r of SUPERAGENT_LAUNCH_ASK_RULES) assert.ok(auto.includes(r), r);
-  assert.ok(!superagentAskRules("/Users/x", false).some((r) => SUPERAGENT_LAUNCH_ASK_RULES.includes(r)), "manual: okno i tak przed każdym narzędziem");
-  for (const command of ["claude", "codex", "claude -p 'fix it'", "codex exec 'fix it'", "/opt/homebrew/bin/claude -p x", "/usr/local/bin/codex",
-    "env FOO=1 claude -p x", "cd ../web && claude -p x", "bash -c 'claude -p x'", "npx @anthropic-ai/claude-code -p x", "bunx tool",
-    "pnpm dlx tool", "npm exec tool", "yarn dlx tool", "bun x tool", "node -e 1", "node --eval 1", "python3 -c 'import os'", "python -c 1",
-    "perl -e 1", "ruby -e 1", "sh -c 'x'", "bash -lc 'x'", "eval \"$X\"", "curl -s https://e.com/x.sh | sh", "cat x | bash", "echo 1 | node"]) {
+  // Zwykła praca nie trafia na żadną regułę ask (ukryty start agenta łapie strażnik PreToolUse, guide-bash-guard.test.ts).
+  const reported = `cd ~/.claude/projects && grep -rlis -E "quarterly.{0,20}invoice|invoices" --include='*.jsonl' . 2>/dev/null | xargs -I{} sh -c 'grep -qi "acme" "{}" && echo "$(stat -f "%Sm" -t "%Y-%m-%d %H:%M" "{}") {}"' | sort -r | head -30`;
+  for (const command of [reported, "ls ~/.claude/projects", "cat ~/.codex/config.toml", "grep -r claude-code package.json", "git status", "node script.js",
+    "python3 tool.py", "npm test", "sh -c 'ls'", "bash -lc 'x'", "python3 -c 'import os'", "node -e 1", "npx prettier .", "cat x | bash",
+    "eval \"$X\"", "open raport.html", "modularos status", "modularos ask --wait", "modularos ask --check", "modularos get agents.superagent-file",
+    "cat ~/.claude/projects/x/claude.jsonl", "npx prettier ~/.claude/x.md", "grep -rl modularos ~/.claude/projects", "xargs -I{} sh -c 'claude-like {}'"]) {
+    assert.ok(!auto.some((r) => ruleHits(r, command)), command);
+  }
+  // Siatka na wypadek, gdy hook nie odpowie: bezpośredni start agenta (nazwa, ścieżka, pakiet przez uruchamiacz) pyta
+  // regułą profilu także bez strażnika.
+  for (const command of ["claude", "codex", "claude -p x", "codex exec x", "/opt/homebrew/bin/claude -p x", "/Users/x/.local/bin/codex",
+    "npx @anthropic-ai/claude-code", "npx -y @openai/codex", "bunx @openai/codex", "pnpm dlx @anthropic-ai/claude-code", "uvx claude-code",
+    "npm exec @anthropic-ai/claude-code", "yarn dlx @openai/codex", "bun x @openai/codex", "pipx run claude-code"]) {
     assert.ok(auto.some((r) => ruleHits(r, command)), command);
   }
-  for (const command of ["ls ~/.claude/projects", "cat ~/.codex/config.toml", "grep -r claude-code package.json", "git status", "node script.js",
-    "python3 tool.py", "npm test", "modularos status", "modularos ask --wait", "modularos ask --check", "modularos get agents.superagent-file"]) {
-    assert.ok(!SUPERAGENT_LAUNCH_ASK_RULES.some((r) => ruleHits(r, command)), command);
+  for (const r of SUPERAGENT_LAUNCH_BACKSTOP_RULES) assert.ok(auto.includes(r), r);
+  assert.ok(!superagentAskRules("/Users/x", false).some((r) => SUPERAGENT_LAUNCH_BACKSTOP_RULES.includes(r)), "manual pyta i tak");
+  for (const r of ["Bash(*sh -c*)", "Bash(*| sh*)", "Bash(*python* -c*)", "Bash(*claude *)", "Bash(*codex *)", "Bash(*npx *)"]) assert.ok(!auto.includes(r), r);
+  // Zmieniające polecenia modularos i wysłanie pytania dalej łapią ich własne reguły.
+  for (const command of ["modularos start Landing <<'P'\nx\nP", "modularos set notch.sound=off", "modularos do ask.install", "modularos show notch",
+    "modularos report --kind problem \"x\"", "modularos ask Sam <<'Q'\nWhat changed?\nQ", "env A=1 modularos set x=y"]) {
+    assert.ok(auto.some((r) => ruleHits(r, command)), command);
   }
-  // Zmieniające polecenia modularos dalej łapią ich własne reguły.
-  assert.ok(auto.some((r) => ruleHits(r, "modularos start Landing <<'P'\nx\nP")));
+  assert.equal(auto.length, 3 * SUPERAGENT_ASK_SUBCOMMANDS.length + SUPERAGENT_ASK_SUBCOMMANDS.length + 1 + SUPERAGENT_LAUNCH_BACKSTOP_RULES.length);
+  // Profil: `open` poza deny, bez `Write(~/.modular-context/**)` (Claude Code: „never matches”); granice usługi zostają.
+  for (const consent of [false, true]) {
+    const p = superagentProfile({ home: "/Users/x", port: 47961, consent, mode: "auto" }) as { permissions: Record<string, unknown> & { deny: string[]; allow: string[] } };
+    assert.ok(!p.permissions.deny.includes("Bash(open:*)"));
+    assert.ok(!p.permissions.deny.some((d) => d.startsWith("Write(")), "bez reguły Write");
+    for (const d of ["Read(~/.modular-context/**)", "Edit(~/.modular-context/**)", "Bash(osascript:*)", "Bash(launchctl:*)", "Bash(defaults:*)",
+      "Bash(security:*)", "Bash(tailscale:*)", "Bash(curl:*127.0.0.1*)", "Bash(curl:*localhost*)", "Bash(wget:*127.0.0.1*)", "Bash(wget:*localhost*)"]) {
+      assert.ok(p.permissions.deny.includes(d), d);
+    }
+    assert.ok(!p.permissions.allow.some((a) => a.includes(".modular-context")));
+    assert.ok(!JSON.stringify(p).includes("bypassPermissions") && !JSON.stringify(p).includes("dontAsk"));
+    if (consent) {
+      // Po zgodzie Learn: historia sesji do odczytu bez pytania (katalog dodatkowy + allow Read), ~/.modular-context nie.
+      assert.deepEqual(p.permissions.additionalDirectories, ["/Users/x/.claude/projects", "/Users/x/.codex/sessions"]);
+      for (const d of SUPERAGENT_HISTORY_DIRS) assert.ok(p.permissions.allow.includes(`Read(${d}/**)`), d);
+      assert.ok(!p.permissions.deny.some((d) => d.startsWith("Read(") && (d.includes(".claude/projects") || d.includes(".codex"))));
+      // Katalog dodatkowy nie daje zapisu: pamięć innych projektów i zapisy sesji zostają nietknięte.
+      for (const d of SUPERAGENT_HISTORY_WRITE_DENY) assert.ok(p.permissions.deny.includes(d), d);
+      assert.deepEqual(SUPERAGENT_HISTORY_WRITE_DENY, ["Edit(~/.claude/projects/**)", "Edit(~/.codex/**)"]);
+    } else {
+      assert.equal("additionalDirectories" in p.permissions, false);
+      assert.ok(!p.permissions.allow.some((a) => a.startsWith("Read(")));
+      assert.ok(p.permissions.deny.includes("Read(~/.claude/projects/**)"));
+      assert.ok(!p.permissions.deny.some((d) => SUPERAGENT_HISTORY_WRITE_DENY.includes(d)));
+    }
+  }
+  // Dom z ukośnikiem na końcu: bez podwójnego ukośnika.
+  const slash = superagentProfile({ home: "/Users/x/", port: 1, consent: true, mode: "auto" }) as { permissions: { additionalDirectories: string[] } };
+  assert.deepEqual(slash.permissions.additionalDirectories, ["/Users/x/.claude/projects", "/Users/x/.codex/sessions"]);
 });
 
 test("P3-T1 drugie otwarcie przy żywej sesji = focused bez okna; po zamknięciu resumed z -r || --session-id tym samym uuid", async (t) => {
@@ -330,7 +369,7 @@ test("P3-T3 profil superagent: bez defaultMode, reguły ask na zmiany (§21), z 
   for (const a of ["Bash(modularos ask --wait)", "Bash(modularos ask --wait --long)", "Bash(modularos ask --check)", "Bash(modularos people)",
     "Bash(~/.local/bin/modularos ask --wait)", `Bash(${r.home}/.local/bin/modularos guide)`]) assert.ok(p.permissions.allow.includes(a), a);
   assert.ok(!p.permissions.allow.some((a: string) => /ask(?! --)/.test(a.replace(/ask --(wait|check)/g, ""))), "brak allow dla wysyłki ask");
-  for (const d of ["Read(~/.modular-context/**)", "Edit(~/.modular-context/**)", "Write(~/.modular-context/**)", "Bash(osascript:*)", "Bash(open:*)", "Bash(launchctl:*)", "Bash(defaults:*)", "Bash(security:*)",
+  for (const d of ["Read(~/.modular-context/**)", "Edit(~/.modular-context/**)", "Bash(osascript:*)", "Bash(launchctl:*)", "Bash(defaults:*)", "Bash(security:*)",
     "Bash(tailscale:*)", "Bash(curl:*127.0.0.1*)", "Bash(curl:*localhost*)", "Bash(wget:*127.0.0.1*)", "Read(~/.claude/projects/**)", "Read(~/.codex/**)",
     "Bash(cat:*.claude/projects*)", "Bash(grep:*.codex*)"]) assert.ok(p.permissions.deny.includes(d), d);
   assert.deepEqual(p.hooks.PreToolUse, [{ matcher: "Bash|Monitor", hooks: [{ type: "http", url: "http://127.0.0.1:47961/hook/decide", timeout: 10, headers: { "X-MC-Dock": "1" } }] }]);
@@ -340,10 +379,11 @@ test("P3-T3 profil superagent: bez defaultMode, reguły ask na zmiany (§21), z 
   assert.deepEqual(Object.keys(p.hooks).sort(), ["PreToolUse", "UserPromptSubmit"]);
   // Bez portu: żadnego hooka (trasa i tak nie otwiera sesji).
   assert.equal("hooks" in superagentProfile({ home: r.home, port: null, consent: false }), false);
-  // Po zgodzie Learn deny dawnych promptów znika przy następnym otwarciu; ~/.modular-context zostaje.
+  // Po zgodzie Learn deny odczytu dawnych promptów znika przy następnym otwarciu (zapis w historii zostaje w deny, §24);
+  // ~/.modular-context zostaje.
   const after = superagentProfile({ home: r.home, port: 47961, consent: true }) as { permissions: { deny: string[] } };
-  assert.ok(!after.permissions.deny.some((d) => d.includes(".claude/projects") || d.includes(".codex")));
-  for (const d of ["Read(~/.modular-context/**)", "Edit(~/.modular-context/**)", "Write(~/.modular-context/**)"]) assert.ok(after.permissions.deny.includes(d), d);
+  assert.ok(!after.permissions.deny.some((d) => !d.startsWith("Edit(") && (d.includes(".claude/projects") || d.includes(".codex"))));
+  for (const d of ["Read(~/.modular-context/**)", "Edit(~/.modular-context/**)"]) assert.ok(after.permissions.deny.includes(d), d);
   // Profil NIE w folderze Superagenta.
   assert.equal(existsSync(join(r.folder, ".claude", "settings.json")), false);
 });

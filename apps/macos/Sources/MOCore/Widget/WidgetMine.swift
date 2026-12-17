@@ -103,6 +103,11 @@ public struct WidgetAgentQuestion: Equatable, Sendable {
   public var stepAnswer: WidgetAnswerValue?
   /// Każda część ma już odpowiedź w szkicu (ostatnia część po dyktowaniu: karta pokazuje „Send”).
   public var draftComplete = false
+  /// Pole własnej odpowiedzi (decyzja 1, 2.13.0): tekst bieżącej części tak, jak stoi w polu (bufor pisania albo tekst
+  /// zapisany w szkicu; nil = brak) i czy człowiek w nim teraz pisze. Ustawia `WidgetLines` z `WidgetInteraction`;
+  /// nie wchodzi w tożsamość karty (pisanie nie uzbraja karty od nowa).
+  public var fieldText: String?
+  public var fieldEditing = false
 
   public init(text: String, options: [WidgetQuestionOption] = [], multi: Bool = false, requestId: String? = nil,
               steps: Int = 1, terminal: Bool = false, parts: [WidgetQuestionPart] = []) {
@@ -124,6 +129,16 @@ public struct WidgetAgentQuestion: Equatable, Sendable {
   /// Pytanie z opcjami, na które odpowiada się w terminalu (okno oddane przez usługę albo kilka pytań ze starej usługi,
   /// bez części): karta pokazuje je do przeczytania, opcje bez przycisków i jeden gest do terminala tej sesji.
   public var inTerminal: Bool { !options.isEmpty && (terminal || (steps > 1 && !multiPart)) }
+  /// Karta ma pole „Type your own answer…”: da się odpowiedzieć z karty, a usługa trzyma decyzję (`requestId`) — każda
+  /// część pytania wieloczęściowego i pytanie jednoczęściowe. Bez pola przy terminalu, zgodzie i starej usłudze.
+  public var fieldShown: Bool { answerable && requestId != nil }
+  /// Odpowiedź może czekać w szkicu (`WidgetQuestionDraft`): pytanie wieloczęściowe albo jednoczęściowe z polem.
+  public var draftable: Bool { multiPart || (steps <= 1 && fieldShown) }
+  /// Tekst z pola po przycięciu (pusty = nil).
+  public var fieldWords: String? {
+    guard let t = fieldText?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+    return t
+  }
 }
 
 /// Prośba o pozwolenie (D9: „Allow / Deny” z pełnym poleceniem na widoku).

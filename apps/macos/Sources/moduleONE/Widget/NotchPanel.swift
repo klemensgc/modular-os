@@ -43,6 +43,12 @@
 // Obsłużone zdarzenie nie trafia do SwiftUI.
 // W trakcie przeciągania (`gestureActive`) panel nie przepuszcza kliknięć (kursor bywa nad wcięciem, poza skorupą),
 // a najechanie jest zamrożone — zwinięty widget się nie rozwija, rozwinięty się nie zwija.
+//
+// Klawiatura (2.13.0, WP-NOTCH-DOPASOWANIE §3.4): panel przyjmuje ją wyłącznie na czas pisania w polu — „+” albo pole
+// własnej odpowiedzi w karcie pytania. Ile, liczy kontroler (`WidgetKeyboardNeed`); panel tylko wykonuje
+// (`acceptsKeys`). W trakcie pisania w karcie panel zgłasza kliknięcia (w polu tekstowym albo obok,
+// `onFieldPointer`) i utratę statusu okna kluczowego (`onResignKey`), a Return połyka (`swallowsReturn`): Enter, ⌘↵
+// i ⇧↵ niczego nie wysyłają. Klawiaturę zawsze oddaje `releaseKey()`; nigdy `NSApp.activate`.
 import AppKit
 import MOCore
 
@@ -74,7 +80,7 @@ final class NotchPanel: NSPanel {
   init() {
     super.init(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: [.borderless, .nonactivatingPanel],
                backing: .buffered, defer: true)
-    collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+    collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .stationary, .ignoresCycle, .fullScreenAuxiliary]
     hidesOnDeactivate = false
     isMovable = false
     isMovableByWindowBackground = false
@@ -100,11 +106,21 @@ final class NotchPanel: NSPanel {
   private var mouseMonitors: [Any] = []
 
   override func sendEvent(_ event: NSEvent) {
+    // Pole karty: wciśnięcie przed SwiftUI (w polu tekstowym czy obok), puszczenie po nim (akcja przycisku już poszła).
+    if acceptsKeys, event.type == .leftMouseDown {
+      onFieldPointer?(true, inTextField(event))
+    }
+    if event.type == .leftMouseUp, onFieldPointer != nil {
+      DispatchQueue.main.async { [weak self] in self?.onFieldPointer?(false, false) }
+    }
     switch event.type {
     case .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown:
       if let g = onGesture, g(event, NSEvent.mouseLocation) { return }
     case .keyDown:
-      // Pole „+” (nowy agent) jest otwarte: klawisze idą do pola tekstowego zwykłą drogą.
+      // Pole karty: Return (także z ⌘ i ⇧) nic nie wysyła i nic nie zatwierdza; tylko kończenie kompozycji IME idzie
+      // do pola.
+      if acceptsKeys, swallowsReturn, event.keyCode == 36 || event.keyCode == 76, !composing { return }
+      // Pole „+” (nowy agent) albo pole karty: klawisze idą do pola tekstowego zwykłą drogą.
       if acceptsKeys { break }
       // Panel nie bierze klawiatury, więc system klawiszy tu nie przysyła. Gdyby klawisz tu trafił, idzie trasą
       // rozłożonej karty (`OpenLineKeys`), z tymi samymi strażnikami co klik, i nie przechodzi dalej.
@@ -121,9 +137,34 @@ final class NotchPanel: NSPanel {
 
   /// Klawisz podany panelowi (wątek główny); true = obsłużony.
   var onKey: ((NSEvent) -> Bool)?
+  /// Pole karty: wciśnięcie (`true`, czy w polu tekstowym) i puszczenie przycisku myszy (`false`).
+  var onFieldPointer: ((_ down: Bool, _ inText: Bool) -> Void)?
+  /// Panel przestał być oknem kluczowym (klik w inną aplikację, schowanie).
+  var onResignKey: (() -> Void)?
+  /// W trakcie pisania w polu karty: Return połykany.
+  var swallowsReturn = false
 
-  /// Wyłącznie na czas pola „+” (nowy agent): panel może przyjąć klawiaturę, nie aktywując aplikacji (panel
-  /// nieaktywujący). Poza polem panel nigdy nie jest kluczowy i nie kradnie fokusu.
+  /// Punkt zdarzenia trafia w pole tekstowe (pole karty albo „+”, także w jego edytor).
+  private func inTextField(_ event: NSEvent) -> Bool {
+    guard let root = contentView else { return false }
+    var v = root.hitTest(root.convert(event.locationInWindow, from: nil))
+    while let x = v {
+      if x is NSText || x is NSTextField { return true }
+      v = x.superview
+    }
+    return false
+  }
+
+  /// Edytor pola ma niezatwierdzoną kompozycję (IME): Return ją kończy, nie wysyła.
+  private var composing: Bool { (firstResponder as? NSTextView)?.hasMarkedText() ?? false }
+
+  override func resignKey() {
+    super.resignKey()
+    onResignKey?()
+  }
+
+  /// Wyłącznie na czas pisania w polu („+” albo pole karty; liczy `WidgetKeyboardNeed`): panel może przyjąć klawiaturę,
+  /// nie aktywując aplikacji (panel nieaktywujący). Poza polem panel nigdy nie jest kluczowy i nie kradnie fokusu.
   var acceptsKeys = false {
     didSet {
       guard acceptsKeys != oldValue else { return }
@@ -143,7 +184,7 @@ final class NotchPanel: NSPanel {
 
   /// Ustawia ramkę panelu i skorupę docelową (pole myszy). `panelFrame` może być większy niż skorupa + uszy:
   /// przy zwijaniu panel zostaje duży, aż SwiftUI skończy animację kształtu (`WidgetController`).
-  func apply(panelFrame: CGRect, shellFrame: CGRect, cornerRadius: CGFloat, ear: CGFloat) {
+  func apply(panelFrame: CGRect, shellFrame: CGRect, cornerRadius: CGFloat, ear: CGFloat, camera: CGRect? = nil) {
     if frame != panelFrame {
       let grew = panelFrame.height > frame.height
       setFrame(panelFrame, display: false)
@@ -158,21 +199,21 @@ final class NotchPanel: NSPanel {
         }
       }
     }
-    shell.layout(shell: shellFrame.offsetBy(dx: -panelFrame.minX, dy: -panelFrame.minY), radius: cornerRadius, ear: ear)
+    shell.layout(shell: shellFrame.offsetBy(dx: -panelFrame.minX, dy: -panelFrame.minY), radius: cornerRadius, ear: ear,
+                 camera: camera?.offsetBy(dx: -panelFrame.minX, dy: -panelFrame.minY))
     updateMouse(sync: true)
   }
 
-  func show() {
-    guard !isVisible else { return }
+  func show(raise: Bool = false) {
+    guard raise || !isVisible || !isOnActiveSpace else { return }
     stageFrontRegardless()
     installMouseMonitors()
     updateMouse(sync: true)
   }
 
   func hide() {
-    guard isVisible else { return }
     removeMouseMonitors()
-    orderOut(nil)
+    if isVisible { orderOut(nil) }
     shell.resetHover()
     gate.exit()
     dwellItem?.cancel()
@@ -182,6 +223,12 @@ final class NotchPanel: NSPanel {
   /// Skorupa docelowa w układzie ekranu (pole myszy).
   var shellOnScreen: CGRect { shell.shellRect.offsetBy(dx: frame.minX, dy: frame.minY) }
 
+  /// Ta sama strefa dla ruchu, oczekiwania na postój i kliknięć. Ramka okna obejmuje też obie
+  /// części paska obok kamery, ale mysz nad nimi należy do systemu.
+  func mouseArea(contains point: CGPoint) -> Bool {
+    shell.mouseArea(contains: convertPoint(fromScreen: point))
+  }
+
   /// Kursor nad korpusem skorupy → panel bierze mysz; poza nim → przepuszcza kliknięcia (pasek menu pod spodem).
   /// Najechanie uzgadnia tylko przy przełączeniu (albo `sync`: zmiana ramki, pokazanie) — resztę robi obszar śledzenia.
   func updateMouse(sync: Bool = false) {
@@ -189,9 +236,7 @@ final class NotchPanel: NSPanel {
     let waiting = gate.hold != .none
     let moved = gate.sample(p, now: NotchPanel.nowMs())
     // R3 S1: w trakcie przeciągania panel trzyma mysz (kursor bywa nad wcięciem, poza skorupą).
-    let inside = isVisible
-      && (gestureActive || NotchGeometry.shellContains(p, shell: shellOnScreen, radius: shell.cornerRadius)
-          || (shell.bumpRect.map { $0.offsetBy(dx: frame.minX, dy: frame.minY).contains(p) } ?? false))
+    let inside = isVisible && (gestureActive || mouseArea(contains: p))
     let flip = ignoresMouseEvents == inside
     if flip { ignoresMouseEvents = !inside }
     // R2: strefa wyłączona z rozwijania (kropki tabów w spoczynku, D4) zmienia się w obrębie skorupy, więc przy
@@ -229,7 +274,7 @@ final class NotchPanel: NSPanel {
   }
 
   private func reconsiderEntry(at p: CGPoint) {
-    let inside = NotchGeometry.shellContains(p, shell: shellOnScreen, radius: shell.cornerRadius)
+    let inside = mouseArea(contains: p)
     if gate.reconsider(inside: inside, shell: shellOnScreen, strip: bandHeight, expanded: shellExpanded,
                        now: NotchPanel.nowMs()) {
       dwellItem?.cancel()
@@ -249,8 +294,7 @@ final class NotchPanel: NSPanel {
       guard let self else { return }
       self.dwellItem = nil
       let p = NSEvent.mouseLocation
-      guard self.isVisible, !self.gestureActive,
-            NotchGeometry.shellContains(p, shell: self.shellOnScreen, radius: self.shell.cornerRadius) else {
+      guard self.isVisible, !self.gestureActive, self.mouseArea(contains: p) else {
         self.gate.exit()
         return
       }
@@ -312,10 +356,17 @@ final class NotchShellView: NSView {
     return CGRect(x: shellRect.minX + (shellRect.width / 2).rounded() - d / 2, y: shellRect.minY - bumpBelow,
                   width: d, height: bumpBelow)
   }
-  /// Punkt (układ widoku) w skorupie albo w garbie.
-  func mouseArea(contains p: CGPoint) -> Bool { shellRect.contains(p) || (bumpRect?.contains(p) ?? false) }
+  /// Układ widoku, y w górę. Od kamery do panelu można przejechać bez opuszczania widgetu.
+  func mouseArea(contains p: CGPoint) -> Bool {
+    if let c = cameraRect, p.y >= c.minY {
+      return p.x >= c.minX && p.x < c.maxX && p.y <= c.maxY
+    }
+    return NotchGeometry.shellContains(p, shell: shellRect, radius: radius, roundTop: cameraRect != nil)
+      || (bumpRect?.contains(p) ?? false)
+  }
 
   private(set) var shellRect: CGRect = .zero
+  private var cameraRect: CGRect?
   var cornerRadius: CGFloat { radius }
   private var radius: CGFloat = 14
   private var ear: CGFloat = 9
@@ -356,9 +407,10 @@ final class NotchShellView: NSView {
   override var isFlipped: Bool { false }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-  func layout(shell: CGRect, radius: CGFloat, ear: CGFloat) {
-    guard shell != shellRect || radius != self.radius || ear != self.ear else { return }
+  func layout(shell: CGRect, radius: CGFloat, ear: CGFloat, camera: CGRect? = nil) {
+    guard shell != shellRect || radius != self.radius || ear != self.ear || camera != cameraRect else { return }
     shellRect = shell
+    cameraRect = camera
     self.radius = radius
     self.ear = ear
     updateTrackingAreas()
@@ -406,7 +458,10 @@ final class NotchShellView: NSView {
     if let t = tracking { removeTrackingArea(t) }
     tracking = nil
     if shellRect.width > 0, shellRect.height > 0 {
-      let t = NSTrackingArea(rect: bumpRect.map { shellRect.union($0) } ?? shellRect, options: [.mouseEnteredAndExited, .activeAlways], owner: self, userInfo: nil)
+      var bounds = shellRect
+      if let cameraRect { bounds = bounds.union(cameraRect) }
+      if let bumpRect { bounds = bounds.union(bumpRect) }
+      let t = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self, userInfo: nil)
       addTrackingArea(t)
       tracking = t
     }
@@ -414,18 +469,19 @@ final class NotchShellView: NSView {
   }
 
   override func mouseEntered(with event: NSEvent) {
-    if hoverExclusion == nil { report(inside: true) } else { syncHover() }
+    syncHover()
     onPointer?()
   }
 
   override func mouseExited(with event: NSEvent) {
-    report(inside: false)
+    // Po zmianie ramki AppKit potrafi zgłosić wyjście ze starego obszaru już nad nowym.
+    syncHover()
     onPointer?()
   }
 
   override func mouseDown(with event: NSEvent) {
     let p = convert(event.locationInWindow, from: nil)
-    guard shellRect.contains(p) else { return }
+    guard mouseArea(contains: p) else { return }
     report(inside: true)
     onEvent?(.click)
   }

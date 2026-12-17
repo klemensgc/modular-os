@@ -459,7 +459,7 @@ import Testing
     #expect(old.contains("`[from People · <Name>]`, `[from the phone]` or `[from +]`: answer them here.") && !old.contains("from me in People"))
     let upgraded = old.replacingOccurrences(of: "`[from People · <Name>]`", with: "`[from me in People · thread with <Name>]`")
       .replacingOccurrences(of: "or `[from +]`: answer them here.\n", with: "or `[from +]`: answer them here.\n" + bullet)
-    #expect(upgraded == md, "2.10.0 różni się wyłącznie prefiksem i nowym punktem")
+    #expect(upgraded == AgentGuideSkill.claudeMD2101, "2.10.0 różni się od 2.10.1 wyłącznie prefiksem i nowym punktem")
 
     let root = tmp(); defer { try? FileManager.default.removeItem(atPath: root) }
     let src = guideSource(root)
@@ -473,6 +473,30 @@ import Testing
     try AgentGuideSkill.install(source: src, folder: folder, notes: nil)
     #expect(try String(contentsOfFile: folder + "/CLAUDE.md", encoding: .utf8) == md, "tekst sprzed §16 podmieniony")
     // Tekst z 2.10.0 z dopiskiem człowieka to plik człowieka: zostaje.
+    try Data((old + "mine\n").utf8).write(to: URL(fileURLWithPath: folder + "/CLAUDE.md"))
+    try AgentGuideSkill.install(source: src, folder: folder, notes: nil)
+    #expect(try String(contentsOfFile: folder + "/CLAUDE.md", encoding: .utf8) == old + "mine\n")
+  }
+
+  /// WP-SUPERAGENT-CC §24 (2.13.1): punkt o `open` (pliki, foldery, strony) tuż przed ostatnim punktem; stała część
+  /// z 2.10.1–2.13.0 (`claudeMD2101`) jest rozpoznawana i podmieniana, z dopiskiem człowieka zostaje.
+  @Test func claudeMDOpenPlikowIStron() throws {
+    let md = AgentGuideSkill.claudeMD
+    let bullet = "- You can open files, folders and web pages for the person with `open <path>` or `open https://…` (for example\n"
+      + "  an HTML page you made); it shows them in Finder or the browser. Opening Terminal or an app that runs commands\n"
+      + "  needs the person's approval.\n"
+    #expect(md.contains(bullet + "- Never print passwords, keys or tokens."))
+    let old = AgentGuideSkill.claudeMD2101
+    #expect(!old.contains("open <path>"))
+    #expect(old.replacingOccurrences(of: "- Never print passwords", with: bullet + "- Never print passwords") == md)
+
+    let root = tmp(); defer { try? FileManager.default.removeItem(atPath: root) }
+    let src = guideSource(root)
+    let folder = root + "/modularOS-guide"
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    try Data(old.utf8).write(to: URL(fileURLWithPath: folder + "/CLAUDE.md"))
+    try AgentGuideSkill.install(source: src, folder: folder, notes: nil)
+    #expect(try String(contentsOfFile: folder + "/CLAUDE.md", encoding: .utf8) == md, "tekst z 2.10.1–2.13.0 podmieniony")
     try Data((old + "mine\n").utf8).write(to: URL(fileURLWithPath: folder + "/CLAUDE.md"))
     try AgentGuideSkill.install(source: src, folder: folder, notes: nil)
     #expect(try String(contentsOfFile: folder + "/CLAUDE.md", encoding: .utf8) == old + "mine\n")

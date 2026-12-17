@@ -70,6 +70,7 @@ final class SettingsApply {
   static let shared = SettingsApply()
 
   let store: WidgetSettingsStore
+  let visibility: NotchVisibilityStore
   let plugins: Plugins
   var port: () -> Int = { AppConfig.paths.port }
   /// Zapis do usługi (testy podmieniają; domyślnie `LocalHTTP` na porcie usługi z nagłówkiem `X-MC-Dock`).
@@ -91,8 +92,9 @@ final class SettingsApply {
 
   private var observers: [UUID: (SettingsApplied) -> Void] = [:]
 
-  init(store: WidgetSettingsStore = .app, plugins: Plugins? = nil) {
+  init(store: WidgetSettingsStore = .app, plugins: Plugins? = nil, visibility: NotchVisibilityStore = .shared) {
     self.store = store
+    self.visibility = visibility
     self.plugins = plugins ?? Plugins(storage: UserDefaults.standard, widget: store, codexDetected: Plugins.detectCodex)
   }
 
@@ -133,6 +135,11 @@ final class SettingsApply {
   func setWidget(_ on: Bool) {
     onMain()
     store.update { $0.widgetEnabled = on }; log("settings.widget \(on ? 1 : 0)")
+  }
+
+  func setKeepMenuBarClear(_ on: Bool) {
+    onMain()
+    visibility.setKeepMenuBarClear(on)
   }
 
   func setGlaukaCharacter(_ on: Bool) {

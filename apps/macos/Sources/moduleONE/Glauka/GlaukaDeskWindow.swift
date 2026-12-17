@@ -25,6 +25,8 @@ final class GlaukaDeskController: ObservableObject {
   /// Wpis do otwarcia po wczytaniu listy (odnośnik z rozmowy z Glauką).
   var pendingWorkEntry: String?
   let promptsClient: GalleryPromptsClient
+  private enum PromptRead { case search, preview, plan, file }
+  private var pendingReads: [PromptRead: UUID] = [:]
   private var pollTimer: Timer?
   let port: Int
   private let client: GlaukaDeskClient
@@ -354,10 +356,35 @@ final class GlaukaDeskController: ObservableObject {
     main { if case let .failure(f) = r { self.fail(f) }; self.loadPrompts() }
   }
 
+  // Każdy widok ma własne żądanie. Po zmianie zakresu, filtra lub zamknięciu
+  // podglądu nie pokazujemy ani poprzedniej odpowiedzi, ani jej błędu.
+  private func readPrompt(_ view: PromptRead, _ path: String, _ body: [String: Any],
+                          update: @escaping (inout GalleryPromptsModel, [String: Any]) -> Void) {
+    let id = UUID()
+    pendingReads[view] = id
+    promptsClient.call(path, body) { [weak self] result in
+      self?.main { [weak self] in
+        guard let self, self.pendingReads[view] == id else { return }
+        self.pendingReads[view] = nil
+        switch result {
+        case let .success(o): update(&self.prompts, o)
+        case let .failure(f): self.fail(f)
+        }
+      }
+    }
+  }
+
+  private func changePrompts(_ path: String, _ body: [String: Any]) {
+    promptsClient.call(path, body) { [weak self] in self?.after($0) }
+  }
+
   var promptsActions: GalleryPromptsActions {
-    GalleryPromptsActions(
+    let displayedPlan = prompts.plan, displayedScope = prompts.vaultScope
+    return GalleryPromptsActions(
       allow: { [weak self] excluded in
         guard let self else { return }
+        self.pendingReads[.preview] = nil
+        self.prompts.preview = nil
         log("glauka.prompts consent click excluded=\(excluded.count)")
         self.promptsClient.call(GalleryPromptsClient.promptsPath, ["op": "consent", "excluded": Array(excluded).sorted()]) { r in
           if case .success = r {
@@ -366,34 +393,37 @@ final class GlaukaDeskController: ObservableObject {
         }
       },
       collect: { [weak self] mode in
-        self?.promptsClient.call(GalleryPromptsClient.promptsPath, ["op": "start", "mode": mode]) { self?.after($0) }
+        self?.changePrompts(GalleryPromptsClient.promptsPath, ["op": "start", "mode": mode])
       },
-      cancel: { [weak self] in self?.promptsClient.call(GalleryPromptsClient.promptsPath, ["op": "cancel"]) { self?.after($0) } },
+      cancel: { [weak self] in self?.changePrompts(GalleryPromptsClient.promptsPath, ["op": "cancel"]) },
       deleteAll: { [weak self] in
         let a = NSAlert()
         a.messageText = "Delete your collected prompts?"
         a.informativeText = "Removes the collection from Glauka's folder and switches Recent off. Your sessions are not touched."
         a.addButton(withTitle: "Delete"); a.addButton(withTitle: "Cancel")
         guard Modals.run(a, .glaukaDeletePrompts) == .alertFirstButtonReturn else { return }
-        self?.promptsClient.call(GalleryPromptsClient.promptsPath, ["op": "delete", "confirm": true]) { self?.after($0) }
+        self?.pendingReads.removeAll()
+        self?.prompts.plan = nil
+        self?.changePrompts(GalleryPromptsClient.promptsPath, ["op": "delete", "confirm": true])
       },
       setRecent: { [weak self] n in
         log("glauka.recent set n=\(n)")
-        self?.promptsClient.call(GalleryPromptsClient.recentPath, ["op": "set", "n": n]) { r in
+        self?.promptsClient.call(GalleryPromptsClient.recentPath, ["op": "set", "n": n]) { [weak self] r in
           self?.main { if case let .failure(f) = r { self?.fail(f) } else { self?.loadRecent() } }
         }
       },
       search: { [weak self] q, src in
         guard let self else { return }
+        if self.prompts.query != q || self.prompts.source != src {
+          self.prompts.results = []
+          self.prompts.total = 0
+        }
         self.prompts.query = q; self.prompts.source = src
         var body: [String: Any] = ["op": "search", "q": q, "limit": 50]
         if let src { body["src"] = src }
-        self.promptsClient.call(GalleryPromptsClient.promptsPath, body) { r in
-          self.main {
-            if case let .success(o) = r, let (items, total) = GalleryPromptsModel.decodeSearch(o) {
-              self.prompts.results = items; self.prompts.total = total
-            } else if case let .failure(f) = r { self.fail(f) }
-          }
+        self.readPrompt(.search, GalleryPromptsClient.promptsPath, body) { model, o in
+          guard let (items, total) = GalleryPromptsModel.decodeSearch(o) else { return }
+          model.results = items; model.total = total
         }
       },
       copyPath: { [weak self] path in
@@ -405,42 +435,48 @@ final class GlaukaDeskController: ObservableObject {
       },
       preview: { [weak self] in
         log("glauka.prompts preview click")
-        self?.promptsClient.call(GalleryPromptsClient.promptsPath, ["op": "preview", "limit": 20]) { r in
-          self?.main { if case let .success(o) = r { self?.prompts.preview = GalleryPromptsModel.decodePreview(o) ?? [] } else if case let .failure(f) = r { self?.fail(f) } }
+        self?.readPrompt(.preview, GalleryPromptsClient.promptsPath, ["op": "preview", "limit": 20]) { model, o in
+          model.preview = GalleryPromptsModel.decodePreview(o) ?? []
         }
       },
       notNow: { [weak self] in
         guard let self else { return }
+        self.pendingReads[.preview] = nil
         self.prompts.consentDeferred.toggle(); self.prompts.preview = nil
         log("glauka.prompts not-now=\(self.prompts.consentDeferred ? 1 : 0)")
       },
       planVault: { [weak self] in
         guard let scope = self?.prompts.vaultScope else { return }
-        self?.promptsClient.call(GalleryPromptsClient.vaultPath, ["op": "plan", "scope": scope]) { r in
-          self?.main { if case let .success(o) = r { self?.prompts.plan = VaultPlan.decode(o) } else if case let .failure(f) = r { self?.fail(f) } }
+        self?.readPrompt(.plan, GalleryPromptsClient.vaultPath, ["op": "plan", "scope": scope]) { model, o in
+          model.plan = VaultPlan.decode(o)
         }
       },
-      setScope: { [weak self] scope in self?.prompts.vaultScope = scope; self?.prompts.plan = nil },
+      setScope: { [weak self] scope in
+        self?.pendingReads[.plan] = nil
+        self?.prompts.plan = nil
+        self?.prompts.vaultScope = scope
+      },
       openFile: { [weak self] rel in
-        self?.promptsClient.call(GalleryPromptsClient.vaultPath, ["op": "read", "rel": rel]) { r in
-          self?.main {
-            if case let .success(o) = r, let t = o["text"] as? String { let x = VaultTree.sections(t); self?.prompts.openFile = (rel, x.state, x.log) }
-            else if case let .failure(f) = r { self?.fail(f) }
-          }
+        self?.readPrompt(.file, GalleryPromptsClient.vaultPath, ["op": "read", "rel": rel]) { model, o in
+          guard let text = o["text"] as? String else { return }
+          let sections = VaultTree.sections(text)
+          model.openFile = (rel, sections.state, sections.log)
         }
       },
-      closeFile: { [weak self] in self?.prompts.openFile = nil },
+      closeFile: { [weak self] in self?.pendingReads[.file] = nil; self?.prompts.openFile = nil },
       pause: { [weak self] in
         log("glauka.vault pause click")
-        self?.promptsClient.call(GalleryPromptsClient.vaultPath, ["op": "cancel"]) { self?.after($0) }
+        self?.changePrompts(GalleryPromptsClient.vaultPath, ["op": "cancel"])
       },
       build: { [weak self] op in
+        guard let self, let displayedPlan, self.prompts.plan == displayedPlan,
+              self.prompts.vaultScope == displayedScope else { return }
         log("glauka.vault \(op) click")
-        let scope = self?.prompts.vaultScope ?? "30d"
-        self?.prompts.plan = nil
-        self?.promptsClient.call(GalleryPromptsClient.vaultPath, ["op": op, "scope": scope]) { self?.after($0) }
+        self.pendingReads[.plan] = nil
+        self.prompts.plan = nil
+        self.changePrompts(GalleryPromptsClient.vaultPath, ["op": op, "scope": displayedScope])
       },
-      apply: { [weak self] in self?.promptsClient.call(GalleryPromptsClient.vaultPath, ["op": "apply"]) { self?.after($0) } },
+      apply: { [weak self] in self?.changePrompts(GalleryPromptsClient.vaultPath, ["op": "apply"]) },
       notes: { [weak self] a in
         guard let self else { return }
         guard let p = self.prompts.notesPaths else { self.prompts.notesNote = .oldService; return }

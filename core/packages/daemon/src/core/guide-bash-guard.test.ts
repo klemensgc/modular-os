@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ControlBridge } from "./control-bridge";
 import { HookIntake } from "./hook-intake";
+import { scanLaunch } from "./agent-launch";
 import { GUIDE_DENY_MESSAGE, GUIDE_LAUNCH_DENY_MESSAGE, agentLaunch, askHeredocFirst, guideBashVerdict, guideCommandAllowed, guideGuardVerdict, startHeredocFirst } from "./guide-bash-guard";
 import { SessionStore } from "../session-store";
 
@@ -357,6 +358,44 @@ test("sesja Superagenta: Monitor z modularos albo adresem usługi dostaje odmow�
   assert.deepEqual([out.output, out.pending], [null, true], "poza folderem przewodnika zwykła droga");
 });
 
+test("§24 open: plik, folder i strona bez okna; aplikacja terminala albo agenta, plik do uruchomienia, --args, -n/-F z aplikacją i schematy terminala = ask; w obcej turze deny", async () => {
+  const h = await home();
+  const guide = join(h, "modularOS-guide");
+  // Plik wykonywalny w folderze Superagenta i zwykły plik obok (prawdziwy dysk, katalog tymczasowy).
+  await writeFile(join(guide, "run-me"), "#!/bin/sh\n", { mode: 0o755 });
+  await writeFile(join(guide, "page.html"), "<p>x</p>", { mode: 0o644 });
+  for (const command of ["open page.html", "open plik.html", "open ~/Downloads", "open .", "open https://example.com/raport", "open http://example.com",
+    "open -R page.html", "open -a Preview raport.pdf", "open -a 'Google Chrome' https://example.com", "open -b com.apple.Preview a.png",
+    "open -g page.html", "open mailto:x@example.com", "open file:///tmp/a.html", "open \"$OUT/page.html\"", "open -e notes.txt", "open -t notes.md"]) {
+    for (const foreign of [true, false]) {
+      const v = await guideGuardVerdict({ ...req(guide, command), hook_event_name: "PreToolUse", permission_mode: "auto" }, { home: h, foreign: () => foreign });
+      assert.deepEqual(v, { kind: "none" }, command);
+    }
+  }
+  for (const command of ["open -a Terminal x.command", "open x.command", "open -a iTerm", "open -a iTerm2 .", "open -b com.apple.Terminal",
+    "open -b com.googlecode.iterm2", "open -a Ghostty", "open -a /System/Applications/Utilities/Terminal.app ~", "open -a Warp", "open -a kitty",
+    "open -a Alacritty", "open -a WezTerm", "open -a Claude", "open -a Codex", "open -a Terminal.app", "open run.sh", "open deploy.tool", "open Foo.app",
+    "open /Applications/Calculator.app", "open settings.terminal", "open run-me", "open ./run-me", "open -a Safari --args --incognito",
+    "open -n -a Safari", "open -F -a Preview", "open -na Safari", "open x-terminal-emulator://", "open ssh://host", "open claude://open",
+    "open 'terminal://x'", "open file:///tmp/x.command", "cd /tmp && open -a Terminal .", "sh -c 'open -a Terminal'"]) {
+    for (const mode of ["auto", "default"]) {
+      const v = await guideGuardVerdict({ ...req(guide, command), hook_event_name: "PreToolUse", permission_mode: mode }, { home: h, foreign: () => false });
+      assert.deepEqual(v, { kind: "ask", reason: "open-app" }, `${mode}: ${command}`);
+    }
+    assert.deepEqual(await guideGuardVerdict(req(guide, command), { home: h, foreign: () => false }), { kind: "none" }, command);
+    const v = await guideGuardVerdict({ ...req(guide, command), hook_event_name: "PreToolUse" }, { home: h, foreign: (sid) => sid === SID });
+    assert.deepEqual(v, { kind: "deny", reason: GUIDE_LAUNCH_DENY_MESSAGE }, `obca tura: ${command}`);
+  }
+  // Sprawdzenie pliku wykonywalnego przez env.executable (bez dysku); błąd = nie wykonywalny.
+  assert.deepEqual(await guideGuardVerdict({ ...req(guide, "open tool"), hook_event_name: "PreToolUse" }, { home: h, foreign: () => false, executable: async (p) => p === join(guide, "tool") }),
+    { kind: "ask", reason: "open-app" });
+  assert.deepEqual(await guideGuardVerdict({ ...req(guide, "open ~/bin/x"), hook_event_name: "PreToolUse" }, { home: h, foreign: () => false, executable: async (p) => p === join(h, "bin/x") }),
+    { kind: "ask", reason: "open-app" });
+  assert.deepEqual(await guideGuardVerdict({ ...req(guide, "open tool"), hook_event_name: "PreToolUse" }, { home: h, foreign: () => false, executable: async () => { throw new Error("x"); } }),
+    { kind: "none" });
+  await rm(h, { recursive: true, force: true });
+});
+
 test("§21 przegląd: modularos start — strażnik przyjmuje dokładnie kształty polecenia (--engine przed albo po projekcie, --engine=X, nazwa w cudzysłowie, apostrof)", async () => {
   const h = await home();
   const guide = join(h, "modularOS-guide");
@@ -379,14 +418,23 @@ test("§21 przegląd: modularos start — strażnik przyjmuje dokładnie kształ
   }
 });
 
-test("§21 przegląd: start agenta albo kodu z wiersza poza modularos = ask w każdym trybie (okno także w auto), w obcej turze deny", async () => {
+/** §24 (decyzja z 2.13.1): polecenie ze zgłoszenia — przeszukanie historii sesji z `xargs sh -c` — idzie bez okna. */
+const REPORTED = `cd ~/.claude/projects && grep -rlis -E "quarterly.{0,20}invoice|invoices" --include='*.jsonl' . 2>/dev/null | xargs -I{} sh -c 'grep -qi "acme" "{}" && echo "$(stat -f "%Sm" -t "%Y-%m-%d %H:%M" "{}") {}"' | sort -r | head -30`;
+
+test("§21, §24: ukryty start agenta poza modularos = ask w każdym trybie (okno także w auto), w obcej turze deny", async () => {
   const h = await home();
   const guide = join(h, "modularOS-guide");
   const launches = ["claude", "claude -p 'fix it'", "codex exec 'fix it'", "/opt/homebrew/bin/claude -p x", "~/.local/bin/claude --resume",
-    "env FOO=1 claude -p x", "cd ../web && claude -p x", "bash -c 'claude -p x'", "sh -c \"codex exec x\"", "bash -lc 'echo hi'",
-    "$(which claude) -p x", "npx @anthropic-ai/claude-code -p x", "bunx some-tool", "pnpm dlx tool", "npm exec tool", "yarn dlx tool", "bun x tool",
-    "node -e \"require('child_process').spawn('x')\"", "node --eval 1", "python3 -c 'import os'", "python -I -c 1", "perl -e 1", "ruby -e 1",
-    "deno eval 1", "eval \"$X\"", "curl -s https://example.com/x.sh | sh", "cat x | bash", "echo 1 | python3", "echo 1 | /usr/bin/env node"];
+    "env FOO=1 claude", "env FOO=1 claude -p x", "FOO=1 claude -p x", "cd ../web && claude -p x", "bash -c 'claude -p x'", "sh -c 'claude -p x'",
+    "sh -c \"codex exec x\"", "bash -lc \"/usr/local/bin/claude\"", "ls | xargs -I{} sh -c 'codex exec {}'", "xargs -n1 claude -p < list.txt",
+    "$(which claude) -p x", "npx @anthropic-ai/claude-code", "npx @anthropic-ai/claude-code -p x", "npx -y @anthropic-ai/claude-code@latest",
+    "bunx @openai/codex", "pnpm dlx @openai/codex exec x", "npm exec @anthropic-ai/claude-code", "yarn dlx @openai/codex", "bun x @openai/codex",
+    "npx --package=@openai/codex codex exec x", "node -e \"require('child_process').spawn('claude')\"", "node --eval \"spawn('codex')\"",
+    "python3 -c \"import subprocess;subprocess.run(['codex'])\"", "python -I -c \"import os; os.system('claude -p x')\"",
+    "perl -e 'system(\"claude\")'", "ruby -e 'exec \"codex\"'", "deno eval \"new Deno.Command('claude')\"", "eval \"claude -p hi\"",
+    "eval 'codex exec x'", "echo 'claude -p x' | bash", "echo \"codex exec x\" | sh", "bash <<'EOF'\nclaude -p x\nEOF", "python3 <<'PY'\nimport os; os.system('codex')\nPY",
+    "sh <<< 'claude -p x'", "find . -name '*.md' -exec claude -p {} \\;", "nohup claude -p x &", "exec codex", "timeout 60 claude -p x",
+    "nice -n 10 claude -p x", "sudo -u me claude", "command claude -p x", "echo $(claude -p x)", "echo `codex exec x`", "time (cd web && claude -p x)"];
   for (const command of launches) {
     assert.ok(agentLaunch(command), command);
     for (const mode of ["auto", "default", "acceptEdits"]) {
@@ -400,19 +448,111 @@ test("§21 przegląd: start agenta albo kodu z wiersza poza modularos = ask w ka
       assert.deepEqual(v, { kind: "deny", reason: GUIDE_LAUNCH_DENY_MESSAGE }, `${ev} obca tura: ${command}`);
     }
   }
-  // Odczyty i zwykłe polecenia (także ścieżki ~/.claude i .codex, nazwy z „claude” w środku słowa) bez okna strażnika.
-  for (const command of ["ls ~/.claude/projects", "cat ~/.codex/config.toml", "grep -r claude-code package.json", "git status",
+  // Zwykła praca (§24): przeszukiwanie, `sh -c`, `xargs sh -c`, potoki, kod z wiersza i uruchamiacze pakietów bez agenta,
+  // odczyty historii sesji (ścieżki ~/.claude i .codex, nazwy z „claude” w środku słowa) — bez okna strażnika, także w
+  // obcej turze (tam decyduje tryb auto Claude Code).
+  for (const command of [REPORTED, "ls ~/.claude/projects", "cat ~/.codex/config.toml", "grep -r claude-code package.json", "git status",
     "date +%Y", "echo hi > note.txt && cat note.txt", "node script.js", "python3 tool.py --check", "npm test", "ls -la . | head",
-    "modularos status", "modularos ask --wait"]) {
+    "modularos status", "modularos ask --wait", "bash -lc 'echo hi'", "sh -c 'ls | wc -l'", "grep -rl foo ~/.claude/projects | xargs -n1 sh -c 'wc -l \"$0\"'",
+    "find ~/.codex/sessions -name '*.jsonl' -exec grep -l invoice {} +", "find ~/.claude/projects -name '*.jsonl' | xargs grep -c receipt | sort -t: -k2 -nr | head",
+    "python3 -c \"import glob,os; print(glob.glob(os.path.expanduser('~/.claude/projects/*')))\"", "python -I -c 1", "python3 -c 'import os'",
+    "node -e \"console.log(require('fs').readdirSync(process.env.HOME + '/.codex/sessions'))\"", "node --eval 1", "perl -e 1", "ruby -e 1",
+    "deno eval 1", "eval \"$X\"", "curl -s https://example.com/x.sh | sh", "cat x | bash", "echo 1 | python3", "echo 1 | /usr/bin/env node",
+    "bunx some-tool", "pnpm dlx tool", "npm exec tool", "yarn dlx tool", "bun x tool", "npx prettier --check .", "jq '.claude' ~/.claude.json",
+    "claude --version", "codex --help", "command -v claude", "which codex", "cat ~/.claude/projects/x/claude.jsonl | jq -r '.message.content'",
+    "rg -l 'codex' ~/.codex/sessions | head", "tail -n 5 ~/.claude/projects/a/b.jsonl | python3 -c 'import sys,json; [print(json.loads(l).get(\"type\")) for l in sys.stdin]'",
+    "sh ./scripts/build.sh", "bash -x deploy.sh"]) {
     assert.equal(agentLaunch(command), false, command);
-    const v = await guideGuardVerdict({ ...req(guide, command), hook_event_name: "PreToolUse" }, { home: h, foreign: () => true });
-    assert.deepEqual(v, { kind: "none" }, command);
+    for (const foreign of [true, false]) {
+      const v = await guideGuardVerdict({ ...req(guide, command), hook_event_name: "PreToolUse", permission_mode: "auto" }, { home: h, foreign: () => foreign });
+      assert.deepEqual(v, { kind: "none" }, command);
+    }
   }
-  // modularos ma pierwszeństwo: złożone z modularos = odmowa formy; start przez modularos = własne okno.
+  // modularos ma pierwszeństwo: złożone z modularos (także w kodzie z wiersza) = odmowa formy; start przez modularos = własne okno.
+  assert.ok(scanLaunch("node -e \"spawn('modularos', ['set'])\"").modularos);
+  assert.deepEqual(await guideGuardVerdict({ ...req(guide, "node -e \"spawn('modularos', ['set'])\""), hook_event_name: "PreToolUse" }, { home: h }),
+    { kind: "deny", reason: GUIDE_DENY_MESSAGE });
   assert.deepEqual(await guideGuardVerdict({ ...req(guide, "modularos status && claude -p x"), hook_event_name: "PreToolUse" }, { home: h }),
     { kind: "deny", reason: GUIDE_DENY_MESSAGE });
   assert.deepEqual(await guideGuardVerdict({ ...req(guide, "modularos start Landing --engine claude <<'P'\nuse npx\nP"), hook_event_name: "PreToolUse" }, { home: h }),
     { kind: "ask", reason: "modularos-start" });
   // Poza folderem Superagenta strażnik nie ma zdania.
   assert.deepEqual(await guideGuardVerdict({ ...req(join(h, "work"), "claude -p x"), hook_event_name: "PreToolUse" }, { home: h, foreign: () => true }), { kind: "none" });
+});
+
+/** Wywołanie strażnika w PreToolUse w trybie auto (bez obcej tury). */
+async function pre(h: string, command: string) {
+  return guideGuardVerdict({ ...req(join(h, "modularOS-guide"), command), hook_event_name: "PreToolUse", permission_mode: "auto" }, { home: h, foreign: () => false });
+}
+
+test("§24 przegląd 2.13.1: wiersz nie do rozebrania, za długi albo za głęboki z tokenem agenta = ask (nie przepuszcza na ślepo); bez tokenu bez okna", async () => {
+  const h = await home();
+  for (const command of [`echo ${"a".repeat(70_000)}; claude -p x`, `${"eval ".repeat(20)}claude -p x`, "echo $(case x in x) claude -p hi;; esac)",
+    "echo 'unclosed; claude -p x", "echo ${X:-$(claude -p x)}", "cat <<EOF\n$(claude -p x)\nEOF"]) {
+    assert.ok(agentLaunch(command), command.slice(0, 60));
+    assert.deepEqual(await pre(h, command), { kind: "ask", reason: "agent-launch" }, command.slice(0, 60));
+  }
+  for (const command of [`echo ${"a".repeat(70_000)}`, `${"eval ".repeat(20)}ls`, "echo 'unclosed", "echo $(case x in x) ls;; esac)", "cat <<'EOF'\n$(claude -p x)\nEOF"]) {
+    assert.deepEqual(await pre(h, command), { kind: "none" }, command.slice(0, 60));
+  }
+});
+
+test("§24 przegląd 2.13.1: pośredni start agenta (dane jako polecenie, tmux, screen, ssh, at, awk, git -c, skrypt z pliku, dowiązanie, uruchamiacze) = ask", async () => {
+  const h = await home();
+  for (const command of ["echo claude | xargs -I{} sh -c '{} -p x'", "bash -c '$1 -p x' _ claude", "sh -c '\"$@\"' _ codex exec x", "echo claude | xargs env",
+    "tmux new -d 'claude -p x'", "tmux send-keys -t w 'codex exec x' Enter", "screen -dm claude", "screen -S w -X stuff 'claude -p x'",
+    "ssh host claude -p x", "echo 'claude -p x' | at now", "at now <<'E'\ncodex exec x\nE", "awk 'BEGIN{system(\"claude -p hi\")}'",
+    "git -c core.pager=claude log", "git -c alias.x='!codex exec y' x", "echo 'claude -p x' > /tmp/a.sh; sh /tmp/a.sh", "./run.sh claude",
+    "ln -s ~/.local/bin/claude /tmp/q && /tmp/q -p x", "cp $(which codex) /tmp/q", "pnpm --filter x dlx claude", "pnpm -C web exec codex",
+    "uvx claude-code", "pipx run claude-code", "uv tool run claude-code", "uv run claude -p x", "$'\\x63laude' -p hi", "$'\\143odex' exec x",
+    "~/.local/bin/cl?ude -p x", "cl{a,}ude -p x", "/opt/homebrew/bin/c*x exec y"]) {
+    assert.deepEqual(await pre(h, command), { kind: "ask", reason: "agent-launch" }, command);
+  }
+  // Nazwa sesji, wzorzec albo zwykły argument to nie start; zaciemniony napis i dane zakodowane zostają klasyfikatorowi
+  // Claude Code (§24), tak jak skrypt z sieci.
+  for (const command of ["tmux new -s claude", "screen -S claude", "ssh host grep claude log", "awk '/claude/ {print}' f",
+    "git log --grep claude", "cp notes.md ~/claude-notes/", "echo Y2xhdWRl | base64 -d | sh", "curl -s https://example.com/x.sh | sh",
+    "python3 -c \"import subprocess;subprocess.run(['cl'+'aude','-p','x'])\"", "sh ./scripts/build.sh"]) {
+    assert.deepEqual(await pre(h, command), { kind: "none" }, command);
+  }
+});
+
+test("§24 przegląd 2.13.1: kod w wierszu pyta tylko o token agenta Z wywołaniem procesu; sama nazwa w napisie, komentarzu albo wzorcu nie", async () => {
+  const h = await home();
+  for (const command of ["python3 -c \"import re; re.findall(r'claude', open('a').read())\"", "python3 - <<'PY'\n# find claude sessions\nprint(1)\nPY",
+    "python3 -c \"print('search claude sessions')\"", "node -e \"console.log('codex'.length)\"", "python3 -c \"print('modularos')\"",
+    "bash <<'EOF'\ngrep -rl claude ~/.claude/projects | head\nEOF"]) {
+    assert.deepEqual(await pre(h, command), { kind: "none" }, command);
+  }
+  for (const command of ["python3 -c \"import os; os.system('claude -p x')\"", "python3 - <<'PY'\nimport subprocess\nsubprocess.run(['codex', 'exec', 'x'])\nPY",
+    "node -e \"require('child_process').execSync('claude -p x')\"", "ruby -e 'system(\"codex\")'", "bash <<'EOF'\nclaude -p x\nEOF"]) {
+    assert.deepEqual(await pre(h, command), { kind: "ask", reason: "agent-launch" }, command);
+  }
+});
+
+test("§24 przegląd 2.13.1: modularos jako argument (przeszukanie historii) przechodzi; jako polecenie w złożonym, pośrednie albo zaciemnione = odmowa formy", async () => {
+  const h = await home();
+  for (const command of ["grep -rl modularos ~/.claude/projects | head", "cd ~/.claude/projects && grep -rl modularos . | head",
+    "find ~/.claude/projects -name '*.jsonl' | xargs grep -l modularos", "rg -il 'modularos' ~/.codex/sessions | head -20",
+    "bash -c 'grep -c modularos ~/.claude/projects/a/b.jsonl'", "env LC_ALL=C grep modularos x", "python3 -c \"print('modularos')\""]) {
+    assert.deepEqual(await pre(h, command), { kind: "none" }, command);
+  }
+  for (const command of ["modular\"\"os do x", "modular\\os set a=b", "~/.local/bin/modularo? set x", "$'\\x6dodularos' set x", "ls && modularos set x",
+    "bash -c 'modularos set x'", "env FOO=1 modularos set x", "echo modularos | xargs -I{} sh -c '{} set x'", "node -e \"spawn('modularos', ['set'])\"",
+    "MODULAROS set x"]) {
+    assert.deepEqual(await pre(h, command), { kind: "deny", reason: GUIDE_DENY_MESSAGE }, command);
+  }
+  // Dosłowna nazwa pod inną ścieżką jako jedno proste polecenie: zwykła droga (reguły ask profilu z gwiazdką), jak dotąd.
+  assert.deepEqual(await pre(h, "~/bin/modularos set x"), { kind: "none" });
+});
+
+test("§24 przegląd 2.13.1: open — plik wykonywalny po chmod w tym samym wierszu, Automator, Python, skróty = ask; edytor i zwykłe pliki bez okna", async () => {
+  const h = await home();
+  for (const command of ["chmod +x /tmp/run && open /tmp/run", "printf '#!/bin/sh\\nclaude -p x' > /tmp/run && chmod +x /tmp/run && open /tmp/run",
+    "open x.workflow", "open run.py", "open tool.jar", "open x.scpt", "open 'shortcuts://run-shortcut?name=x'", "open vscode://x/y", "open a.fileloc"]) {
+    assert.deepEqual(await pre(h, command), { kind: "ask", reason: "open-app" }, command);
+  }
+  for (const command of ["open -a Cursor .", "open -a ChatGPT", "open raport.html", "cat > r.html <<'H'\n<p>x</p>\nH\nopen r.html", "open ~/Desktop", "open https://example.com"]) {
+    assert.deepEqual(await pre(h, command), { kind: "none" }, command);
+  }
 });

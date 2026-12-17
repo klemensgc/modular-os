@@ -112,6 +112,14 @@ public enum WidgetTokens {
   public static let macSign = WidgetRGB(0xA39B91)
   public static let macSignAway = WidgetRGB(0x5F5A54)
   public static let macSignAwayLabel = WidgetRGB(0x8F8981)
+  /// Znak marki Claude w logo silnika wiersza (prototyp B `--claude`): kolor znaku, nie akcent interfejsu. Logo Codexa
+  /// jest monochromatyczne (`tx2`).
+  public static let claudeMark = WidgetRGB(0xD97757)
+  /// Panel „Customize your notch” (prototyp B): najcichszy tekst (numery pytań, zdanie w stopce, podpis „Sample
+  /// sessions”), blat (`desk`) i tło zaznaczonego pytania.
+  public static let faint = WidgetRGB(0x6B665F)
+  public static let desk = WidgetRGB(0x23211E)
+  public static let questionOn = WidgetRGB(0x151412)
 
   /// Przezroczystości bieli z makiet (`rgba(255,255,255,a)`).
   public static let hairlineAlpha = 0.09

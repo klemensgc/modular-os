@@ -34,6 +34,16 @@ function deps(ins: InboundTask[], outs: OutboundTask[]): ThreadDeps & { checked:
   };
 }
 
+test("People: stan przerwania pochodzi z protokołu, nie z treści odmowy", () => {
+  const normal = { ...outbound(1), state: "declined" as const, declineText: "Stopped by Sam" };
+  const rows = buildThread(deps([], [normal,
+    { ...outbound(2), state: "declined", stop: "interrupt-confirmed" },
+    { ...outbound(3), state: "declined", stop: "interrupt-unconfirmed" },
+    { ...outbound(4), state: "answered", stop: "interrupt-confirmed" },
+  ]), PEER, 40).items;
+  assert.deepEqual(rows.map((r) => r.stop), [undefined, "interrupt-confirmed", "interrupt-unconfirmed", undefined]);
+});
+
 test("300 rows with one damaged: the rest of the pair shows, the window keeps its size, expiry is checked only for the window", () => {
   const ins: InboundTask[] = [];
   for (let n = 1; n <= 300; n++) ins.push(inbound(n));

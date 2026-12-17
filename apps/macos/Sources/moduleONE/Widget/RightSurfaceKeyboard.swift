@@ -34,6 +34,7 @@ struct RightSurfaceKeyboard {
   weak var people: RightPeopleKeyTarget?
   /// Składanie znaków metodą wprowadzania w toku (IME, `hasMarkedText`): Enter należy wtedy do niej.
   var composing: () -> Bool = { false }
+  var editingMessage: () -> Bool = { false }
 
   func handle(_ e: NSEvent, content: RightContent, draft: ((NSEvent) -> Bool)? = nil) -> Bool {
     guard e.type == .keyDown else { return false }
@@ -47,6 +48,12 @@ struct RightSurfaceKeyboard {
     }
 
     if let people, people.peopleOpen {
+      // W edytorze AppKit obsługuje zaznaczanie, schowek, IME i ⇧↵.
+      // Panel zachowuje reguły wysyłki, Esc, Tab i pierwszeństwo nakładek.
+      if people.askOpen, editingMessage(), !people.inviteOpen, !people.incomingLink {
+        if composing() { return false }
+        if ![36, 76, 48, 53].contains(e.keyCode) { return false }
+      }
       switch RightPeopleKeys.route(keyCode: e.keyCode, field: people.askOpen, command: f.contains(.command),
                                    shift: f.contains(.shift), option: f.contains(.option), control: f.contains(.control),
                                    inviteOpen: people.inviteOpen || people.incomingLink, isRepeat: repeating,
@@ -60,6 +67,7 @@ struct RightSurfaceKeyboard {
       case .swallow: return true
       case .pass: return false
       case .field:
+        if editingMessage() { return false }
         guard let key = fieldEvent() else { return false }
         return people.fieldKey(key)
       }

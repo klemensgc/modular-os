@@ -68,6 +68,11 @@ struct OpenLineView: View {
     // Dyktowanie odpowiedzi tylko z dodatkiem dyktowania (karta bez niego nie ma mikrofonu, klawisz nic nie robi).
     case let (.speak, .question(q)) where open.card.dictation: actions.answerVoice(row.id, q.requestId)
     case let (.back, .question(q)) where q.multiPart: actions.answerBack(row.id, q.requestId)
+    // Pole własnej odpowiedzi (decyzja 1): klik w pole, tekst, koniec pisania i „Next”/„Send” przy tekście.
+    case let (.fieldBegin, .question(q)) where q.fieldShown: actions.answerFieldBegin(row.id, q.requestId, q.step)
+    case let (.fieldText(t), .question(q)) where q.fieldShown: actions.answerFieldText(row.id, t)
+    case (.fieldEnd, .question): actions.answerFieldEnd(row.id)
+    case let (.sendText, .question(q)) where q.fieldShown: actions.answerTextSend(row.id, q.requestId, q.step)
     case let (.allow, .permission(p)): actions.permission(row.id, true, p.requestId)
     case let (.deny, .permission(p)): actions.permission(row.id, false, p.requestId)
     default: break
@@ -239,10 +244,12 @@ final class WidgetKeyFocus: ObservableObject {
 /// Klawisz przy fokusie skorupy → ta sama trasa co klik w linię klawiszy (`WidgetOpenCard.route`) i te same akcje
 /// (`OpenLineView.perform`). Powtórzenie przytrzymanego klawisza nic nie robi; bez rozłożonej karty klawisz przepada.
 enum OpenLineKeys {
-  static func handle(_ e: NSEvent, open: WidgetOpenLine?, actions: WidgetActions) -> Bool {
+  /// `field` = pole własnej odpowiedzi: w trakcie pisania żaden klawisz nie daje akcji karty.
+  static func handle(_ e: NSEvent, open: WidgetOpenLine?, field: WidgetAnswerField = WidgetAnswerField(),
+                     actions: WidgetActions) -> Bool {
     guard e.type == .keyDown, let open,
           let name = WidgetOpenCard.keyName(keyCode: e.keyCode, command: e.modifierFlags.contains(.command)) else { return false }
-    let a = WidgetOpenCard.route(name, open: open, command: OpenLineView.shownCommand(open), isRepeat: e.isARepeat)
+    let a = field.route(name, open: open, command: OpenLineView.shownCommand(open), isRepeat: e.isARepeat)
     OpenLineView.perform(a, open: open, picked: [], actions: actions)
     return a != .none
   }

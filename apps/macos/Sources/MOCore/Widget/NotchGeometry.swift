@@ -12,7 +12,10 @@
 // dolnych rogów 14 / 22 pt. Wysokość pasa NIE jest stałą 32 pt z makiet: wynika z `safeAreaInsets.top` ekranu (na 16″
 // w trybie „więcej miejsca” 38 pt).
 //
-// Skrzydła (WIDGET2): treść po obu stronach wcięcia leży CAŁA poza
+// Tryb kompaktowy: w spoczynku tylko fizyczne wcięcie. Po rozwinięciu skrzydła są pierwszym wierszem
+// panelu pod kamerą. Część panelu na wysokości paska menu pozostaje szerokości wcięcia.
+//
+// Skrzydła w trybie szerokim (WIDGET2): treść po obu stronach wcięcia leży CAŁA poza
 // prostokątem wcięcia, z odstępem `notchGap` (10 pt) od jego krawędzi. Wcześniej skorupa miała stałe 376 pt, a prawa
 // strona pasa (wyrównana do prawej, bez limitu szerokości) rosła w lewo, pod wcięcie.
 //
@@ -36,8 +39,7 @@ public struct NotchScreenInfo: Equatable, Sendable {
   public var safeAreaTop: CGFloat
   public var auxiliaryTopLeft: CGRect?
   public var auxiliaryTopRight: CGRect?
-  /// Wysokość paska menu na tym ekranie (`frame.maxY − visibleFrame.maxY`; 0 = nieznana albo ukryty pasek). Tylko dla
-  /// pasa zastępczego na ekranie bez wcięcia.
+  /// Wysokość paska menu. Zero oznacza brak pomiaru albo ukryty pasek.
   public var menuBarHeight: CGFloat
 
   public init(displayID: UInt32 = 0, isBuiltin: Bool, frame: CGRect, safeAreaTop: CGFloat,
@@ -54,6 +56,8 @@ public struct NotchScreenInfo: Equatable, Sendable {
 
 /// Stałe wyglądu skorupy (makiety 14.11). Jedno miejsce: DT-6 rysuje widok z tych samych liczb.
 public struct NotchMetrics: Equatable, Sendable {
+  /// Ogranicz widget na wysokości menu do obrysu fizycznego wcięcia.
+  public var fitToNotch = false
   /// Najmniejsza szerokość rozwiniętej skorupy: 360 pt, jak powierzchnie. Szerszy pas zostaje szeroki: rozwinięta
   /// skorupa ma te same krawędzie boczne co pas w spoczynku, także w widoku wszystkich agentów i przy rozłożonej karcie.
   public var expandedWidth: CGFloat = 360
@@ -88,6 +92,8 @@ public struct NotchMetrics: Equatable, Sendable {
 public struct NotchShellFrames: Equatable, Sendable {
   public let shell: CGRect
   public let figure: CGRect
+  /// Wspólna krawędź kamery i rozwiniętego panelu. Obok niej pasek należy do systemu.
+  public let camera: CGRect?
 }
 
 /// Wcięcie wybranego ekranu i ramki skorupy widgetu (globalny układ AppKit).
@@ -100,6 +106,9 @@ public struct NotchGeometry: Equatable, Sendable {
   /// Pas zastępczy na ekranie bez wcięcia: „wcięcie” o szerokości 0 na środku górnej krawędzi, wysokość
   /// = pasek menu. Skrzydła stykają się na środku (odstęp `2 × notchGap`), reszta geometrii bez zmian.
   public let isVirtual: Bool
+
+  /// Bez kamery zostaje dotychczasowy pas zastępczy, żeby nadal można było trafić w widget.
+  public var fitsNotch: Bool { metrics.fitToNotch && !isVirtual }
 
   /// Wysokość pasa widgetu = wysokość wcięcia (`safeAreaInsets.top`), nie stała z makiety.
   public var bandHeight: CGFloat { notch.height }
@@ -132,6 +141,15 @@ public struct NotchGeometry: Equatable, Sendable {
     let mb = screen.menuBarHeight
     let h = (mb >= 18 && mb < f.height / 4) ? mb : fallbackBandHeight
     return NotchGeometry(screen: screen, notch: CGRect(x: f.midX, y: f.maxY - h, width: 0, height: h), metrics: metrics)
+  }
+
+  /// Dolna krawędź paska czasem leży o punkt niżej niż krawędź kamery. Przy ukrytym menu
+  /// dalej obowiązuje wysokość wcięcia. Nie wyznaczamy pozycji z rozmiaru okna aplikacji.
+  private var expandedTop: CGFloat {
+    guard fitsNotch else { return notch.maxY }
+    let menu = screen.menuBarHeight
+    guard menu > notch.height, menu < screen.frame.height / 4 else { return notch.minY }
+    return screen.frame.maxY - menu
   }
 
   /// Prostokąt wcięcia albo nil (brak `safeAreaInsets.top`, brak któregoś pasa, wcięcie ujemne lub absurdalnie szerokie).
@@ -169,7 +187,8 @@ public struct NotchGeometry: Equatable, Sendable {
 
   /// Szerokość skorupy w spoczynku: wcięcie + po każdej stronie (odstęp + skrzydło + bok pasa).
   public func restingWidth(left: CGFloat, right: CGFloat) -> CGFloat {
-    notch.width + 2 * (metrics.notchGap + metrics.bandPadding) + wingWidth(left) + wingWidth(right)
+    if fitsNotch { return notch.width }
+    return notch.width + 2 * (metrics.notchGap + metrics.bandPadding) + wingWidth(left) + wingWidth(right)
   }
 
   /// Symetryczny skrót (oba skrzydła tej samej szerokości).
@@ -179,6 +198,12 @@ public struct NotchGeometry: Equatable, Sendable {
   /// gdy pas ma ≥ `metrics.expandedWidth` (360 pt). Węższy pas rośnie do 360: brakujące punkty dostaje najpierw
   /// krótsza strona, aż strony się zrównają, resztę dzielimy po równo. Żadna krawędź nie przesuwa się do środka.
   public func expandedHalves(left: CGFloat, right: CGFloat) -> (left: CGFloat, right: CGFloat) {
+    if fitsNotch {
+      // W nagłówku pod kamerą oba skrzydła dzielą jeden wiersz bez pustego miejsca na obiektyw.
+      let row = wingWidth(left) + wingWidth(right) + 2 * (metrics.bandPadding + metrics.notchGap)
+      let half = max(metrics.expandedWidth, notch.width, row) / 2
+      return (half, half)
+    }
     var l = notch.width / 2 + metrics.notchGap + wingWidth(left) + metrics.bandPadding
     var r = notch.width / 2 + metrics.notchGap + wingWidth(right) + metrics.bandPadding
     var deficit = metrics.expandedWidth - (l + r)
@@ -207,6 +232,7 @@ public struct NotchGeometry: Equatable, Sendable {
   /// Skorupa w spoczynku (sam pas, przyklejony do górnej krawędzi), NIESYMETRYCZNA: każde skrzydło od swojej strony
   /// wcięcia. Przesunięta tylko wtedy, gdy wyszłaby poza ekran.
   public func restingShell(left: CGFloat, right: CGFloat) -> CGRect {
+    if fitsNotch { return notch }
     let minX = notch.minX - (metrics.notchGap + wingWidth(left) + metrics.bandPadding)
     return place(minX: minX, width: restingWidth(left: left, right: right), height: bandHeight)
   }
@@ -246,12 +272,18 @@ public struct NotchGeometry: Equatable, Sendable {
   public func shellFrames(expanded: Bool, bodyHeight: CGFloat, left: CGFloat, right: CGFloat) -> NotchShellFrames {
     let shell = expanded ? expandedShell(bodyHeight: bodyHeight, left: left, right: right)
       : restingShell(left: left, right: right)
-    return NotchShellFrames(shell: shell, figure: figureShell(shell, left: left, right: right))
+    let bottom = expanded ? expandedTop : notch.minY
+    let camera = CGRect(x: notch.minX, y: bottom, width: notch.width, height: notch.maxY - bottom)
+    return NotchShellFrames(shell: shell, figure: figureShell(shell, left: left, right: right),
+                            camera: fitsNotch ? camera : nil)
   }
 
   /// Ramka panelu: stała szerokość z zapasem na skrzydła (`panelWingReserve`), wyśrodkowana na wcięciu, z uszami;
   /// szersza tylko wtedy, gdy skorupa + uszy się nie mieszczą. Wysokość = skorupa (rozwinięcie rośnie w dół).
   public func panelFrame(forShell s: CGRect) -> CGRect {
+    // AppKit zaokrągla początek okna do punktu. Zaokrąglamy na zewnątrz tylko przezroczysty
+    // kontener. Obraz i pole kliknięcia zachowują granice kamery, np. 771,5…956,5.
+    if fitsNotch { return s.union(notch).integral }
     let f = screen.frame
     let reserve = notch.width / 2 + metrics.notchGap + metrics.panelWingReserve + metrics.bandPadding
     let half = max(reserve, notch.midX - s.minX, s.maxX - notch.midX) + metrics.ear
@@ -267,8 +299,8 @@ public struct NotchGeometry: Equatable, Sendable {
     let f = screen.frame
     let w = min(width, f.width - 2 * (metrics.screenMargin + metrics.ear))
     let x = min(max(minX, f.minX + metrics.screenMargin + metrics.ear), f.maxX - metrics.screenMargin - metrics.ear - w)
-    let h = min(height, f.height)
-    return CGRect(x: x, y: f.maxY - h, width: w, height: h)
+    let h = min(height, max(0, expandedTop - f.minY))
+    return CGRect(x: x, y: expandedTop - h, width: w, height: h)
   }
 
   /// Odległość górnej krawędzi prostokąta od górnej krawędzi ekranu (0 = skorupa zaczyna się na samej górze ekranu,
@@ -276,15 +308,16 @@ public struct NotchGeometry: Equatable, Sendable {
   /// menu, czyli dokładnie tam, gdzie wcięcia już nie ma — błąd 14.11).
   public func topInset(of r: CGRect) -> CGFloat { screen.frame.maxY - r.maxY }
 
-  /// Czy punkt (układ ekranu) trafia w korpus skorupy: prostokąt bez obszarów poza łukami dolnych rogów. Wszystko
+  /// Czy punkt (układ ekranu) trafia w korpus skorupy: prostokąt bez obszarów poza łukami rogów. Wszystko
   /// inne w ramce panelu (uszy, zapas na czas zwijania, rogi) przepuszcza kliknięcia do paska menu pod spodem.
-  public static func shellContains(_ p: CGPoint, shell s: CGRect, radius: CGFloat) -> Bool {
+  public static func shellContains(_ p: CGPoint, shell s: CGRect, radius: CGFloat, roundTop: Bool = false) -> Bool {
     guard s.width > 0, s.height > 0, p.x >= s.minX, p.x <= s.maxX, p.y >= s.minY, p.y <= s.maxY else { return false }
-    let r = max(0, min(radius, s.width / 2, s.height))
-    guard r > 0, p.y < s.minY + r else { return true }
+    let r = max(0, min(radius, s.width / 2, roundTop ? s.height / 2 : s.height))
+    let edge = roundTop ? min(p.y - s.minY, s.maxY - p.y) : p.y - s.minY
+    guard r > 0, edge < r else { return true }
     let cx: CGFloat
     if p.x < s.minX + r { cx = s.minX + r } else if p.x > s.maxX - r { cx = s.maxX - r } else { return true }
-    let dx = p.x - cx, dy = p.y - (s.minY + r)
+    let dx = p.x - cx, dy = edge - r
     return dx * dx + dy * dy <= r * r
   }
 
@@ -315,7 +348,10 @@ public struct NotchGeometry: Equatable, Sendable {
   /// za nim, w spoczynku i po rozwinięciu w tych samych punktach ekranu. W spoczynku = `wingZones(inShell:
   /// restingShell(...))`; rozwinięta skorupa (≥ pas) zawsze je obejmuje.
   public func wingAnchors(left: CGFloat, right: CGFloat) -> (left: CGRect, right: CGRect) {
-    let y = screen.frame.maxY - bandHeight
+    if fitsNotch {
+      return wingZones(inShell: expandedShell(bodyHeight: 0, left: left, right: right), left: left, right: right)
+    }
+    let y = notch.minY
     let (lw, rw) = (wingWidth(left), wingWidth(right))
     return (CGRect(x: notch.minX - metrics.notchGap - lw, y: y, width: lw, height: bandHeight),
             CGRect(x: notch.maxX + metrics.notchGap, y: y, width: rw, height: bandHeight))

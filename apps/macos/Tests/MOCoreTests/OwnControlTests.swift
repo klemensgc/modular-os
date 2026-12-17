@@ -121,14 +121,15 @@ struct OwnTrailTests {
   }
 
   @Test func agentZeSlademJestWsrodWidocznychZarazPoCzekajacych() {
-    // Pięciu pracujących i jeden czekający; ślad niesie najdawniej aktywny z pracujących (bez śladu byłby ukryty).
-    var rows = (0..<5).map { agent("w\($0)", "working", last: Double($0 + 1) * 1000) }
+    // Czterech pracujących i jeden czekający; ślad niesie bezczynny od dwóch godzin (bez śladu byłby cichy pod „Others”).
+    var rows = (0..<4).map { agent("w\($0)", "working", last: Double($0 + 1) * 1000) }
+    rows.append(agent("w4", "idle", last: 2 * WidgetQuiet.after))
     rows.append(agent("q", "needs", last: 500))
     rows[4].mpControl = ctl()
     var r3 = WidgetR3Context.twoMacs
     r3.trails = ["w4": WidgetLineOrigin(taskId: task1, mac: "laptop", label: "L", kind: .laptop, value: "2:14")]
     let b = body(model(rows), r3: r3)
-    #expect(b.lines.map(\.id).prefix(2) == ["q", "w4"])
+    #expect(b.lines.map(\.id) == ["q", "w0", "w1", "w2", "w3", "w4"], "wiersz pochodzenia nigdy nie jest cichy")
     #expect(!body(model(rows)).lines.map(\.id).contains("w4"), "bez śladu ten agent jest pod licznikiem")
     // Widok wszystkich agentów: stała wysokość wiersza, bez wiersza pochodzenia.
     let more = body(model(rows), r3: r3, mode: .more)

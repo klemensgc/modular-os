@@ -236,6 +236,9 @@ public final class WidgetSettingsApplier {
   }
   private var last: WidgetSettings?
   private var widgetOn: Bool?
+  /// Ostatnio zastosowany stan widgetu (nil = jeszcze nic): tryb dopasowania wcięcia, który sam uruchomił widget,
+  /// po „Done” zatrzymuje go tylko wtedy, gdy ustawienia go nie chcą.
+  public var widgetIsOn: Bool? { widgetOn }
 
   public init(widget: WidgetSwitching?, speech: SpeechSwitching?, widgetAllowed: Bool = true) {
     self.widget = widget

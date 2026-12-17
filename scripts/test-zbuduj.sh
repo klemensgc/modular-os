@@ -311,6 +311,8 @@ sprawdz "zbuduj.sh: Developer ID bez Team ID odmawia (kod 2)" 2 $? "exact Develo
 grep -qF 'przepodpisz_developer_id "$APP" "$DEVID" "$APP_DIR/entitlements/moduleONE.dev.entitlements" "$APP_DIR/entitlements/node.entitlements"' "$ROOT/scripts/zbuduj.sh" \
   && grep -qF 'sprawdz_budowe_developer_id "$APP" "$DEVID" "$TEAM"' "$ROOT/scripts/zbuduj.sh" && grep -qF 'dr_jak_zainstalowana "$APP" "$CEL_APP" "$DEVID" || exit 3' "$ROOT/scripts/zbuduj.sh"
 sprawdz "zbuduj.sh z Developer ID: przepodpisanie, sprawdzenie i DR przed instalacją" 0 $?
+! grep -E 'find-identity[^#]*\| *grep -q' "$ROOT/scripts/zbuduj.sh" >/dev/null
+sprawdz "zbuduj.sh: pęk bez potoku do grep -q (pipefail i SIGPIPE), przez w_peku" 0 $?
 if [ "$(uname -s)" = Darwin ] && command -v swift >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   zb() { HOME="$TMP/home" MO_CODESIGN="$TMP/bin/codesign-devid" MO_SECURITY="$TMP/bin/security-devid" "$ROOT/scripts/zbuduj.sh" "$@" > "$TMP/o" 2>&1; }
   zb --tozsamosc "Developer ID Application: Sam (QQQQQQQQQQ)" --sprawdz
@@ -318,6 +320,19 @@ if [ "$(uname -s)" = Darwin ] && command -v swift >/dev/null 2>&1 && command -v 
   rm -rf "$ZAINST"; zb --tozsamosc "$DEV" --sprawdz
   sprawdz "zbuduj.sh --sprawdz z Developer ID: plan z przepodpisaniem" 0 $? "5b. sign again with \"$DEV\"" "$TMP/o"
   grep -qF -- "make-app.sh --podpis lokalny \"modularOS Local Signing\"" "$TMP/o"; sprawdz "plan z Developer ID: najpierw budowa lokalna jak dotąd" 0 $?
+  # Wyjście security w kilku zapisach: tożsamość w pierwszym wierszu, reszta po chwili. Potok do grep -q przy pipefail
+  # kończył się tu SIGPIPE piszącego (kod 141) i budowa odmawiała mimo ważnej tożsamości (dawniej losowo: atrapa
+  # security-devid pisze dwoma echo i czasem grep zdążył wyjść między nimi).
+  cat > "$TMP/bin/security-wolne" <<'EOF2'
+#!/bin/bash
+echo '  1) 0123456789ABCDEF0123456789ABCDEF01234567 "Developer ID Application: Nora (ABCDE12345)"'
+sleep 0.3
+for i in $(seq 200); do echo "  $((i + 1)) ) FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF \"Other Local Signing $i\""; done
+echo "     201 valid identities found"
+EOF2
+  chmod +x "$TMP/bin/security-wolne"
+  HOME="$TMP/home" MO_CODESIGN="$TMP/bin/codesign-devid" MO_SECURITY="$TMP/bin/security-wolne" "$ROOT/scripts/zbuduj.sh" --tozsamosc "$DEV" --sprawdz > "$TMP/o" 2>&1
+  sprawdz "zbuduj.sh: tożsamość z pęku czytana w całości (security pisze w kilku zapisach)" 0 $? "5b. sign again with \"$DEV\"" "$TMP/o"
   bundel "$ZAINST" '{"moduleONECommit":"aaaaaaaaaaaa","exportTree":"0123456789012345678901234567890123456789"}'; podpisz "$ZAINST" "$DEV" com.receptionos.moduleone
   zb --tozsamosc "$DEV" --sprawdz --instaluj --cel '~/Applications' --zmien-podpis
   sprawdz "zbuduj.sh --instaluj z Developer ID na gotową aplikację z .dmg: odmowa (kod 3)" 3 $? "downloadable modularOS app" "$TMP/o"
@@ -328,6 +343,112 @@ if [ "$(uname -s)" = Darwin ] && command -v swift >/dev/null 2>&1 && command -v 
   sprawdz "zbuduj.sh --instaluj --zmien-podpis z Developer ID: plan przestawienia" 0 $? "copy to $ZAINST" "$TMP/o"
 else
   echo "pominięte: plan --sprawdz z Developer ID (wymaga macOS z swift i node)"
+fi
+
+# ── Wybór tożsamości kopii na tym Macu (prośba z 2.14.1: bez okna pęku po każdej aktualizacji) ──────────────
+# Atrapa security: bez -v także certyfikaty lokalne (niezaufane), z -v tylko ważny Developer ID.
+cat > "$TMP/bin/security-lok" <<'EOF2'
+#!/bin/bash
+v=0; for a in "$@"; do [ "$a" = -v ] && v=1; done
+if [ $v = 0 ]; then
+  echo '  1) 1111111111111111111111111111111111111111 "Example Local Signing" (CSSMERR_TP_NOT_TRUSTED)'
+  echo '  2) 2222222222222222222222222222222222222222 "modularOS Local Signing" (CSSMERR_TP_NOT_TRUSTED)'
+fi
+echo '  3) 0123456789ABCDEF0123456789ABCDEF01234567 "Developer ID Application: Nora (ABCDE12345)"'
+EOF2
+chmod +x "$TMP/bin/security-lok"
+libl() { ( export MO_CODESIGN="$TMP/bin/codesign-devid" MO_SECURITY="$TMP/bin/security-lok"; source "$ROOT/scripts/lib-zbuduj.sh"; "$@" ); }
+ustaw_podpis() { printf '%s\n' "$2" > "$TMP/podpisy/$(printf '%s' "$1" | tr '/' '_')"; }
+
+libl w_peku "Example Local Signing"; sprawdz "w pęku: tożsamość lokalna (niezaufana) jest" 0 $?
+libl w_peku "Example Local Signing" -v; sprawdz "w pęku -v: tożsamość lokalna nie jest ważna" 1 $?
+libl w_peku "$DEV" -v; sprawdz "w pęku -v: Developer ID ważny" 0 $?
+libl w_peku "Nobody Local Signing"; sprawdz "w pęku: nieznana tożsamość" 1 $?
+
+bundel "$ZAINST"; ustaw_podpis "$ZAINST" "Authority=Example Local Signing"
+[ "$(libl tozsamosc_zainstalowanej "$ZAINST")" = "Example Local Signing" ]; sprawdz "za kopią: tożsamość lokalna w pęku" 0 $?
+ustaw_podpis "$ZAINST" "Authority=Gone Local Signing"
+libl tozsamosc_zainstalowanej "$ZAINST" >/dev/null; sprawdz "za kopią: tożsamości lokalnej nie ma w pęku = nie idzie" 1 $?
+podpisz "$ZAINST" "$DEV" com.receptionos.moduleone
+[ "$(libl tozsamosc_zainstalowanej "$ZAINST")" = "$DEV" ]; sprawdz "za kopią: ważny Developer ID kopii ze źródeł" 0 $?
+podpisz "$ZAINST" "Developer ID Application: Sam (QQQQQQQQQQ)" com.receptionos.moduleone
+libl tozsamosc_zainstalowanej "$ZAINST" >/dev/null; sprawdz "za kopią: Developer ID spoza pęku = nie idzie" 1 $?
+bundel "$ZAINST" '{"moduleONECommit":"aaaaaaaaaaaa","exportTree":"0123456789012345678901234567890123456789"}'
+podpisz "$ZAINST" "$DEV" com.receptionos.moduleone
+libl tozsamosc_zainstalowanej "$ZAINST" >/dev/null; sprawdz "za kopią: nigdy za gotową aplikacją z .dmg" 1 $?
+bundel "$ZAINST"; ustaw_podpis "$ZAINST" "Signature=adhoc"
+libl tozsamosc_zainstalowanej "$ZAINST" >/dev/null; sprawdz "za kopią: ad hoc = nie idzie" 1 $?
+ustaw_podpis "$ZAINST" "Authority=Apple Development: Nora (ABCDE12345)"
+libl tozsamosc_zainstalowanej "$ZAINST" >/dev/null; sprawdz "za kopią: inny rodzaj certyfikatu Apple = nie idzie" 1 $?
+rm -rf "$ZAINST"
+libl tozsamosc_zainstalowanej "$ZAINST" >/dev/null; sprawdz "za kopią: brak kopii = nie idzie" 1 $?
+
+# Budowa pośrednia przed Developer ID: tożsamość, której Mac już używa
+rm -f "$PZ"; chmod 700 "$STAN_T"
+bundel "$ZAINST"; ustaw_podpis "$ZAINST" "Authority=Example Local Signing"
+[ "$(libl tozsamosc_posrednia "$ZAINST" "$STAN_T")" = "Example Local Signing" ]; sprawdz "pośrednia: tożsamość lokalna zainstalowanej kopii (pierwsze przestawienie)" 0 $?
+podpisz "$ZAINST" "$DEV" com.receptionos.moduleone
+[ "$(libl tozsamosc_posrednia "$ZAINST" "$STAN_T")" = "modularOS Local Signing" ]; sprawdz "pośrednia: kopia z Developer ID bez zapisu = domyślna" 0 $?
+( umask 077; echo "Example Local Signing" > "$PZ" )
+[ "$(libl tozsamosc_posrednia "$ZAINST" "$STAN_T")" = "Example Local Signing" ]; sprawdz "pośrednia: po przestawieniu zapis developer-id-poprzednia" 0 $?
+chmod 666 "$PZ"
+[ "$(libl tozsamosc_posrednia "$ZAINST" "$STAN_T")" = "modularOS Local Signing" ]; sprawdz "pośrednia: zapis zapisywalny dla innych = domyślna" 0 $?
+chmod 600 "$PZ"; mv "$PZ" "$TMP/pz-cel2"; ln -s "$TMP/pz-cel2" "$PZ"
+[ "$(libl tozsamosc_posrednia "$ZAINST" "$STAN_T")" = "modularOS Local Signing" ]; sprawdz "pośrednia: zapis będący linkiem = domyślna" 0 $?
+unlink "$PZ"; ( umask 077; echo "Gone Local Signing" > "$PZ" )
+[ "$(libl tozsamosc_posrednia "$ZAINST" "$STAN_T")" = "modularOS Local Signing" ]; sprawdz "pośrednia: zapisanej tożsamości nie ma w pęku = domyślna" 0 $?
+( umask 077; printf 'Example Local Signing\nDruga\n' > "$PZ" )
+[ "$(libl tozsamosc_posrednia "$ZAINST" "$STAN_T")" = "modularOS Local Signing" ]; sprawdz "pośrednia: zapis z dwoma wierszami = domyślna" 0 $?
+
+# Ustawienie aktualizatora dla Developer ID
+rm -f "$STAN_T/developer-id"
+libl aktualizator_zna_developer_id "$STAN_T" "$DEV"; sprawdz "aktualizator: bez ustawienia nie zna Developer ID" 1 $?
+( umask 077; echo "$DEV" > "$STAN_T/developer-id" )
+libl aktualizator_zna_developer_id "$STAN_T" "$DEV"; sprawdz "aktualizator: ustawienie z tą tożsamością" 0 $?
+libl aktualizator_zna_developer_id "$STAN_T" "Developer ID Application: Sam (QQQQQQQQQQ)"; sprawdz "aktualizator: ustawienie z inną tożsamością" 1 $?
+rm -f "$STAN_T/developer-id"
+
+if [ "$(uname -s)" = Darwin ] && command -v swift >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  zl() { HOME="$TMP/home" MO_CODESIGN="$TMP/bin/codesign-devid" MO_SECURITY="$TMP/bin/security-lok" "$ROOT/scripts/zbuduj.sh" "$@" > "$TMP/o" 2>&1; }
+  # Po przestawieniu: bez --tozsamosc budowa idzie za Developer ID kopii, pośrednio podpisuje zapisaną tożsamością lokalną.
+  ( umask 077; echo "Example Local Signing" > "$PZ" )
+  bundel "$ZAINST"; podpisz "$ZAINST" "$DEV" com.receptionos.moduleone
+  zl --sprawdz --instaluj --cel '~/Applications'
+  sprawdz "zbuduj.sh bez --tozsamosc nad kopią z Developer ID: przepodpisanie tym Developer ID" 0 $? "5b. sign again with \"$DEV\"" "$TMP/o"
+  grep -qF -- "make-app.sh --podpis lokalny \"Example Local Signing\"" "$TMP/o"; sprawdz "plan: budowa pośrednia zapisaną tożsamością lokalną" 0 $?
+  grep -qF -- "the one the installed $ZAINST is signed with" "$TMP/o"; sprawdz "plan: mówi, że idzie za zainstalowaną kopią" 0 $?
+  grep -qF -- "aktualizuj.sh --developer-id \"$DEV\"" "$TMP/o"; sprawdz "plan: bez ustawienia aktualizatora przypomina o --developer-id" 0 $?
+  ( umask 077; echo "$DEV" > "$STAN_T/developer-id" )
+  zl --sprawdz --instaluj --cel '~/Applications'
+  sprawdz "zbuduj.sh z ustawieniem aktualizatora: plan bez zastrzeżeń" 0 $?
+  ! grep -qF -- "--developer-id \"$DEV\"" "$TMP/o"; sprawdz "plan: z ustawieniem aktualizatora bez przypomnienia" 0 $?
+  rm -f "$STAN_T/developer-id"
+  # Jawna tożsamość lokalna wygrywa (droga powrotu), strażnik bez --zmien-podpis odmawia.
+  zl --tozsamosc "Example Local Signing" --sprawdz --instaluj --cel '~/Applications'
+  sprawdz "zbuduj.sh --tozsamosc lokalna nad kopią z Developer ID bez --zmien-podpis: odmowa (kod 3)" 3 $?
+  # Kopia z tożsamością lokalną w pęku: bez --tozsamosc ta sama tożsamość, bez Developer ID.
+  bundel "$ZAINST"; ustaw_podpis "$ZAINST" "Authority=Example Local Signing"
+  zl --sprawdz --instaluj --cel '~/Applications'
+  sprawdz "zbuduj.sh bez --tozsamosc nad kopią lokalną: ta sama tożsamość" 0 $? "make-app.sh --podpis lokalny \"Example Local Signing\"" "$TMP/o"
+  ! grep -qF -- "5b." "$TMP/o"; sprawdz "plan nad kopią lokalną: bez przepodpisania Developer ID" 0 $?
+  # Pierwsze przestawienie: budowa pośrednia tożsamością zainstalowanej kopii lokalnej.
+  zl --tozsamosc "$DEV" --sprawdz --instaluj --cel '~/Applications' --zmien-podpis
+  sprawdz "przestawienie na Developer ID: budowa pośrednia tożsamością zainstalowanej kopii" 0 $? "make-app.sh --podpis lokalny \"Example Local Signing\"" "$TMP/o"
+  # Budowa w tle (aktualizuj.sh woła zbuduj.sh --tozsamosc "<Developer ID>" bez --cel i bez --instaluj) kopii
+  # z Developer ID w ~/Applications: krok 1 wyboru nic nie daje w żadnym katalogu (kopia ma Developer ID), więc
+  # o tożsamości pośredniej decyduje zapis developer-id-poprzednia, nie katalog kopii.
+  ( umask 077; echo "Example Local Signing" > "$PZ" )
+  bundel "$ZAINST"; podpisz "$ZAINST" "$DEV" com.receptionos.moduleone
+  zl --tozsamosc "$DEV" --sprawdz
+  sprawdz "budowa w tle, kopia z Developer ID w ~/Applications, bez --cel: pośrednia z zapisu" 0 $? "make-app.sh --podpis lokalny \"Example Local Signing\"" "$TMP/o"
+  zl --tozsamosc "$DEV" --sprawdz --cel '~/Applications'
+  sprawdz "to samo z --cel ~/Applications: ta sama tożsamość pośrednia" 0 $? "make-app.sh --podpis lokalny \"Example Local Signing\"" "$TMP/o"
+  rm -f "$PZ"
+  zl --tozsamosc "$DEV" --sprawdz --cel '~/Applications'
+  sprawdz "bez zapisu nawet z --cel: domyślna (o wyniku decyduje zapis, nie katalog)" 0 $? "make-app.sh --podpis lokalny \"modularOS Local Signing\"" "$TMP/o"
+  rm -f "$PZ"
+else
+  echo "pominięte: plan wyboru tożsamości (wymaga macOS z swift i node)"
 fi
 
 echo

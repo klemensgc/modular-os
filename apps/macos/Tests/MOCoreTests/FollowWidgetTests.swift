@@ -352,12 +352,16 @@ private func end(_ id: String, seen: Bool) -> WidgetWorkflowEnd {
     r3.filterProject = "p_1a2b3c4d"
     let l = try #require(WidgetLines.body(model: m, interaction: WidgetInteraction(mode: .more), link: .up, follow: s.follow,
                                           r3: r3, keepOpen: false).moreView)
-    #expect(Set(l.rows.map(\.id)) == ["p:0:4", "p:0:1"] && l.recent.map(\.id) == ["c:5f0c1a2b-0000-4000-8000-000000000009"])
+    // Prototyp B: sesje projektu bez ciszy na liście (także te, które usługa trzyma w „Others”), czekający na człowieka
+    // spoza projektu też; pod „Others” nic.
+    let inProject: Set<String> = ["p:0:4", "p:0:1", "c:5f0c1a2b-0000-4000-8000-000000000009"]
+    #expect(Set(l.rows.map(\.id)).isSuperset(of: inProject) && l.recent.isEmpty)
+    #expect(l.rows.allSatisfy { inProject.contains($0.id) || m.rows[$0.id]?.group == "needs" })
     #expect(l.tidyable == 1)
     // Bez dopasowanego filtra: lista z `mine` (filtr nie wycisza, `mine` nigdy nie jest filtrowane).
     let all = try #require(WidgetLines.body(model: m, interaction: WidgetInteraction(mode: .more), link: .up,
                                             follow: s.follow, r3: WidgetR3Context(), keepOpen: false).moreView)
-    #expect(all.rows.count == s.mine?.visible.count)
+    #expect(all.rows.count == 8 && all.recent.map(\.id) == ["c:5f0c1a2b-0000-4000-8000-000000000008"], "pod „Others” tylko tło")
     // Pinezka = śledzony wprost; linia śledzona przez grupę ma „via”; dzwonka nie ma.
     let deck = try #require(all.rows.first { $0.id == "p:0:1" })
     #expect(deck.pin == .on && deck.row?.follow == true && deck.row?.bell == false)

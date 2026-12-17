@@ -58,6 +58,13 @@ enum WidgetUI {
   static let green = WidgetTokens.green.color
   static let amber = WidgetTokens.amber.color
   static let red = WidgetTokens.red.color
+  /// Logo silnika: Claude kolorem znaku marki, Codex `tx2`; podświetlony wiersz (`rowHi`).
+  static let claudeMark = WidgetTokens.claudeMark.color
+  static let rowHi = WidgetTokens.rowHighlight.color
+  /// Okno „Customize your notch”.
+  static let faint = WidgetTokens.faint.color
+  static let desk = WidgetTokens.desk.color
+  static let questionOn = WidgetTokens.questionOn.color
 
   /// Najmniejszy rozmiar tekstu na biurku (MINIMAL-A, zasada 5: „żaden tekst poniżej 12 pt”; róg, plakietka, pole
   /// polecenia i pigułki mają 12, reszta 13).

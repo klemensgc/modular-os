@@ -248,6 +248,10 @@ test("appcast entry, SHA-256 file, team ID and signature parsing", () => {
   const dmg = Buffer.from("image bytes");
   const e = findAppcastEntry(appcastFor("2.6.0", dmg), "2.6.0");
   assert.ok(e);
+  const withDelta = appcastFor("2.6.0", dmg).replace("</item>",
+    '<sparkle:deltas><enclosure url="https://example.org/update.delta" sparkle:deltaFrom="2.5.9.4" length="5" ' +
+    'sparkle:edSignature="other"/></sparkle:deltas></item>');
+  assert.deepEqual(findAppcastEntry(withDelta, "2.6.0"), e, "a fresh install still uses the full signed DMG");
   assert.equal(e!.length, dmg.length);
   assert.ok(verifyEd25519(dmg, e!.edSignature, RAW_PUB));
   assert.ok(!verifyEd25519(Buffer.from("other bytes"), e!.edSignature, RAW_PUB));

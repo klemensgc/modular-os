@@ -321,6 +321,12 @@ public enum WidgetOpenCard {
     case back
     /// Pytanie wieloczęściowe: komplet ze szkicu (tylko przycisk „Send” w ostatniej części po dyktowaniu).
     case sendParts
+    /// Pole własnej odpowiedzi (decyzja 1): klik w pole (jedyny początek pisania), tekst pola, koniec pisania (Esc,
+    /// fokus poza polem) i klik „Next”/„Send” przy tekście. Tylko z widoku karty — trasa klawiszy ich nie daje.
+    case fieldBegin
+    case fieldText(String)
+    case fieldEnd
+    case sendText
     case none
   }
 
@@ -387,7 +393,9 @@ public enum WidgetOpenCard {
     case let .question(q):
       return (["q", open.row.id, q.requestId ?? "", q.text, q.multi ? "multi" : "one", String(q.steps), String(q.step),
               // Ostatnia część z kompletem (po dyktowaniu pojawia się „Send”): nowy przycisk uzbraja się od nowa.
-              q.draftComplete ? "complete" : "open"]
+              // Pytanie jednoczęściowe: tekst z pola zapisany Esc nie uzbraja karty od nowa („Send” stał już przy
+              // pisaniu), więc tożsamość jak w 2.12.0.
+              q.multiPart && q.draftComplete ? "complete" : "open"]
         + q.options.map(\.label)).joined(separator: sep)
     case let .permission(p):
       return ["p", open.row.id, p.requestId ?? "", p.tool, p.command, p.truncated ? "cut" : "whole",
@@ -486,6 +494,27 @@ public enum R2CardLayout {
   /// Rząd pigułek Allow / Deny i rząd stanu pod opcjami.
   public static let action: CGFloat = 30
   public static let footer: CGFloat = 28
+  /// Pole własnej odpowiedzi (decyzja 1): 28 pt w jednej linii, każda następna linia 16 pt, najwyżej 3 linie (dalej
+  /// pole przewija się w sobie); krój 12.5 pt, marginesy 10 × 6, promień 8.
+  public static let field: CGFloat = 28
+  public static let fieldLine: CGFloat = 16
+  public static let fieldLinesMax = 3
+  public static let fieldPadH: CGFloat = 10
+  public static let fieldRadius: CGFloat = 8
+  public static let fieldSize: CGFloat = 12.5
+  public static let fieldChar: CGFloat = 6.6
+
+  /// Wysokość pola przy `lines` liniach tekstu (1…3).
+  public static func fieldHeight(lines: Int) -> CGFloat {
+    field + fieldLine * CGFloat(min(fieldLinesMax, max(1, lines)) - 1)
+  }
+
+  /// Linie tekstu w polu (szacunek krojem 12.5 pt; twarde złamania wiersza liczą się osobno), 1…3.
+  public static func fieldLines(_ text: String, inner: CGFloat) -> Int {
+    guard !text.isEmpty else { return 1 }
+    return estimate(text, width: inner - 2 * fieldPadH, char: fieldChar, max: fieldLinesMax)
+  }
+
   /// Szacunek znaków w wierszu (zanim kontroler zmierzy krojem): średnia szerokość znaku w pt.
   public static let questionChar: CGFloat = 8.2
   public static let labelChar: CGFloat = 7.0
@@ -538,11 +567,21 @@ public enum R2CardLayout {
       g.options = g.optionLines.map(optionHeight)
       // Pytanie wieloczęściowe: rząd pod opcjami dopiero od drugiej części („Back”); pierwsza bez pustego rzędu.
       g.footer = q.inTerminal || q.multi || (q.steps > 1 && !q.multiPart) || (q.multiPart && q.step > 0)
-        || row.send != nil || (dictation && q.answerable)
+        || row.send != nil || (dictation && q.answerable) || WidgetQuestionDraft.textButton(q) != nil
       g.dictation = dictation && q.answerable && !q.multi
+      // Pole własnej odpowiedzi pod kaflami (decyzja 1): nie w trakcie wysyłki i nie po niej.
+      let busy: Bool
+      switch row.send {
+      case .sending?, .sent?: busy = true
+      default: busy = false
+      }
+      if q.fieldShown, !busy {
+        g.fieldLines = fieldLines(q.fieldText ?? "", inner: inner)
+        g.field = fieldHeight(lines: g.fieldLines)
+      }
       let opts = g.options.reduce(0, +) + optionGap * CGFloat(max(0, g.options.count - 1))
       let top = questionLine * CGFloat(g.questionLines) + (g.questionMore ? showMore : 0)
-      let bottom = g.footer ? gap + footer : 0
+      let bottom = (g.field > 0 ? gap + g.field : 0) + (g.footer ? gap + footer : 0)
       g.optionsHeight = opts
       natural = top + (g.options.isEmpty ? 0 : gap + opts) + bottom
       // Za mało miejsca: przewijają się tylko kafle.
@@ -637,6 +676,9 @@ public struct WidgetCardGeometry: Equatable, Sendable {
   public var footer = false
   /// Mikrofon w karcie (tylko z dodatkiem dyktowania).
   public var dictation = false
+  /// Pole własnej odpowiedzi: wysokość (0 = brak pola) i linie tekstu.
+  public var field: CGFloat = 0
+  public var fieldLines = 0
   public var commandLines = 0
   /// Treść karty pod nagłówkiem (bez dolnego marginesu) i cała karta (nagłówek + treść + margines).
   public var body: CGFloat = 0

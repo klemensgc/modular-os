@@ -70,6 +70,7 @@ final class SettingsController: ObservableObject {
   var openLearnTarget: (AgentsLearnPane.Target) -> Void = SettingsController.openLearn
 
   private var storeObserver: UUID?
+  private var visibilityObserver: UUID?
   private var hooksObserver: UUID?
   private var driverObserver: UUID?
   private var presenceObserver: UUID?
@@ -102,12 +103,16 @@ final class SettingsController: ObservableObject {
   var openAgentSetUp: () -> Void = { AppWindowsOpener.showConnect() }
   private var shownRequest: AgentShowRequest?
 
-  init(store: WidgetSettingsStore = .app, plugins: Plugins? = nil, classic: Bool = true) {
-    apply = store === WidgetSettingsStore.app && plugins == nil ? .shared : SettingsApply(store: store, plugins: plugins)
+  init(store: WidgetSettingsStore = .app, plugins: Plugins? = nil, classic: Bool = true,
+       visibility: NotchVisibilityStore = .shared, physicalNotch: Bool? = nil) {
+    apply = store === WidgetSettingsStore.app && plugins == nil && visibility === NotchVisibilityStore.shared
+      ? .shared : SettingsApply(store: store, plugins: plugins, visibility: visibility)
     self.store = store
     self.plugins = apply.plugins
     state.language = L10n.language
     state.classic = classic
+    state.keepMenuBarClear = visibility.keepMenuBarClear
+    state.physicalNotch = physicalNotch ?? WidgetScreenWatcher.hasPhysicalNotch()
     readPlugins()
     // Zmiany z zewnątrz (polecenie, inne okno) od utworzenia kontrolera: plik widgetu i `SettingsApply`.
     storeObserver = store.observe { [weak self] s in
@@ -119,9 +124,14 @@ final class SettingsController: ObservableObject {
       self?.readPlugins()
     }
     applyObserver = apply.observe { [weak self] c in self?.applied(c) }
+    visibilityObserver = visibility.observe { [weak self] in
+      guard let self, self.state.keepMenuBarClear != self.apply.visibility.keepMenuBarClear else { return }
+      self.state.keepMenuBarClear = self.apply.visibility.keepMenuBarClear
+    }
   }
 
   deinit {
+    if let id = visibilityObserver { apply.visibility.removeObserver(id) }
     if let id = storeObserver { store.removeObserver(id) }
     if let id = applyObserver { apply.removeObserver(id) }
   }
@@ -336,7 +346,7 @@ final class SettingsController: ObservableObject {
   private func effects(_ s: SettingsSection) {
     if s == .customize { readMenuAgents() }
     if s == .module { readModule() }
-    // Strona Notch (sekcja customize okna klasycznego) pokazuje dźwięk, próg i przypiętych z reguł powiadomień.
+    // Notch nadal korzysta z listy przypiętych agentów z reguł powiadomień.
     if s == .notifications || (s == .customize && state.classic) { readNotifications() }
     if s == .models { modelsTicks = 0; readModels() }
     if s == .claude && state.classic { readLearn() }
@@ -492,7 +502,7 @@ final class SettingsController: ObservableObject {
           // Wejście w sekcję (spoza okna albo z odnośnika): jej strona, a sekcja dodatku w ustawieniach dodatku.
           // Sekcja wyłączonego dodatku nie ma czego pokazać: wtedy lista dodatków z jego przełącznikiem.
           var place = SettingsState.place(s)
-          var target = s == .notifications ? .customize : s
+          var target = s
           if let p = place.plugin, self.state.plugins[p] != true { place.plugin = nil; target = .plugins }
           if place.page != self.state.page || place.plugin != self.state.pluginDetail || self.state.section != target {
             Telemetry.emit(.settingsSectionOpened, [.section: .literal(TelemetryMapping.settingsSection(target))])
@@ -513,6 +523,7 @@ final class SettingsController: ObservableObject {
       },
       nav: { [weak self] n in self?.navigate(n) },
       setWidget: { [weak self] on in self?.apply.setWidget(on) },
+      setKeepMenuBarClear: { [weak self] on in self?.apply.setKeepMenuBarClear(on) },
       setGlauka: { [weak self] on in self?.setGlauka(on) },
       setGlaukaCharacter: { [weak self] on in self?.apply.setGlaukaCharacter(on) },
       setHideFromCapture: { [weak self] on in self?.apply.setHideFromCapture(on) },
@@ -568,6 +579,7 @@ final class SettingsController: ObservableObject {
           self?.state.customize.failed = nil
           self?.apply.unfollowAll { ok in if !ok { self?.state.customize.failed = "following" } }
         },
+        openCustomizeNotch: { CustomizeNotchMode.show(.full) },
         setDraftName: { [weak self] n in self?.state.customize.sheet?.name = n },
         addFolders: { [weak self] in self?.pickFolders() },
         removeFolder: { [weak self] f in self?.state.customize.sheet?.folders.removeAll { $0 == f } },

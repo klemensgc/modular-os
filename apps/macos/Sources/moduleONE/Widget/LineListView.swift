@@ -8,6 +8,7 @@
 // (`From <Mac>` i zegar tury; klik otwiera kartę sterowania po prawej). Wysokości liczy MOCore (`WidgetLinesBody.height`); widok rysuje w stałych ramkach i zgłasza ramki
 // wierszy (najechanie i prawy klik liczy kontroler z ruchu myszy panelu). Bez obrysów, pigułek i pasków; jedyne
 // wypełnienie to podświetlony wiersz. Etykiety po angielsku.
+import AppKit
 import MOCore
 import SwiftUI
 
@@ -44,6 +45,7 @@ enum WidgetMotion {
 }
 
 private typealias L = WidgetLineLayout
+private typealias F = WidgetRowFaceLayout
 
 /// Treść skorupy (wszystkie tryby).
 struct WidgetLinesView: View {
@@ -55,6 +57,7 @@ struct WidgetLinesView: View {
   /// Okna przewijanych list w układzie `widget`: ramki wierszy w nich przycina `WidgetRowClip`.
   @State private var drawerWindow: CGRect?
   @State private var moreWindow: CGRect?
+  @State private var linesWindow: CGRect?
 
   var body: some View {
     VStack(spacing: 0) {
@@ -82,20 +85,47 @@ struct WidgetLinesView: View {
       ForEach(Array(body_.mpRuns.enumerated()), id: \.element.taskId) { i, r in
         MPRunLineView(run: r, more: i == body_.mpRuns.count - 1 ? body_.mpRunsMore : 0)
       }
-      ForEach(body_.lines) { l in
-        if l.id == body_.inlineCardId, let o = body_.open {
-          OpenLineView(open: o, recording: voiceTarget == o.row.id, voiceLine: voiceLine, dictation: body_.dictation,
-                       inList: true, animate: animate, actions: actions)
-        } else {
-          LineRowView(line: l, hovered: body_.hoverId == l.id, animate: animate, actions: actions)
-        }
-      }
+      if body_.linesScrolls { scrolledRows } else { rows }
       if let n = body_.looseNote { noteRow(n) }
-      if body_.title == nil, let m = body_.more { OthersRow(more: m, actions: actions) }
+      if body_.title == nil, let m = body_.more {
+        OthersRow(more: m, actions: actions).customizeListRow("others", others: true)
+      }
       if !body_.drawer.isEmpty { drawer }
     }
     .padding(.top, L.listPadTop)
     .padding(.bottom, L.listPadBottom)
+  }
+
+  /// Wiersze listy głównej (karta najpilniejszego w swoim miejscu kolejności).
+  private func rowViews(scrolled: Bool) -> some View {
+    ForEach(body_.lines) { l in
+      if l.id == body_.inlineCardId, let o = body_.open {
+        OpenLineView(open: o, recording: voiceTarget == o.row.id, voiceLine: voiceLine, dictation: body_.dictation,
+                     inList: true, animate: animate, actions: actions)
+      } else {
+        LineRowView(line: l, hovered: body_.hoverId == l.id, animate: animate, actions: actions,
+                    scrolled: scrolled, window: linesWindow)
+          .customizeListRow(l.id)
+      }
+    }
+  }
+
+  private var rows: some View { rowViews(scrolled: false) }
+
+  /// Lista główna dłuższa niż miejsce pod sufitem (bez limitu wierszy, prototyp B): przewija się w miejscu, dół
+  /// wygaszony na 34 pt; wysokość z MOCore (`linesHeight`).
+  private var scrolledRows: some View {
+    ScrollView(.vertical) {
+      VStack(spacing: 0) {
+        rowViews(scrolled: true)
+        Color.clear.frame(height: F.fade)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .scrollIndicators(.visible)
+    .mask(MoreFade(on: true, height: F.fade))
+    .frame(height: body_.linesHeight)
+    .modifier(ScrollWindowReader(window: $linesWindow))
   }
 
   /// Szuflada „Others” pod listą: pozostali agenci tymi samymi wierszami; gdy nie mieszczą się pod sufitem, przewijają
@@ -106,6 +136,7 @@ struct WidgetLinesView: View {
         ForEach(body_.drawer) { l in
           LineRowView(line: l, hovered: body_.hoverId == l.id, animate: animate, actions: actions,
                       scrolled: true, window: drawerWindow)
+            .customizeListRow(l.id)
         }
         if body_.drawerScrolls { Color.clear.frame(height: MoreFade.height) }
       }
@@ -368,6 +399,8 @@ struct LineRowView: View {
   var scrolled = false
   var window: CGRect?
   @State private var flash = false
+  /// Tryb dopasowania (sesje przykładowe): bez ołówka — przykładowej nazwy nie ma czego zapisać.
+  @Environment(\.customizeMark) private var customizeContext
 
   var body: some View {
     // Wiersz ze stosem = wiersz agenta (22 pt) + przebiegi po 17 pt pod nim; klik w przebieg = klik w wiersz.
@@ -465,7 +498,89 @@ struct LineRowView: View {
     .padding(.leading, L.dot + L.gap)
   }
 
-  private var head: some View {
+  @ViewBuilder private var head: some View {
+    if let f = line.face, line.kind == .agent, line.listRow, !line.tall { faceHead(f) } else { plainHead }
+  }
+
+  /// Wiersz listy z prototypu B: `[kropka 6] [logo 12] [projekt · zadanie] [status] [pinezka] [wiek 28]`, a czekająca
+  /// sesja ma pod spodem linię pytania (12.5 pt, `tx2`). Projekt nigdy się nie ucina: najpierw ustępuje status, potem
+  /// zadanie (wielokropek). Wysokości z MOCore (`listRow` 34, `askRow` 50). `customizeMark` = znaczniki trybu dopasowania
+  /// „Customize your notch” (poza trybem nic nie robią).
+  private func faceHead(_ f: WidgetRowFace) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(spacing: F.gap) {
+        LineDot(hue: line.hue, dimmed: line.dimDot)
+          .frame(width: F.dot)
+          .customizeMark(.dot, hoverSize: CGSize(width: 16, height: 28))
+        if f.logo { EngineLogo(engine: f.engine).customizeMark(.logo) }
+        if let t = line.rename, let id = line.agentId {
+          RowNameField(text: t, id: id, actions: actions)
+        } else {
+          faceText(f)
+          Spacer(minLength: 0)
+        }
+        if showsRename, let id = line.agentId {
+          RowRenameButton { actions.renameBegin(id) }
+            .transition(.opacity)
+        }
+        if showsPin, let id = line.agentId {
+          RowPinToggle(pin: line.pin, animate: animate) { actions.pin(id) }
+            .transition(.opacity)
+        }
+        if let a = f.age {
+          Text(verbatim: a).font(WidgetUI.mono(F.ageSize)).foregroundStyle(SurfaceUI.muted)
+            .lineLimit(1).fixedSize()
+            .frame(minWidth: F.age, alignment: .trailing)
+            .customizeMark(.age)
+        }
+      }
+      .animation(animate ? WidgetMotion.sine(0.18) : nil, value: showsPin)
+      .animation(animate ? WidgetMotion.sine(0.18) : nil, value: line.rename != nil)
+      .frame(height: f.ask != nil ? F.askHead : L.listRow)
+      if let q = f.ask {
+        Text(verbatim: q).font(R2UI.text(F.askSize)).foregroundStyle(WidgetUI.tx2)
+          .lineLimit(1).truncationMode(.tail)
+          .customizeMark(.ask)
+          .padding(.leading, F.askLead(withLogo: f.logo))
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .frame(height: F.askLine, alignment: .top)
+      }
+    }
+  }
+
+  /// Projekt (600, cały) · zadanie (wielokropek, min 30 pt) · status (`muted`, ustępuje pierwszy, min 46 pt). Nazwa
+  /// (projekt · zadanie albo własna nazwa) to jeden element trybu dopasowania (pytanie 6).
+  private func faceText(_ f: WidgetRowFace) -> some View {
+    HStack(spacing: 0) {
+      HStack(spacing: 0) {
+        if let p = f.project {
+          Text(verbatim: p).font(R2UI.text(F.nameSize, .semibold)).foregroundStyle(SurfaceUI.text)
+            .lineLimit(1).fixedSize()
+        }
+        if f.separator {
+          Text(verbatim: " · ").font(R2UI.text(F.nameSize)).foregroundStyle(SurfaceUI.text).fixedSize()
+        }
+        if let t = f.task {
+          Text(verbatim: t).font(R2UI.text(F.nameSize, f.taskLeads ? .semibold : .regular)).foregroundStyle(SurfaceUI.text)
+            .lineLimit(1).truncationMode(.tail)
+            .frame(minWidth: F.taskMin, alignment: .leading)
+            .layoutPriority(1)
+        }
+      }
+      .customizeMark(.name)
+      .layoutPriority(1)
+      if line.pin == .on { PinMark(animate: animate).customizeMark(nil).padding(.leading, 6) }
+      if let st = f.status {
+        Text(verbatim: st).font(R2UI.text(F.nameSize)).foregroundStyle(SurfaceUI.muted)
+          .lineLimit(1).truncationMode(.tail)
+          .frame(minWidth: F.statusMin, alignment: .leading)
+          .customizeMark(.status)
+          .padding(.leading, F.gap)
+      }
+    }
+  }
+
+  private var plainHead: some View {
     HStack(alignment: line.tall ? .top : .center, spacing: L.gap) {
       // Linia powrotu nie ma własnej kropki: kropki niosą jej liczniki.
       if line.kind != .back {
@@ -575,6 +690,10 @@ struct LineRowView: View {
   /// Pinezka pod kursorem: tylko wiersz żywego agenta.
   private var showsPin: Bool { hovered && line.kind == .agent && !line.gone && line.agentId != nil }
 
+  /// Ołówek pod kursorem obok pinezki: wiersz żywego agenta przy prawdziwym wcięciu, nie w trakcie zmiany nazwy i nie
+  /// w trybie dopasowania (sesje przykładowe niczego nie zapisują).
+  private var showsRename: Bool { showsPin && line.rename == nil && !customizeContext.active }
+
   /// Róg czasu; zawsze w układzie (pusty róg = spacja), żeby wysokość pola nie zależała od kursora.
   private var corner: some View {
     Text(verbatim: line.corner ?? " ").font(line.listRow ? R2UI.text(13).monospaced() : SurfaceUI.body())
@@ -589,6 +708,100 @@ struct LineRowView: View {
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
       withAnimation(.easeOut(duration: 0.28)) { flash = false }
     }
+  }
+}
+
+/// Ołówek pod kursorem w wierszu (2.14.1): klik zamienia nazwę wiersza w pole. Tylko klik — bez skrótu i bez fokusu
+/// klawiatury (Enter ani spacja go nie naciskają).
+struct RowRenameButton: View {
+  let action: () -> Void
+  @State private var hover = false
+
+  var body: some View {
+    Button(action: action) {
+      RenameGlyph().stroke(hover ? WidgetUI.tx : WidgetUI.tx2, style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
+        .frame(width: 11, height: 11)
+        .frame(width: 24, height: 24)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .focusable(false)
+    .onHover { hover = $0 }
+    .help(WidgetSessionName.rename)
+    .accessibilityLabel(WidgetSessionName.rename)
+  }
+}
+
+/// Ołówek (pole 11): trzon po skosie i grot.
+struct RenameGlyph: Shape {
+  func path(in r: CGRect) -> Path {
+    let s = r.width / 11
+    func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX + x * s, y: r.minY + y * s) }
+    var p = Path()
+    p.move(to: pt(7.6, 1.6))
+    p.addLine(to: pt(9.4, 3.4))
+    p.addLine(to: pt(3.6, 9.2))
+    p.addLine(to: pt(1.4, 9.6))
+    p.addLine(to: pt(1.8, 7.4))
+    p.closeSubpath()
+    p.move(to: pt(6.4, 2.8))
+    p.addLine(to: pt(8.2, 4.6))
+    return p
+  }
+}
+
+/// Pole nazwy w miejscu nazwy wiersza (2.14.1): bieżąca nazwa zaznaczona, Enter zapisuje, Esc anuluje, klik obok
+/// zapisuje (liczy kontroler z myszy panelu). Fokus bierze dopiero po kliknięciu ołówka, gdy panel ma już klawiaturę;
+/// utrata fokusu po pisaniu też zapisuje. Pusta nazwa = nazwa automatyczna. Tekst pola żyje we własnym stanie widoku
+/// (kontroler dostaje kopię przy każdej zmianie, ale nie odpisuje do pola): odświeżenie listy w trakcie pisania nie
+/// podmienia tekstu pod kursorem, więc nie zrywa kompozycji IME ani znaku z martwego klawisza.
+struct RowNameField: View {
+  let id: String
+  let actions: WidgetActions
+  @State private var draft: String
+  @FocusState private var focused: Bool
+  @State private var hadFocus = false
+
+  init(text: String, id: String, actions: WidgetActions) {
+    self.id = id
+    self.actions = actions
+    _draft = State(initialValue: text)
+  }
+
+  var body: some View {
+    TextField("", text: Binding(get: { draft }, set: { v in
+      // Przycięcie tylko powyżej limitu (jak w kontrolerze), żeby pole nie pokazywało więcej, niż się zapisze.
+      draft = v.count > WidgetSessionName.max ? String(v.prefix(WidgetSessionName.max)) : v
+      actions.renameText(id, draft)
+    }),
+              prompt: Text(verbatim: WidgetSessionName.placeholder).foregroundColor(WidgetUI.dim))
+      .textFieldStyle(.plain)
+      .font(R2UI.text(F.nameSize, .semibold))
+      .foregroundStyle(SurfaceUI.text)
+      .lineLimit(1)
+      .focused($focused)
+      .onSubmit { actions.renameCommit(id) }
+      .onExitCommand { actions.renameCancel(id) }
+      .padding(.horizontal, 6)
+      .frame(height: 22)
+      .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(WidgetUI.command))
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .accessibilityLabel(WidgetSessionName.placeholder)
+      .onAppear {
+        // Klawiaturę panel dostał w tym samym kliknięciu; fokus i zaznaczenie bieżącej nazwy dopiero po nim.
+        DispatchQueue.main.async {
+          focused = true
+          DispatchQueue.main.async { (NSApp.keyWindow?.firstResponder as? NSTextView)?.selectAll(nil) }
+        }
+      }
+      .onChange(of: focused) { _, f in
+        if f {
+          hadFocus = true
+        } else if hadFocus {
+          hadFocus = false
+          actions.renameCommit(id)
+        }
+      }
   }
 }
 
@@ -685,12 +898,14 @@ struct LineOriginRow: View {
 struct MoreFade: View {
   static let height: CGFloat = 12
   let on: Bool
+  /// Wysokość zaniku (lista główna przy wcięciu: 34 pt).
+  var height: CGFloat = MoreFade.height
 
   var body: some View {
     VStack(spacing: 0) {
       Rectangle()
       if on {
-        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: MoreFade.height)
+        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: height)
       }
     }
   }

@@ -9,6 +9,13 @@
       ]
     },
     {
+      "id": "notifications",
+      "path": [
+        "Settings…",
+        "Notifications"
+      ]
+    },
+    {
       "id": "session",
       "path": [
         "Notch"
@@ -111,6 +118,10 @@
     {
       "id": "notch",
       "what": "Opens Settings… > Notch."
+    },
+    {
+      "id": "notifications",
+      "what": "Opens Settings… > Notifications."
     },
     {
       "id": "agents",
@@ -272,13 +283,13 @@
         "on",
         "off"
       ],
-      "page": "notch",
+      "page": "notifications",
       "label": "sound when an agent needs you",
       "what": "A short sound when a pinned agent asks or finishes.",
       "class": "local",
       "value": "plain",
       "rows": [
-        "SettingsRows.notch/sounds",
+        "SettingsRows.notificationRules/sounds",
         "SettingsRows.notifications/sounds",
         "NotificationsActions.setSounds"
       ]
@@ -294,13 +305,13 @@
         "120",
         "300"
       ],
-      "page": "notch",
+      "page": "notifications",
       "label": "interrupt after",
       "what": "Seconds a turn must run before its end may interrupt you. 0 means any turn.",
       "class": "local",
       "value": "plain",
       "rows": [
-        "SettingsRows.notch/minTurn",
+        "SettingsRows.notificationRules/minTurn",
         "SettingsRows.notifications/minTurn",
         "NotificationsActions.setMinTurn"
       ]
@@ -313,13 +324,12 @@
         "on",
         "off"
       ],
-      "page": "notch",
+      "page": "notifications",
       "label": "banners",
       "what": "macOS banners when an agent needs you. Off on a new install; an update keeps what you had.",
       "class": "local",
       "value": "plain",
       "rows": [
-        "SettingsRows.notch/banners",
         "SettingsRows.notificationRules/banners",
         "SettingsRows.notifications/banners",
         "NotificationsActions.setBanners"
@@ -334,13 +344,12 @@
         "300",
         "900"
       ],
-      "page": "notch",
+      "page": "notifications",
       "label": "welcome-back summary",
       "what": "Seconds away before a summary waits for you. 0 means off.",
       "class": "local",
       "value": "plain",
       "rows": [
-        "SettingsRows.notch/away",
         "SettingsRows.notificationRules/away",
         "SettingsRows.notifications/away",
         "NotificationsActions.setAway"
@@ -1899,7 +1908,7 @@
       "what": "Turns off Always allow for every person: their next questions wait on a card again, and the agent's answers to them that are still running stop.",
       "class": "local",
       "value": "plain",
-      "noRow": "Turn off Always allow in each person's ⋯ menu under the notch, or modularos do multiplayer.always-allow.revoke-all.",
+      "noRow": "Turn off Always allow in each person’s Options menu in People, or modularos do multiplayer.always-allow.revoke-all.",
       "rows": []
     },
     {
@@ -1907,7 +1916,7 @@
       "kind": "do",
       "page": "multiplayer",
       "label": "Review answers for everyone",
-      "what": "The agent's answers to every person wait for the person here to click Send again: Send without asking goes off for everyone. Only the person turns review off, for one person at a time: Send without asking in their ⋯ menu under the notch, only in the app.",
+      "what": "The agent's answers to every person wait for the person here to click Send again: Send without asking goes off for everyone. Only the person turns review off, for one person at a time: Send without asking in their Options menu in People, only in the app.",
       "class": "local",
       "value": "plain",
       "rows": [
@@ -2541,6 +2550,10 @@
   ],
   "notOperations": [
     {
+      "row": "SettingsRows.notch/position",
+      "why": "Use Fit to notch in Settings > Notch. This display preference stays on this Mac."
+    },
+    {
       "row": "AutoApproveReadsRow/autoApproveReads",
       "why": "Automatic approval of file reads stays with the person; the service does not take it yet."
     },
@@ -2619,6 +2632,14 @@
     {
       "row": "CustomizeActions.deleteDraft",
       "why": "Projects hold folder names and paths, which never leave modularOS. The person edits them in the window."
+    },
+    {
+      "row": "SettingsRows.notch/customizeNotch",
+      "why": "Turns the notch into its customize mode, with sample sessions and the questions beside it. Its answers change only what the notch shows, and the person picks them there with the mouse."
+    },
+    {
+      "row": "CustomizeActions.openCustomizeNotch",
+      "why": "Turns the notch into its customize mode, with sample sessions and the questions beside it. Its answers change only what the notch shows, and the person picks them there with the mouse."
     },
     {
       "row": "SettingsPanes/learned",

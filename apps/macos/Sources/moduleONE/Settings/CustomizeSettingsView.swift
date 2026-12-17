@@ -11,6 +11,8 @@ struct CustomizeActions {
   var newProject: () -> Void = {}
   var editProject: (WidgetProjectRow) -> Void = { _ in }
   var unfollowAll: () -> Void = {}
+  /// „customize notch…” → tryb dopasowania na prawdziwym wcięciu (to samo co w menu ikony).
+  var openCustomizeNotch: () -> Void = {}
   // Arkusz.
   var setDraftName: (String) -> Void = { _ in }
   var addFolders: () -> Void = {}

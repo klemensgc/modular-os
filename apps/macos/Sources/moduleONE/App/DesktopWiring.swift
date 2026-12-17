@@ -80,6 +80,17 @@ final class DesktopWiring {
     w.onShellFrame = { r in GlaukaPetController.shared.widgetShell(r) }
     // Prawa powierzchnia (lista agentów Twojego Maca) stoi za skorupą; okno powstaje dopiero przy włączonym Multiplayerze.
     RightSurfaceController.shared.install(widget: w)
+    // Zmiana Space nie musi zmienić parametrów ekranu. Po animacji odtwarzamy tylko otwarte panele.
+    let workspace = NSWorkspace.shared.notificationCenter
+    workspace.publisher(for: NSWorkspace.activeSpaceDidChangeNotification)
+      .merge(with: workspace.publisher(for: NSWorkspace.screensDidWakeNotification))
+      .debounce(for: .milliseconds(250), scheduler: DispatchQueue.main)
+      .sink { [weak w] _ in
+        w?.restoreAfterSpaceChange()
+        RightSurfaceController.shared.restoreAfterSpaceChange()
+        CustomizeNotchMode.current?.fit(afterSpaceChange: true)
+      }
+      .store(in: &subscriptions)
     voice.$mic
       .sink { m in DispatchQueue.main.async { DesktopWiring.dictationChanged(m) } }
       .store(in: &subscriptions)

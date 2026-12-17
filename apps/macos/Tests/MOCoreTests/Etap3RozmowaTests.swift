@@ -46,6 +46,114 @@ private func card(state: String = "received", superagent: [String: Any]? = sa(),
 }
 
 @Suite struct Etap3RozmowaTests {
+  @Test func zgodaZostawiaPotwierdzenieDoZmianyStanuBezPowtornegoKlikniecia() {
+    let t = FakeMPBodyTransport()
+    var now = t0
+    let c = RightThreadConsent(client: MultiplayerClient(transport: t), clock: { now })
+    t.ok("GET inbox/\(r1)", card())
+    t.ok("POST inbox/\(r1)/allow", ["ok": true])
+    let e = RightThreadEntry(taskId: r1, need: .decide)
+    var approved: [String] = []
+    c.approved = { approved.append($0) }
+    t.held = ["POST inbox/\(r1)/allow"]
+    c.sync([e])
+    now += RightThreadConsent.allowDelayMs
+    c.allow(r1, always: false)
+    #expect(c.view(e).approval == .sending && approved.isEmpty)
+    t.release()
+    c.sync([e])
+    #expect(c.view(e).approval == .confirmed)
+    #expect(approved == [r1] && !c.view(e).canAllow)
+    c.allow(r1, always: true)
+    c.decline(r1)
+    #expect(t.posts("inbox/\(r1)/allow").count == 1 && t.posts("inbox/\(r1)/decline").isEmpty)
+    c.sync([])
+    #expect(c.view(e).approval == nil)
+  }
+
+  @Test func brakOdpowiedziNieJestPotwierdzeniemZgody() {
+    let t = FakeMPBodyTransport()
+    var now = t0
+    let c = RightThreadConsent(client: MultiplayerClient(transport: t), clock: { now })
+    t.ok("GET inbox/\(r1)", card())
+    t.replies["POST inbox/\(r1)/allow"] = (.failed, nil)
+    let e = RightThreadEntry(taskId: r1, need: .decide)
+    var approved = false
+    c.approved = { _ in approved = true }
+    c.sync([e])
+    now += RightThreadConsent.allowDelayMs
+    c.allow(r1, always: false)
+    // Skutek nieznany: People i tak pilnuje prośby (kropka przy błędzie agenta), ale zgoda nie jest potwierdzona.
+    // Odczyt karty mówi „received”, więc zgoda nie przeszła i przyciski wracają.
+    #expect(approved && c.view(e).approval == nil && !c.view(e).busy && c.view(e).canAllow)
+    #expect(c.view(e).said == "Approval not confirmed. Try again.")
+    #expect(t.posts("inbox/\(r1)/allow").count == 1)
+  }
+
+  /// Zgoda bez odpowiedzi, a karta jest już po zgodzie: przyciski nie wracają (drugi klik nie decyduje drugi raz).
+  @Test func zgodaBezOdpowiedziKtoraPrzeszlaNieOdblokowujePrzyciskow() {
+    let t = FakeMPBodyTransport()
+    var now = t0
+    let c = RightThreadConsent(client: MultiplayerClient(transport: t), clock: { now })
+    t.ok("GET inbox/\(r1)", card())
+    t.replies["POST inbox/\(r1)/allow"] = (.failed, nil)
+    let e = RightThreadEntry(taskId: r1, need: .decide)
+    var approved: [String] = []
+    c.approved = { approved.append($0) }
+    c.sync([e])
+    now += RightThreadConsent.allowDelayMs
+    t.held = ["GET inbox/\(r1)"]
+    c.allow(r1, always: false)
+    // Do wyniku odczytu karty przyciski czekają.
+    #expect(c.view(e).busy && !c.view(e).canAllow && c.view(e).said == "Approval not confirmed. Checking status…")
+    c.allow(r1, always: true)
+    #expect(t.posts("inbox/\(r1)/allow").count == 1)
+    t.ok("GET inbox/\(r1)", card(state: "allowed"))
+    t.release()
+    #expect(approved == [r1] && c.view(e).approval == .confirmed && c.view(e).busy && !c.view(e).canAllow)
+    #expect(c.view(e).said == nil)
+  }
+
+  /// Zgoda bez odpowiedzi i nieudany odczyt karty: przyciski wracają ze zdaniem, że zgoda nie jest potwierdzona.
+  @Test func zgodaBezOdpowiedziINieudanyOdczytOddajePrzyciski() {
+    let t = FakeMPBodyTransport()
+    var now = t0
+    let c = RightThreadConsent(client: MultiplayerClient(transport: t), clock: { now })
+    t.ok("GET inbox/\(r1)", card())
+    t.replies["POST inbox/\(r1)/allow"] = (.failed, nil)
+    let e = RightThreadEntry(taskId: r1, need: .decide)
+    c.sync([e])
+    now += RightThreadConsent.allowDelayMs
+    t.replies["GET inbox/\(r1)"] = (.failed, nil)
+    c.allow(r1, always: false)
+    #expect(!c.view(e).busy && c.view(e).said == "Approval not confirmed. Try again." && c.view(e).approval == nil)
+  }
+
+  @Test func awariaPoZgodzieCzekaAzWatekPokazeWynik() {
+    var m = RightPeople()
+    m.peers(.success(peers([peerJSON(nora, "Nora"), peerJSON(sam, "Sam")])))
+    let from = MultiplayerInboxRow.From(displayName: "Sam", login: "sam@example.test")
+    let failed = MultiplayerInboxRow(id: r1, peerId: sam, from: from, kind: "ask-agent", state: "failed")
+    m.inbox(.success([failed]))
+    #expect(!m.unread && m.pick(waiting: nil, last: nora) == nora)
+    m.pendingApprovals.insert(r1)
+    m.close()
+    m.inbox(.success([failed]))
+    #expect(m.unread && m.column.first { $0.peerId == sam }?.signal == .unread)
+    #expect(m.pick(waiting: nil, last: nora) == sam)
+    #expect(m.pick(waiting: nora, last: sam) == nora)
+    m.show()
+    m.openThread(sam)
+    #expect(m.unread)
+    let item = MPThread.Item(id: r1, dir: "in", kind: "ask-agent", quote: "Test", at: t0, state: "failed", reason: "error")
+    m.threadRead(.success(MPThread(peerId: sam, displayName: "Sam", items: [item])), peerId: sam, at: t0)
+    m.inbox(.success([failed]))
+    #expect(!m.unread && m.pendingApprovals.isEmpty)
+    m.pendingApprovals.insert(r1)
+    m.clear()
+    #expect(!m.unread && m.pendingApprovals.isEmpty)
+  }
+
   @Test func trybPrzegladuZKartyAStarszaUslugaBezObietnicyPrzegladu() {
     let t = FakeMPBodyTransport()
     let c = RightThreadConsent(client: MultiplayerClient(transport: t), clock: { t0 })

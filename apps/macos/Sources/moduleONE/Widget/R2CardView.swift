@@ -3,7 +3,9 @@
 // dłuższe z przyciskiem „Show more”; opcje jako kafle 36 pt z plakietką cyfry, pierwsza z pomarańczową obwódką; zgoda
 // „Allow Bash?”, polecenie krojem maszynowym w bloku i dwie pigułki: Allow (kremowa) i Deny (obrys). Allow tylko przy
 // całym poleceniu na karcie (`WidgetOpenCard.approveAction`); inaczej w tym miejscu „Open terminal”. Mikrofon tylko
-// z dodatkiem dyktowania. Wymiary z `R2CardLayout` (MOCore), wysokość liczy MOCore, widok rysuje w tych ramkach.
+// z dodatkiem dyktowania. Pod kaflami pole własnej odpowiedzi „Type your own answer…” (decyzja 1, 2.13.0): pisanie
+// zaczyna wyłącznie klik w pole, Enter nic nie wysyła, tekst wysyła tylko klik „Next”/„Send” (`CardAnswerField`).
+// Wymiary z `R2CardLayout` (MOCore), wysokość liczy MOCore, widok rysuje w tych ramkach.
 // Każda akcja idzie jedną drogą: `OpenLineView.perform`. Etykiety po angielsku.
 import MOCore
 import SwiftUI
@@ -25,6 +27,8 @@ struct R2CardView: View {
   let actions: WidgetActions
   /// Wybór wielokrotny (tylko UI do wysłania).
   @Binding var picked: Set<Int>
+  /// Zaznaczenia odłożone przez tekst w polu (wracają, gdy tekst zniknie; `WidgetQuestionDraft.picksAfterText`).
+  @State private var picksAside: WidgetQuestionDraft.PicksAside?
 
   private var row: WidgetListRow { open.row }
   private var g: WidgetCardGeometry { open.card }
@@ -130,6 +134,15 @@ struct R2CardView: View {
         tiles(q)
       }
     }
+    if g.field > 0 {
+      Color.clear.frame(height: C.gap)
+      CardAnswerField(q: q, act: act) { words in
+        let next = WidgetQuestionDraft.picksAfterText(words: words, part: WidgetQuestionDraft.partKey(q), picked: picked,
+                                                      aside: &picksAside)
+        if next != picked { picked = next }
+      }
+        .frame(height: g.field)
+    }
     if g.footer {
       Color.clear.frame(height: C.gap)
       footer(q)
@@ -150,7 +163,12 @@ struct R2CardView: View {
           let before = !q.multi && q.stepAnswer == .option(i)
           Button {
             if q.multi {
-              if picked.contains(i) { picked.remove(i) } else { picked.insert(i) }
+              picksAside = nil
+              if picked.contains(i) { picked.remove(i) } else {
+                picked.insert(i)
+                // Ostatnia czynność wygrywa: zaznaczenie kafla czyści tekst tej części.
+                if q.fieldText != nil { act(.fieldText("")) }
+              }
             } else {
               act(.option(i))
             }
@@ -203,13 +221,19 @@ struct R2CardView: View {
         }
       }
       Spacer(minLength: 0)
-      // Ostatnia część z odpowiedzią z dyktowania: komplet wysyła wyłącznie kliknięcie „Send”.
-      if WidgetQuestionDraft.sendsParts(q), !busy, !recording {
+      let textButton = WidgetQuestionDraft.textButton(q)
+      if let t = textButton, !busy, !recording {
+        // Tekst w polu: „Next” albo „Send” wysyła wyłącznie kliknięcie (przycisk bez fokusu i bez skrótu).
+        Button(t) { act(.sendText) }
+          .moButton(.secondary, size: .small)
+          .focusable(false)
+      } else if WidgetQuestionDraft.sendsParts(q), !busy, !recording {
+        // Ostatnia część z odpowiedzią z dyktowania: komplet wysyła wyłącznie kliknięcie „Send”.
         Button("Send") { act(.sendParts) }
           .moButton(.secondary, size: .small)
           .focusable(false)
       }
-      if q.multi, !picked.isEmpty, !busy {
+      if q.multi, !picked.isEmpty, !busy, textButton == nil {
         Button(Self.pickedTitle(q, count: picked.count)) { act(.sendPicked) }
           .moButton(.secondary, size: .small)
           .focusable(false)
@@ -339,6 +363,68 @@ struct OptionTile: View {
     .overlay(RoundedRectangle(cornerRadius: C.optionRadius, style: .continuous)
       .strokeBorder(WidgetUI.cu.opacity(focused ? 0.75 : 0), lineWidth: 1.5))
     .contentShape(Rectangle())
+  }
+}
+
+/// Pole własnej odpowiedzi w karcie (decyzja 1): wygląda jak pole „+” w mniejszym rozmiarze. Bez pisania pole nie
+/// przyjmuje kliknięć samo — klik łapie warstwa nad nim (`fieldBegin`, z uzbrojeniem karty w kontrolerze), kontroler
+/// daje panelowi klawiaturę, a dopiero wtedy pole bierze fokus. Nigdy fokusu przy pojawieniu się karty. Enter nic nie
+/// robi (`onSubmit` pusty; panel i tak połyka Return w trakcie pisania), Esc i utrata fokusu kończą pisanie z zapisem.
+struct CardAnswerField: View {
+  let q: WidgetAgentQuestion
+  let act: (WidgetOpenCard.Action) -> Void
+  /// Każda zmiana tekstu (true = niepusty): wybór wielokrotny odkłada zaznaczenia, a pusty tekst je przywraca.
+  var onText: (_ words: Bool) -> Void = { _ in }
+  @FocusState private var focused: Bool
+  /// Pole dostało fokus w tym pisaniu (utrata fokusu dopiero potem kończy pisanie).
+  @State private var hadFocus = false
+
+  var body: some View {
+    let editing = q.fieldEditing
+    TextField("", text: Binding(get: { q.fieldText ?? "" }, set: { t in
+      act(.fieldText(t))
+      onText(!t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }), prompt: Text(verbatim: WidgetAnswerField.placeholder).foregroundColor(WidgetUI.dim), axis: .vertical)
+      .textFieldStyle(.plain)
+      .font(WidgetUI.sans(R2CardLayout.fieldSize))
+      .foregroundStyle(WidgetUI.tx)
+      .lineLimit(1...R2CardLayout.fieldLinesMax)
+      .focused($focused)
+      // Enter niczego nie wysyła ani nie zatwierdza.
+      .onSubmit {}
+      .onExitCommand { act(.fieldEnd) }
+      .allowsHitTesting(editing)
+      .padding(.horizontal, R2CardLayout.fieldPadH)
+      .padding(.vertical, (R2CardLayout.field - R2CardLayout.fieldLine) / 2)
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      .background(RoundedRectangle(cornerRadius: R2CardLayout.fieldRadius, style: .continuous).fill(WidgetUI.command))
+      .overlay(RoundedRectangle(cornerRadius: R2CardLayout.fieldRadius, style: .continuous)
+        .strokeBorder(editing ? WidgetUI.tx2.opacity(0.5) : WidgetUI.cardLine, lineWidth: 1))
+      .overlay {
+        // Jedyny początek pisania: świadomy klik w pole.
+        if !editing {
+          Color.clear.contentShape(Rectangle()).onTapGesture { act(.fieldBegin) }
+        }
+      }
+      .help(q.fieldText ?? WidgetAnswerField.placeholder)
+      .accessibilityLabel(WidgetAnswerField.placeholder)
+      .onChange(of: editing) { _, on in
+        if on {
+          // Klawiaturę panel dostał w tym samym kliknięciu; fokus dopiero po nim.
+          DispatchQueue.main.async { focused = true }
+        } else {
+          hadFocus = false
+          focused = false
+        }
+      }
+      .onChange(of: focused) { _, f in
+        if f {
+          hadFocus = true
+        } else if hadFocus, editing {
+          hadFocus = false
+          act(.fieldEnd)
+        }
+      }
   }
 }
 

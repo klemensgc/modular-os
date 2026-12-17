@@ -426,9 +426,9 @@ final class WidgetVoice: ObservableObject, VoiceWidgetSink, @unchecked Sendable 
   }
 
   /// A-T5: migawka `/api/agents` (pole sesji dnia) po wysłaniu głosu — odpowiedź Superagenta w dymku i na głos.
-  func superagentSnapshot(_ data: Data) {
+  func superagentSnapshot(_ session: SuperagentSessionView?) {
     guard bubble.superagentSentAt != nil else { return }
-    apply(bubble.superagentReply(SuperagentSessionClient.view(agentsJSON: data), now: Touch.now()))
+    apply(bubble.superagentReply(session, now: Touch.now()))
     syncTicker()
   }
 

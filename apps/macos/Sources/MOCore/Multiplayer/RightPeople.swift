@@ -83,6 +83,9 @@ public struct RightPeopleColumnRow: Equatable, Sendable {
   public var invited: Bool
   /// Para nie działa (słowo stanu zamiast nazwy Maca).
   public var stateWord: Bool
+
+  /// Słowo stanu pary ma pierwszeństwo, także gdy jest identyczne z imieniem.
+  public var subtitle: String? { stateWord ? detail : RightPeople.deviceDetail(detail, for: name) }
 }
 
 /// Stan brzegowy powierzchni: jedno zdanie i jeden przycisk.
@@ -178,6 +181,11 @@ public struct RightPeople: Equatable, Sendable {
   public private(set) var threadReadAt: Double = 0
   /// Odczyt wątku się nie udał, a wcześniejszego nie ma.
   public private(set) var threadFailed = false
+  /// Obserwujemy tylko zgody udzielone w tym procesie. Stara historia nie zapala kropki po starcie.
+  var pendingApprovals: Set<String> = []
+  private var failedApprovals: [MultiplayerInboxRow] {
+    pendingApprovals.isEmpty ? [] : inbox.filter { $0.state == "failed" && pendingApprovals.contains($0.id) }
+  }
   /// Tarcza w nagłówku wątku rozwinięta.
   public internal(set) var identityOpen = false
   /// Zdanie po „Continue in Superagent” pod odpowiedzią (nil = nic nie kliknięto w tym wątku).
@@ -252,6 +260,9 @@ public struct RightPeople: Equatable, Sendable {
   public mutating func inbox(_ r: Result<[MultiplayerInboxRow], MultiplayerCallError>) {
     guard case let .success(list) = r else { return }
     inbox = list
+    if !pendingApprovals.isEmpty {
+      pendingApprovals.formIntersection(list.lazy.filter { !["answered", "declined", "expired", "canceled"].contains($0.state) }.map(\.id))
+    }
   }
 
   /// Odpowiedzi osoby z otwartego wątku liczą się jako otwarte (to samo, co dotąd robiło „Done” na karcie odpowiedzi).
@@ -275,6 +286,7 @@ public struct RightPeople: Equatable, Sendable {
     connected = nil
     rows = []
     inbox = []
+    pendingApprovals = []
     unreachable = false
     open = false
     lastRead = -.infinity
@@ -339,6 +351,7 @@ public struct RightPeople: Equatable, Sendable {
       askErrors = askErrors.filter { id, _ in t.items.contains { $0.id == id && $0.state == "needs-send" } }
       threadReadAt = at
       threadFailed = false
+      pendingApprovals.subtract(t.items.lazy.filter { !$0.mine && $0.state == "failed" }.map(\.id))
       markThreadOpened()
       // Zdanie po „Continue” stoi tylko przy odpowiedzi, która nadal jest w wątku.
       if let c = continued, !t.items.contains(where: { $0.id == c.taskId && $0.answer != nil }) { continued = nil }
@@ -386,6 +399,7 @@ public struct RightPeople: Equatable, Sendable {
     if let w = waiting, ids.contains(w) { return w }
     if let pending = askPeers.intersection(ids).min() { return pending }
     if let review = inbox.first(where: { $0.needsReview && ids.contains($0.peerId ?? "") }) { return review.peerId }
+    if let failure = failedApprovals.first(where: { ids.contains($0.peerId ?? "") }) { return failure.peerId }
     if let l = last, ids.contains(l) { return l }
     let newest = (rows.map { ($0.to.peerId, $0.createdAt) } + inbox.compactMap { r in r.peerId.map { ($0, r.deliveredAt) } })
       .filter { ids.contains($0.0) }.max { $0.1 < $1.1 }
@@ -413,6 +427,7 @@ public struct RightPeople: Equatable, Sendable {
   /// Kolumna osób: imię, nazwa Maca drobno (albo słowo stanu pary), jeden sygnał. Kolejność sygnałów: prośba czeka
   /// tutaj, nieprzeczytana odpowiedź, coś w drodze.
   public var column: [RightPeopleColumnRow] {
+    let failed = Set(failedApprovals.compactMap(\.peerId))
     let rowsOut = people.map { person -> RightPeopleColumnRow in
       let p = peers?.first { $0.peerId == person.peerId }
       let word: String? = p?.state == "paused" ? "Muted" : MPWaitCause.ofPeer(p).flatMap { $0.state.isEmpty ? nil : $0.state }
@@ -421,7 +436,7 @@ public struct RightPeople: Equatable, Sendable {
       let asks = thread?.peerId == id ? thread?.items.contains { $0.mine && $0.state == "needs-send" } == true : askPeers.contains(id)
       let waits = inbox.contains { $0.peerId == id && ($0.isOpenItem || $0.needsReview) }
         || (thread?.peerId == id && thread?.items.contains { !$0.mine && $0.needs != nil } == true) || asks
-      let unread = rows.contains { $0.to.peerId == id && $0.state == "answered" && !opened.contains($0.id) }
+      let unread = failed.contains(id) || rows.contains { $0.to.peerId == id && $0.state == "answered" && !opened.contains($0.id) }
       let busy = rows.contains { $0.to.peerId == id && ($0.isOpen || $0.state == "canceling") }
         || inbox.contains { $0.peerId == id && ["allowed", "working"].contains($0.state) }
       let signal: RightPeopleColumnRow.Signal = waits ? .request : unread ? .unread : busy ? .busy : .none
@@ -473,7 +488,7 @@ public struct RightPeople: Equatable, Sendable {
   public internal(set) var connected: String?
 
   /// Czeka odpowiedź, której wątku nie otwarto.
-  public var unread: Bool { rows.contains { $0.state == "answered" && !opened.contains($0.id) } }
+  public var unread: Bool { !failedApprovals.isEmpty || rows.contains { $0.state == "answered" && !opened.contains($0.id) } }
 
   /// `GET status` (wyłącznik przyjmowania pytań od ludzi); nil = jeszcze nie odczytano.
   public private(set) var status: MultiplayerStatus?
@@ -554,6 +569,14 @@ public struct RightPeople: Equatable, Sendable {
   /// Nazwa Maca z adresu Tailscale (pierwsza etykieta nazwy hosta: `sams-mbp`).
   public static func mac(_ address: String) -> String {
     MultiplayerPane.clean(String(MultiplayerPane.host(address).split(separator: ".").first ?? ""))
+  }
+
+  /// Nazwa wyświetlana bywa tą samą nazwą komputera z odstępami zamiast łączników.
+  /// Tylko do układu tekstu. Odbiorcę nadal wyznacza peerId.
+  public static func deviceDetail(_ mac: String, for name: String) -> String? {
+    guard !mac.isEmpty else { return nil }
+    let words = name.lowercased().split { $0 == "-" || $0 == "(" || $0 == ")" || $0.isWhitespace }
+    return mac.lowercased() == words.joined(separator: "-") ? nil : mac
   }
 
   /// Czas względny: `now` poniżej minuty, potem minuty, godziny i dni.
@@ -691,6 +714,12 @@ public final class RightPeopleDriver {
   public func sent(taskId: String, original: String?, hidden: Bool) {
     if hidden, let o = original, !o.isEmpty { model.remember(original: o, taskId: taskId) }
     rereadThread()
+    changed()
+  }
+
+  public func approved(_ id: String) {
+    guard isOn(), !id.isEmpty else { return }
+    model.pendingApprovals.insert(id)
     changed()
   }
 
@@ -923,7 +952,7 @@ public enum PeopleCompose {
   public static let enterSends = true
   public static let send = "Send"
   public static let askMyAgent = "Ask my agent"
-  public static let open = "Open"
+  public static let open = "Open agent"
   public static let sentLine = "Sent to your Superagent"
   public static let busyLine = "Your Superagent is busy"
   /// Jak długo stoi „Sent to your Superagent · Open” (§1.2).
@@ -942,9 +971,11 @@ public enum PeopleCompose {
     case nil: return (sentLine, .dim, true)
     case "needs-you"? where reason == "draft": return (SuperagentSessionCopy.draftWaiting, .tx2, true)
     case "needs-you"? where reason == "screen-unknown": return (SuperagentSessionCopy.screenUnknown, .tx2, true)
-    case "busy"?, "needs-you"?: return (busyLine, .tx2, true)
+    case "busy"?: return (busyLine, .tx2, true)
+    case "needs-you"?: return ("Not sent. Your agent needs you in Terminal.", .tx2, true)
     case "message-unknown"?: return (messageGoneLine, .tx2, false)
-    case "unsafe-mode"?, "mode-unknown"?: return ("Your Superagent isn’t in a mode that asks first", .tx2, true)
+    case "mode-unknown"?: return ("Not sent. Can’t verify agent mode yet. Try again.", .tx2, false)
+    case "unsafe-mode"?: return ("Not sent. Switch your agent to Default or Plan.", .tx2, true)
     case "no-claude"?: return ("Claude Code isn’t on this Mac", .tx2, false)
     case "host-error"?: return ("Terminal didn’t open · allow modularOS to control Terminal", .tx2, false)
     case "rate-limit"?: return ("Too many in a row · try again in a minute", .tx2, false)
@@ -1064,6 +1095,7 @@ public struct PeopleAskMyAgentLine: Equatable, Sendable {
 /// „Ask my agent” w polu People: jeden gest naraz, tekst czyści się tylko po przyjęciu przez sesję dnia.
 public final class PeopleAskMyAgent: @unchecked Sendable {
   public private(set) var busy = false
+  private var revision = 0
   public private(set) var line: PeopleAskMyAgentLine?
   private let session: PeopleSuperagentSession
   private let clock: () -> Double
@@ -1076,8 +1108,11 @@ public final class PeopleAskMyAgent: @unchecked Sendable {
   }
 
   /// Klik „Ask my agent”: `text` z pola dla osoby `peerId`. `clear` czyści pole po przyjęciu tekstu przez sesję.
+  /// Wynik po zmianie pola (pisanie, zamknięcie) nie czyści nowszego szkicu, ale zdanie o wyniku zostaje: polecenie
+  /// mogło już dojść do sesji, a bez „Sent to your Superagent” człowiek wysłałby je drugi raz.
   public func ask(text: String, peerId: String, clear: @escaping () -> Void) {
     guard !busy, PeopleSuperagentSession.Request.people(text: text, peerId: peerId).body != nil else { return }
+    let sentRevision = revision
     busy = true
     line = nil
     changed()
@@ -1085,7 +1120,7 @@ public final class PeopleAskMyAgent: @unchecked Sendable {
       PeopleSuperagentSession.onMain {
         guard let self else { return }
         self.busy = false
-        if o.delivered { clear() }
+        if o.delivered, self.revision == sentRevision { clear() }
         self.line = PeopleAskMyAgentLine.after(o, peerId: peerId, now: self.clock())
         self.changed()
       }
@@ -1128,9 +1163,11 @@ public final class PeopleAskMyAgent: @unchecked Sendable {
     return l
   }
 
-  /// Pisanie w polu kasuje zdanie (nowy tekst, nowy gest).
+  /// Pisanie w polu kasuje zdanie (nowy tekst, nowy gest). Potwierdzenie dostarczenia (`until`) gaśnie samo po
+  /// `PeopleCompose.sentMs`, żeby pisanie zaraz po wyniku go nie zjadło.
   public func forget() {
-    guard line != nil else { return }
+    revision &+= 1
+    guard let l = line, l.until == nil else { return }
     line = nil
     changed()
   }
@@ -1138,8 +1175,7 @@ public final class PeopleAskMyAgent: @unchecked Sendable {
 
 // MARK: - pole wiadomości
 
-/// Pole wiadomości w rozmowie pod wcięciem jako dane do rysunku (z `MultiplayerPanel.askModel(notch:)`): jedno pole,
-/// zawsze do agenta drugiej osoby.
+/// Wspólny szkic. „Send” wysyła do osoby, „Ask my agent” kieruje polecenie do własnego agenta.
 public struct RightPeopleAsk: Equatable, Sendable {
   public var peerId: String
   public var name: String
@@ -1280,6 +1316,12 @@ public final class RightPeopleAskFlow {
   /// Rezygnacja z gestu (Cancel, zamknięcie pola, zmiana tekstu).
   public func disarm() { armed = false; armedByKey = false }
 
+  public func replaceText(_ text: String, peerId: String) -> String? {
+    guard panel.input.person?.peerId == peerId else { return nil }
+    disarm()
+    return panel.replacePersonText(text, peerId: peerId)
+  }
+
   /// Klawisz pisania w polu (znak, ⌫, ⇧↵, ⌘V). Do panelu idzie wyłącznie przy stojącym polu wiadomości; bez niego
   /// (pole czeka na status) jest połykany, więc nic nie trafia do klawiszy sekcji Multiplayera. Pisanie kończy gest.
   public func key(_ e: MPKeyEvent, pasteboard: () -> String? = { nil }) -> Bool {
@@ -1387,7 +1429,7 @@ public struct RightPeopleCodeConsent: Equatable, Sendable {
   public static let button = "Open Settings"
 }
 
-/// Menu „⋯” osoby w nagłówku rozmowy pod wcięciem: ustawienia agenta dla tej osoby („Send without asking” jako
+/// Menu „Options” osoby w nagłówku rozmowy pod wcięciem: ustawienia agenta dla tej osoby („Send without asking” jako
 /// znacznik), wyciszenie i „Remove” (z „Undo”, bez okna). Każda pozycja obniża zaufanie albo je przywraca do stanu
 /// sprzed wyciszenia; „Always for <imię>” włącza się tylko na karcie prośby w rozmowie.
 public enum RightPeoplePersonMenu {

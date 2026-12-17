@@ -49,6 +49,9 @@ modularos guide: this text.
 - notch.dots (set): auto | obsidian-tabs | projects | agents. "dots show". What each dot next to the camera stands for.
 - notch.layout (set): dots-following | following-dots. "layout". Which side of the camera the dots and the pinned agents sit on. Not in the Settings window. Only an agent changes it, with modularos set notch.layout.
 - notch.unpin-all (do): action. "Pinned agents". Unpins every pinned agent.
+
+## Settings… > Notifications (page notifications)
+
 - notch.sound (set): on | off. "sound when an agent needs you". A short sound when a pinned agent asks or finishes.
 - notch.interrupt-after (set): 0 | 30 | 60 | 120 | 300. "interrupt after". Seconds a turn must run before its end may interrupt you. 0 means any turn.
 - notch.banners (set): on | off. "banners". macOS banners when an agent needs you. Off on a new install; an update keeps what you had.
@@ -170,8 +173,8 @@ modularos guide: this text.
 - multiplayer.people.paused (read only): number from 0. "People". How many people paused here. Only a number: never names, logins, addresses or codes.
 - multiplayer.people.always-allow (read only): number from 0. "Always allow". How many people have Always allow: their questions go to the agent that answers here without an Allow click. Its answers wait for Send here, unless the person turned on Send without asking for that person. Only a number: never names. Only the person turns it on, on a request card.
 - multiplayer.agent-answers.day (read only): number from 0. "Answered today". How many answers the agent that answers people sent in the last 24 hours to people with Always allow. Answers wait for Send here, unless the person turned on Send without asking for that person. Only a number.
-- multiplayer.always-allow.revoke-all (do): action. "Turn off Always allow for everyone". Turns off Always allow for every person: their next questions wait on a card again, and the agent's answers to them that are still running stop. Not in the Settings window. Turn off Always allow in each person's ⋯ menu under the notch, or modularos do multiplayer.always-allow.revoke-all.
-- multiplayer.hold-answers.all-on (do): action. "Review answers for everyone". The agent's answers to every person wait for the person here to click Send again: Send without asking goes off for everyone. Only the person turns review off, for one person at a time: Send without asking in their ⋯ menu under the notch, only in the app.
+- multiplayer.always-allow.revoke-all (do): action. "Turn off Always allow for everyone". Turns off Always allow for every person: their next questions wait on a card again, and the agent's answers to them that are still running stop. Not in the Settings window. Turn off Always allow in each person’s Options menu in People, or modularos do multiplayer.always-allow.revoke-all.
+- multiplayer.hold-answers.all-on (do): action. "Review answers for everyone". The agent's answers to every person wait for the person here to click Send again: Send without asking goes off for everyone. Only the person turns review off, for one person at a time: Send without asking in their Options menu in People, only in the app.
 - multiplayer.join (do): action. "Have a link? Paste it here". Joins with an invite link the person copied. modularOS reads the clipboard only after the person clicks Paste link, shows the name and Mac from the link, and connects after the person clicks Connect; it also turns on Multiplayer if it is off. The command never shows the name, the Mac or the link. A modularos:// link opened on this Mac shows the same card. The app asks the person first.
 - multiplayer.pair (read only): waiting | none. "Invite someone". Whether an invite this Mac sent waits for the other Mac or person to accept. Only the person types an address or sends a link. Only the person changes it: modularos show multiplayer.
 - multiplayer.confirm (read only): waiting | none. "code". Whether a request to pair or a code waits for the person to compare the code and decide. Only the person compares it. Only the person changes it: modularos show multiplayer.
@@ -219,6 +222,7 @@ modularos guide: this text.
 ## Screens
 
 - notch: Opens Settings… > Notch.
+- notifications: Opens Settings… > Notifications.
 - agents: Opens Settings… > Agents.
 - plugins: Opens Settings… > Plugins.
 - glauka: Opens Settings… > Plugins > Glauka. When Glauka is off, it opens Settings… > Plugins instead.

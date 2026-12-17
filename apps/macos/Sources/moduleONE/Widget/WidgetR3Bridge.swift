@@ -24,8 +24,8 @@ struct WidgetLeftWingInfo: Equatable {
 final class WidgetR3Bridge: ObservableObject {
   static let shared = WidgetR3Bridge()
   // W1 → W2
-  /// W1 woła po każdym udanym odczycie `GET /api/agents?monitor=1` (surowe bajty odpowiedzi).
-  var onSnapshotData: ((Data) -> Void)?
+  /// W1 przekazuje gotową migawkę po każdym udanym odczycie `GET /api/agents?monitor=1`.
+  var onSnapshot: ((AgentsPollSnapshot) -> Void)?
   @Published var leftWing = WidgetLeftWingInfo()
   // W2 → W1
   /// Pet G1 działa: W1 chowa śpiącą mini-Glaukę w lewym skrzydle.

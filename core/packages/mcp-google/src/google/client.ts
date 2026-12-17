@@ -1,50 +1,43 @@
 // googleapis wrappers + error mapping.
 
-import {
-  gmail_v1,
-  google,
-  calendar_v3,
-  drive_v3,
-  docs_v1,
-  sheets_v4,
-  slides_v1,
-} from "googleapis";
+// Wspólny import z googleapis dodaje do paczki także klientów nieużywanych usług.
+import { OAuth2Client } from "google-auth-library";
+import { gmail, type gmail_v1 } from "googleapis/build/src/apis/gmail/index.js";
+import { calendar, type calendar_v3 } from "googleapis/build/src/apis/calendar/index.js";
+import { drive, type drive_v3 } from "googleapis/build/src/apis/drive/index.js";
+import { docs, type docs_v1 } from "googleapis/build/src/apis/docs/index.js";
+import { sheets, type sheets_v4 } from "googleapis/build/src/apis/sheets/index.js";
+import { slides, type slides_v1 } from "googleapis/build/src/apis/slides/index.js";
 import { MCGoogleError, MCPToolError } from "../types.js";
 
-export function createGmailClient(accessToken: string): gmail_v1.Gmail {
-  const auth = new google.auth.OAuth2();
+function credentials(accessToken: string): OAuth2Client {
+  const auth = new OAuth2Client();
   auth.setCredentials({ access_token: accessToken });
-  return google.gmail({ version: "v1", auth });
+  return auth;
+}
+
+export function createGmailClient(accessToken: string): gmail_v1.Gmail {
+  return gmail({ version: "v1", auth: credentials(accessToken) });
 }
 
 export function createCalendarClient(accessToken: string): calendar_v3.Calendar {
-  const auth = new google.auth.OAuth2();
-  auth.setCredentials({ access_token: accessToken });
-  return google.calendar({ version: "v3", auth });
+  return calendar({ version: "v3", auth: credentials(accessToken) });
 }
 
 export function createDriveClient(accessToken: string): drive_v3.Drive {
-  const auth = new google.auth.OAuth2();
-  auth.setCredentials({ access_token: accessToken });
-  return google.drive({ version: "v3", auth });
+  return drive({ version: "v3", auth: credentials(accessToken) });
 }
 
 export function createDocsClient(accessToken: string): docs_v1.Docs {
-  const auth = new google.auth.OAuth2();
-  auth.setCredentials({ access_token: accessToken });
-  return google.docs({ version: "v1", auth });
+  return docs({ version: "v1", auth: credentials(accessToken) });
 }
 
 export function createSheetsClient(accessToken: string): sheets_v4.Sheets {
-  const auth = new google.auth.OAuth2();
-  auth.setCredentials({ access_token: accessToken });
-  return google.sheets({ version: "v4", auth });
+  return sheets({ version: "v4", auth: credentials(accessToken) });
 }
 
 export function createSlidesClient(accessToken: string): slides_v1.Slides {
-  const auth = new google.auth.OAuth2();
-  auth.setCredentials({ access_token: accessToken });
-  return google.slides({ version: "v1", auth });
+  return slides({ version: "v1", auth: credentials(accessToken) });
 }
 
 /**

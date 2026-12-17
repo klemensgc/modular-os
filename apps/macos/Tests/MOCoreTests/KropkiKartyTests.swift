@@ -1,8 +1,9 @@
 // KropkiKartyTests: tryb kart wtyczki na migawkach PRAWDZIWEJ usługi (`api-kropki-karty.json`, generator `migawka.ts`
 // w uprzęży kadrów N15-KROPKI-KARTY), przez tę samą drogę co kontroler (dekoder → `WidgetModel` →
 // `WidgetLines.body`):
-//   · `cards`: kropki i lista = karty z agentem w kolejności kart, z nazwą karty; czekający spoza wtyczki stoi na liście;
-//   · `noPlugin`: ten sam stan bez wtyczki — bez pozycji kart, kolejność pilności jak dotąd;
+//   · `cards`: kropki = karty z agentem w kolejności kart, z nazwą karty; lista po prototypie B (najświeższy u góry,
+//     karta skończona trzy godziny temu cicha pod „Others”), czekający spoza wtyczki stoi na liście;
+//   · `noPlugin`: ten sam stan bez wtyczki — bez pozycji kart, ta sama reguła listy („Needs you”: czekający pierwsi);
 //   · `collision`: dwie sesje z Terminala w jednym folderze — etykieta najwyżej 1/3, tytuł czytelny.
 import Foundation
 import Testing
@@ -20,9 +21,10 @@ private func model(_ body: [String: Any]) throws -> WidgetModel {
   WidgetModel(snapshot: try AgentsSnapshot.decode(try JSONSerialization.data(withJSONObject: body)))
 }
 
-private func lines(_ m: WidgetModel) -> WidgetLinesBody {
-  WidgetLines.body(model: m, interaction: WidgetInteraction(), link: .up, follow: nil, r3: WidgetR3Context(focus: m.focusMode),
-                   keepOpen: false)
+private func lines(_ m: WidgetModel, order: NotchLayout.Order = .newest) -> WidgetLinesBody {
+  var r3 = WidgetR3Context(focus: m.focusMode)
+  r3.layout = NotchLayout(order: order)
+  return WidgetLines.body(model: m, interaction: WidgetInteraction(), link: .up, follow: nil, r3: r3, keepOpen: false)
 }
 
 @Suite("Kropki przy wcięciu = karty wtyczki z agentem")
@@ -36,21 +38,24 @@ struct KropkiKartyTests {
     #expect(mine.others.allSatisfy { m.rows[$0]?.cardOrder == nil })
     // Kropki = karty w kolejności kart, z nazwą karty; czekający spoza wtyczki w kropce reszty.
     #expect(m.groups?.items.map(\.name) == ["Deck review", "Site copy", "Release notes", "Plan the docs", "Outside Obsidian"])
-    // Lista: czekający na człowieka pierwsi (także spoza wtyczki), reszta w kolejności kart, nie pilności.
+    // Lista: najświeższy u góry (remis: kolejność usługi), pytanie spoza wtyczki na liście, karta skończona trzy
+    // godziny temu i przebieg w tle pod „Others”.
     let b = lines(m)
     let ids = b.lines.compactMap(\.agentId)
     let waitingOutside = try #require(mine.othersWaiting.first)
-    #expect(ids.prefix(2).contains(waitingOutside), "pytanie agenta spoza wtyczki stoi na liście")
-    #expect(Array(ids.filter { mine.visible.contains($0) && m.rows[$0]?.group != "needs" }) == ["p:0:3", "p:0:9", "p:0:7"])
+    #expect(ids == ["p:0:3", "p:0:4", waitingOutside, "p:0:9"], "\(ids)")
+    #expect(b.more?.count == 2)
     // Nazwa karty bez etykiety projektu.
-    #expect(b.lines.first { $0.agentId == "p:0:7" }?.name == "Release notes")
+    #expect(b.lines.first { $0.agentId == "p:0:3" }?.name == "Deck review")
   }
 
   @Test func bezWtyczkiBezPozycjiKartIKolejnoscPilnosci() throws {
     let m = try model(try snap("noPlugin"))
     #expect(m.rows.values.allSatisfy { $0.cardOrder == nil })
-    // Kolejność pilności jak dotąd: najpierw czekający na człowieka.
-    let groups = lines(m).lines.compactMap(\.agentId).compactMap { m.rows[$0]?.group }
+    // „Newest”: najświeższy u góry; „Needs you”: najpierw czekający na człowieka.
+    let newest = lines(m).lines.compactMap(\.agentId).compactMap { m.rows[$0]?.group }
+    #expect(newest == ["working", "needs", "needs", "done"], "\(newest)")
+    let groups = lines(m, order: .needs).lines.compactMap(\.agentId).compactMap { m.rows[$0]?.group }
     #expect(Array(groups.prefix(2)) == ["needs", "needs"] && !groups.dropFirst(2).contains("needs"), "\(groups)")
   }
 

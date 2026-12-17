@@ -64,35 +64,10 @@ struct RightSurfaceLiveView: View {
       Text(verbatim: " " + t.word).font(SurfaceUI.body()).foregroundStyle(color(t.wordTone)).monospacedDigit()
       if let r = t.rest { Text(verbatim: r).font(SurfaceUI.body()).foregroundStyle(SurfaceUI.value).monospacedDigit() }
       Spacer(minLength: SurfaceTokens.dotToName)
-      stop(t.stop)
+      SurfaceStopButton(state: t.stop, action: actions.stop)
     }
     .lineLimit(1)
     .frame(height: SurfaceTokens.rowHeight)
-  }
-
-  @ViewBuilder private func stop(_ s: OwnLiveStop) -> some View {
-    switch s {
-    case .none:
-      EmptyView()
-    case let .active(label), let .inactive(label):
-      let on = { if case .active = s { return true }; return false }()
-      Button { actions.stop() } label: {
-        RoundedRectangle(cornerRadius: SurfaceTokens.stopRadius, style: .continuous)
-          .fill(on ? SurfaceUI.text : SurfaceUI.muted)
-          .frame(width: SurfaceTokens.stopIcon, height: SurfaceTokens.stopIcon)
-          // Pole trafienia 22 × 22 pt wokół ikony 8 pt jako rama samego przycisku: klik liczy się w ramie przycisku,
-          // więc kształt trafienia większy niż rama nie wystarcza.
-          .frame(width: SurfaceTokens.stopHit, height: SurfaceTokens.stopHit)
-          .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      // W układzie wiersza ikona zajmuje swoje 8 pt (rachunek nazw w `OwnLive`) i stoi przy prawej krawędzi wnętrza;
-      // pole trafienia wychodzi po równo na boki.
-      .padding(.horizontal, -(SurfaceTokens.stopHit - SurfaceTokens.stopIcon) / 2)
-      .disabled(!on)
-      .help(label)
-      .accessibilityLabel(label)
-    }
   }
 
   // MARK: wiersze

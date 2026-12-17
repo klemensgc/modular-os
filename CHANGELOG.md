@@ -2,6 +2,104 @@
 
 One entry per public release. Fixes that came from a pull request link to it.
 
+## 2.14.2
+
+### The list under the notch
+
+- **Newest on top, with the engine's logo.** Each row now shows a small Claude Code or Codex logo, the project, the
+  task and how long ago the session last moved. By default the session that moved last sits on top. A session
+  waiting for you shows its question on a second line. The list is no longer cut at five rows; when it does not
+  fit, it scrolls.
+- **Others holds only quiet sessions.** A session goes under **Others** when it finished or went idle over an hour
+  ago and is not pinned or waiting, when you hid it, or when it runs in the background (`claude -p`, subagents). A
+  session that works, waits for you or failed stays in the list.
+- **Fit to notch.** A new option for a screen with a notch: the closed widget stays inside the notch, so it no
+  longer covers icons in the menu bar: “Hover over the notch to see agents. Click to keep the list open.” **Fit to
+  notch** is off by default, so the dots stand next to the notch as before and an agent waiting for you shows
+  without hovering. Turn it on in Settings › Notch, in the widget's right-click menu or at the top of the customize
+  panel. On a screen without a notch the option is not shown.
+- **Customize your notch.** **Customize notch…** in the modularOS menu in the menu bar (also in Settings › Notch)
+  turns the notch itself into a preview with sample sessions and opens a panel next to it with six questions: which
+  agents to show (Claude Code, Codex or both), what comes first (newest, or sessions that need you), what happens to
+  quiet sessions (fold into **Others**, keep in the list, or hide), what "+" does (talk to your Superagent, start a
+  new agent in a project, or no "+"), what a row shows and how agents are named. Changes apply right away; **Done**
+  brings back your real sessions. The panel works with the pointer only and never takes the keyboard. Meanwhile your
+  agents keep working, their cards wait, and the panel says how many need you. Showing one engine only hides the
+  other one's rows under the notch: nothing is closed, and its questions still reach the menu and notifications.
+- **Agent names.** “How are agents named?” offers **Project · task** (as before), **Task only** (longer names fit)
+  or **Project only**; Project and Task are no longer switches under “What does a row show?”. To give one session
+  its own name, hover its row and click ✎: Return saves, Esc cancels, an empty name brings back the automatic one.
+  The name shows in the row, on its card and in the modularOS menu. It stays on this Mac: it is not sent to the
+  agent, to the other person in Multiplayer or in telemetry, and the session keeps its title in Claude Code and
+  Codex. The name of a session not seen for 30 days is removed.
+- The menu in the menu bar also has **Agents** and **First** switches, and **Visible in the notch** moved into the
+  customize panel. New users answer the first four questions as a step of **Get started**; existing users find it
+  in **What's new**.
+
+### The menu bar and Settings
+
+- **Show agents** at the top of the modularOS menu opens the list under the notch and keeps it open until you close
+  it. **Open People…** and **Open Superagent…** moved up, right under what needs your decision; **How modularOS
+  works** and **Check for Updates…** are in **Help & updates**.
+- **Waiting requests without a wider menu bar.** With **Fit to notch** on, Multiplayer requests waiting for you show
+  as a dot inside the modularOS icon instead of a number next to it; the tooltip still says how many. Without a
+  notch, or with the option off, the number stays next to the icon.
+- **Notifications has its own page again.** Sound, **interrupt after**, banners and the welcome-back summary moved
+  from Settings › Notch to Settings › Notifications; `modularos show notifications` opens it.
+- Panels next to the notch come back after you switch Spaces or leave full screen, without taking focus.
+
+### Answer from the notch
+
+- **Your own answer.** A question card now has a field “Type your own answer…” under the options, also in each part
+  of a question in several parts. Typing starts only with a click in the field. Return and Space send nothing; only
+  a click on **Next** or **Send** does. Text never moves to another question (“Question changed — nothing was
+  sent.”).
+- **Codex: Soon.** With "+" aimed at your Superagent, the engine pill shows **Claude Code**, and **Codex** is listed
+  greyed out as **Soon**. Your Superagent still runs on Claude Code; for a new agent in a project you can still pick
+  Codex.
+
+### Superagent
+
+- **No questions about ordinary work.** In `auto` mode your Superagent no longer asks before pipelines, `sh -c`,
+  `python -c` and other ordinary commands; Claude Code's auto mode decides. It still asks you first in three cases:
+  a question to another person, `modularos` commands that change or report something (`set`, `do`, `show`,
+  `report`), and starting an agent (`modularos start`, or `claude` or `codex` started from the command line, also
+  hidden inside another command).
+- **Its permission prompts stay under the notch.** When today's Superagent session asks for permission, the card
+  under the notch now stays until you answer it there (**Allow** or **Deny**, by click) or in Terminal.
+- **`open` works.** Opening a file, a folder or a web page no longer asks. Opening a terminal app, or a file that can
+  run commands (a script, an app, an executable), still does.
+- **Session history.** After you allowed Learn, your Superagent reads your past Claude Code and Codex sessions
+  without asking, and can't change them.
+- A Superagent session opened by an earlier version keeps its old rules until you close it and open it again.
+
+### Building from source
+
+- **The signature of the installed copy.** Without `--tozsamosc`, `scripts/zbuduj.sh` now signs with the identity
+  the installed app is signed with, when that identity is in your keychain (a Developer ID only when it is valid,
+  and never the one of the downloadable app from the .dmg); otherwise it uses "modularOS Local Signing" as before.
+  The script says which identity it took. A build signed with your Developer ID is first signed with the local
+  identity your Mac already uses, so a background update meets no keychain window for a new key. INSTALL.md,
+  "Source builds signed with your Developer ID", has the steps.
+- `scripts/zbuduj.sh` reads the list of signing identities in one go, so it no longer now and then misses an
+  identity that is in your keychain and refuses the build or makes a new local one.
+
+### Multiplayer
+
+- **People says what happened.** The line under your message now tells “They declined” from “You declined”, says
+  “Delivery not confirmed” when delivery was not confirmed, and keeps **Delivered** with the reason when something
+  failed after delivery. When your agent fails to answer a request, the conversation says “Your agent couldn’t
+  answer. No reply was sent.” After you allow your agent's answer, the conversation keeps a trace of it; an approval
+  the service did not confirm waits for the card (“Approval not confirmed. Checking status…”) instead of unlocking
+  the buttons at once.
+- **A real text field.** The message field in People is a multiline macOS text field at full width: select, copy,
+  paste, undo, Shift+Return for a new line. The result of **Ask my agent** stays shown after you edit the field, so a
+  second click does not send the same instruction twice.
+- **Options** at the top of a conversation replaces `⋯`, and **/ask** at the bottom of the column sets up `/ask` in
+  your agent. A device name that repeats the person's name appears once.
+
+If you use Multiplayer, both people in a pair should update to 2.14.2.
+
 ## 2.12.0
 
 ### Answer from the notch

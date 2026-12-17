@@ -37,7 +37,7 @@ export function pagePath(list: AgentOpsList, id: string): string {
   return (list.pages.find((p) => p.id === id)?.path ?? ["Settings…"]).join(" > ");
 }
 
-/** Droga wiersza: `Settings… > Notch > "sound when an agent needs you"`, z warunkiem widoczności strony i operacji
+/** Droga wiersza: `Settings… > Notifications > "sound when an agent needs you"`, z warunkiem widoczności strony i operacji
  *  (`(shown when the Voice plugin is on)`) albo z ekranem, który otwiera stronę spoza paska bocznego. */
 export function rowPath(list: AgentOpsList, op: AgentOp): string {
   const page = list.pages.find((p) => p.id === op.page);
@@ -111,9 +111,15 @@ export function renderStatus(state: AgentStateResponse): string {
   return out.join("\n") + "\n";
 }
 
+/** Zgodność z list notch sprzed wydzielenia powiadomień. Zapytanie i wydruk muszą wybrać te same klucze. */
+export function listedOperations(list: AgentOpsList, page?: string): AgentOp[] {
+  return list.operations.filter((o) => page === undefined || o.page === page
+    || (page === "notch" && o.page === "notifications" && o.key.startsWith("notch.")));
+}
+
 /** `modularos list [PAGE]`: `klucz: wartość` dla każdej operacji strony (albo wszystkich). */
 export function renderList(list: AgentOpsList, values: Record<string, string>, page?: string): string {
-  const ops = list.operations.filter((o) => page === undefined || o.page === page);
+  const ops = listedOperations(list, page);
   return ops.map((o) => `${o.key}: ${o.kind === "do" ? "action" : shownValue(o, values[o.key])}`).join("\n") + "\n";
 }
 

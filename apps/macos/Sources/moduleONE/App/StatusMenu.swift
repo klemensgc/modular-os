@@ -5,7 +5,7 @@
 // wymuszania 18×18) w dwóch stanach z `StatusIconRule` (MOCore): spokój / przygaszona przez system „usługa nie działa”
 // (`failed` albo `starting` > 10 s). Białej kropki „coś na ciebie czeka” nie ma od 16.11 (AKTUALIZACJE): czekający
 // agenci, decyzje (`pending`), hooki i aktualizacje są pozycjami menu.
-// Wyciszenie dźwięku nie ma stanu na ikonie. Liczba obok ikony = prośby Multiplayera czekające na Ciebie
+// Czekające prośby Multiplayera oznacza kropka w ikonie przy „Fit to notch” albo liczba obok ikony
 // (`StatusMenuLayout.badge`, `MultiplayerWiring.waitingCount`: pytania i prośby ze skrzynki plus karta osoby
 // w „Waiting for you”, także przy ukrytej sowie People); `routines.due` z `/api/health` zostaje ukryte. Podpowiedź
 // i etykieta dostępności = „modularOS — ” + nagłówek menu (+ „ · N requests are waiting for you”).
@@ -76,6 +76,7 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
   private var item: NSStatusItem?
   private let menu = NSMenu()
   private var baseIcon: NSImage?
+  private var waitingIcon: NSImage?
   private var pollPort: Int?
   private var pollTimer: Timer?
   private var pollGen = 0
@@ -96,11 +97,14 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
     guard item == nil else { return }
     let it = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     baseIcon = StatusMenu.loadIcon()
+    waitingIcon = baseIcon.map(StatusMenu.withWaitingDot)
     it.button?.imagePosition = .imageLeft
     it.button?.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize - 1, weight: .regular)
     menu.delegate = self
     menu.autoenablesItems = true
     it.menu = menu
+    // Przełączniki „Agents” i „First” pod „Customize notch…” (widoki pozycji, menu zostaje otwarte po kliku).
+    StatusMenuNotchToggles.install()
     item = it
     hooksToken = HooksMonitor.shared.observe { [weak self] s in
       // Tylko wynik zakończonego sprawdzenia; w trakcie ponownego zostaje poprzedni (bez znikania pozycji hooków
@@ -114,6 +118,10 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
       if self.menuOpen { self.rebuild() }
     }
     WidgetController.shared.onSnapshotForMenu = { [weak self] s in self?.snapshotFromWidget(s) }
+    NotchVisibilityStore.shared.observe { [weak self] in self?.waitingChanged() }
+    // Kropka zamiast liczby próśb tylko przy ekranie z wcięciem: podpięcie albo odpięcie monitora przelicza ikonę.
+    NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil,
+                                           queue: .main) { [weak self] _ in self?.render() }
     GuideBridge.openSettings = { raw in
       SettingsWindow.show(section: SettingsSection(rawValue: raw) ?? .general)
     }
@@ -238,7 +246,8 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
         guard let snap else { return }
         self.snapshotAt = Date()
         self.codexLastEvent = CodexLastEvent.from(snap, receivedAt: Date())
-        self.apply(MenuAgents.from(snap))
+        // Własne nazwy sesji (2.14.1) z tego samego magazynu co wcięcie: w menu ta sama nazwa co w wierszu.
+        self.apply(MenuAgents.from(snap.withNames(WidgetController.shared.sessionNames.value)))
       }
     }
   }
@@ -262,16 +271,30 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
 
   private func render() {
     guard let button = item?.button else { return }
-    button.image = baseIcon
-    button.appearsDisabled = iconState == .down
-    let i = input()
-    button.title = StatusMenuLayout.badge(i)
+    let disabled = iconState == .down
+    let i = iconInput()
+    let image = i.keepMenuBarClear && i.waitingCount > 0 ? waitingIcon : baseIcon
+    let title = StatusMenuLayout.badge(i)
     let line = StatusMenuLayout.iconLine(i)
-    button.setAccessibilityLabel(line)
-    button.toolTip = line
+    if button.appearsDisabled != disabled { button.appearsDisabled = disabled }
+    if button.image !== image { button.image = image }
+    if button.title != title { button.title = title }
+    if button.toolTip != line {
+      button.setAccessibilityLabel(line)
+      button.toolTip = line
+    }
   }
 
-  /// Zmiana czekających próśb Multiplayera (odczyt skrzynki albo kart osób): liczba przy ikonie i wiersz w otwartym menu.
+  /// Odświeżane także przy zamkniętym menu. Bez sprawdzania aktualizacji, katalogów narzędzi czy budowy podmenu.
+  func iconInput() -> StatusMenuInput {
+    var i = StatusMenuInput(daemon: layoutDaemon, agents: agents ?? .empty, hooks: hooksState)
+    i.keepMenuBarClear = NotchVisibilityStore.shared.fitsNotch(physicalNotch: WidgetScreenWatcher.hasPhysicalNotch())
+    i.waitingCount = MultiplayerWiring.shared.waitingCount
+    i.routinesDue = badges.routinesDue
+    return i
+  }
+
+  /// Zmiana czekających próśb Multiplayera (odczyt skrzynki albo kart osób): sygnał na pasku i wiersz w otwartym menu.
   func waitingChanged() {
     render()
     if menuOpen { rebuild() }
@@ -280,6 +303,24 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
   static let showsDeskLines = false
 
   /// Sygnet z `StatusIcon.pdf` w rozmiarze strony PDF (12×18 pt), szablon; bez pliku — symbol zapasowy.
+  /// Nowa prośba nie może wypchnąć sąsiednich ikon. Liczba pozostaje w etykiecie, podpowiedzi i samym menu.
+  static func withWaitingDot(_ base: NSImage) -> NSImage {
+    let img = NSImage(size: base.size, flipped: false) { rect in
+      base.draw(in: rect)
+      let d = min(rect.width, rect.height) * 0.32
+      let dot = CGRect(x: rect.maxX - d, y: rect.maxY - d, width: d, height: d)
+      NSGraphicsContext.saveGraphicsState()
+      NSBezierPath(ovalIn: dot.insetBy(dx: -1.5, dy: -1.5)).addClip()
+      rect.fill(using: .clear)
+      NSGraphicsContext.restoreGraphicsState()
+      NSColor.black.setFill()
+      NSBezierPath(ovalIn: dot).fill()
+      return true
+    }
+    img.isTemplate = true
+    return img
+  }
+
   static func loadIcon() -> NSImage {
     if let url = Bundle.main.url(forResource: "StatusIcon", withExtension: "pdf"), let img = NSImage(contentsOf: url) {
       img.isTemplate = true
@@ -308,24 +349,25 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
   /// Wejście układu z bieżącego stanu.
   func input() -> StatusMenuInput {
     let mode = AppModeWiring.shared
-    let runsDevice = mode.launched.runsDevice
-    var i = StatusMenuInput(daemon: layoutDaemon, agents: agents ?? .empty, hooks: hooksState, update: updateEntry(),
-                           runsDevice: runsDevice, module: runsDevice ? moduleRow() : .absent,
-                           modulePresent: ModuleDevice.usbPresence == .absent ? false : nil,
-                           soundsOn: mode.soundsOn, restartNeeded: mode.restartNeeded,
-                           pending: daemonRow == .running ? badges.pending : 0, version: GitUpdater.versionLabel)
+    var i = iconInput()
+    i.update = updateEntry()
+    i.runsDevice = mode.launched.runsDevice
+    i.module = i.runsDevice ? moduleRow() : .absent
+    i.modulePresent = ModuleDevice.usbPresence == .absent ? false : nil
+    i.soundsOn = mode.soundsOn
+    i.restartNeeded = mode.restartNeeded
+    i.pending = daemonRow == .running ? badges.pending : 0
+    i.version = GitUpdater.versionLabel
     // Wyłączony dodatek nie zostawia pozycji w menu i nie budzi swojego okablowania (sejf Secrets czyta pęk kluczy).
     let plugins = Plugins.standard
     i.remoteSignIn = plugins.isOn(.phone) && RemoteWiring.shared.menuLine
     i.glauka = plugins.isOn(.glauka)
     i.gallery = plugins.isOn(.gallery)
     i.secretsActive = plugins.isOn(.secrets) ? VaultWiring.shared.activeCount : nil
-    i.notch = notchMenu()
+    i.notchLayout = NotchLayoutStore.shared.value
     i.multiplayer = plugins.isOn(.multiplayer)
     i.widgetShown = widgetShown
     i.focusNotice = jumpNotice
-    i.waitingCount = MultiplayerWiring.shared.waitingCount
-    i.routinesDue = badges.routinesDue
     i.agentSwitch = AgentSwitch.standard.enabled
     i.claudeCode = i.agentSwitch && HubController.claudeOnDisk(home: NSHomeDirectory())
     if Self.showsDeskLines {
@@ -335,17 +377,6 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
     return i
   }
 
-  /// Podmenu „Visible in the notch”: sowa People przy parze z osobą, Twoje aktywne Maki (z odczytu znaków, a przy
-  /// wyłączonym dodatku Other Macs z listy par). Bez Multiplayera i bez par nil. Nazwy Maków zostają w menu.
-  private func notchMenu() -> NotchMenu? {
-    guard OwnDraftStore.multiplayerOn() else { return nil }
-    let s = RightSurfaceStore.shared
-    // Przy wyłączonym dodatku `GET own` stoi: wpisy ukrycia usuniętych par czyści `build` odczytem wszystkich par.
-    return NotchMenu.build(multiplayerOn: true, macsPlugin: s.band.macsPlugin,
-                           bandMacs: s.band.band.macs.map { NotchMenu.Mac(peerId: $0.peerId, name: $0.name) },
-                           peers: s.peopleModel.peers, intents: s.peopleModel.intents, people: s.peopleModel.hasPair,
-                           store: NotchVisibilityStore.shared)
-  }
 
   /// Klik w wiersz „N requests are waiting for you”: otwiera czekającą prośbę (People pod wcięciem albo Settings ›
   /// Multiplayer). Ukrytej sowy nie przywraca.
@@ -354,11 +385,9 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
   /// Ta sama powierzchnia co przy sowie, także przed pierwszą parą i przy wyłączonym widgecie.
   @objc func openPeople(_ sender: Any?) { MultiplayerWiring.shared.openPeople() }
 
-  /// Klik w pozycję „Visible in the notch”: przełącza od razu, bez pytań (pas przelicza się z obserwatora).
-  @objc func toggleNotch(_ sender: NSMenuItem) {
-    guard let t = sender.representedObject as? NotchMenuTarget else { return }
-    NotchVisibilityStore.shared.toggle(t.target)
-  }
+  /// „Customize notch…”: tryb dopasowania na prawdziwym wcięciu z pięcioma pytaniami w panelu obok (włącza się
+  /// wyłącznie tym kliknięciem; bez osobnego okna).
+  @objc func customizeNotch(_ sender: Any?) { CustomizeNotchMode.show(.full) }
 
   /// WP-REMOTE: zmiana oczekujących urządzeń albo otwarcie Ustawień — linia „A device wants to sign in”.
   func refreshRemote() { rebuild() }
@@ -373,7 +402,9 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
     for e in entries {
       let item = StatusMenuItems.make(e, target: self, settingsTitle: settings, quitTitle: quit)
       // Nagłówek prowadzi do listy agentów: klik rozwija widget, gdy ten stoi przy wcięciu.
-      if case .header = e, widgetShown {
+      if case let .header(status) = e, widgetShown {
+        item.title = "Show agents"
+        if #available(macOS 14.4, *) { item.subtitle = status } else { item.toolTip = status }
         item.action = #selector(openWidget(_:))
         item.target = self
         item.isEnabled = true
@@ -387,8 +418,8 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
     WidgetSettingsStore.app.value.widgetEnabled && WidgetController.shared.geometry != nil
   }
 
-  /// Klik w nagłówek: rozwinięcie widgetu jak przy alarmie (lista agentów na chwilę).
-  @objc func openWidget(_ sender: Any?) { WidgetController.shared.previewExpand() }
+  /// Lista otwarta z menu pozostaje dostępna aż do zamknięcia przez użytkownika.
+  @objc func openWidget(_ sender: Any?) { WidgetController.shared.showAgentsFromMenu() }
 
   // MARK: akcje (StatusMenuActions)
 
@@ -535,6 +566,7 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
       return GitUpdater.shared.enabled ? !GitUpdater.shared.busy : AppUpdater.shared.canCheck
     case #selector(updateApp(_:)): return GitUpdater.shared.enabled && !GitUpdater.shared.checking
     case #selector(openWidget(_:)): return widgetShown
+    case #selector(customizeNotch(_:)): return CustomizeNotchMode.available()
     case #selector(repairDriver(_:)): return AppActions.shared.repairDriver != nil
     default: return true
     }

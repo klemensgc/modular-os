@@ -62,8 +62,10 @@ test("PreToolUse w folderze Superagenta: modularos w kształcie innym niż prost
       assert.deepEqual(r.output, DENY, `${mode}: ${command}`);
     }
     // Superagent pracuje jak zwykła sesja: zwykłe polecenia i proste odczyty modularos bez odmowy (okno, jeśli trzeba, daje Claude Code).
+    // §24: także `sh -c`, `xargs sh -c`, `python -c`, `npx` bez agenta i `open` pliku albo strony.
     for (const command of ["modularos status", `${HOME}/.local/bin/modularos guide`, "modularos mark report-sent", "date +%Y", "git status",
-      "echo hi > note.txt && cat note.txt", "python3 tool.py", "curl -s https://example.com", "modularos ask --wait"]) {
+      "echo hi > note.txt && cat note.txt", "python3 tool.py", "curl -s https://example.com", "modularos ask --wait", "npx some-cli",
+      "python3 -c 'print(1)'", "ls | xargs -I{} sh -c 'wc -l \"{}\"'", "open raport.html", "open https://example.com"]) {
       assert.deepEqual((await decide(pre(GUIDE, command, mode))).output, {}, `${mode}: ${command}`);
     }
     // §21: zmiana modularOS, zgłoszenie i start agenta = `ask` w każdym trybie (także auto): okno Claude Code przed poleceniem.
@@ -72,9 +74,10 @@ test("PreToolUse w folderze Superagenta: modularos w kształcie innym niż prost
       [`${HOME}/.local/bin/modularos set notch.sound=on`, "a change to modularOS"], ["~/.local/bin/modularos start Landing <<'P'\nfix the totals\nP", "starting an agent in another project"],
       ["modularos start 'Landing page' --engine codex <<'P'\nfix it\nP", "starting an agent in another project"],
       ["modularos start --engine=codex \"Nora's site\" <<'P'\nfix it\nP", "starting an agent in another project"],
-      // Przegląd wersji 2.11.0: agent albo kod z wiersza z pominięciem modularos start.
-      ["claude -p 'fix it'", "starting an agent or running code outside modularOS"], ["codex exec x", "starting an agent or running code outside modularOS"],
-      ["npx some-cli", "starting an agent or running code outside modularOS"], ["python3 -c 'print(1)'", "starting an agent or running code outside modularOS"]] as const) {
+      // Przegląd wersji 2.11.0, §24: ukryty start agenta z pominięciem modularos start; `open` aplikacji terminala.
+      ["claude -p 'fix it'", "starting an agent outside modularOS"], ["codex exec x", "starting an agent outside modularOS"],
+      ["sh -c 'claude -p x'", "starting an agent outside modularOS"], ["npx @anthropic-ai/claude-code", "starting an agent outside modularOS"],
+      ["open -a Terminal x.command", "opening an app or a file that can run commands"]] as const) {
       assert.deepEqual((await decide(pre(GUIDE, command, mode))).output,
         { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: `modularOS: ${why}` } }, `${mode}: ${command}`);
     }

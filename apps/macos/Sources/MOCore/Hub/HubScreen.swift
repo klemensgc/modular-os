@@ -25,6 +25,8 @@ public enum HubAction: Equatable, Sendable, Hashable {
   // powrót do listy, Settings › Plugins przy wyłączonym dodatku
   case installObsidian, installTailscale, cancelInstall(HubStepID), downloadPage(HubStepID), skipItem(HubStepID)
   case openTailscale, showList, openPlugins
+  // tryb dopasowania wcięcia, panel w trybie onboarding (krok listy, pozycja „What's new”)
+  case customizeNotch
 }
 
 /// Waga przycisku w wierszu (szlif 5: naprawa w wierszu jako główna akcja).

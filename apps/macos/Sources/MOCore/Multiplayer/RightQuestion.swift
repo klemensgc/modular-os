@@ -1001,9 +1001,10 @@ public enum RightRequest {
   /// Zdanie, które wcięcie rysuje w wierszu agenta o tej nazwie: te same gałęzie co linia wcięcia (`WidgetLines`) na
   /// tym samym wierszu listy, czyli zgoda słowami, pracujący z postępem zadań albo workflowu jako tekst („2 of 4
   /// tasks”), a poza tym `lineSentence` (skończony, czekający z pytaniem, pracujący). Nazwa, która stoi przy więcej niż
-  /// jednym otwartym agencie, nie daje zdania.
+  /// jednym otwartym agencie, nie daje zdania. Nazwa przychodzi z usługi, więc porównanie idzie z nazwą automatyczną
+  /// (własna nazwa sesji z tego Maca, `autoName`, w ogóle tu nie wchodzi).
   public static func doing(_ name: String, agents: [WidgetAgent], now: Double? = nil) -> String? {
-    let hits = agents.filter { !$0.closed && $0.name == name }
+    let hits = agents.filter { !$0.closed && ($0.autoName ?? $0.name) == name }
     guard hits.count == 1, let a = hits.first else { return nil }
     let row = WidgetList.row(a, pin: WidgetPin(), now: now, send: nil, other: false)
     var s = WidgetLines.lineSentence(a, row)

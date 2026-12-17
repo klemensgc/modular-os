@@ -122,6 +122,7 @@ extension WidgetController {
       case .keepOpen:
         let k = add(menu, "Keep open") { [weak self] in self?.toggleKeepOpen() }
         k.state = keepOpen ? .on : .off
+        appendPosition(menu)
       case .customize: add(menu, WidgetFollowCopy.customize) { [weak self] in self?.openCustomize() }
       }
     }
@@ -141,7 +142,18 @@ extension WidgetController {
   func appendKeepOpen(_ menu: NSMenu) {
     let k = add(menu, "Keep open") { [weak self] in self?.toggleKeepOpen() }
     k.state = keepOpen ? .on : .off
+    appendPosition(menu)
     add(menu, WidgetFollowCopy.customize) { [weak self] in self?.openCustomize() }
+  }
+
+  /// Dostęp także wtedy, gdy ikona w pasku nie mieści się na ekranie.
+  /// Tylko na ekranie z fizycznym wcięciem: na pasie zastępczym przełącznik niczego nie dopasowuje (jak w „Customize
+  /// your notch” i na stronie Notch).
+  private func appendPosition(_ menu: NSMenu) {
+    guard geometry?.isVirtual == false else { return }
+    let store = NotchVisibilityStore.shared
+    let position = add(menu, NotchVisibilityCopy.keepMenuBarClear) { store.toggle(.position) }
+    position.state = store.keepMenuBarClear ? .on : .off
   }
 
   @discardableResult

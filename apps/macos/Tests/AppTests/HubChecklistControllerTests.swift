@@ -108,6 +108,7 @@ extension HubAddFolderTests {
   /// następnym krokiem jest Learn, a mimo to nic nie czyta dawnych promptów i nic nie zapisuje.
   @Test func listaNieOtwieraLearnBezKlikniecia() async throws {
     let w = World(), svc = Service(), flags = Flags()
+    flags.d[NotchLayoutStore.onboardedKey] = true                         // krok „Customize your notch” zrobiony
     let c = await MainActor.run { controller(w, svc, flags) }
     await MainActor.run { c.show(nil); c.poll() }
     #expect(await waitFor { row(c, .learn)?.next == true }, "Learn jest następnym krokiem listy")
@@ -129,6 +130,7 @@ extension HubAddFolderTests {
   /// Notatki gotowe, nieobejrzane: lista nie oznacza ich jako obejrzanych.
   @Test func listaNieOznaczaReviewJakoObejrzane() async throws {
     let w = World(), svc = Service(), flags = Flags()
+    flags.d[NotchLayoutStore.onboardedKey] = true
     svc.learn = ["phase": "learned", "consented": true, "learned": ["prompts": 12, "projects": 2, "seen": false]]
     let c = await MainActor.run { controller(w, svc, flags) }
     await MainActor.run { c.show(nil); c.poll() }

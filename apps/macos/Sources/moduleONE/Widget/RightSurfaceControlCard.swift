@@ -62,31 +62,10 @@ struct RightSurfaceControlCard: View {
           .monospacedDigit()
       }
       Spacer(minLength: SurfaceTokens.dotToName)
-      stop(t.stop)
+      SurfaceStopButton(state: t.stop, action: actions.stop)
     }
     .lineLimit(1)
     .frame(height: SurfaceTokens.rowHeight)
-  }
-
-  @ViewBuilder private func stop(_ s: OwnLiveStop) -> some View {
-    switch s {
-    case .none:
-      EmptyView()
-    case let .active(label), let .inactive(label):
-      let on = { if case .active = s { return true }; return false }()
-      Button { actions.stop() } label: {
-        RoundedRectangle(cornerRadius: SurfaceTokens.stopRadius, style: .continuous)
-          .fill(on ? SurfaceUI.text : SurfaceUI.muted)
-          .frame(width: SurfaceTokens.stopIcon, height: SurfaceTokens.stopIcon)
-          .frame(width: SurfaceTokens.stopHit, height: SurfaceTokens.stopHit)
-          .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .padding(.horizontal, -(SurfaceTokens.stopHit - SurfaceTokens.stopIcon) / 2)
-      .disabled(!on)
-      .help(label)
-      .accessibilityLabel(label)
-    }
   }
 
   // MARK: wyłącznik

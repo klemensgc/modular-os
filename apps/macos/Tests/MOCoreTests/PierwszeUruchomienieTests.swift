@@ -346,9 +346,9 @@ private final class OknoSetUp {
     _ = f.handle(.hookEvents(1))
     let s = ConnectScreen.make(f)
     #expect(f.scene == .firstDot && s.primary?.event == .continueSetup)
-    #expect(HubStepID.hidden.contains(.glauka) && HubStepID.core.first == .connect && HubStepID.core.dropFirst().first == .learn)
+    #expect(HubStepID.hidden.contains(.glauka) && HubStepID.core.first == .connect && HubStepID.core.dropFirst().first == .notch)
     let small = s.small ?? ""
-    #expect(small == ConnectCopy.nextLearn && !small.contains("Glauka") && small.contains("learn how you work"))
+    #expect(small == ConnectCopy.nextNotch && !small.contains("Glauka") && small.contains("customize your notch"))
   }
 
   /// Błąd startu z „+” (i z planu) nie mówi o Glaukę; mówi, że agent nie wystartował i co zrobić.

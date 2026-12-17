@@ -128,19 +128,19 @@ export class OnboardingLearn {
       const i = await this.intent();
       if (i.run === "read" && !this.o.prompts.isBusy()) {
         const job = (this.o.prompts.progress() as { job: Job }).job;
-        if (job.state === "failed") { await this.saveIntent({ ...i, run: null, error: learnErrorCode(job.error, "read") }); this.o.log?.("onboarding.learn read-failed"); }
+        if (job.state === "failed") { await this.saveIntent({ ...i, run: null, error: learnErrorCode(job.error, "read") }); this.o.log?.("onboarding.learn.read-failed"); }
         else if (job.state === "done" || job.state === "cancelled" || job.state === "idle") { await this.saveIntent({ ...i, run: null }); this.invalidate(); }
       }
       if (i.run === "build" && !this.o.vault.isBusy()) {
         const job = this.o.vault.progress();
         if (job.state === "paused") return;
-        if (job.state === "failed") { await this.saveIntent({ ...i, run: null, error: learnErrorCode(job.error, "build") }); this.o.log?.("onboarding.learn build-failed"); return; }
+        if (job.state === "failed") { await this.saveIntent({ ...i, run: null, error: learnErrorCode(job.error, "build") }); this.o.log?.("onboarding.learn.build-failed"); return; }
         const vs = await this.o.vault.status() as { pending?: { added: number; changed: number } };
         const pending = vs.pending ? vs.pending.added + vs.pending.changed : 0;
         if (job.state === "idle" && !pending && !(await this.o.vault.list()).length) return; // jeszcze nie ruszyło
         if (i.autoApply && pending) {
-          try { const r = await this.o.vault.apply(); this.o.log?.("onboarding.learn applied", { files: r.applied, kept: r.kept.length }); }
-          catch { this.o.log?.("onboarding.learn apply-failed"); }
+          try { const r = await this.o.vault.apply(); this.o.log?.("onboarding.learn.applied", { files: r.applied, kept: r.kept.length }); }
+          catch { this.o.log?.("onboarding.learn.apply-failed"); }
         }
         await this.saveIntent({ ...i, run: null, autoApply: false, seen: false });
       }
@@ -217,7 +217,7 @@ export class OnboardingLearn {
       const list = await this.o.prompts.sourceFiles();
       for (const f of list) { oldest = oldest === null ? f.mtime : Math.min(oldest, f.mtime); newest = newest === null ? f.mtime : Math.max(newest, f.mtime); }
     } catch { /* bez dat */ }
-    this.o.log?.("onboarding.learn preview", { files });
+    this.o.log?.("onboarding.learn.preview", { files });
     return { ok: true, empty: files === 0, sources: st.sources.map((s) => ({ id: s.id, path: s.path, files: s.files, bytes: s.bytes })), oldest, newest,
       historyLines: st.sources.find((s) => s.id === "claude")?.lines ?? 0,
       projects: st.projects.map((p) => ({ name: p.project, path: p.path, count: p.count, privateHint: p.privateHint })) };
@@ -233,7 +233,7 @@ export class OnboardingLearn {
     await this.saveIntent({ v: 1, run: "read", ...keep(await this.intent()) });
     this.invalidate();
     await this.o.prompts.start({ mode: "all" });
-    this.o.log?.("onboarding.learn read");
+    this.o.log?.("onboarding.learn.read");
   }
 
   async build(raw: Record<string, unknown>): Promise<void> {
@@ -249,7 +249,7 @@ export class OnboardingLearn {
       const code = (e as { code?: string }).code;
       throw new LearnError((e as { status?: number }).status ?? 500, typeof code === "string" ? code : "internal");
     }
-    this.o.log?.("onboarding.learn build", { scope, autoApply: !exists });
+    this.o.log?.("onboarding.learn.build", { scope, autoApply: !exists });
   }
 
   async stop(): Promise<void> {
@@ -258,7 +258,7 @@ export class OnboardingLearn {
     await Promise.all([this.o.prompts.wait(), this.o.vault.wait()]);
     await this.saveIntent({ v: 1, run: null, stopped: true, ...keep(i), ...(i.seen ? { seen: true } : {}) });
     this.invalidate();
-    this.o.log?.("onboarding.learn stop");
+    this.o.log?.("onboarding.learn.stop");
   }
 
   /** Znacznik „Glauka dostała pierwsze zdanie” (raz; zachowany przez stop, kasowany razem z zamiarem w `remove`). */
@@ -279,7 +279,7 @@ export class OnboardingLearn {
     if (!notes) {
       if (work) await this.o.vault.remove({ confirm: true, notes: false, work: true });
       this.invalidate();
-      this.o.log?.("onboarding.learn delete");
+      this.o.log?.("onboarding.learn.delete");
       return;
     }
     this.o.prompts.cancel(); this.o.vault.cancel();
@@ -290,7 +290,7 @@ export class OnboardingLearn {
     await rm(this.path, { force: true });
     if (g) await this.saveIntent({ v: 1, run: null, glaukaUsed: true }); // fakt o Glauce nie należy do zbioru
     this.invalidate();
-    this.o.log?.("onboarding.learn delete");
+    this.o.log?.("onboarding.learn.delete");
   }
 
   /** Po starcie usługi: niedokończony zamiar rusza dalej; po `stop` albo bez zgody — nic. */
@@ -302,7 +302,7 @@ export class OnboardingLearn {
       if (i.run === "read") { if (!this.o.prompts.isBusy()) await this.o.prompts.start({ mode: "new" }); }
       else if (!this.o.vault.isBusy()) await this.o.vault.start({ scope: i.scope ?? "30d" }, "build");
       await this.saveIntent({ ...i, resumed: (i.resumed ?? 0) + 1 });
-      this.o.log?.("onboarding.learn resume", { run: i.run });
+      this.o.log?.("onboarding.learn.resume", { run: i.run });
       return i.run;
     } catch {
       // np. budowa już się skończyła przed restartem: domknij zamiar przy następnym `status`.

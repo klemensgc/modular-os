@@ -2195,7 +2195,7 @@ mo_cmd_scan() {
 # czasu, klasa kodu wyjścia, wersje. Nigdy ścieżki, katalog roboczy ani wyjście polecenia.
 
 MO_TEL_NOTICE_VERSION=1
-MO_TEL_SCHEMA_VERSION=8
+MO_TEL_SCHEMA_VERSION=9
 MO_TEL_DOC="https://github.com/klemensgc/modular-os/blob/main/TELEMETRY.md"
 MO_TEL_S1="modularOS sends usage and error reports to its authors: which features are used, what failed, and version numbers, tied to a random installation ID."
 MO_TEL_S2="It never sends your prompts, your code, file names, paths, or the names of your machines and networks."

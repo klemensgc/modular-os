@@ -4482,10 +4482,19 @@ ${animHalo}</script>
 
   /* ---------- data ----------
      one read in the chain at a time: every read that ends (the chain's own, or an extra one after a post) replaces the one pending timer, so
-     extra reads never fork the chain. pollGen drops a read that was in flight when the demo started or ended (the other side's data), and
+     extra reads never fork the chain. pollGen drops a read in flight across a demo or visibility change, and
      pollBase makes the next read a first one again (the baseline of new requests, the pet's counters) */
   var pollT = 0, pollGen = 0, pollBase = false;
+  // A browser read also renews the viewer lease and can silence banners on the Mac.
+  // The host manages its own lease. The demo reads only its fixtures.
+  if (!moHost()) document.addEventListener("visibilitychange", function () {
+    if (demo.on) return;
+    pollGen++;
+    clearTimeout(pollT);
+    if (!document.hidden) poll();
+  });
   function poll() {
+    if (document.hidden && !moHost() && !demo.on) return;
     var gen = pollGen;
     fetch(AGENTS_URL, { cache: "no-store" })
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })

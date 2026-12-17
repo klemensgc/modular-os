@@ -1083,8 +1083,8 @@ private func checklist(tailscale: TailscaleState?) -> HubChecklist {
   #expect(row.enabled && row.text == HubWorkWith.ready)
   HubWorkWith.click(row)
   #expect(opened == 1)
-  // The five items and their count stay as they were.
-  #expect(ready.rows.count == 5 && !ready.rows.contains { $0.title == HubWorkWith.title })
+  // The list items and their count stay as they were.
+  #expect(ready.rows.count == HubStepID.core.count && !ready.rows.contains { $0.title == HubWorkWith.title })
 
   let none = HubWorkWith.make(checklist(tailscale: TailscaleState.none))
   #expect(!none.enabled && none.text == HubWorkWith.needsTailscale)

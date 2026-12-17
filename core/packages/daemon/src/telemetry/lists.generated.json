@@ -1,5 +1,5 @@
 {
- "sources": 290,
+ "sources": 291,
  "logLines": {
   "agent-projects.corrupt": {},
   "agent-projects.invalid-entries": {
@@ -250,12 +250,89 @@
    "model": [],
    "without": []
   },
+  "glauka.prompts.cancelled": {
+   "mode": []
+  },
+  "glauka.prompts.consent": {
+   "claude": [],
+   "codex": [],
+   "excluded": []
+  },
+  "glauka.prompts.delete": {},
+  "glauka.prompts.done": {
+   "duplicates": [],
+   "found": [],
+   "injected": [],
+   "kept": [],
+   "masked": [],
+   "mb": [],
+   "ms": [],
+   "oversize": []
+  },
+  "glauka.prompts.start": {
+   "mode": []
+  },
   "glauka.recent-slow": {
+   "ms": [],
+   "n": []
+  },
+  "glauka.recent.get": {
+   "found": [],
    "ms": [],
    "n": []
   },
   "glauka.settings": {
    "journal": []
+  },
+  "glauka.vault.apply": {
+   "files": [],
+   "kept": [],
+   "unreadable": []
+  },
+  "glauka.vault.batch": {
+   "found": [],
+   "ms": [],
+   "n": [],
+   "of": []
+  },
+  "glauka.vault.built": {
+   "calls": [],
+   "files": [],
+   "ms": []
+  },
+  "glauka.vault.delete": {
+   "notes": [],
+   "work": []
+  },
+  "glauka.vault.delete-failed": {
+   "code": [],
+   "left": []
+  },
+  "glauka.vault.failed": {
+   "code": []
+  },
+  "glauka.vault.lint": {
+   "issues": []
+  },
+  "glauka.vault.paused": {
+   "inMin": []
+  },
+  "glauka.work.delete": {
+   "n": [],
+   "scope": [
+    "all",
+    "entry",
+    "project"
+   ]
+  },
+  "glauka.work.filed": {
+   "bytes": [],
+   "facts": []
+  },
+  "glauka.work.skipped": {
+   "why": [
+    "lint"
+   ]
   },
   "groups.focus": {
    "kind": [],
@@ -268,6 +345,23 @@
   },
   "hello.followup-failed": {
    "code": []
+  },
+  "hook.decide": {
+   "event": [],
+   "sid": [],
+   "tool": [],
+   "viewer": [],
+   "windowKnown": []
+  },
+  "hook.decide.settled": {
+   "answered": [],
+   "how": [],
+   "sid": []
+  },
+  "hook.guard": {
+   "reason": [],
+   "sid": [],
+   "verdict": []
   },
   "host.add": {
    "app": [],
@@ -420,6 +514,26 @@
   "notify.sent": {
    "kind": []
   },
+  "onboarding.learn.applied": {
+   "files": [],
+   "kept": []
+  },
+  "onboarding.learn.apply-failed": {},
+  "onboarding.learn.build": {
+   "autoApply": [],
+   "scope": []
+  },
+  "onboarding.learn.build-failed": {},
+  "onboarding.learn.delete": {},
+  "onboarding.learn.preview": {
+   "files": []
+  },
+  "onboarding.learn.read": {},
+  "onboarding.learn.read-failed": {},
+  "onboarding.learn.resume": {
+   "run": []
+  },
+  "onboarding.learn.stop": {},
   "peer.refused": {
    "kind": [],
    "reason": [],
@@ -1192,6 +1306,7 @@
   "addPath",
   "addProjectTopics",
   "addProposals",
+  "addSub",
   "addUniq",
   "added",
   "address",
@@ -1228,6 +1343,7 @@
   "agentOf",
   "agentOfPid",
   "agentOpProps",
+  "agentPackage",
   "agentPreviewInput",
   "agentReportCommit",
   "agentReportGate",
@@ -1261,6 +1377,7 @@
   "alwaysAllow",
   "ancestors",
   "announce",
+  "ansiC",
   "answer",
   "answerBlock",
   "answerOf",
@@ -1668,7 +1785,9 @@
   "closeInbound",
   "closeInfo",
   "closeInfoOf",
+  "closeParen",
   "closeServer",
+  "closeTick",
   "closedBefore",
   "closedGateView",
   "closedInTerminal",
@@ -1694,6 +1813,7 @@
   "cmdStatus",
   "coarse",
   "coarseTime",
+  "codeLaunch",
   "codeOf",
   "codePointHead",
   "codePointLength",
@@ -2068,12 +2188,14 @@
   "end",
   "endCodexGrace",
   "endCodexHold",
+  "endCommand",
   "endLinkInvite",
   "endOfLocalDay",
   "endProbation",
   "endRun",
   "endTurn",
   "endUnpermitted",
+  "endWord",
   "endedAt",
   "endedBetween",
   "endpointAllowed",
@@ -2123,6 +2245,7 @@
   "escapeRe",
   "evBytes",
   "evSteps",
+  "evalSimple",
   "evaluateSetupFlag",
   "event",
   "eventFacts",
@@ -2145,6 +2268,7 @@
   "exeOf",
   "exec",
   "execCodex",
+  "executableFile",
   "execute",
   "executorScope",
   "exists",
@@ -2403,6 +2527,7 @@
   "handleTelemetryRoute",
   "hardenLogFiles",
   "has",
+  "hasAgentToken",
   "hasBackground",
   "hasClaudeCompletionMarker",
   "hasClaudeDimPlaceholder",
@@ -2434,6 +2559,7 @@
   "hashText",
   "head",
   "headLine",
+  "headNames",
   "headerStr",
   "headerValue",
   "headers",
@@ -2814,6 +2940,7 @@
   "listTasks",
   "listWith",
   "listed",
+  "listedOperations",
   "listen",
   "listening",
   "live",
@@ -2883,6 +3010,7 @@
   "mark",
   "markAllow",
   "markAutoSends",
+  "markCode",
   "markData",
   "markForeign",
   "markGlaukaUsed",
@@ -2896,6 +3024,7 @@
   "markSeen",
   "markSeenFor",
   "markSendCallers",
+  "markTokens",
   "markWorkflowSeen",
   "markedPromptSid",
   "mask",
@@ -3199,6 +3328,7 @@
   "openRequest",
   "openResult",
   "openResume",
+  "openRisk",
   "openSeal",
   "openSession",
   "openSpawn",
@@ -3369,6 +3499,7 @@
   "parseSendMessage",
   "parseSessionRequest",
   "parseSettingsInput",
+  "parseShell",
   "parseSignatureHeaders",
   "parseSources",
   "parseSpawnRequest",
@@ -3976,6 +4107,7 @@
   "runDaemon",
   "runEndedAt",
   "runEnv",
+  "runExt",
   "runHeadless",
   "runHooks",
   "runHooksCli",
@@ -3990,6 +4122,7 @@
   "runStartsSince",
   "runVaultModel",
   "runWithModel",
+  "runnerPackage",
   "running",
   "runningWorkflow",
   "runs",
@@ -4093,7 +4226,10 @@
   "scan",
   "scanDir",
   "scanHooks",
+  "scanLaunch",
+  "scanParsed",
   "scanPets",
+  "scanText",
   "schedule",
   "scheduleChange",
   "schedulePending",
@@ -4311,6 +4447,7 @@
   "size",
   "skillState",
   "skip",
+  "skipOptions",
   "sleep",
   "sleepMs",
   "slimCompare",
@@ -4545,6 +4682,7 @@
   "templateRev",
   "termIdPattern",
   "terminal",
+  "terminalApp",
   "terminalAppSend",
   "terminalAsk",
   "terminalFromHeaders",
@@ -4569,6 +4707,7 @@
   "tidyRoute",
   "tidyRules",
   "tidyTargets",
+  "tilde",
   "time",
   "timeout",
   "timersArmed",
@@ -4801,6 +4940,7 @@
   "widget",
   "widgetRoute",
   "window",
+  "windowKnown",
   "windowOf",
   "windowOn",
   "wipe",
@@ -4821,6 +4961,7 @@
   "withoutModel",
   "withoutOurHook",
   "withoutRouting",
+  "word",
   "wordTier",
   "words",
   "work",

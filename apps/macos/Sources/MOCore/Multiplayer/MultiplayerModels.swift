@@ -276,7 +276,7 @@ public enum MPWaitCause: Equatable, Sendable {
     let n = { (named: String, plain: String) in name.isEmpty ? plain : MultiplayerPane.fit(named, plain, max: 60) }
     switch self {
     case .offline: return n("\(name)’s Mac is asleep or offline · sends when it’s back", "Their Mac is asleep or offline · sends when it’s back")
-    case .closed: return n("modularOS isn’t open on \(name)’s Mac · sends when it opens", "modularOS isn’t open on their Mac · sends when it opens")
+    case .closed: return n("Waiting for \(name) to open modularOS", "Waiting for them to open modularOS")
     case .reconnecting: return n("Reconnecting with \(name)…", "Reconnecting…")
     case .confirming: return n("Waiting for \(name) to confirm the connection", "Waiting for them to confirm the connection")
     case .gone: return n("\(name) disconnected", "They disconnected")

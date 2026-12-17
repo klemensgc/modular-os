@@ -163,7 +163,10 @@ private func plikStrings() throws -> [String: String] {
     let pasek = try kod("Sources/moduleONE/App/StatusMenu.swift")
     let budowa = try #require(blok(po: "private func rebuild()", w: pasek))
     #expect(budowa.contains("StatusMenuLayout.entries(input())"))
-    #expect(pasek.contains("modulePresent: ModuleDevice.usbPresence == .absent ? false : nil"))
+    let menu = try #require(blok(po: "func input()", w: pasek))
+    #expect(menu.contains("i.modulePresent = ModuleDevice.usbPresence == .absent ? false : nil"))
+    let rysowanie = try #require(blok(po: "private func render()", w: pasek))
+    #expect(rysowanie.contains("iconInput()") && !rysowanie.contains("input()"))
     #expect(ile("menu.addItem(", w: pasek) == 1)
     // pozycja z układu, nagłówek dostaje tylko akcję „otwórz widget” — nic obok układu.
     #expect(ile("StatusMenuItems.make(e,", w: budowa) == 1 && ile("menu.addItem(item)", w: budowa) == 1)
@@ -175,7 +178,7 @@ private func plikStrings() throws -> [String: String] {
     #expect(pasek.contains("WidgetController.shared.onSnapshotForMenu = {"))
     #expect(pasek.contains("LocalHTTP.shared.get(port: port, path: AgentsSnapshot.path, timeoutMs: 1500)"))
     let widget = try kod("Sources/moduleONE/Widget/WidgetController.swift")
-    #expect(ile("onSnapshotForMenu?(", w: widget) == 3, "migawka, zerwanie łącza, stop()")
+    #expect(ile("onSnapshotForMenu?(", w: widget) == 4, "migawka, zerwanie łącza, stop(), zmiana nazwy (2.14.1)")
   }
 
   /// DT-14 (K0-86): Stan bez modułu = jeden wiersz „wyłączony” (INFO), nie błąd — wiersze dotyku, transportu, obrazu

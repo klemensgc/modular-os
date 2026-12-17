@@ -296,59 +296,82 @@ function modularosBins(home: string): string[] {
  *     inna ścieżka, dowiązanie o nazwie `modularos`), a `*modularos ask *<<*` każde wysłanie pytania przez heredoc (forma
  *     skilla ask: `~/.local/bin/modularos ask NAME <<'Q'`). `ask --wait`, `ask --check` i `ask --typed` heredoca nie mają,
  *     więc żadna reguła ich nie łapie i zostają w `allow`.
+ *  §24 (2.13.1): grubych reguł na start agenta i kod z wiersza (`Bash(*sh -c*)`, `Bash(*| sh*)`,
+ *  `Bash(*python* -c*)`, `Bash(*claude *)`, `Bash(*npx *)` …) już nie ma: pytały o zwykłą pracę (przeszukiwanie,
+ *  `xargs sh -c`, potoki). Ukryty start agenta łapie strażnik PreToolUse, który rozbiera polecenie (`agent-launch.ts`);
+ *  zostaje wąska siatka na bezpośredni start (`SUPERAGENT_LAUNCH_BACKSTOP_RULES`), gdyby hook nie odpowiedział.
  *  Pytanie w argv (`modularos ask NAME tekst`) i każdą postać złożoną łapie strażnik PreToolUse (`ask` albo `deny`). */
 export function superagentAskRules(home: string, wildcards: boolean): string[] {
   const bins = modularosBins(home);
   const rules = bins.flatMap((b) => SUPERAGENT_ASK_SUBCOMMANDS.map((s) => `Bash(${b} ${s}:*)`));
-  if (wildcards) rules.push(...SUPERAGENT_ASK_SUBCOMMANDS.map((s) => `Bash(*modularos ${s}*)`), "Bash(*modularos ask *<<*)", ...SUPERAGENT_LAUNCH_ASK_RULES);
+  if (wildcards) rules.push(...SUPERAGENT_ASK_SUBCOMMANDS.map((s) => `Bash(*modularos ${s}*)`), "Bash(*modularos ask *<<*)", ...SUPERAGENT_LAUNCH_BACKSTOP_RULES);
   return rules;
 }
 
-/** Reguły `ask` profilu w trybie auto (§21, przegląd wersji 2.11.0) na bezpośredni start agenta albo kodu z wiersza, z pominięciem
- *  `modularos start`: `claude`/`codex` (także `claude -p`, `codex exec`, ścieżka absolutna, za `env` albo w `bash -c`),
- *  uruchamiacze pakietów (`npx`, `bunx`, `pnpx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bun x`) i kod w wierszu (`node -e`,
- *  `python -c`, `sh -c`, `eval`, potok do powłoki). Odczyt `~/.claude/…` (bez spacji po słowie) nie pasuje. Główną
- *  egzekucją jest strażnik PreToolUse (`agentLaunch` w guide-bash-guard.ts: `ask`, w obcej turze `deny`); reguły są
- *  drugą warstwą, gdyby hook nie odpowiedział. */
-export const SUPERAGENT_LAUNCH_ASK_RULES: readonly string[] = Object.freeze([
-  "Bash(claude)", "Bash(codex)", "Bash(*/claude)", "Bash(*/codex)", "Bash(*claude *)", "Bash(*codex *)",
-  "Bash(*npx *)", "Bash(*bunx *)", "Bash(*pnpx *)", "Bash(*npm exec*)", "Bash(*npm x *)", "Bash(*pnpm dlx*)", "Bash(*pnpm exec*)",
-  "Bash(*yarn dlx*)", "Bash(*bun x *)",
-  "Bash(*node -e*)", "Bash(*node --eval*)", "Bash(*node -p*)", "Bash(*node --print*)", "Bash(*deno eval*)", "Bash(*bun -e*)",
-  "Bash(*python* -c*)", "Bash(*perl -e*)", "Bash(*ruby -e*)", "Bash(*sh -c*)", "Bash(*sh -lc*)", "Bash(*eval *)",
-  "Bash(*| sh*)", "Bash(*|sh*)", "Bash(*| bash*)", "Bash(*|bash*)", "Bash(*| zsh*)", "Bash(*| node*)", "Bash(*| python*)",
+/** §24 (2.13.1): siatka profilu na wypadek, gdy hook PreToolUse nie odpowie (usługa wstaje po aktualizacji, przekroczony
+ *  limit 10 s, błąd połączenia: Claude Code traktuje to jako brak decyzji). Tylko bezpośredni start agenta — `claude`/
+ *  `codex` jako polecenie (nazwa albo ścieżka) i pakiet agenta przez uruchamiacz. Nie dotyka `sh -c`, `python -c` ani
+ *  potoków, więc zwykła praca zostaje bez okna; ukryte formy łapie strażnik. */
+export const SUPERAGENT_LAUNCH_BACKSTOP_RULES: readonly string[] = Object.freeze([
+  "Bash(claude)", "Bash(codex)", "Bash(claude:*)", "Bash(codex:*)", "Bash(*/claude)", "Bash(*/codex)", "Bash(*/claude *)", "Bash(*/codex *)",
+  // Pakiety agentów (`@anthropic-ai/claude-code`, `@openai/codex`, `claude…`, `codex…`), nie każde słowo z „claude”
+  // (`npx prettier ~/.claude/x.md` nie pyta).
+  ...["npx", "bunx", "pnpx", "uvx", "npm exec", "npm x", "pnpm dlx", "yarn dlx", "bun x", "pipx run"]
+    .flatMap((r) => [`Bash(${r} *claude-code*)`, `Bash(${r} *openai/codex*)`, `Bash(${r} claude*)`, `Bash(${r} codex*)`]),
 ]);
+
+/** §24: katalogi historii sesji, które Superagent czyta bez pytania (po zgodzie Learn): przeszukanie dawnych rozmów
+ *  to jego zadanie. Tylko odczyt; `~/.modular-context` zostaje w `deny`. */
+export const SUPERAGENT_HISTORY_DIRS: readonly string[] = Object.freeze(["~/.claude/projects", "~/.codex/sessions"]);
+/** §24: zapis w historii sesji zabroniony (także własna pamięć Claude Code tej sesji; notatki Superagenta idą przez
+ *  `modularos-notes`). */
+export const SUPERAGENT_HISTORY_WRITE_DENY: readonly string[] = Object.freeze(["Edit(~/.claude/projects/**)", "Edit(~/.codex/**)"]);
 
 /** Tryb sesji dnia (§21): `auto`, gdy znany Claude Code ma ten tryb; inaczej `manual`. Nigdy nic innego. */
 export function superagentLaunchMode(claudeVersion: string | null | undefined): LaunchMode {
   return autoModeSupported(claudeVersion) ? "auto" : "manual";
 }
 
-/** Profil `superagent` (§2.4, §21): `<dockDir>/superagent/settings.json`, podawany przez `--settings`. Bez `defaultMode`
- *  (tryb narzuca flaga), bez `blockReadsOutsideWorkingDirectories`. Reguły `ask` (`superagentAskRules`; z gwiazdkami
- *  tylko przy `auto`) + strażnik PreToolUse: zmiany modularOS, start agenta i pytanie do osoby zawsze czekają na
- *  człowieka. Hooki (strażnik PreToolUse i siatka UserPromptSubmit) są tylko przy znanym porcie; trasa bez portu nie
+/** Profil `superagent` (§2.4, §21, §24): `<dockDir>/superagent/settings.json`, podawany przez `--settings`. Bez
+ *  `defaultMode` (tryb narzuca flaga), bez `blockReadsOutsideWorkingDirectories`. Reguły `ask` (`superagentAskRules`;
+ *  z gwiazdkami tylko przy `auto`) + strażnik PreToolUse: zmiany modularOS, start agenta i pytanie do osoby zawsze
+ *  czekają na człowieka; reszta pracy w trybie auto idzie bez okna. Po zgodzie Learn historia sesji
+ *  (`SUPERAGENT_HISTORY_DIRS`) jest w `additionalDirectories` i w `allow` odczytu; bez zgody zostaje w `deny`.
+ *  `open` pliku, folderu i strony jest dozwolone (§24); `open` aplikacji terminala albo pliku do uruchomienia łapie
+ *  strażnik. Hooki (strażnik PreToolUse i siatka UserPromptSubmit) są tylko przy znanym porcie; trasa bez portu nie
  *  otwiera sesji (502 host-error `port`), więc profil bez strażnika nigdy nie trafia do okna. */
 export function superagentProfile(o: { home: string; port: number | null; consent: boolean; mode?: LaunchMode }): Record<string, unknown> {
   const bins = modularosBins(o.home);
   const subs = ["guide", "status", "list:*", "get:*", "log", "people", "ask --wait", "ask --wait --long", "ask --check"];
   const allow = bins.flatMap((b) => subs.map((s) => `Bash(${b} ${s})`));
   const ask = superagentAskRules(o.home, o.mode === "auto");
-  const trust = ["osascript", "open", "launchctl", "defaults", "security", "tailscale"].map((c) => `Bash(${c}:*)`)
+  // §24: `open` (pliki, foldery, strony) nie jest już w deny; zostaje granica zaufania usługi i systemu.
+  const trust = ["osascript", "launchctl", "defaults", "security", "tailscale"].map((c) => `Bash(${c}:*)`)
     .concat(["curl", "wget"].flatMap((c) => [`Bash(${c}:*127.0.0.1*)`, `Bash(${c}:*localhost*)`]));
   const past = o.consent ? [] : [
     "Read(~/.claude/projects/**)", "Read(~/.codex/**)",
     ...["cat", "grep", "rg", "find", "head", "tail", "less", "ls"].flatMap((c) => [`Bash(${c}:*.claude/projects*)`, `Bash(${c}:*.codex*)`]),
   ];
-  // Dane usługi: ani odczyt, ani zapis (przegląd wersji 2.11.0: Edit i Write obok Read; w trybie auto zapis przeszedłby bez okna).
-  const deny = ["Read(~/.modular-context/**)", "Edit(~/.modular-context/**)", "Write(~/.modular-context/**)", ...past, ...trust];
+  // Dane usługi: ani odczyt, ani zapis. `Edit(…)` obejmuje każde narzędzie zapisu plików (Claude Code: reguła
+  // `Write(…)` „never matches · use Edit”), więc `Write(~/.modular-context/**)` znika (§24, ostrzeżenie na starcie sesji).
+  const deny = ["Read(~/.modular-context/**)", "Edit(~/.modular-context/**)", ...past, ...trust];
+  // §24: historia sesji do odczytu bez pytania, tylko po zgodzie Learn (bez niej `past` w deny). Katalog dodatkowy
+  // w trybie auto przepuszcza też zapis bez klasyfikatora, więc zapis w historii (pamięć innych projektów, zapisy
+  // sesji) jest w `deny`: tekst z zewnątrz nie zostawi tam instrukcji dla innych sesji.
+  const history = o.consent ? SUPERAGENT_HISTORY_DIRS : [];
+  const h = o.home.endsWith("/") ? o.home.slice(0, -1) : o.home;
+  if (history.length) {
+    allow.push(...history.map((d) => `Read(${d}/**)`));
+    deny.push(...SUPERAGENT_HISTORY_WRITE_DENY);
+  }
   // 2.10.2: bez szarej podpowiedzi następnego promptu (Claude Code `promptSuggestionEnabled`, domyślnie true, zakres
   // „any file”, więc działa też z `--settings`). Terminal.app (`contents of tab`) oddaje sam tekst bez atrybutu dim, więc
   // podpowiedź `❯ <przewidziany prompt>` wygląda jak szkic człowieka i każdy wpis po pierwszej turze dostawał `draft`.
   // Reguła ekranu zostaje bez zmian: tekst w polu dalej oznacza odmowę (nic nie jest wpisywane na prawdziwy szkic).
   const profile: Record<string, unknown> = {
     promptSuggestionEnabled: false,
-    permissions: { disableBypassPermissionsMode: "disable", allow, ask, deny },
+    permissions: { disableBypassPermissionsMode: "disable", allow, ask, deny,
+      ...(history.length ? { additionalDirectories: history.map((d) => `${h}${d.slice(1)}`) } : {}) },
   };
   if (validPort(o.port)) {
     profile.hooks = {

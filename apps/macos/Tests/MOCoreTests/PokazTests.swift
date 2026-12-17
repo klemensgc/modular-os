@@ -85,9 +85,9 @@ struct PokazTests {
     // Sowa People i pytanie od osoby.
     let people = HowItWorksDemo.frame(.people, ms: HowItWorksDemo.endMs(.people))
     #expect(people.owl?.count == 1 && people.question?.name == "Nora")
-    // Superagent: pole z domyślnym celem „Superagent” i „Send”, bez narzędzia; po „Send” pole znika.
+    // Superagent: pole z domyślnym celem „Superagent” i „Send”, silnik „Claude Code”; po „Send” pole znika.
     let field = HowItWorksDemo.frame(.superagent, ms: 2_600).plus
-    #expect(field?.toSuperagent == true && field?.primary == .send && field?.showsProvider == false)
+    #expect(field?.toSuperagent == true && field?.primary == .send && field?.shownProvider == .claude)
     #expect(field?.draft.isEmpty == false)
     #expect(HowItWorksDemo.frame(.superagent, ms: HowItWorksDemo.endMs(.superagent)).plus == nil)
     // Plansza „+”: cel = folder demo, „Start”.

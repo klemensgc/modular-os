@@ -211,6 +211,13 @@ public struct WidgetAgent: Equatable, Sendable {
   /// tylko z włączonym Multiplayerem (`WidgetR3Context.trails`).
   public var mpControl: WidgetMpControl?
 
+  /// Nazwa od usługi, gdy człowiek nadał sesji własną (`withNames`, 2.14.1): `name` niesie wtedy własną nazwę, a tu
+  /// zostaje automatyczna (dopasowanie do nazw z usługi, np. karta Multiplayera). nil = bez własnej nazwy.
+  public var autoName: String?
+
+  /// Sesja ma własną nazwę nadaną na tym Macu: zastępuje całą etykietę „projekt · zadanie”.
+  public var isRenamed: Bool { autoName != nil }
+
   /// Codex czeka na odpowiedź, której widget nie przyjmie: wiersz mówi „answer in Codex”.
   public var waitsInCodex: Bool { (pendingCodexAction ?? 0) > 0 }
 
@@ -412,7 +419,11 @@ public struct AgentsSnapshot: Equatable, Sendable {
   }
 
   public static func decode(_ data: Data) throws -> AgentsSnapshot {
-    let r = JSONFields(try DaemonJSON.rootObject(data), path: "")
+    decode(root: try DaemonJSON.rootObject(data))
+  }
+
+  static func decode(root: [String: Any]) -> AgentsSnapshot {
+    let r = JSONFields(root, path: "")
     var s = AgentsSnapshot()
     s.now = try? r.optDouble("now")
     s.watched = (try? r.optStrings("watched")) ?? []

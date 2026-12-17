@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BRIEF_END, BRIEF_FILE_MAX, BRIEF_START, BRIEF_TOTAL_MAX, CLAUDE_MD_HEAD, CLAUDE_MD_HEAD_210, CLAUDE_MD_HEAD_PREV, CLAUDE_MD_MARK, CLAUDE_MD_OLD, briefBlock, buildBrief,
+import { BRIEF_END, BRIEF_FILE_MAX, BRIEF_START, BRIEF_TOTAL_MAX, CLAUDE_MD_HEAD, CLAUDE_MD_HEAD_210, CLAUDE_MD_HEAD_2101, CLAUDE_MD_HEAD_PREV, CLAUDE_MD_MARK, CLAUDE_MD_OLD, briefBlock, buildBrief,
   claudeMdHead, nextClaudeMd, writeClaudeMd, writeOwnerBrief, type BriefDeps, type BriefFs } from "./superagent-brief";
 import type { Consent } from "./glauka-prompts";
 
@@ -271,6 +271,27 @@ test("CLAUDE.md: stała część bez imienia = wersja aplikacji (AgentGuideSkill
   const m210 = /static let claudeMD210 = """\n([\s\S]*?)\n  """/.exec(swift);
   assert.ok(m210, "claudeMD210 w AgentGuideSkill.swift");
   assert.equal(m210![1]!.split("\n").map((l) => l.replace(/^ {2}/, "")).join("\n"), CLAUDE_MD_HEAD_210);
+  // §24 (2.13.1): tekst z 2.10.1–2.13.0 rozpoznawany w aplikacji jest bajt w bajt tym z usługi.
+  const m2101 = /static let claudeMD2101 = """\n([\s\S]*?)\n  """/.exec(swift);
+  assert.ok(m2101, "claudeMD2101 w AgentGuideSkill.swift");
+  assert.equal(m2101![1]!.split("\n").map((l) => l.replace(/^ {2}/, "")).join("\n"), CLAUDE_MD_HEAD_2101);
+});
+
+test("§24 (2.13.1) CLAUDE.md: punkt o `open` plików, folderów i stron; tekst z 2.10.1–2.13.0 jest nasz i podmieniany", async () => {
+  const bullet = "- You can open files, folders and web pages for the person with `open <path>` or `open https://…` (for example\n" +
+    "  an HTML page you made); it shows them in Finder or the browser. Opening Terminal or an app that runs commands\n" +
+    "  needs the person's approval.\n";
+  assert.ok(CLAUDE_MD_HEAD.includes(`${bullet}- Never print passwords, keys or tokens.`), "punkt tuż przed ostatnim");
+  assert.ok(!CLAUDE_MD_HEAD_2101.includes("open <path>"));
+  assert.equal(CLAUDE_MD_HEAD_2101.replace("- Never print passwords", `${bullet}- Never print passwords`), CLAUDE_MD_HEAD);
+  const { d } = deps();
+  const block = briefBlock(await buildBrief("owner", d), null);
+  const named = CLAUDE_MD_HEAD_2101.replace("# You are the Superagent of the owner of this Mac", "# You are Anna’s Superagent");
+  for (const cur of [CLAUDE_MD_HEAD_2101, `${CLAUDE_MD_HEAD_2101}\n${block}`, `${named}\n${block}`]) {
+    assert.equal(nextClaudeMd(cur, block, "Nora"), `${claudeMdHead("Nora")}\n${block}`);
+  }
+  const edited = `${named}- My own rule.\n`;
+  assert.equal(nextClaudeMd(`${edited}\n${block}`, block, "Nora"), `${edited}\n${block}`);
 });
 
 test("U-T8 CLAUDE.md §16.5: nowe linie o prefiksach zamiast 412-413, „Never print passwords…” ostatnie; tekst sprzed §16 rozpoznany i podmieniany", async () => {
@@ -317,7 +338,7 @@ test("§17 (2.10.1) CLAUDE.md: tekst z 2.10.0 jest nasz i podmieniany, a prefiks
   assert.ok(CLAUDE_MD_HEAD_210.includes("`[from People · <Name>]`, `[from the phone]` or `[from +]`: answer them here."));
   assert.ok(!CLAUDE_MD_HEAD_210.includes("from me in People"));
   assert.equal(CLAUDE_MD_HEAD_210.replace("`[from People · <Name>]`", "`[from me in People · thread with <Name>]`")
-    .replace("or `[from +]`: answer them here.\n", `or \`[from +]\`: answer them here.\n${bullet}`), CLAUDE_MD_HEAD);
+    .replace("or `[from +]`: answer them here.\n", `or \`[from +]\`: answer them here.\n${bullet}`), CLAUDE_MD_HEAD_2101);
   const { d } = deps();
   const brief = await buildBrief("owner", d);
   const block = briefBlock(brief, null);

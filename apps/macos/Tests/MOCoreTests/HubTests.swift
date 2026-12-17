@@ -188,15 +188,17 @@ struct HubStepsTests {
     var fl = HubFlagSet()
     fl.skipped = [.learn]
     let f = HubFacts(onboarding: OnboardingStatus(glaukaUsed: true), flags: fl)
-    #expect(HubSteps.next(after: .connect, f) == .obsidian, "Learn pominięty, Review czeka na Learn")
+    #expect(HubSteps.next(after: .connect, f) == .notch, "po Connect „Customize your notch”")
+    #expect(HubSteps.next(after: .notch, f) == .obsidian, "Learn pominięty, Review czeka na Learn")
     #expect(HubSteps.next(after: .obsidian, f) == .tailscale)
     #expect(HubSteps.next(after: .tailscale, f) == nil, "koniec listy")
   }
 
   @Test func ladowanieZMenu() {
     #expect(HubSteps.landing(HubFacts(hooks: .outdated)) == .connect)
-    #expect(HubSteps.landing(HubFacts(hooks: .current)) == .learn, "Glauka schowana: lista zaczyna od Learn")
-    var fl = HubFlagSet(); fl.skipped = [.learn, .obsidian, .tailscale]
+    #expect(HubSteps.landing(HubFacts(hooks: .current)) == .notch, "po Connect „Customize your notch”")
+    #expect(HubSteps.landing(HubFacts(hooks: .current, notchOnboarded: true)) == .learn, "Glauka schowana: potem Learn")
+    var fl = HubFlagSet(); fl.skipped = [.learn, .obsidian, .tailscale, .notch]
     #expect(HubSteps.landing(HubFacts(hooks: .current, flags: fl)) == .thisMac)
   }
 
@@ -249,12 +251,13 @@ struct HubStartTests {
   }
 
   @Test func listaNowosci() {
-    #expect(WhatsNew.currentLevel == 6)
-    #expect(WhatsNew.pending(seenLevel: 6).isEmpty)
-    #expect(WhatsNew.pending(seenLevel: 5).count == 2)
-    #expect(WhatsNew.pending(seenLevel: 4).count == 6)
-    #expect(WhatsNew.pending(seenLevel: 3).count == 9)
-    #expect(WhatsNew.pending(seenLevel: 2).count == 13)
+    #expect(WhatsNew.currentLevel == 7)
+    #expect(WhatsNew.pending(seenLevel: 7).isEmpty)
+    #expect(WhatsNew.pending(seenLevel: 6).count == 1)
+    #expect(WhatsNew.pending(seenLevel: 5).count == 3)
+    #expect(WhatsNew.pending(seenLevel: 4).count == 7)
+    #expect(WhatsNew.pending(seenLevel: 3).count == 10)
+    #expect(WhatsNew.pending(seenLevel: 2).count == 14)
     #expect(Set(WhatsNew.all.map(\.id)).count == WhatsNew.all.count, "tytuł jest identyfikatorem wiersza")
     #expect(WhatsNew.pending(seenLevel: 0).map(\.title).contains("Advisors for Glauka"))
   }
@@ -687,9 +690,9 @@ struct HubMenuTests {
     #expect(!e.contains { if case .help = $0 { return true }; return false })
   }
 
-  @Test func checkForUpdatesWGrupieApp() {
+  @Test func checkForUpdatesObokPomocy() {
     let e = StatusMenuLayout.entries(StatusMenuInput(update: .check))
-    #expect(Array(e.suffix(5)) == [.settings, .setUp, .showGuide, .checkUpdates, .quit])
+    #expect(Array(e.suffix(4)) == [.settings, .setUp, .help(items: [.showGuide, .separator, .checkUpdates]), .quit])
   }
 
   @Test func wierszNotatek() {
@@ -958,7 +961,7 @@ struct HubMenuTests {
   private func mark(_ id: HubStepID, _ f: HubFacts) -> HubMark { HubSteps.row(id, f).mark }
 
   @Test func piecPozycjiILadowanieNigdyWUkrytyKrok() {
-    #expect(HubStepID.core == [.connect, .learn, .review, .obsidian, .tailscale])
+    #expect(HubStepID.core == [.connect, .notch, .learn, .review, .obsidian, .tailscale])
     #expect(HubChecklist.make(HubFacts()).rows.map(\.id) == HubStepID.core)
     #expect(HubStepID.hidden.isDisjoint(with: HubStepID.core))
     // Każda kombinacja faktów: landing i „Continue” nie trafiają w krok schowany (Glauka, doradcy, Try this now…).
@@ -979,7 +982,7 @@ struct HubMenuTests {
     #expect(mark(.review, HubFacts(onboarding: OnboardingStatus(learn: reading))) == .off, "sam odczyt to jeszcze nie notatki")
     #expect(mark(.review, HubFacts(onboarding: learned(seen: false))) == .todo)
     #expect(mark(.review, HubFacts(onboarding: learned(seen: true))) == .done, "zrobione dopiero po obejrzeniu")
-    let c = HubChecklist.make(HubFacts(hooks: .current, onboarding: learned(seen: false)))
+    let c = HubChecklist.make(HubFacts(hooks: .current, onboarding: learned(seen: false), notchOnboarded: true))
     let r = c.rows.first { $0.id == .review }
     #expect(r?.next == true && r?.button?.action == .goTo(.review) && r?.button?.role == .primary)
   }
@@ -1004,26 +1007,27 @@ struct HubMenuTests {
   }
 
   @Test func skipNieOznaczaZrobionej() {
-    let fl = HubFlagSet(skipped: [.obsidian, .tailscale, .review, .learn])
+    let fl = HubFlagSet(skipped: [.obsidian, .tailscale, .review, .learn, .notch])
     let f = HubFacts(hooks: .current, flags: fl, tailscale: TailscaleState.none, obsidianFound: false)
     let c = HubChecklist.make(f)
-    for id in [HubStepID.obsidian, .tailscale, .learn] {
+    for id in [HubStepID.obsidian, .tailscale, .learn, .notch] {
       let r = c.rows.first { $0.id == id }
       #expect(r?.mark == .skipped, "\(id)")
       #expect(r?.button != nil, "pominięta pozycja nadal ma przycisk: \(id)")
       #expect(r?.links.contains { $0.action == .skipItem(id) } != true, "bez drugiego Skip: \(id)")
     }
     #expect(c.done == 1, "Connect zrobiony, pominięte nie liczą się jako zrobione")
-    #expect(c.sub == "1 of 5 done. Take them in any order.")
+    #expect(c.sub == "1 of \(HubStepID.core.count) done. Take them in any order.")
     #expect(HubSteps.nextUp(f) == nil && HubSteps.landing(f) == .thisMac)
   }
 
   @Test func nastepnyKrokPomaranczowyJedenNaLiscie() {
-    let c = HubChecklist.make(HubFacts(hooks: .current, onboarding: learned(seen: true), obsidianFound: false))
+    let c = HubChecklist.make(HubFacts(hooks: .current, onboarding: learned(seen: true), obsidianFound: false,
+                                      notchOnboarded: true))
     #expect(c.rows.filter(\.next).map(\.id) == [.obsidian])
     #expect(c.rows.first { $0.id == .obsidian }?.button?.role == .primary)
     #expect(c.rows.first { $0.id == .tailscale }?.button?.role == nil, "pozostałe przyciski z obrysem")
-    #expect(c.done == 3 && c.footer == "You can reopen this list from the menu bar at any time.")
+    #expect(c.done == 4 && c.footer == "You can reopen this list from the menu bar at any time.")
   }
 
   @Test func instalacjaZPaskiemICancel() {
@@ -1059,9 +1063,10 @@ struct HubMenuTests {
 
   @Test func whatsNewPoBeta9() {
     let items = WhatsNew.pending(seenLevel: 5)
-    #expect(WhatsNew.currentLevel == 6 && items.map(\.title) == ["Get started", "Who to ask"])
-    #expect(items.first?.action?.action == .showList && items.last?.action?.action == .goTo(.learn))
-    #expect(items.last?.text.contains("Nothing is written until you say yes") == true)
+    #expect(items.map(\.title) == ["Get started", "Who to ask", "Customize your notch"])
+    #expect(items.first?.action?.action == .showList && items[1].action?.action == .goTo(.learn))
+    #expect(items[1].text.contains("Nothing is written until you say yes"))
+    #expect(items.last?.action?.action == .customizeNotch)
   }
 
   @Test func ekranyReviewITailscale() {

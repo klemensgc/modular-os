@@ -5,12 +5,12 @@
 import Foundation
 
 public enum HubStepID: String, CaseIterable, Sendable, Hashable {
-  case connect, glauka, learn, review, advisors, tryNow, phone, secrets, obsidian, tailscale, thisMac, whatsNew
+  case connect, notch, glauka, learn, review, advisors, tryNow, phone, secrets, obsidian, tailscale, thisMac, whatsNew
 
   public enum Group: Sendable { case start, optional, bottom }
   public var group: Group {
     switch self {
-    case .connect, .learn, .review, .obsidian, .tailscale: return .start
+    case .connect, .notch, .learn, .review, .obsidian, .tailscale: return .start
     case .glauka, .advisors, .tryNow, .phone, .secrets: return .optional
     case .thisMac, .whatsNew: return .bottom
     }
@@ -19,6 +19,7 @@ public enum HubStepID: String, CaseIterable, Sendable, Hashable {
   public var title: String {
     switch self {
     case .connect: return HubCopy.stepConnect
+    case .notch: return HubCopy.stepNotch
     case .glauka: return HubCopy.stepGlauka
     case .learn: return HubCopy.stepLearn
     case .review: return HubCopy.stepReview
@@ -33,8 +34,9 @@ public enum HubStepID: String, CaseIterable, Sendable, Hashable {
     }
   }
 
-  /// Lista „Get started”: pięć pozycji w dowolnej kolejności; „Continue” odwiedza je po kolei.
-  public static let core: [HubStepID] = [.connect, .learn, .review, .obsidian, .tailscale]
+  /// Lista „Get started”: pozycje w dowolnej kolejności; „Continue” odwiedza je po kolei. „Customize your notch”
+  /// zaraz po Connect (WP-NOTCH-DOPASOWANIE §8.5). Liczba pozycji w tekstach liczona stąd, nie wpisana.
+  public static let core: [HubStepID] = [.connect, .notch, .learn, .review, .obsidian, .tailscale]
 
   /// Kroki schowane z listy (kod zostaje): persona, doradcy, „Try this now”, telefon i sejf. Okno otwiera je tylko
   /// wtedy, gdy ktoś poprosi o nie wprost; landing i „Continue” nigdy na nie nie trafiają.
@@ -65,16 +67,19 @@ public struct HubFacts: Equatable, Sendable {
   public var obsidianFound: Bool?
   /// Dodatek Obsidian włączony (Settings › Plugins). Wyłączony: pozycja listy nie instaluje i nie liczy się jako krok.
   public var obsidianPlugin = true
+  /// Onboarding trybu „Customize your notch” skończony (`notch.customize.onboarded`, „Done” w kroku 4).
+  public var notchOnboarded = false
 
   public init(daemonRunning: Bool = true, hooks: HooksState? = .current, claude: Bool? = true, codexOnly: Bool = false,
               onboarding: OnboardingStatus? = OnboardingStatus(), serviceMismatch: Bool = false, remoteOn: Bool = false,
               secretsOn: Bool = false, obsidianOn: Bool = false, updatesOK: Bool = true, whatsNewPending: Bool = false,
-              flags: HubFlagSet = HubFlagSet(), tailscale: TailscaleState? = nil, obsidianFound: Bool? = nil) {
+              flags: HubFlagSet = HubFlagSet(), tailscale: TailscaleState? = nil, obsidianFound: Bool? = nil,
+              notchOnboarded: Bool = false) {
     self.daemonRunning = daemonRunning; self.hooks = hooks; self.claude = claude; self.codexOnly = codexOnly
     self.onboarding = onboarding; self.serviceMismatch = serviceMismatch; self.remoteOn = remoteOn
     self.secretsOn = secretsOn; self.obsidianOn = obsidianOn; self.updatesOK = updatesOK
     self.whatsNewPending = whatsNewPending; self.flags = flags
-    self.tailscale = tailscale; self.obsidianFound = obsidianFound
+    self.tailscale = tailscale; self.obsidianFound = obsidianFound; self.notchOnboarded = notchOnboarded
   }
 
   /// Glauka i doradcy potrzebują silnika: Claude Code (`claude -p`) albo, bez niego, Codexa (`codex exec`). Usługa, która
@@ -117,6 +122,10 @@ public enum HubSteps {
       case .skipped?: return r(HubCopy.skipped, .skipped)
       case .missing?, nil: return skipped ? r(HubCopy.skipped, .skipped) : r(nil, .todo)
       }
+    case .notch:
+      // Zrobione po „Done” w kroku 4 trybu „Customize your notch”; tryb włącza się tylko kliknięciem „Customize”.
+      if f.notchOnboarded { return r(HubCopy.done, .done) }
+      return skipped ? r(HubCopy.skipped, .skipped) : r(nil, .todo)
     case .glauka:
       if st?.glaukaUsed == true { return r(HubCopy.done, .done) }
       if f.needsClaude { return r(HubCopy.needsClaude, .off) }

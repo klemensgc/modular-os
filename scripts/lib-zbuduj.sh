@@ -227,3 +227,69 @@ sprawdz_budowe_developer_id() {  # <app> <tożsamość> <Team ID>
   ! klucz_sparkle_prawdziwy "$app" || { echo "  Info.plist has a real SUPublicEDKey: with a Team ID Sparkle would turn on" >&2; zle=1; }
   return $zle
 }
+
+# ── Wybór tożsamości (kopia na tym Macu: ręcznie przez zbuduj.sh i w tle przez aktualizuj.sh) ─────────────────────
+DOMYSLNA_TOZSAMOSC="modularOS Local Signing"   # tworzona przez zbuduj.sh, gdy jej brak (jak MO_DEFAULT_IDENTITY)
+
+# Tożsamość w pęku (tylko odczyt). Bez -v: także certyfikat lokalny, którego system nie uznaje (CSSMERR_TP_NOT_TRUSTED);
+# z -v: tylko ważna (Developer ID). Wyjście czytane w całości, nie przez potok do grep -q (pipefail i SIGPIPE).
+# MO_SECURITY: atrapa w testach. Kod 0 = jest.
+w_peku() {  # <nazwa> [-v]
+  local w
+  if [ "${2:-}" = -v ]; then w=$("${MO_SECURITY:-/usr/bin/security}" find-identity -v -p codesigning 2>/dev/null) || w=""
+  else w=$("${MO_SECURITY:-/usr/bin/security}" find-identity -p codesigning 2>/dev/null) || w=""; fi
+  case "$w" in *"\"$1\""*) return 0 ;; esac
+  return 1
+}
+
+# Tożsamość zainstalowanej kopii, za którą idzie zbuduj.sh bez --tozsamosc (ta sama zasada co instalator
+# modularos-setup: przebudowa naszej kopii tą samą tożsamością). Developer ID tylko ważny (find-identity -v), z Team ID
+# w nawiasie i nigdy z gotowej aplikacji z .dmg; tożsamość lokalna tylko, gdy jest w pęku. Wypisuje nazwę; kod 1 =
+# nie ma za czym iść (brak kopii, ad hoc, nieczytelny podpis, inny rodzaj certyfikatu Apple, brak w pęku).
+tozsamosc_zainstalowanej() {  # <app>
+  local app=$1 au
+  [ -d "$app" ] || return 1
+  au=$(autorytet_podpisu "$app")
+  [ -n "$au" ] && [ ${#au} -le 200 ] || return 1
+  case "$au" in "ad hoc"|*[[:cntrl:]]*|*'"'*) return 1 ;; esac
+  case "$au" in
+    "Developer ID Application: "*)
+      zespol_developer_id "$au" >/dev/null || return 1
+      ! gotowa_aplikacja "$app" || return 1
+      w_peku "$au" -v || return 1 ;;
+    "Developer ID "*|"Apple Development: "*|"Apple Distribution: "*|"Mac Developer: "*|"3rd Party Mac Developer "*) return 1 ;;
+    *) w_peku "$au" || return 1 ;;
+  esac
+  printf '%s\n' "$au"
+}
+
+# Tożsamość lokalna budowy pośredniej przed przepodpisaniem Developer ID (make-app.sh --podpis lokalny podpisuje i robi
+# testy dymne): ta, której ten Mac już używa, żeby budowa w tle (bez człowieka) nie trafiła na okno pęku przy pierwszym
+# użyciu innego klucza. Kolejno, każda tylko, gdy jest w pęku: tożsamość lokalna zainstalowanej kopii (pierwsze
+# przestawienie), <stan>/developer-id-poprzednia (po przestawieniu; plik mój, bez linku, bez zapisu dla innych, jeden
+# wiersz), na końcu DOMYSLNA_TOZSAMOSC (zbuduj.sh tworzy ją, gdy jej brak). Wypisuje nazwę, zawsze kod 0.
+tozsamosc_posrednia() {  # <zainstalowana app> <katalog stanu>
+  local app=$1 plik="${2%/}/developer-id-poprzednia" au v n
+  au=$(tozsamosc_zainstalowanej "$app" 2>/dev/null) || au=""
+  case "$au" in ""|"Developer ID Application: "*) ;; *) printf '%s\n' "$au"; return 0 ;; esac
+  if [ -f "$plik" ] && [ ! -L "$plik" ] && [ "$(stat -f %u "$plik" 2>/dev/null)" = "$(id -u)" ]; then
+    case "$(stat -f %Lp "$plik" 2>/dev/null)" in
+      *[2367]? | *[2367]) ;;
+      *) n=$(wc -c < "$plik" 2>/dev/null | tr -d ' ')
+         if [[ $n =~ ^[0-9]+$ ]] && [ "$n" -le 256 ] && [ "$(wc -l < "$plik" | tr -d ' ')" -le 1 ]; then
+           v=$(cat "$plik" 2>/dev/null) || v=""
+           case "$v" in ""|"ad hoc"|"Developer ID"*|*[[:cntrl:]]*|*'"'*) ;;
+             *) if [ ${#v} -le 200 ] && w_peku "$v"; then printf '%s\n' "$v"; return 0; fi ;;
+           esac
+         fi ;;
+    esac
+  fi
+  printf '%s\n' "$DOMYSLNA_TOZSAMOSC"
+}
+
+# Aktualizator (scripts/aktualizuj.sh) dopuszcza tę tożsamość Developer ID: <stan>/developer-id to zwykły plik
+# z dokładnie tą nazwą. Bez tego aktualizacja w tle kopii z Developer ID kończy się błędem „podpis”. Tylko odczyt.
+aktualizator_zna_developer_id() {  # <katalog stanu> <tożsamość>
+  local p="${1%/}/developer-id"
+  [ -f "$p" ] && [ ! -L "$p" ] && [ "$(cat "$p" 2>/dev/null)" = "$2" ]
+}

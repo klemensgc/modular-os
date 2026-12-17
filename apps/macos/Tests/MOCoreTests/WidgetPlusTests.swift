@@ -39,14 +39,15 @@ struct WidgetPlusTests {
     _ = p.toggle()
     #expect(p.toSuperagent && p.primary == .send && p.primary.title == "Send")
     #expect(p.targetLabel == WidgetPlusCopy.superagent && p.placeholder == WidgetPlusCopy.placeholderSuperagent)
-    #expect(!p.showsProvider && !p.showsProviderMenu, "przy Superagencie narzędzia nie widać (nawet z Codexem)")
+    // Decyzja 5 (2.13.0): przy Superagencie pigułka „Claude Code” z menu silników (Codex „Soon”), nawet z Codexem.
+    #expect(p.showsProvider && p.showsProviderMenu && p.shownProvider == .claude)
     // Wybór folderu: „Start”, narzędzie widoczne, podpowiedź nowego agenta.
     p.pickFolder(notes.id)
     #expect(!p.toSuperagent && p.primary == .start && p.folder == notes && p.targetLabel == notes.label)
     #expect(p.showsProvider && p.showsProviderMenu && p.placeholder == WidgetPlusCopy.placeholder)
     // Powrót do „Superagent” z menu.
     p.pickSuperagent()
-    #expect(p.toSuperagent && p.primary == .send && !p.showsProvider)
+    #expect(p.toSuperagent && p.primary == .send && p.showsProvider && p.shownProvider == .claude)
     // Zamknięcie i ponowne otwarcie: znowu „Superagent”, choć wcześniej wybrano folder.
     p.pickFolder(notes.id)
     _ = p.cancel()
@@ -59,6 +60,45 @@ struct WidgetPlusTests {
     _ = p.cancel()
     _ = p.toggle()
     #expect(p.toSuperagent)
+  }
+
+  // MARK: decyzja 5 (2.13.0) — silnik Superagenta: Claude Code, Codex „Soon”
+
+  @Test func superagentMaPigulkeSilnika() {
+    for codex in [false, true] {
+      var p = opened(codex: codex)
+      #expect(p.toSuperagent && p.showsProvider && p.showsProviderMenu)
+      #expect(p.shownProvider == .claude && p.shownProvider.title == "Claude Code")
+      // Folder z Codexem wybranym jako silnik, potem powrót do Superagenta: pigułka dalej „Claude Code”.
+      if codex {
+        p.pickFolder(notes.id)
+        p.pickProvider(.codex)
+        #expect(p.provider == .codex && p.shownProvider == .codex)
+        p.pickSuperagent()
+        #expect(p.shownProvider == .claude && p.providerNotice == nil)
+      }
+    }
+  }
+
+  @Test func codexSoonNiewybieralny() throws {
+    #expect(WidgetPlusCopy.soon == "Soon")
+    #expect(WidgetPlus.superagentEngines == [WidgetPlusEngineItem(.claude, enabled: true), WidgetPlusEngineItem(.codex, enabled: false)])
+    // Codex na liście zawsze (zapowiedź), także bez Codexa na Macu; przy folderze lista dostępnych, wszystkie wybieralne.
+    for codex in [false, true] {
+      var p = opened(codex: codex)
+      #expect(p.engineMenu == WidgetPlus.superagentEngines)
+      // Wybór Codexa przy Superagencie nic nie zmienia; wysyłka idzie do sesji dnia jak dotąd.
+      let before = p.provider
+      p.pickProvider(.codex)
+      #expect(p.provider == before && p.shownProvider == .claude)
+      let a = try #require(asks(p.submit()).first)
+      #expect(a.text == "Write the changelog entry for the new pricing")
+      var f = opened(folder: notes, codex: codex)
+      #expect(f.engineMenu == (codex ? [WidgetPlusEngineItem(.claude, enabled: true), WidgetPlusEngineItem(.codex, enabled: true)]
+                                     : [WidgetPlusEngineItem(.claude, enabled: true)]))
+      f.pickProvider(.codex)
+      #expect(f.provider == (codex ? .codex : .claude))
+    }
   }
 
   @Test func enterISendWysylajaDoSuperagentaINigdyNieUruchamiaja() throws {

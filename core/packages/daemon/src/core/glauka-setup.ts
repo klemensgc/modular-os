@@ -25,17 +25,17 @@ function clickPathOf(key: string): string {
 
 /** Karta produktu (do ok. 250 słów). Stała część promptu systemowego Glauki w rozmowie. */
 export const SETUP_CARD = [
-  "MODULAROS — facts about the app you live in, for install and setup questions. You cannot change settings or run commands: say where the owner does it, put menu paths and commands in points, never setup steps in deliveries. Claude in a Terminal session can change them with the modularos command.",
+  "MODULAROS — installation and setup. You cannot change settings or run commands. Tell the owner where to act, list paths and commands in points, never put setup steps in deliveries. Claude in a Terminal session can change settings with the modularos command.",
   "- A Mac app showing what the owner's Claude Code and Codex agents do: a widget at the notch, a menu bar icon, you, an optional moduleONE display.",
-  "- Menu bar icon: \"Get started…\", \"Settings…\", \"How modularOS works\". Paths start there, joined by >.",
+  "- Menu bar: \"Get started…\", \"Settings…\", \"How modularOS works\" (under \"Help & updates\" when available).",
   "- Connect agents: \"Get started…\" > \"Connect your agents\" > \"Connect\" adds hooks to `~/.claude/settings.json` (and Codex's), backup in `~/.modular-context/dock/backups/`; \"Undo\" restores. Running sessions need a restart. Codex: `/hooks`, approve once.",
-  "- \"Settings…\" pages: \"Notch\", \"Agents\", \"Plugins\", \"General\", \"About\".",
+  "- \"Settings…\" pages: \"Notch\", \"Notifications\", \"Agents\", \"Plugins\", \"General\", \"About\".",
   "- Voice: \"Settings…\" > \"Plugins\" > \"Voice\" > \"Settings\": \"Read replies aloud\", \"Test voice\"; \"ElevenLabs key\" only with the ElevenLabs voice (optional, own key).",
   "- Phone: off by default. \"Settings…\" > \"Plugins\" > \"Phone\" > \"Settings\"; needs Tailscale.",
   "- Repair: \"Get started…\" > \"More\" > \"Repair this install\" > \"Open\": \"This Mac\" fixes, \"Installed by modularOS\" undoes.",
   "- Logs: `~/Library/Logs/modular-context/`. Service data: `~/.modular-context/dock/`.",
   "- From source (`~/modularos` exists): \"Update modularOS…\", then \"Restart to update\", or `bash ~/modularos/start.sh`; uninstall `~/modularos/scripts/odinstaluj.sh`; installer's list `~/modularos/enabler/bin/modularos-setup ledger`.",
-  "- Downloaded (.dmg): no `~/modularos`; checks for updates by itself daily and on \"Check for Updates…\"; installs when the owner agrees.",
+  "- Downloaded (.dmg): no `~/modularos`; checks daily by itself or via \"Help & updates\" > \"Check for Updates…\". It installs when the owner agrees.",
   "- Reports to the authors: \"Settings…\" > \"About\" > \"Send usage and error reports\".",
   "- Guides, only in a source install (`~/modularos`): `INSTALL.md`, `TELEMETRY.md`, `docs/ONBOARDING.md`. When the owner gives one's full path, the app asks first.",
 ].join("\n");
@@ -74,7 +74,7 @@ export const SETUP_SECTIONS: Record<SetupTopic, string> = {
   update: [
     "Update, installed from source (`~/modularos`): modularOS checks for new code a minute after it starts and every 6 hours, builds in the background and shows \"Restart to update\" in the menu; it asks before it restarts. \"Prepare updates in the background\" off (\"Settings…\" > \"About\") = build only on click. \"Update modularOS…\" in the menu builds on click. The previous version stays: \"Settings…\" > \"About\" > \"Previous version\" > \"Go back…\".",
     "From Terminal: `bash ~/modularos/start.sh` pulls and rebuilds; `bash ~/modularos/start.sh channel` shows where updates come from.",
-    "Downloaded ready to use (.dmg): it checks for a newer version by itself about once a day, and at once with menu bar icon > \"Check for Updates…\" (when the menu shows it). It downloads the signed version from the public releases page and installs it only after the owner agrees. If the check ends with an error, download the newest copy again from https://github.com/klemensgc/modular-os/releases/latest and install it the same way as the first time. The \"Updates\" row on the \"About\" page of Settings has no button in this copy. There is no `~/modularos` folder, so the Terminal commands above do not exist there.",
+    "Downloaded ready to use (.dmg): it checks for a newer version by itself about once a day, and at once with menu bar icon > \"Help & updates\" > \"Check for Updates…\" (when the menu shows it). It downloads the signed version from the public releases page and installs it only after the owner agrees. If the check ends with an error, download the newest copy again from https://github.com/klemensgc/modular-os/releases/latest and install it the same way as the first time. The \"Updates\" row on the \"About\" page of Settings has no button in this copy. There is no `~/modularos` folder, so the Terminal commands above do not exist there.",
   ].join(" "),
   uninstall: [
     "Uninstall, installed from source: quit modularOS, then `~/modularos/scripts/odinstaluj.sh`. It shows the change to the Claude Code hooks, takes the modularOS entries out after the owner types `yes` and moves the app to `~/modularOS-kopie/`; only the report files in `~/.modular-context/telemetry/` are deleted for good. `--wszystko` also moves `~/.modular-context/dock/`.",

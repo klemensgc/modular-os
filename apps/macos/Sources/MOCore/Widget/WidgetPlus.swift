@@ -26,12 +26,27 @@
 // Otwarcie przewodnika nie nadpisuje tekstu, który człowiek już wpisał: szkic zostaje, a zdanie pod polem mówi dlaczego
 // (`guideBlocked` pozwala oknu „Get started” zostać otwartym i powiedzieć to samo przed otwarciem pola).
 // Projekty folderu przewodnika (`guideFolders`) nie stoją na liście folderów: zastępuje je pozycja „Superagent”.
+//
+// Decyzje do 2.13.0 (WP-SUPERAGENT-CC §23): Enter w polu przy celu Superagent wysyła zawsze, także gdy sesji
+// dnia jeszcze nie ma (usługa ją otwiera) — świadomy wyjątek od „agent startuje tylko po kliknięciu”, wyłącznie dla
+// „+” → Superagent. Przy Superagencie pigułka silnika jest zawsze: „Claude Code” (zaznaczony) i „Codex” wyszarzony
+// z dopiskiem „Soon”, niewybieralny (`superagentEngines`); Superagent dalej zawsze na Claude Code.
 import Foundation
 
 /// Narzędzie nowego agenta (`provider` w `POST /api/spawn`).
 public enum WidgetPlusProvider: String, Equatable, Sendable, CaseIterable {
   case claude, codex
   public var title: String { self == .claude ? "Claude Code" : "Codex" }
+}
+
+/// Pozycja listy silników w „+”: silnik i czy da się go wybrać (Codex przy Superagencie: zapowiedź „Soon”).
+public struct WidgetPlusEngineItem: Equatable, Sendable {
+  public var provider: WidgetPlusProvider
+  public var enabled: Bool
+  public init(_ provider: WidgetPlusProvider, enabled: Bool) {
+    self.provider = provider
+    self.enabled = enabled
+  }
 }
 
 /// Folder, w którym wolno uruchomić agenta (projekt usługi z `canSpawn`).
@@ -102,6 +117,8 @@ public enum WidgetPlusEffect: Equatable, Sendable {
 public enum WidgetPlusCopy {
   /// Pierwsza pozycja wyboru celu (domyślna): sesja dnia Superagenta.
   public static let superagent = "Superagent"
+  /// Dopisek przy Codexie na liście silników Superagenta (decyzja 5: zapowiedź, niewybieralny).
+  public static let soon = "Soon"
   /// Podpowiedź pola przy celu „Superagent” (bez obietnic o dawnych sesjach: te czyta dopiero po „Learn how you work”).
   public static let placeholderSuperagent = "Ask your Superagent…"
   public static let placeholder = "What should the new agent do?"
@@ -221,14 +238,23 @@ public struct WidgetPlus: Equatable, Sendable {
   public private(set) var providers: [WidgetPlusProvider] = [.claude]
   public var codexAllowed: Bool { providers.contains(.codex) }
   public var providerAvailable: Bool { providers.contains(provider) }
-  /// Narzędzie ma znaczenie (i jest widoczne): pole przewodnika albo cel = folder. Przy Superagencie go nie ma.
-  public var showsProvider: Bool { guide != nil || !toSuperagent }
+  /// Pigułka silnika jest zawsze (decyzja 5, 2.13.0): pole przewodnika, cel = folder i cel Superagent („Claude Code”).
+  public var showsProvider: Bool { true }
+  /// Pigułka silnika z menu: przy Superagencie zawsze (Claude Code i Codex „Soon”), przy folderze, gdy jest wybór.
   public var showsProviderMenu: Bool {
-    guide == nil && !toSuperagent && (providers.count > 1 || (!providerAvailable && !providers.isEmpty))
+    guide == nil && (toSuperagent || providers.count > 1 || (!providerAvailable && !providers.isEmpty))
   }
-  /// Przy utracie narzędzia nie wysyłamy szkicu do innego modelu.
+  /// Silniki Superagenta: Claude Code (jedyny wybieralny) i Codex jako zapowiedź — także gdy Codexa nie ma na Macu.
+  public static let superagentEngines = [WidgetPlusEngineItem(.claude, enabled: true), WidgetPlusEngineItem(.codex, enabled: false)]
+  /// Silnik na pigułce: przy Superagencie zawsze Claude Code (`provider` bez zmian, dotyczy tylko celu-folderu).
+  public var shownProvider: WidgetPlusProvider { guide == nil && toSuperagent ? .claude : provider }
+  /// Lista menu silników: przy Superagencie `superagentEngines`, przy folderze dostępne silniki (wszystkie wybieralne).
+  public var engineMenu: [WidgetPlusEngineItem] {
+    guide == nil && toSuperagent ? WidgetPlus.superagentEngines : providers.map { WidgetPlusEngineItem($0, enabled: true) }
+  }
+  /// Przy utracie narzędzia nie wysyłamy szkicu do innego modelu (Superagent nie używa wyboru silnika).
   public var providerNotice: String? {
-    guard showsProvider, !providerAvailable, phase != .starting else { return nil }
+    guard guide != nil || !toSuperagent, !providerAvailable, phase != .starting else { return nil }
     if guide != nil { return "The guide needs Claude Code. Check that it’s available, then try again." }
     if providers.isEmpty { return "No agent is available. Check Claude Code or Codex, then try again." }
     return "\(provider.title) is unavailable. Choose another agent."
@@ -325,19 +351,30 @@ public struct WidgetPlus: Equatable, Sendable {
 
   // MARK: pole
 
-  /// Klik w „+”: otwiera pole (cel „Superagent”) albo zamyka całość (jak Cancel).
-  public mutating func toggle() -> [WidgetPlusEffect] {
+  /// Klik w „+”: otwiera pole albo zamyka całość (jak Cancel). Cel z ustawienia „What should + do?” (`NotchLayout.plus`):
+  /// Superagent (domyślnie) albo projekt — ostatnio użyty folder, a bez niego pierwszy z listy (bez folderów: „Choose
+  /// folder…”) — z silnikiem `engine`, gdy jest na Macu. Pigułka celu dalej przełącza cel w tym otwarciu.
+  public mutating func toggle(_ target: NotchLayout.Plus = .superagent, engine: WidgetEngine = .claude) -> [WidgetPlusEffect] {
     if open { return cancel() }
     chooseAvailableProvider()
     open = true
     phase = .compose
     draft = ""
-    toSuperagent = true
+    toSuperagent = target != .project
     notice = nil
     example = false
     guide = nil
+    if target == .project {
+      folder = lastFolderId.flatMap { id in folders.first { $0.id == id } } ?? folders.first
+      let want: WidgetPlusProvider = engine == .codex ? .codex : .claude
+      if providers.contains(want) { provider = want }
+      return [.log("plus.open project")]
+    }
     return [.log("plus.open")]
   }
+
+  /// Folder ostatnio wybrany albo użyty w „+” (cel otwarcia przy `plus = project`).
+  private var lastFolderId: String?
 
   /// „Show me” (krok „Start your first agent” listy „Get started”, gdy nie ma Claude Code): pole otwarte z jednym
   /// przykładowym zdaniem do podmiany i celem = domyślny folder (Superagent bez Claude Code nie ruszy, a przykład mówi
@@ -403,6 +440,7 @@ public struct WidgetPlus: Equatable, Sendable {
     guard open, guide == nil, phase == .compose, let f = folders.first(where: { $0.id == id }) else { return }
     folder = f
     folderChosen = true
+    lastFolderId = f.id
     toSuperagent = false
     chooseAvailableProvider()
     if notice != nil { notice = nil }
@@ -439,6 +477,7 @@ public struct WidgetPlus: Equatable, Sendable {
     if !folders.contains(where: { $0.id == f.id }) { folders.append(f) }
     folder = f
     folderChosen = true
+    lastFolderId = f.id
     toSuperagent = false
     chooseAvailableProvider()
     notice = nil
@@ -498,6 +537,7 @@ public struct WidgetPlus: Equatable, Sendable {
     notice = nil
     phase = .starting
     token += 1
+    lastFolderId = f.id
     return [.log("plus.start own"),
             .spawn(token: token, CommanderSpawn(project: f.id, projectLabel: f.label, prompt: p, provider: provider.rawValue,
                                                 from: CommanderSpawn.fromPlus))]

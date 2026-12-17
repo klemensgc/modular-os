@@ -66,7 +66,9 @@ final class WidgetScreenWatcher {
   func refresh() {
     guard started else { return }
     let screens = WidgetScreenWatcher.snapshot()
-    let g = NotchScreenPick.choose(screens)
+    var metrics = NotchMetrics()
+    metrics.fitToNotch = NotchVisibilityStore.shared.keepMenuBarClear
+    let g = NotchScreenPick.choose(screens, metrics: metrics)
     lastAbsence = NotchScreenPick.absence(screens)
     guard g != current else { return }
     current = g
@@ -76,16 +78,25 @@ final class WidgetScreenWatcher {
   /// Dlaczego nie ma prawdziwego wcięcia (pas zastępczy) z ostatniego przeliczenia (do logu klasowego).
   private(set) var lastAbsence: NotchScreenPick.Absence?
 
+  /// Jest ekran z fizycznym wcięciem (ta sama zasada co geometria widgetu: `NotchScreenPick.chooseNotch`). Bez niego
+  /// „Fit to notch” nie ma czego dopasować: ustawienie znika ze strony Notch i z prawego kliku (jak w „Customize your
+  /// notch”), a ikona w pasku menu pokazuje liczbę próśb zamiast kropki.
+  static func hasPhysicalNotch() -> Bool {
+    NotchScreenPick.chooseNotch(snapshot()) != nil
+  }
+
   /// Ekrany w kolejności `NSScreen.screens` jako dane MOCore.
   static func snapshot() -> [NotchScreenInfo] {
-    // Wysokość paska menu dla pasa zastępczego z menu aplikacji, nie z `visibleFrame` .
-    let menuBarHeight = NSApp?.mainMenu?.menuBarHeight ?? 0
+    // Grubość pozycji statusu (np. 22 pt) może być mniejsza od paska ekranu z kamerą (33 pt).
+    // Widoczny obszar służy wyłącznie do pomiaru menu. Wcięcie zawsze liczymy z pełnego ekranu.
+    let menuBarHeight = max(NSApp?.mainMenu?.menuBarHeight ?? 0, NSStatusBar.system.thickness)
     return NSScreen.screens.map { s in
       let id = (s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+      let menu = s.safeAreaInsets.top > 0 ? s.frame.maxY - s.visibleFrame.maxY : menuBarHeight
       return NotchScreenInfo(displayID: id, isBuiltin: id != 0 && CGDisplayIsBuiltin(id) != 0, frame: s.frame,
                              safeAreaTop: s.safeAreaInsets.top, auxiliaryTopLeft: s.auxiliaryTopLeftArea,
                              auxiliaryTopRight: s.auxiliaryTopRightArea,
-                             menuBarHeight: menuBarHeight)
+                             menuBarHeight: menu)
     }
   }
 }

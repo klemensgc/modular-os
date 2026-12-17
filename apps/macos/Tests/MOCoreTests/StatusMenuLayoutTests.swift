@@ -56,7 +56,7 @@ private let czeka = MenuWaitingAgent(id: "a2", name: "Landing copy", ask: .quest
   @Test func spokoj() {
     let e = StatusMenuLayout.entries(StatusMenuInput(agents: agenci(tabs: taby)))
     #expect(e == [.header("4 agents · all quiet"), .separator, .focus(title: "Pinned agents: None", tabs: taby),
-                  .separator, .settings, .setUp, .showGuide, .quit])
+                  .customizeNotch, .separator, .notchAgents(.both), .notchOrder(.newest), .separator, .settings, .setUp, .showGuide, .quit])
     #expect(!e.contains { if case .module = $0 { return true } else { return false } }, "bez wiersza modułu poza device")
   }
 
@@ -64,7 +64,8 @@ private let czeka = MenuWaitingAgent(id: "a2", name: "Landing copy", ask: .quest
     let t = [MenuTab(id: "t1", name: "Main", focused: true)] + taby.dropFirst()
     let e = StatusMenuLayout.entries(StatusMenuInput(agents: agenci(waitingMine: 1, waiting: [czeka], tabs: t, focus: ["Main"])))
     #expect(e == [.header("4 agents · 1 needs you"), .waiting(czeka), .separator,
-                  .focus(title: "Pinned agents: Main", tabs: t), .separator, .settings, .setUp, .showGuide, .quit])
+                  .focus(title: "Pinned agents: Main", tabs: t), .customizeNotch, .separator, .notchAgents(.both), .notchOrder(.newest), .separator,
+                  .settings, .setUp, .showGuide, .quit])
     #expect(e[1].dot && e[1].isAction)
   }
 
@@ -96,7 +97,8 @@ private let czeka = MenuWaitingAgent(id: "a2", name: "Landing copy", ask: .quest
 
   @Test func uslugaStoi() {
     let e = StatusMenuLayout.entries(StatusMenuInput(daemon: .failed, agents: agenci(waiting: [czeka], tabs: taby), hooks: .outdated))
-    #expect(e == [.header("Agents service isn't running"), .restartService, .separator, .settings, .setUp, .showGuide, .quit])
+    #expect(e == [.header("Agents service isn't running"), .restartService, .separator, .customizeNotch, .separator, .notchAgents(.both), .notchOrder(.newest), .separator,
+                  .settings, .setUp, .showGuide, .quit])
     #expect(StatusMenuEntry.restartService.dot && StatusMenuEntry.restartService.isAction)
     #expect(StatusMenuLayout.restartService == "Restart Agents Service")
   }
@@ -117,7 +119,7 @@ private let czeka = MenuWaitingAgent(id: "a2", name: "Landing copy", ask: .quest
     let e = StatusMenuLayout.entries(StatusMenuInput(agents: agenci(tabs: taby), runsDevice: true, module: .unconfirmed,
                                                      restartNeeded: true))
     #expect(e == [.header("4 agents · all quiet"), .restartForMode, .module(.unconfirmed), .separator,
-                  .focus(title: "Pinned agents: None", tabs: taby), .separator, .settings,
+                  .focus(title: "Pinned agents: None", tabs: taby), .customizeNotch, .separator, .notchAgents(.both), .notchOrder(.newest), .separator, .settings,
                   .setUp, .showGuide, .quit])
     #expect(StatusMenuEntry.restartForMode.dot && StatusMenuEntry.restartForMode.symbol == nil)
     #expect(StatusMenuLayout.restartForMode == "Restart to Apply Mode")
@@ -136,7 +138,7 @@ private let czeka = MenuWaitingAgent(id: "a2", name: "Landing copy", ask: .quest
     #expect(StatusMenuLayout.installUpdateTitle("1.0.1") == "Install Update 1.0.1…")
     #expect(StatusMenuLayout.installUpdateTitle(nil) == "Install Update…")
     let spr = StatusMenuLayout.entries(StatusMenuInput(update: .check))
-    #expect(Array(spr.suffix(5)) == [.settings, .setUp, .showGuide, .checkUpdates, .quit])
+    #expect(Array(spr.suffix(4)) == [.settings, .setUp, .help(items: [.showGuide, .separator, .checkUpdates]), .quit])
     #expect(!StatusMenuLayout.flat(StatusMenuLayout.entries(StatusMenuInput(update: nil))).contains(.checkUpdates))
   }
 
@@ -183,14 +185,14 @@ private let czeka = MenuWaitingAgent(id: "a2", name: "Landing copy", ask: .quest
         switch e {
         case .header, .hint, .restartService, .hooks, .installUpdate, .waiting, .moreWaiting, .module, .separator, .sounds,
              .focus, .following, .restartForMode, .showGuide, .setupMac, .healthCheck, .settings, .checkUpdates, .quit,
-             .updateApp, .pendingRequests, .restartToUpdate, .preparingUpdate, .prepareFailed, .glauka, .glaukaDesk, .help, .secrets, .setUp, .learning, .notesReady, .askClaude, .notch, .peopleWaiting, .openPeople, .sessions: return true
+             .updateApp, .pendingRequests, .restartToUpdate, .preparingUpdate, .prepareFailed, .glauka, .glaukaDesk, .help, .secrets, .setUp, .learning, .notesReady, .askClaude, .customizeNotch, .notchAgents, .notchOrder, .peopleWaiting, .openPeople,
+             .sessions: return true
         }
       })
     }
   }
 
-  /// „Open Superagent…” (WP-SUPERAGENT-CC §2.2): przy obecnym Claude Code, niezależnie od przełącznika sterowania, zaraz
-  /// po „Settings…”. Pozycja jest akcją (otwiera sesję dnia), nie ma kropki „czeka na ciebie”.
+  /// Obie rozmowy pozostają w głównym menu nad ustawieniami.
   @Test func askClaudeTylkoZClaudeCode() throws {
     func entries(_ sw: Bool, _ claude: Bool) -> [StatusMenuEntry] {
       var i = StatusMenuInput()
@@ -202,7 +204,7 @@ private let czeka = MenuWaitingAgent(id: "a2", name: "Landing copy", ask: .quest
       #expect(!entries(sw, false).contains(.askClaude), "przełącznik \(sw), bez Claude Code")
       let on = entries(sw, true)
       let i = try #require(on.firstIndex(of: .settings))
-      #expect(on[i + 1] == .askClaude, "\(on)")
+      #expect(on.prefix(i).contains(.askClaude))
       #expect(on.filter { $0 == .askClaude }.count == 1)
     }
     #expect(StatusMenuEntry.askClaude.isAction && !StatusMenuEntry.askClaude.dot)
@@ -295,7 +297,7 @@ private let czeka = MenuWaitingAgent(id: "a2", name: "Landing copy", ask: .quest
       guard let g = e.firstIndex(of: .settings), g + 1 < e.count else { Issue.record("brak Settings"); continue }
       #expect(e[g + 1] == .setUp)
       // Pokaz „How modularOS works” zaraz pod „Get started…” (dawny selektor „Show Guide”).
-      #expect(g + 2 < e.count && e[g + 2] == .showGuide)
+      #expect(e.dropFirst(g + 2).first { $0 == .showGuide || $0 == .checkUpdates } == .showGuide)
       #expect(e.filter { $0 == .setUp }.count == 1 && e.filter { $0 == .showGuide }.count == 1 && !e.contains(.setupMac))
     }
     #expect(StatusMenuLayout.setUp == "Get started…", "pozycja menu otwiera listę Get started")
@@ -303,7 +305,7 @@ private let czeka = MenuWaitingAgent(id: "a2", name: "Landing copy", ask: .quest
     #expect(StatusMenuEntry.setupMac.isAction)
   }
 
-  // MARK: Galeria 1A — cztery grupy MECE (projekt §2)
+  // MARK: Galeria 1A — grupy MECE (projekt §2; WP-NOTCH-DOPASOWANIE §8.6 dokłada grupę przełączników wcięcia)
 
   @Test func galeriaGrupyNowGlaukaAgentsApp() {
     var input = StatusMenuInput(agents: agenci(tabs: taby), runsDevice: true, module: .absent, soundsOn: true)
@@ -312,13 +314,14 @@ private let czeka = MenuWaitingAgent(id: "a2", name: "Landing copy", ask: .quest
     let e = StatusMenuLayout.entries(input)
     #expect(!StatusMenuLayout.flat(e).contains { if case .sounds = $0 { true } else { false } }, "Sounds w Settings › Notifications")
     let g = e.split(separator: .separator).map(Array.init)
-    #expect(g.count == 4)
+    #expect(g.count == 5)
     #expect(g[0].first == .header("4 agents · all quiet") && g[0].contains(.module(.absent)))
     #expect(g[1] == [.glauka, .glaukaDesk])
-    #expect(g[2] == [.focus(title: "Pinned agents: None", tabs: taby)])
-    #expect(g[3] == [.settings, .setUp, .showGuide, .quit])
-    // wiersze na najwyższym poziomie (zrzut referencyjny 13 → 9; tu bez hooków)
-    #expect(e.filter { $0 != .separator }.count <= 9)
+    #expect(g[2] == [.focus(title: "Pinned agents: None", tabs: taby), .customizeNotch])
+    #expect(g[3] == [.notchAgents(.both), .notchOrder(.newest)])
+    #expect(g[4] == [.settings, .setUp, .showGuide, .quit])
+    // wiersze na najwyższym poziomie (zrzut referencyjny 13 → 9, +3 wcięcia: „Customize notch…” i dwa przełączniki)
+    #expect(e.filter { $0 != .separator }.count <= 12)
   }
 
   /// 2.10.0 (WP-SUPERAGENT-CC §16.2): bez „Perspective ▸” — doradcę pyta się z menu sowy i z galerii.
@@ -377,6 +380,25 @@ private let czeka = MenuWaitingAgent(id: "a2", name: "Landing copy", ask: .quest
     #expect(StatusMenuLayout.badge(i) == " 2", "rutyny nie dokładają do liczby próśb")
   }
 
+  @Test func rozmowyPrzedNarzedziamiIPomoca() {
+    var i = StatusMenuInput(update: .check, version: "Version 1")
+    i.multiplayer = true
+    i.claudeCode = true
+    i.secretsActive = 0
+    i.keepMenuBarClear = true
+    i.waitingCount = 12
+    let rows = StatusMenuLayout.entries(i)
+    #expect(Array(rows.dropFirst()) == [.peopleWaiting(12), .openPeople, .askClaude, .separator,
+      .customizeNotch, .separator, .notchAgents(.both), .notchOrder(.newest), .separator,
+      .secrets(active: 0), .settings, .setUp, .help(items: [.showGuide, .separator, .checkUpdates, .hint("Version 1")]), .quit])
+    #expect(StatusMenuLayout.badge(i).isEmpty)
+    #expect(StatusMenuLayout.iconLine(i).contains("12 requests are waiting for you"))
+    i.update = .ready(changes: 1)
+    let ready = StatusMenuLayout.entries(i)
+    #expect(ready.contains(.restartToUpdate(changes: 1)) && ready.contains(.showGuide))
+    #expect(!StatusMenuLayout.flat(ready).contains(.checkUpdates))
+  }
+
   /// Wiersz u góry menu (zaraz pod nagłówkiem), liczba pojedyncza i mnoga, z kropką i akcją; przy zerze (także przy
   /// wyłączonym Multiplayerze, `NotchVisibility.waitingCount` = 0) wiersza nie ma.
   @Test func wierszCzekajacychProsb() {
@@ -393,5 +415,51 @@ private let czeka = MenuWaitingAgent(id: "a2", name: "Landing copy", ask: .quest
     #expect(StatusMenuLayout.peopleWaiting(3) == "3 requests are waiting for you")
     #expect(StatusMenuEntry.peopleWaiting(3).dot && StatusMenuEntry.peopleWaiting(3).isAction)
     #expect(StatusMenuEntry.peopleWaiting(3).symbol == nil, "kropka zajmuje miejsce ikony")
+  }
+
+  /// WP-NOTCH-DOPASOWANIE §8.6: „Customize notch…”, separator i dwa przełączniki („Agents”, „First”) z bieżącym
+  /// wyborem, potem separator i grupa App. Zawsze, także bez Multiplayera i przy stojącej usłudze.
+  @Test func menuMaCustomizeIPrzelaczniki() {
+    for i in [StatusMenuInput(agents: agenci(tabs: taby)), StatusMenuInput(daemon: .failed), StatusMenuInput()] {
+      let e = StatusMenuLayout.entries(i)
+      #expect(e.contains(.customizeNotch))
+      let c = e.firstIndex(of: .customizeNotch) ?? 0
+      #expect(Array(e[c...].prefix(5)) == [.customizeNotch, .separator, .notchAgents(.both), .notchOrder(.newest), .separator])
+      #expect(e[(c + 5)...].first == .settings)
+    }
+    var i = StatusMenuInput()
+    i.multiplayer = true
+    let e = StatusMenuLayout.entries(i)
+    #expect(Array(e.dropFirst().prefix(3)) == [.openPeople, .separator, .customizeNotch])
+    #expect(e.filter { $0 == .openPeople }.count == 1)
+    #expect(StatusMenuEntry.customizeNotch.isAction && StatusMenuEntry.customizeNotch.symbol == "eye")
+    #expect(!StatusMenuEntry.notchAgents(.both).dot && StatusMenuEntry.notchAgents(.both).symbol == nil)
+    #expect(StatusMenuLayout.customizeNotch == "Customize notch…")
+  }
+
+  /// Podmenu „Visible in the notch” zniknęło z menu ikony: żadna pozycja nie ma podmenu z sową i Makami; ten wybór
+  /// stoi w oknie „Customize your notch” (sekcja §8.4).
+  @Test func menuBezPodmenuVisibleInTheNotch() {
+    var i = StatusMenuInput(agents: agenci(tabs: taby))
+    i.multiplayer = true
+    let all = StatusMenuLayout.flat(StatusMenuLayout.entries(i))
+    #expect(!all.map { "\($0)" }.contains { $0.contains("NotchMenu") || $0.contains(NotchVisibilityCopy.menuTitle) })
+  }
+
+  /// Przełączniki pokazują to, co jest w ustawieniach (klik w aplikacji zapisuje przez `NotchLayoutStore`; menu
+  /// przy następnym otwarciu ma nowy stan).
+  @Test func przelacznikiZmieniajaUstawienie() {
+    let name = "status-menu-notch-\(UUID().uuidString)"
+    let d = UserDefaults(suiteName: name)!
+    defer { UserDefaults().removePersistentDomain(forName: name) }
+    let store = NotchLayoutStore(storage: d)
+    store.set(CustomizeQuestion.agents.choosing("codex", in: store.value))
+    store.set(CustomizeQuestion.order.choosing("needs", in: store.value))
+    var i = StatusMenuInput()
+    i.notchLayout = NotchLayoutStore(storage: d).value
+    let e = StatusMenuLayout.entries(i)
+    #expect(e.contains(.notchAgents(.codex)) && e.contains(.notchOrder(.needs)))
+    #expect(CustomizeQuestion.agents.options.map(\.value) == NotchLayout.Agents.allCases.map(\.rawValue))
+    #expect(CustomizeQuestion.order.options.map(\.value) == NotchLayout.Order.allCases.map(\.rawValue))
   }
 }

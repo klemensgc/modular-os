@@ -63,7 +63,7 @@ public enum GetStartedKeys {
     case .next, .doneForNow, .skip, .notNow, .close, .goTo, .showGlauka, .changeShortcuts, .glaukaSettings,
          .openProjects, .projectsDone, .openVault, .seePrompts, .copyNotesCommand, .showDrum, .openGallery, .notForMe,
          .openRemote, .openSecrets, .details, .copyReport, .checkThisMac, .gotIt, .telemetrySettings, .skipItem,
-         .showList, .openPlugins:
+         .showList, .openPlugins, .customizeNotch:
       return false
     }
   }

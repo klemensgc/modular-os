@@ -1,7 +1,7 @@
 // `session.place` z modelu listy przy wcięciu (`WidgetSessionPlaces.place`): odpowiedź zgadza się z tym, co rysuje
-// `WidgetLines.body` — limit 5 wierszy, „Hide”, Terminal.app i sesje w tle, cisza, zamrożona
-// rozwinięta lista, filtr projektu, zamknięte gestem. Do tego wybór wierszy w trybie kart: agent w śledzonej grupie
-// (przypięty tab albo projekt) liczy się jak śledzony wprost. Ramka `app.*` niesie pełną sesję tylko w `from.sid`.
+// `WidgetLines.body` — lista bez limitu wierszy (prototyp B), „Hide”, Terminal.app i sesje w tle, cisza (> 60 min,
+// także przy ustawieniu „hide”), zamrożona rozwinięta lista, filtr projektu, filtr silnika, zamknięte gestem. Tryb kart
+// wtyczki nikogo już nie spycha pod „Others”. Ramka `app.*` niesie pełną sesję tylko w `from.sid`.
 import CoreGraphics
 import Foundation
 import Testing
@@ -20,10 +20,14 @@ private func agent(_ id: String, _ group: String, card: Int?, via: String? = nil
   return a
 }
 
-/// Karty w kolejności `spec`; `others` = wiersze, które usługa trzyma w „Others”.
+/// Karty w kolejności `spec`; `others` = wiersze, które usługa trzyma w „Others”; `stale` = bez ruchu od dwóch godzin.
 private func snapshot(_ spec: [(String, String)], cards: Bool = true, others: [WidgetAgent] = [], pinned: [String] = [],
-                      follow: WidgetFollowState? = nil, via: [String: String] = [:]) -> AgentsSnapshot {
-  let rows = spec.enumerated().map { n, x in agent(x.0, x.1, card: cards ? n : nil, via: via[x.0]) }
+                      follow: WidgetFollowState? = nil, via: [String: String] = [:], stale: Set<String> = []) -> AgentsSnapshot {
+  let rows = spec.enumerated().map { n, x in
+    var a = agent(x.0, x.1, card: cards ? n : nil, via: via[x.0])
+    if stale.contains(x.0) { a.lastActive = now - 2 * WidgetQuiet.after }
+    return a
+  }
   var s = AgentsSnapshot(now: now, agents: rows + others)
   s.mine = WidgetMine(visible: rows.map(\.id), others: others.map(\.id),
                       pins: Dictionary(uniqueKeysWithValues: pinned.map { ($0, WidgetPin(pinned: true, bell: false)) }))
@@ -48,11 +52,23 @@ private let seven: [(String, String)] = [("a", "idle"), ("b", "done"), ("c", "id
 
 @Suite("session.place z modelu listy")
 struct SesjaMiejsceTests {
-  @Test func limitPieciuWierszyZgadzaSieZLista() {
+  @Test func bezLimituWierszyCiszaZgadzaSieZLista() {
     let s = snapshot(seven, pinned: ["g"])
-    #expect(drawn(s) == ["a", "b", "c", "d", "g"])
-    for id in ["a", "b", "c", "d", "g"] { #expect(place(id, s) == .onList, "\(id)") }
-    for id in ["e", "f"] { #expect(place(id, s) == .listFull, "\(id)") }
+    #expect(drawn(s) == ["g", "a", "b", "c", "d", "e", "f"])
+    for id in ["a", "b", "c", "d", "e", "f", "g"] { #expect(place(id, s) == .onList, "\(id)") }
+    // Cisi (skończeni i bezczynni ponad godzinę): pod „Others” z powodem quiet; przypięty nigdy nie jest cichy.
+    let q = snapshot(seven, pinned: ["e"], stale: ["d", "e", "f"])
+    #expect(drawn(q) == ["a", "b", "c", "g", "e"])
+    #expect(place("d", q) == .quiet && place("f", q) == .quiet && place("e", q) == .onList)
+    // Ustawienie „hide”: cisi znikają, poza listą.
+    var r3 = WidgetR3Context.twoMacs
+    r3.layout = NotchLayout(quiet: .hide)
+    #expect(place("d", q, r3: r3) == .notListed)
+    // Filtr silnika: sesja Codexa przy „Claude Code only” poza listą.
+    var codex = q
+    codex.agents[0].provider = "codex"
+    r3.layout = NotchLayout(agents: .claude)
+    #expect(!drawn(codex, r3: r3).contains("a") && place("a", codex, r3: r3) == .notListed)
   }
 
   @Test func hideToHiddenNawetGdyMiejscaStarcza() {
@@ -69,29 +85,35 @@ struct SesjaMiejsceTests {
     term.sessionId = sid("t")
     var quiet = WidgetAgent(id: "p:9:1", name: "Old", group: "idle", lastActive: now - 9_000_000, inPlugin: true)
     quiet.sessionId = sid("q")
-    // Bez kart: Terminal.app nie jest terminalem wtyczki, cichy wiersz wtyczki zszedł do „Others”.
+    // Bez kart: Terminal.app pracuje, więc stoi na liście (prototyp B), cichy wiersz wtyczki zszedł do „Others”.
     let s = snapshot([("a", "idle")], cards: false, others: [term, quiet])
     #expect(WidgetSessionPlaces.place(of: sid("t"), model: WidgetModel(snapshot: s), interaction: WidgetInteraction(),
-                                      follow: nil, r3: .twoMacs) == .notACard)
+                                      follow: nil, r3: .twoMacs) == .onList)
     #expect(WidgetSessionPlaces.place(of: sid("q"), model: WidgetModel(snapshot: s), interaction: WidgetInteraction(),
                                       follow: nil, r3: .twoMacs) == .quiet)
-    // Tryb kart: wiersz bez karty w „Others” to nie karta, nawet z wtyczki.
+    // Tryb kart: powód ten sam (cisza), tryb kart nikogo nie spycha.
     let k = snapshot([("a", "idle"), ("b", "idle")], others: [quiet])
     #expect(WidgetSessionPlaces.place(of: sid("q"), model: WidgetModel(snapshot: k), interaction: WidgetInteraction(),
+                                      follow: nil, r3: .twoMacs) == .quiet)
+    // Przebieg w tle: pod „Others”, nie karta.
+    var bg = term
+    bg.client = "background"
+    let t = snapshot([("a", "idle")], cards: false, others: [bg])
+    #expect(WidgetSessionPlaces.place(of: sid("t"), model: WidgetModel(snapshot: t), interaction: WidgetInteraction(),
                                       follow: nil, r3: .twoMacs) == .notACard)
   }
 
   @Test func zamrozonaListaFiltrZamknieteINieznane() {
-    // Rozwinięta lista trzyma swoje wiersze: nowa karta czeka pod „Others” z powodem list-open.
+    // Rozwinięta lista trzyma swoje wiersze: nowa sesja dochodzi na jej dół (prototyp B), więc jest na liście.
     var i = WidgetInteraction()
     i.freeze.hold(WidgetLines.body(model: WidgetModel(snapshot: snapshot([("a", "idle"), ("b", "idle")])), interaction: i,
                                    link: .up, follow: nil, r3: .twoMacs, keepOpen: false))
     let s = snapshot([("a", "idle"), ("b", "idle"), ("c", "working")])
-    #expect(place("c", s, i) == .listOpen)
-    #expect(place("c", s) == .onList, "po zwinięciu wchodzi")
+    #expect(drawn(s, i) == ["a", "b", "c"] && place("c", s, i) == .onList)
+    #expect(place("c", s) == .onList)
     // Filtr jednego projektu.
     var f = snapshot([("a", "idle"), ("b", "idle")])
-    f.filter = WidgetFilterState(projectId: "P1", label: "Acme", visible: ["a"], others: ["b"])
+    f.filter = WidgetFilterState(projectId: "P1", label: "Acme", visible: ["a"])
     var r3 = WidgetR3Context.twoMacs
     r3.filterProject = "P1"
     #expect(place("b", f, r3: r3) == .otherProject)
@@ -114,22 +136,16 @@ struct SesjaMiejsceTests {
     for p in WidgetSessionPlace.allCases { #expect(p.rawValue.range(of: "^[a-z/-]+$", options: .regularExpression) != nil) }
   }
 
-  // MARK: wybór wierszy w trybie kart: śledzona grupa
+  // MARK: tryb kart: śledzona grupa niczego już nie wybiera
 
   @Test func agentWSledzonejGrupieNieSchodziPodOthersPrzedNiesledzonymi() {
     let tab = WidgetFollowState(items: [WidgetFollowItem(key: "tab:T1", kind: .group, id: "tab:T1", name: "Deck", at: 1,
                                                          agents: ["e", "f"])])
     let via = ["e": "tab:T1", "f": "tab:T1"]
     let s = snapshot(seven, follow: tab, via: via)
-    // Pracujący „g”, potem przypięci przez tab „e” i „f”, potem reszta od pierwszej karty; rysowanie w kolejności kart.
-    #expect(drawn(s) == ["a", "b", "e", "f", "g"], "\(drawn(s))")
-    #expect(place("e", s) == .onList && place("f", s) == .onList)
-    #expect(place("c", s) == .listFull && place("d", s) == .listFull)
-    // Kontrola: bez śledzenia grupy „e” i „f” są pod „Others”.
-    let plain = snapshot(seven)
-    #expect(drawn(plain) == ["a", "b", "c", "d", "g"])
-    #expect(place("e", plain) == .listFull)
-    // Poza trybem kart kolejność bez zmian (śledzenie przez grupę nie przestawia pilności).
+    // Bez limitu wierszy wszyscy niecisi stoją na liście, w kolejności usługi przy remisie ostatniego ruchu.
+    #expect(drawn(s) == ["a", "b", "c", "d", "e", "f", "g"], "\(drawn(s))")
+    for id in ["c", "d", "e", "f"] { #expect(place(id, s) == .onList, "\(id)") }
     #expect(drawn(snapshot(seven, cards: false, follow: tab, via: via)) == drawn(snapshot(seven, cards: false, follow: tab)))
   }
 

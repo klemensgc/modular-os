@@ -77,7 +77,8 @@ private func agent(_ id: String, _ group: String, name: String? = nil) -> Widget
                                                soundsOn: sounds, restartNeeded: restart))
     }
     let notch = uklad(device: false)
-    #expect(notch == [.header("2 agents · all quiet"), .separator, .settings, .setUp, .showGuide, .quit])
+    #expect(notch == [.header("2 agents · all quiet"), .separator, .customizeNotch, .separator, .notchAgents(.both), .notchOrder(.newest), .separator, .settings, .setUp, .showGuide,
+                      .quit])
     #expect(!notch.contains { if case .module = $0 { return true } else { return false } }, "bez błędu sterownika")
     #expect(uklad(device: true).contains(.module(.noDriver)))
     #expect(uklad(device: false, restart: true).contains(.restartForMode))

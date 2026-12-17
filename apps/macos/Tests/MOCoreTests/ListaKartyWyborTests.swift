@@ -1,7 +1,7 @@
-// ListaKartyWyborTests: tryb kart wtyczki, gdy kart jest więcej niż miejsc na liście. Kolejność RYSOWANIA zostaje
-// kolejnością kart; zmienia się tylko WYBÓR, kto się mieści: czekający na człowieka i wiersz pochodzenia (na górze),
-// potem pracujący, śledzeni wprost, reszta — w każdej grupie kolejność kart. Pod „Others” zostają najpierw
-// bezczynni i skończeni nieprzypięci. Przy kartach mieszczących się na liście i poza trybem kart nic się nie zmienia.
+// ListaKartyWyborTests: tryb kart wtyczki po prototypie B (WP-NOTCH-DOPASOWANIE §6.3). Dawniej przy kartach
+// więcej niż pięć miejsc decydował wybór (czekający, pracujący, śledzeni, reszta), a reszta szła pod „Others”. Teraz
+// limitu nie ma: wszystkie niecichy karty stoją na liście (dłuższa przewija się pod sufitem), kolejność „Newest”
+// (remis: przypięty, potem kolejność usługi = kolejność kart), pod „Others” tylko ciche, ukryte gestem i tło.
 import CoreGraphics
 import Foundation
 import Testing
@@ -39,74 +39,48 @@ private func build(_ m: WidgetModel, _ i: WidgetInteraction = WidgetInteraction(
   WidgetLines.body(model: m, interaction: i, link: .up, follow: nil, r3: r3, keepOpen: false)
 }
 
-/// Siedem kart, pięć miejsc: ostatnia karta pracuje i jest przypięta, nad nią bezczynni i skończeni.
+/// Siedem kart, ten sam ostatni ruch: ostatnia karta pracuje i jest przypięta.
 private let seven: [(String, String)] = [("a", "idle"), ("b", "done"), ("c", "idle"), ("d", "done"), ("e", "idle"),
                                          ("f", "idle"), ("g", "working")]
 
-@Suite("Lista w trybie kart: kto się mieści")
+@Suite("Lista w trybie kart: bez limitu wierszy")
 struct ListaKartyWyborTests {
-  @Test func pracujacaPrzypietaOstatniaKartaJestNaLiscie() {
-    #expect(WidgetLineLayout.maxLines == 5)
+  @Test func wszystkieKartyNaLiscieBezOthers() {
     let b = build(model(seven, pinned: ["g"]))
-    // Wiersze w kolejności kart; „g” wchodzi zamiast ostatniego bezczynnego.
-    #expect(b.lines.map(\.id) == ["a", "b", "c", "d", "g"], "\(b.lines.map(\.id))")
-    #expect(b.more?.count == 2 && b.more?.waiting == false)
-    // Szuflada „Others”: tylko bezczynni nieprzypięci, w kolejności kart.
-    var i = WidgetInteraction()
-    i.othersOpen = true
-    let open = build(model(seven, pinned: ["g"]), i)
-    #expect(open.drawer.map(\.id) == ["e", "f"], "\(open.drawer.map(\.id))")
-    #expect(open.lines.map(\.id) == ["a", "b", "c", "d", "g"])
+    // Remis ostatniego ruchu: przypięty pierwszy, potem kolejność kart.
+    #expect(b.lines.map(\.id) == ["g", "a", "b", "c", "d", "e", "f"], "\(b.lines.map(\.id))")
+    #expect(b.more == nil && !b.linesScrolls)
   }
 
-  @Test func pierwszenstwoPracujacyPotemSledzeniPotemReszta() {
-    // Pracujących (c, f, h) i przypiętych (a, e, g) razem więcej niż miejsc.
-    let spec: [(String, String)] = [("a", "idle"), ("b", "idle"), ("c", "working"), ("d", "done"), ("e", "idle"),
-                                    ("f", "working"), ("g", "idle"), ("h", "working")]
-    let b = build(model(spec, pinned: ["a", "e", "g"]))
-    // Wybór: c, f, h (pracujący), a, e (pierwsi przypięci w kolejności kart); rysowanie w kolejności kart.
-    #expect(b.lines.map(\.id) == ["a", "c", "e", "f", "h"], "\(b.lines.map(\.id))")
-    #expect(b.more?.count == 3)
-    // Pracujący bez przypiętych: pracujący, potem reszta od pierwszej karty.
-    let w = build(model(spec))
-    #expect(w.lines.map(\.id) == ["a", "b", "c", "f", "h"], "\(w.lines.map(\.id))")
-  }
-
-  @Test func czekajacyZOstatniejKartyNadalNaGorze() {
+  @Test func czekajacyWSwoimMiejscuAlboPierwszyPrzyNeedsYou() {
     let spec: [(String, String)] = [("a", "idle"), ("b", "idle"), ("c", "idle"), ("d", "idle"), ("e", "idle"),
                                     ("f", "working"), ("g", "needs")]
     let b = build(model(spec, question: "g"))
-    #expect(b.lines.map(\.id) == ["g", "a", "b", "c", "f"], "\(b.lines.map(\.id))")
-    #expect(b.more?.count == 2)
+    #expect(b.lines.map(\.id) == ["a", "b", "c", "d", "e", "f", "g"], "\(b.lines.map(\.id))")
+    #expect(b.inlineCardId == "g" && b.more == nil)
+    var r3 = WidgetR3Context.twoMacs
+    r3.layout = NotchLayout(order: .needs)
+    #expect(build(model(spec, question: "g"), r3: r3).lines.map(\.id).first == "g")
   }
 
-  @Test func kartMniejNizMiejscBezZmian() {
-    let spec: [(String, String)] = [("a", "idle"), ("b", "done"), ("c", "needs"), ("d", "working"), ("e", "idle")]
-    let b = build(model(spec, pinned: ["e"], question: "c"))
-    #expect(b.lines.map(\.id) == ["c", "a", "b", "d", "e"] && b.more == nil, "\(b.lines.map(\.id))")
-  }
-
-  @Test func bezTrybuKartBezZmian() {
-    // Ta sama siódemka bez pozycji kart: kolejność pilności (pracujący, śledzeni wprost, reszta) jak dotąd.
+  @Test func bezTrybuKartTakSamo() {
+    // Ta sama siódemka bez pozycji kart: ta sama reguła (tryb kart niczego już nie zmienia).
     let b = build(model(seven, pinned: ["e"], cards: false))
-    #expect(b.lines.map(\.id) == ["g", "e", "b", "d", "a"], "\(b.lines.map(\.id))")
-    #expect(b.more?.count == 2)
+    #expect(b.lines.map(\.id) == ["e", "a", "b", "c", "d", "f", "g"], "\(b.lines.map(\.id))")
+    #expect(b.more == nil)
   }
 
   @Test func zamrozonaListaBezZmian() {
     var i = WidgetInteraction()
     let b0 = build(model(seven, pinned: ["g"]), i)
     i.freeze.hold(b0)
-    #expect(i.freeze.lines?.map(\.id) == ["a", "b", "c", "d", "g"])
+    #expect(i.freeze.lines?.map(\.id) == ["g", "a", "b", "c", "d", "e", "f"])
     // Następna migawka: „f” zaczyna pracować, „g” kończy — te same wiersze w tych samych miejscach.
     var next = seven
     next[5] = ("f", "working")
     next[6] = ("g", "done")
     let b1 = build(model(next, pinned: ["g"]), i)
-    #expect(b1.lines.map(\.id) == ["a", "b", "c", "d", "g"], "\(b1.lines.map(\.id))")
-    #expect(b1.more?.count == 2)
-    // Po zwinięciu wybór liczy się od nowa: pracujący „f” i przypięty „g” mieszczą się.
-    let b2 = build(model(next, pinned: ["g"]))
-    #expect(b2.lines.map(\.id) == ["a", "b", "c", "f", "g"], "\(b2.lines.map(\.id))")
+    #expect(b1.lines.map(\.id) == ["g", "a", "b", "c", "d", "e", "f"], "\(b1.lines.map(\.id))")
+    #expect(b1.more == nil)
   }
 }

@@ -46,7 +46,7 @@ public struct RightSurfaceAnchor: Equatable, Sendable {
   public init(geometry g: NotchGeometry, leftWing: CGFloat, rightWing: CGFloat) {
     let shell = g.expandedShell(left: g.wingWidth(leftWing), right: g.wingWidth(rightWing))
     let tallest = g.expandedShell(bodyHeight: .greatestFiniteMagnitude, left: g.wingWidth(leftWing), right: g.wingWidth(rightWing))
-    self.init(screen: g.screen.frame, bandBottom: g.screen.frame.maxY - g.bandHeight, shellRight: shell.maxX,
+    self.init(screen: g.screen.frame, bandBottom: shell.maxY - g.bandHeight, shellRight: shell.maxX,
               shellFloor: tallest.minY)
   }
 }

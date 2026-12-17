@@ -20,6 +20,15 @@ private func agent(_ id: String, name: String, _ group: String, detail: String? 
   return a
 }
 
+/// Pięciu pracujących i dwóch cichych (skończeni dwie godziny temu): od prototypu B pod „Others” idą tylko cisi.
+private func fiveAndQuiet() -> [WidgetAgent] {
+  (0..<5).map { agent("w\($0)", name: "W\($0)", "working") } + (5..<7).map { n in
+    var a = agent("w\(n)", name: "W\(n)", "done")
+    a.lastActive = now - 2 * WidgetQuiet.after
+    return a
+  }
+}
+
 private func model(_ rows: [WidgetAgent]) -> WidgetModel {
   var s = AgentsSnapshot(now: now, agents: rows)
   s.mine = WidgetMine(visible: rows.map(\.id), others: [])
@@ -218,7 +227,7 @@ struct MoreMarkTests {
     let m = WidgetMoreLine(count: 9, waiting: false, filter: nil)
     #expect(m.mark == "+9" && m.title == "More · 9")
     #expect(WidgetMoreLine(count: 1, waiting: true, filter: "repo").mark == "repo +1")
-    let b = build(model((0..<7).map { agent("w\($0)", name: "W\($0)", "working") }))
+    let b = build(model(fiveAndQuiet()))
     #expect(b.more?.mark == "+2")
   }
 
@@ -230,17 +239,22 @@ struct MoreMarkTests {
     #expect(38 + WidgetLineLayout.linesHeight(lines: 0, more: true) == 64)
   }
 
-  /// Kropka pilności: bursztyn przy znaczniku tylko wtedy, gdy wśród niepokazanych ktoś czeka albo ma błąd.
+  /// Kropka pilności: bursztyn przy znaczniku tylko wtedy, gdy wśród niepokazanych ktoś czeka albo ma błąd (czekający
+  /// trafia pod „Others” tylko schowany gestem „Hide”).
   @Test func kropkaPilnosci() {
     let q = WidgetAgentQuestion(text: "Which?", options: [WidgetQuestionOption(label: "A")])
-    let waiting = (0..<6).map { agent("q\($0)", name: "Q\($0)", "needs", question: q) }
-    #expect(build(model(waiting + [agent("w", name: "W", "working")])).more?.waiting == true)
-    #expect(build(model((0..<7).map { agent("w\($0)", name: "W\($0)", "working") })).more?.waiting == false)
+    let waiting = (0..<2).map { agent("q\($0)", name: "Q\($0)", "needs", question: q) }
+    var r3 = WidgetR3Context.twoMacs
+    r3.hiddenAgents = ["q1"]
+    let hidden = WidgetLines.body(model: model(waiting + [agent("w", name: "W", "working")]), interaction: WidgetInteraction(),
+                                  link: .up, follow: nil, r3: r3, keepOpen: false)
+    #expect(hidden.more?.count == 1 && hidden.more?.waiting == true)
+    #expect(build(model(fiveAndQuiet())).more?.waiting == false)
   }
 
   /// Kursor poza wierszami nie podświetla żadnego wiersza; notka bez agenta stoi osobnym wierszem.
   @Test func kursorNadZnacznikiem() {
-    let m = model((0..<7).map { agent("w\($0)", name: "W\($0)", "working") })
+    let m = model(fiveAndQuiet())
     var i = WidgetInteraction()
     i.hoverRow = "more"
     let b = WidgetLines.body(model: m, interaction: i, link: .up, follow: nil, r3: WidgetR3Context.twoMacs, keepOpen: false)

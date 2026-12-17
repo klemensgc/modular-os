@@ -62,3 +62,28 @@ test("regresja review: hardenLogFiles — katalog logów 0700, pliki launchd 060
   await hardenLogFiles({ logDir: logs, files: [], ownDir: false });
   assert.equal((await stat(logs)).mode & 0o777, 0o755);
 });
+
+test("17.12: każda nazwa zdarzenia wpisana w kodzie usługi przechodzi wzór linii (inaczej cała linia = event.invalid)", async (t) => {
+  // `glauka.work filed` (spacja) dawało w dzienniku `event.invalid facts=… bytes=…` przy archiwum pracy zamkniętej sesji.
+  const root = process.env.MC_DAEMON_ROOT;
+  if (!root) return t.skip("brak MC_DAEMON_ROOT (uruchom przez npm run test)");
+  const files: string[] = [];
+  const walk = async (d: string) => {
+    for (const e of await readdir(d, { withFileTypes: true })) {
+      const p = join(d, e.name);
+      if (e.isDirectory()) await walk(p);
+      else if (e.name.endsWith(".ts") && !e.name.endsWith(".test.ts")) files.push(p);
+    }
+  };
+  await walk(join(root, "src"));
+  assert.ok(files.length > 50);
+  const bad: string[] = [];
+  for (const f of files) {
+    const src = await readFile(f, "utf8");
+    for (const m of src.matchAll(/(?<![\w.])(?:this\.o\.|this\.deps\.|o\.|deps\.)?log\??\.?\(\s*"([^"\n]*)"/g)) {
+      if (!/^[a-z][\w.-]{0,60}$/i.test(m[1]!)) bad.push(`${f.slice(root.length)}: ${m[1]}`);
+    }
+  }
+  assert.deepEqual(bad, []);
+  assert.doesNotMatch(formatLogLine(new Date(0), "glauka.work.filed", { facts: "secret", bytes: 631 }), /event\.invalid/);
+});

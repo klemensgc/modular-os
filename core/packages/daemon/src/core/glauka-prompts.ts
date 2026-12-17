@@ -167,7 +167,7 @@ export class PromptCollection {
     const c: Consent = { at: this.now(), sources: parseSources(raw.sources), excluded: ex.excluded, ...(ex.privateOff ? { privateOff: true } : {}) };
     await this.ensureDir();
     await writeAtomic(join(this.dir, "state.json"), JSON.stringify(c, null, 2));
-    this.o.log?.("glauka.prompts consent", { claude: c.sources.claude, codex: c.sources.codex, excluded: c.excluded.length });
+    this.o.log?.("glauka.prompts.consent", { claude: c.sources.claude, codex: c.sources.codex, excluded: c.excluded.length });
     await this.o.onConsent?.(true);
     return c;
   }
@@ -202,7 +202,7 @@ export class PromptCollection {
 
   private async collect(consent: Consent, mode: "new" | "all"): Promise<void> {
     const started = this.now();
-    this.o.log?.("glauka.prompts start", { mode });
+    this.o.log?.("glauka.prompts.start", { mode });
     const ix = mode === "all" ? emptyIndex() : await this.index();
     const isEx = this.excludedFn(consent.excluded, consent.privateOff === true);
     const files = await this.sourceFiles(consent.sources);
@@ -236,7 +236,7 @@ export class PromptCollection {
     // Pełne odświeżanie przerwane przez Stop: poprzedni zbiór i index.json zostają bez zmian.
     if (mode === "all" && this.cancelFlag) {
       this.job = { state: "cancelled", phase: "done", done: this.job.done, total: files.length };
-      this.o.log?.("glauka.prompts cancelled", { mode });
+      this.o.log?.("glauka.prompts.cancelled", { mode });
       return;
     }
     this.job.phase = "writing";
@@ -262,7 +262,7 @@ export class PromptCollection {
       // Stop przed podmianą: poprzedni zbiór zostaje; po podmianie zbiór jest nowy, więc zadanie jest skończone.
       if (!(await this.replaceAll(texts, JSON.stringify(ix)))) {
         this.job = { state: "cancelled", phase: "done", done: this.job.done, total: files.length };
-        this.o.log?.("glauka.prompts cancelled", { mode });
+        this.o.log?.("glauka.prompts.cancelled", { mode });
         return;
       }
       this.job = { state: "done", phase: "done", done: files.length, total: files.length };
@@ -271,7 +271,7 @@ export class PromptCollection {
       await writeAtomic(join(this.dir, "index.json"), JSON.stringify(ix));
       this.job = { state: this.cancelFlag ? "cancelled" : "done", phase: "done", done: files.length, total: files.length };
     }
-    this.o.log?.("glauka.prompts done", { found: this.progressStats.found, kept: this.progressStats.kept, masked: this.progressStats.secrets + this.progressStats.pii,
+    this.o.log?.("glauka.prompts.done", { found: this.progressStats.found, kept: this.progressStats.kept, masked: this.progressStats.secrets + this.progressStats.pii,
       injected: this.progressStats.injected, duplicates: this.progressStats.duplicates, oversize: stats.oversize, mb: Math.round(stats.bytes / 1048576), ms: this.now() - started });
   }
 
@@ -338,7 +338,7 @@ export class PromptCollection {
     await rm(this.dir, { recursive: true, force: true });
     await this.o.onConsent?.(false);
     this.job = { state: "idle", done: 0, total: 0 };
-    this.o.log?.("glauka.prompts delete");
+    this.o.log?.("glauka.prompts.delete");
   }
 }
 

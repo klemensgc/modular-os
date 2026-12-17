@@ -70,6 +70,8 @@ public struct MPThread: Decodable, Equatable, Sendable {
     public var state: String
     public var ladder: [MultiplayerOutboxRow.Step]?
     public var declineText: String?
+    /// Stan przerwania po stronie rozmówcy. Starsza usługa nie wysyła tego pola.
+    public var stop: String?
     /// Tylko otwarta przychodząca: czas do wygaśnięcia w chwili odczytu.
     public var remainingMs: Double?
     public var answer: Answer?
@@ -285,9 +287,12 @@ public enum RightThread {
   public static let working = "Working"
   /// Zgoda tam, prompt jeszcze nie wpisany (bez imienia; z imieniem: `allowedWord`).
   public static let allowed = "Allowed · waiting for their agent"
-  public static let declined = "Declined"
+  public static let declinedHere = "You declined"
+  public static let declinedThere = "They declined"
+  public static let replyFailed = "Couldn’t send a reply"
+  public static let agentFailed = "Your agent couldn’t answer. No reply was sent."
   public static let expired = "Expired"
-  public static let failed = "Didn’t arrive"
+  public static let failed = "Delivery not confirmed"
   public static let canceled = "Canceled"
   public static let canceling = "Canceling…"
   public static let answered = "Answered"
@@ -350,7 +355,7 @@ public enum RightThread {
     case "working": return working
     case "canceling": return canceling
     case "answered": return answered
-    case "declined": return declined
+    case "declined": return declinedThere
     case "expired": return expired
     case "failed": return failed
     case "canceled": return canceled
@@ -362,9 +367,9 @@ public enum RightThread {
   public static func inWord(_ state: String) -> String? {
     switch state {
     case "allowed", "working", "answer-ready": return working
-    case "declined": return declined
+    case "declined": return declinedHere
     case "expired": return expired
-    case "failed": return failed
+    case "failed": return replyFailed
     case "canceled": return canceled
     default: return nil
     }
@@ -446,9 +451,14 @@ public enum RightThread {
     case "canceling": return line(canceling)
     case "answered":
       return line(it.answer?.at.map { "\(answered) \(clock($0, zone: zone))" } ?? answered)
-    case "declined": return line(declined)
+    case "declined": return line(declinedThere)
     case "expired": return line(expired)
     case "failed":
+      let received = it.ladder?.contains { $0.at != nil && ["Delivered", "Seen", "Allowed", "Working"].contains($0.label) } == true
+      if received {
+        let detail = outReason(it.reason, name: name) ?? "No reply received"
+        return RightThreadOutLine(text: "\(delivered) · \(detail)", tone: .tx2, fix: nil, working: nil)
+      }
       if let r = outReason(it.reason, name: name) {
         let fix: MPPairFix? = it.reason == "not-in-beta" || it.reason == "update-needed" ? .askUpdate(peerId) : nil
         return RightThreadOutLine(text: "\(failed) · \(r)", tone: .tx2, fix: fix, working: nil)
@@ -534,7 +544,7 @@ public enum RightThread {
                                                                     action: original == nil ? nil : (revealed.contains(it.id) ? hide : show))))
         }
         let isLast = it.id == lastOut
-        let status = isLast ? outLine(it, name: name, now: now, peer: peer, peerId: t.peerId, zone: zone) : nil
+        let status = isLast || it.state == "failed" ? outLine(it, name: name, now: now, peer: peer, peerId: t.peerId, zone: zone) : nil
         if it.state == "answered", let a = it.answer {
           if let s = status { out.append(RightThreadRow(id: "m:\(it.id)", kind: .meta(mine: true, text: s.text, tone: s.tone))) }
           if let at = a.at { day(at, "a:\(it.id)") }
@@ -552,16 +562,18 @@ public enum RightThread {
           if it.id == lastAnswer {
             out.append(RightThreadRow(id: "t:\(it.id)", kind: .tools(taskId: it.id, answer: MultiplayerPersonPane.answerText(a.text))))
           }
+        } else if it.state == "declined", let stop = stopStatus(it) {
+          out.append(RightThreadRow(id: "m:\(it.id)", kind: .meta(mine: true, text: stop, tone: .dim)))
         } else if it.state == "declined", let line {
           out.append(RightThreadRow(id: "d:\(it.id)", kind: .bubble(mine: false, text: line)))
-          out.append(RightThreadRow(id: "m:\(it.id)", kind: .meta(mine: false, text: declined, tone: .dim)))
+          out.append(RightThreadRow(id: "m:\(it.id)", kind: .meta(mine: false, text: declinedThere, tone: .dim)))
         } else if let s = status {
           if let w = s.working {
             // Agent tam pracuje: jeden sygnał, dymek-zastępca po ich stronie zamiast linii pod moją wiadomością.
             out.append(RightThreadRow(id: "w:\(it.id)", kind: .working(mine: false, label: w, text: s.text, stop: nil)))
           } else {
             out.append(RightThreadRow(id: "m:\(it.id)", kind: .meta(mine: true, text: s.text, tone: s.tone)))
-            if let f = s.fix { out.append(RightThreadRow(id: "x:\(it.id)", kind: .fix(mine: true, fix: f, button: f.button(name: name)))) }
+            if isLast, let f = s.fix { out.append(RightThreadRow(id: "x:\(it.id)", kind: .fix(mine: true, fix: f, button: f.button(name: name)))) }
           }
           if pendingOut.contains(it.state), let c = MPWaitCause.of(why: it.wait?.why, reason: it.wait?.reason, peer: peer) { told = c }
         } else if !transient.contains(it.state), let w = outWord(it.state), it.state != "answered" {
@@ -571,7 +583,7 @@ public enum RightThread {
       } else {
         out.append(RightThreadRow(id: "q:\(it.id)", kind: .bubble(mine: false, text: quote)))
         // Prośba o aktualizację od nich (znacznik `note: "update"`): przycisk drogi aktualizacji tej aplikacji.
-        if it.note == "update" {
+        if it.note == "update", openIn.contains(it.state) {
           out.append(RightThreadRow(id: "x:\(it.id)", kind: .fix(mine: false, fix: .update, button: MPPairFix.update.button(name: name))))
         }
         let need = RightThreadEntry.Need.of(it.needs)
@@ -599,11 +611,15 @@ public enum RightThread {
           }
           out.append(RightThreadRow(id: "a:\(it.id)", kind: .bubble(mine: true, text: MultiplayerPersonPane.answerText(a.text))))
           if let at = a.at { out.append(RightThreadRow(id: "m:\(it.id)", kind: .meta(mine: true, text: clock(at, zone: zone), tone: .dim))) }
+        } else if it.state == "declined", let stop = stopStatus(it) {
+          out.append(RightThreadRow(id: "m:\(it.id)", kind: .meta(mine: false, text: stop, tone: .dim)))
         } else if it.state == "declined", let line {
           out.append(RightThreadRow(id: "d:\(it.id)", kind: .bubble(mine: true, text: line)))
-          out.append(RightThreadRow(id: "m:\(it.id)", kind: .meta(mine: true, text: declined, tone: .dim)))
-        } else if it.state == "failed", let r = inReason(it.reason, bar: t.agentBar) {
-          out.append(RightThreadRow(id: "m:\(it.id)", kind: .meta(mine: true, text: r, tone: .tx2)))
+          out.append(RightThreadRow(id: "m:\(it.id)", kind: .meta(mine: true, text: declinedHere, tone: .dim)))
+        } else if it.state == "failed" {
+          let viaAgent = it.kind == "ask-agent" || it.executor?.kind == "superagent"
+          let reason = inReason(it.reason, bar: t.agentBar) ?? (viaAgent ? agentFailed : replyFailed)
+          out.append(RightThreadRow(id: "m:\(it.id)", kind: .meta(mine: false, text: reason, tone: .tx2)))
         } else if let w = inWord(it.state) {
           out.append(RightThreadRow(id: "m:\(it.id)", kind: .meta(mine: false, text: w, tone: .dim)))
         }
@@ -630,9 +646,17 @@ public enum RightThread {
   /// Zdanie po stronie odpowiadającej, gdy agent tutaj nie ruszył (nil = samo słowo końca).
   public static func inReason(_ reason: String?, bar: String?) -> String? {
     switch reason {
-    case "no-agent"?:
-      return barLine(bar) ?? MPSuperagentText.failed(reason)
+    case "no-agent"?, "agent-unavailable"?:
+      return barLine(bar) ?? MPSuperagentText.failed("no-agent")
     case "secret-blocked"?, "timeout"?, "too-much-output"?, "agent-signed-out"?, "agent-claude-old"?: return MPSuperagentText.failed(reason)
+    default: return nil
+    }
+  }
+
+  private static func stopStatus(_ item: MPThread.Item) -> String? {
+    switch item.mine ? item.stop : item.reason {
+    case "interrupt-confirmed"?, "stopped"?: return item.mine ? "They stopped the agent" : "You stopped the agent"
+    case "interrupt-unconfirmed"?, "stop-unconfirmed"?: return "Agent stop not confirmed"
     default: return nil
     }
   }
@@ -758,7 +782,7 @@ public enum RightThread {
     case "answer-unknown"?: return ("That answer can’t go to your Superagent", .tx2)
     case "busy"?: return ("Your Superagent is busy · try again when it’s done", .tx2)
     case "needs-you"?: return ("Your Superagent waits for you in Terminal", .tx2)
-    case "unsafe-mode"?, "mode-unknown"?: return ("Your Superagent isn’t in a mode that asks first · read the answer here", .tx2)
+    case "unsafe-mode"?, "mode-unknown"?: return (PeopleCompose.line(code).text, .tx2)
     case "no-claude"?: return ("Claude Code isn’t on this Mac", .tx2)
     case "host-error"?: return ("Terminal didn’t open · allow modularOS to control Terminal", .tx2)
     case "rate-limit"?: return ("Too many in a row · try again in a minute", .tx2)

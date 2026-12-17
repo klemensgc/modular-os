@@ -418,6 +418,13 @@ test("status, list, get, log, do i show: złote wyjścia", async () => {
   const list = await withService(handler, ["list", "notch"]);
   assert.match(list.out, /^notch\.sound: on$/m);
   assert.match(list.out, /^notch\.dots: auto$/m);
+  assert.match(agentCalls(list.seen)[0].url, /notch\.sound/);
+  const notifications = await withService(handler, ["list", "notifications"]);
+  assert.match(notifications.out, /^notch\.sound: on$/m);
+  assert.doesNotMatch(notifications.out, /notch\.dots/);
+  assert.doesNotMatch(agentCalls(notifications.seen)[0].url, /notch\.dots/);
+  const all = await withService(handler, ["list"]);
+  assert.equal(all.out.match(/^notch\.sound:/gm)?.length, 1);
   const log = await withService(handler, ["log"]);
   assert.equal(log.out, "2026-01-02T03:04:05Z: claude notch.sound=off applied\n");
   const d = await withService(handler, ["do", "update.check"]);

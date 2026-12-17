@@ -92,6 +92,12 @@ public struct WidgetFollowState: Equatable, Sendable {
   public func item(_ target: String) -> WidgetFollowItem? { items.first { $0.matches(target) } }
   /// Nazwy do menu paska i ustawień.
   public var names: [String] { items.map { $0.name.isEmpty ? ($0.kind == .agent ? "Agent" : "Group") : $0.name } }
+
+  /// Pozycje widoczne przy wcięciu wg „Which agents?”: agent ukrytego silnika znika, grupy zostają.
+  public func showing(_ layout: NotchLayout, rows: [String: WidgetAgent]) -> WidgetFollowState {
+    guard layout.agents != .both else { return self }
+    return WidgetFollowState(max: max, items: items.filter { $0.kind != .agent || layout.shows(rows[$0.id]) })
+  }
 }
 
 extension AgentsSnapshot {

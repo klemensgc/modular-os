@@ -10,7 +10,7 @@
 // Polecenie samo niczego nie uruchamia: ani aplikacji, ani usługi, ani innych programów. Agenta w `start` uruchamia
 // usługa tą samą drogą co „+” (okno Claude Code przed poleceniem daje zgodę człowieka).
 import { findOp, MAX_PAIRS, needsAsk, OPS, parseAgentChange, parsePairs, valueAllowed } from "../agent-ops/ops";
-import { cleanChecked, renderApplied, renderGet, renderGuide, renderList, renderLog, renderStatus } from "../agent-ops/render";
+import { cleanChecked, listedOperations, renderApplied, renderGet, renderGuide, renderList, renderLog, renderStatus } from "../agent-ops/render";
 import {
   AGENT_EXIT, AGENT_REFUSALS, AGENT_ROUTES, exitForRefusal, GUIDE_STEPS, knownCause, REPORT_CODE_PATTERN, REPORT_KINDS, REPORT_TEXT_MAX,
   START_ENGINES, START_PROJECT_MAX,
@@ -260,7 +260,7 @@ async function cmdList(io: Io, args: string[]): Promise<number> {
   if (args.length > 1) return stop(AGENT_EXIT.usage, M.usage());
   const page = args[0];
   if (page !== undefined && !OPS.pages.some((p) => p.id === page)) return stop(AGENT_EXIT.usage, M.unknownPage(page));
-  const keys = OPS.operations.filter((o) => (page === undefined || o.page === page) && o.kind !== "do").map((o) => o.key);
+  const keys = listedOperations(OPS, page).filter((o) => o.kind !== "do").map((o) => o.key);
   const b = await call(io, "GET", stateQuery(keys), undefined, io.readTimeoutMs ?? READ_TIMEOUT_MS);
   const values = io.mask === false ? rawValues(b.values) : cleanValues(OPS, b.values, keys, false);
   io.out(renderList(OPS, values, page));

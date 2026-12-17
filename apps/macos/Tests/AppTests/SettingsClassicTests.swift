@@ -49,10 +49,7 @@ private func button(_ it: SettingsItem, _ word: String, _ a: SettingsActions = S
   }
 
   @Test func sidebarPagesInOrder() {
-    #expect(SettingsPage.sidebar == [.notch, .agents, .plugins, .general, .about])
-    // Notifications stays a page with its code, but the sidebar does not reach it. The Superagent page (autopilot
-    // modes, chronicle) is gone in 2.10.0 (WP-SUPERAGENT-CC §16.4).
-    #expect(SettingsPage.allCases.contains(.notifications) && !SettingsPage.sidebar.contains(.notifications))
+    #expect(SettingsPage.sidebar == [.notch, .notifications, .agents, .plugins, .general, .about])
     #expect(!SettingsPage.allCases.map(\.rawValue).contains("superagent"))
   }
 
@@ -75,13 +72,65 @@ private func button(_ it: SettingsItem, _ word: String, _ a: SettingsActions = S
   /// The window opens on Notch; its rows come from the real row model the window draws.
   @MainActor @Test func windowOpensOnTheNotchPageWithItsRows() throws {
     let store = tempStore()
-    let c = SettingsController(store: store, plugins: Plugins(storage: MemFlags(), widget: store))
+    let c = SettingsController(store: store, plugins: Plugins(storage: MemFlags(), widget: store), physicalNotch: true)
     #expect(c.state.page == .notch)
     c.actions.selectPage(.notch)
     #expect(c.state.page == .notch && c.state.shown == [.customize])
     let items = SettingsRows.model(c.state.with(section: .customize), c.actions).items
-    #expect(items.map(\.id) == ["widget", "dots", "following", "sounds", "minTurn", "banners", "away", "newProject"])
+    #expect(items.map(\.id) == ["widget", "position", "customizeNotch", "dots", "following", "newProject"])
     #expect(items.first { $0.id == "following" }?.label == "pinned agents")
+  }
+
+  @MainActor @Test func widgetPositionStaysInSyncWithNotchVisibility() throws {
+    let suite = "settings-position-" + UUID().uuidString
+    let storage = try #require(UserDefaults(suiteName: suite))
+    defer { storage.removePersistentDomain(forName: suite) }
+    let visibility = NotchVisibilityStore(storage: storage)
+    let store = tempStore()
+    let c = SettingsController(store: store, plugins: Plugins(storage: MemFlags(), widget: store), visibility: visibility,
+                               physicalNotch: true)
+    #expect(c.apply.visibility === visibility)
+    func row(_ id: String = "position") throws -> SettingsItem {
+      let items = SettingsRows.model(c.state.with(section: .customize), c.actions).items
+      return try #require(items.first { $0.id == id })
+    }
+    // Domyślnie wyłączone (2.14.2): kropki obok wcięcia, jak przed 2.14.
+    let item = try row()
+    #expect(!item.on && item.enabled && item.label == NotchVisibilityCopy.keepMenuBarClear.lowercased())
+    #expect(!visibility.keepMenuBarClear && !c.state.keepMenuBarClear)
+    let wide = try row("widget")
+    #expect(wide.help.first?.text.contains("Hover over the dots") == true)
+    item.space(c.actions)
+    #expect(visibility.keepMenuBarClear && c.state.keepMenuBarClear)
+    let compact = try row("widget")
+    #expect(compact.help.first?.text.contains("Hover over the notch") == true)
+    #expect(NotchVisibilityStore(storage: storage).keepMenuBarClear)
+    // Nawet jeśli drugi widok nadal ma stary wiersz, ponowienie zapisu nie odwraca wyboru.
+    item.space(c.actions)
+    #expect(visibility.keepMenuBarClear)
+    visibility.toggle(.position)
+    let restored = try row()
+    #expect(!restored.on && !c.state.keepMenuBarClear)
+    let widget = try row("widget")
+    #expect(widget.help == wide.help)
+  }
+
+  /// Without a physical notch "Fit to notch" has nothing to fit: the row is gone (as in Customize your notch) and the
+  /// widget's help describes the dots next to the notch even with the stored setting on.
+  @MainActor @Test func fitToNotchIsOnlyOfferedWithAPhysicalNotch() throws {
+    let suite = "settings-no-notch-" + UUID().uuidString
+    let storage = try #require(UserDefaults(suiteName: suite))
+    defer { storage.removePersistentDomain(forName: suite) }
+    let visibility = NotchVisibilityStore(storage: storage)
+    visibility.setKeepMenuBarClear(true)
+    let store = tempStore()
+    let c = SettingsController(store: store, plugins: Plugins(storage: MemFlags(), widget: store), visibility: visibility,
+                               physicalNotch: false)
+    #expect(visibility.keepMenuBarClear && c.state.keepMenuBarClear && !c.state.physicalNotch)
+    let items = SettingsRows.model(c.state.with(section: .customize), c.actions).items
+    #expect(items.map(\.id) == ["widget", "customizeNotch", "dots", "following", "newProject"])
+    let widget = try #require(items.first { $0.id == "widget" })
+    #expect(widget.help.first?.text.contains("Hover over the dots") == true)
   }
 
   /// "Unpin all" stands next to the names of pinned agents and runs the same action as the menu bar.
@@ -111,8 +160,8 @@ private func button(_ it: SettingsItem, _ word: String, _ a: SettingsActions = S
     s.section = .notifications
     s.notifications.reachable = true
     let n = SettingsRows.model(s, SettingsActions())
-    #expect(n.items.map(\.id) == ["banners", "away"], "sound, interrupt after and pinned agents stand on Notch")
-    #expect(n.lead.first?.text == NotificationsPane.ruleIntro)
+    #expect(n.items.map(\.id) == ["sounds", "minTurn", "banners", "away"])
+    #expect(n.lead.isEmpty)
     s.section = .claude
     #expect(SettingsRows.model(s, SettingsActions()).items.map(\.id)
       == ["hooks", "agentsSwitch", "agentsTerminalApp", "agentsSetUp", "agentsChanges", "superagentFile", "yourPrompts", "learned"])

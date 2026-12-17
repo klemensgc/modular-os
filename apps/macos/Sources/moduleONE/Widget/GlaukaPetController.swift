@@ -1,5 +1,5 @@
 // Glauka-pet — sterownik (R3 W2, G1; kontrakt R3 §11): jedyny pisarz stanu peta. Dane wyłącznie z mostka W1 → W2
-// (`WidgetR3Bridge.onSnapshotData`, surowe bajty `GET /api/agents?monitor=1`) — zero własnego odpytywania demona poza
+// (`WidgetR3Bridge.onSnapshot`, migawka `GET /api/agents?monitor=1`) — zero własnego odpytywania demona poza
 // jednorazowym pobraniem arkusza (`/api/pets`, `/assets/pet/glauka/sheet`), możliwościami usługi i trasami po kliknięciu.
 // WP-SUPERAGENT-CC §16 (2.10.0, „jeden mózg”): rozmowa z sową, mikrofon widżetu, tryb celu, Look i pytanie do doradcy
 // idą wyłącznie do sesji dnia Superagenta (`SuperagentClient.openSession`, `POST /api/superagent/session`). Autopilotu
@@ -85,10 +85,9 @@ final class GlaukaPetController: @unchecked Sendable {   // wyłącznie wątek g
     guard !installed else { return }
     installed = true
     let bridge = WidgetR3Bridge.shared
-    bridge.onSnapshotData = { [weak self] data in
-      let runs = MPRunLine.decode(snapshot: data)
-      let apply = { if bridge.mpRuns != runs { bridge.mpRuns = runs } }
-      if Thread.isMainThread { apply(); self?.ingest(data) } else { DispatchQueue.main.async { apply(); self?.ingest(data) } }
+    bridge.onSnapshot = { [weak self, weak bridge] snapshot in
+      if bridge?.mpRuns != snapshot.runs { bridge?.mpRuns = snapshot.runs }
+      self?.ingest(snapshot.pet, session: snapshot.session)
     }
     bridge.$leftWing
       .removeDuplicates()
@@ -202,8 +201,7 @@ final class GlaukaPetController: @unchecked Sendable {   // wyłącznie wątek g
 
   // MARK: migawka
 
-  func ingest(_ data: Data) {
-    guard let s = GlaukaPetSnapshot.decode(data) else { return }
+  func ingest(_ s: GlaukaPetSnapshot, session: SuperagentSessionView?) {
     let now = nowMs()
     snapshot = s
     // Autopilot etap 1 (projekt §4 w. 9): postać żyje według lokalnego ustawienia „Glauka”, nie według komentarzy
@@ -214,8 +212,7 @@ final class GlaukaPetController: @unchecked Sendable {   // wyłącznie wątek g
     if sheetState == 0 { loadSheet() }
     loopSnapshot()
     if store.conversation.superagentSentAt != nil {
-      let v = SuperagentSessionClient.view(agentsJSON: data)
-      perform(mutateConversation { $0.superagentReply(v, now: now) })
+      perform(mutateConversation { $0.superagentReply(session, now: now) })
     }
     apply()
   }

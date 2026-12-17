@@ -36,6 +36,7 @@ enum AppScreen: Equatable {
   init?(id: String) {
     switch id {
     case "notch": self = .settings(.customize)
+    case "notifications": self = .settings(.notifications)
     case "agents": self = .settings(.claude)
     case "plugins": self = .settings(.plugins)
     case "glauka": self = .settings(.glauka)

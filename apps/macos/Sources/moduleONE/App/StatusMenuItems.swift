@@ -37,21 +37,19 @@ import MOCore
   @objc optional func openNotes(_ sender: Any?)
   /// „Open Superagent…” → sesja dnia Superagenta (`POST /api/superagent/session {from:"menu"}`). Opcjonalne (atrapy uprzęży).
   @objc optional func askClaude(_ sender: Any?)
-  /// Pozycja podmenu „Visible in the notch”: `representedObject` = `NotchMenuItem.Target` w pudełku
-  /// (`NotchMenuTarget`); klik przełącza widoczność przy wcięciu. Opcjonalne (atrapy uprzęży).
-  @objc optional func toggleNotch(_ sender: NSMenuItem)
+  /// „Customize notch…”: tryb dopasowania na wcięciu, panel z pięcioma pytaniami (WP-NOTCH-DOPASOWANIE §8.6). Opcjonalne
+  /// (atrapy uprzęży).
+  @objc optional func customizeNotch(_ sender: Any?)
   /// „N requests are waiting for you”: otwiera czekającą prośbę Multiplayera. Opcjonalne (atrapy uprzęży).
   @objc optional func openWaiting(_ sender: Any?)
   @objc optional func openPeople(_ sender: Any?)
 }
 
-/// Cel pozycji podmenu „Visible in the notch” w `representedObject`.
-final class NotchMenuTarget: NSObject {
-  let target: NotchMenuItem.Target
-  init(_ t: NotchMenuItem.Target) { target = t }
-}
-
 enum StatusMenuItems {
+  /// Widok wiersza przełącznika „Agents” / „First” (`NSMenuItem.view`, wpina go aplikacja: `StatusMenuNotchToggle`).
+  /// nil (uprząż zrzutów) = szary wiersz z bieżącym wyborem.
+  static var notchToggleView: ((StatusMenuEntry) -> NSView?)?
+
   /// `settingsTitle` / `quitTitle` z `L10n` (te same klucze co menu aplikacji).
   static func make(_ e: StatusMenuEntry, target: StatusMenuActions, settingsTitle: String = "Settings…",
                    quitTitle: String = "Quit modularOS") -> NSMenuItem {
@@ -106,7 +104,8 @@ enum StatusMenuItems {
       // Galeria 1A: jedno podmenu „Help ▸” (pozycje działają jak dotąd, z tymi samymi akcjami).
       let top = NSMenuItem(title: StatusMenuLayout.help, action: nil, keyEquivalent: "")
       let sub = NSMenu()
-      sub.autoenablesItems = false
+      // Aktywność sprawdzania aktualizacji kontroluje ten sam walidator co w menu głównym.
+      sub.autoenablesItems = true
       for e in items { sub.addItem(make(e, target: target, settingsTitle: settingsTitle, quitTitle: quitTitle)) }
       top.submenu = sub
       return top
@@ -125,7 +124,9 @@ enum StatusMenuItems {
     case let .learning(p): return info(StatusMenuLayout.learning(p))
     case .notesReady: return item(StatusMenuLayout.notesReady, #selector(StatusMenuActions.openNotes(_:)), target)
     case .askClaude: return item(StatusMenuLayout.askClaude, #selector(StatusMenuActions.askClaude(_:)), target)
-    case let .notch(n): return notchItem(n, target: target)
+    case .customizeNotch:
+      return item(StatusMenuLayout.customizeNotch, #selector(StatusMenuActions.customizeNotch(_:)), target)
+    case .notchAgents, .notchOrder: return notchToggle(e)
     case let .peopleWaiting(n):
       return dotted(item(StatusMenuLayout.peopleWaiting(n), #selector(StatusMenuActions.openWaiting(_:)), target))
     case .openPeople:
@@ -193,22 +194,23 @@ enum StatusMenuItems {
     return top
   }
 
-  /// „Visible in the notch ▸”: sowa People i Twoje Maki z ✓ (widać przy wcięciu), klik przełącza; przy wyłączonym
-  /// dodatku Other Macs pozycje Maków są wyszarzone, a pod nimi stoi jedno szare zdanie.
-  static func notchItem(_ n: NotchMenu, target: StatusMenuActions) -> NSMenuItem {
-    let top = NSMenuItem(title: NotchVisibilityCopy.menuTitle, action: nil, keyEquivalent: "")
-    let sub = NSMenu()
-    sub.autoenablesItems = false
-    for e in n.items {
-      let i = item(e.title, #selector(StatusMenuActions.toggleNotch(_:)), target)
-      i.representedObject = NotchMenuTarget(e.target)
-      i.state = e.checked ? .on : .off
-      i.isEnabled = e.enabled
-      sub.addItem(i)
+  /// Wiersz przełącznika „Agents” albo „First” (prototyp B, menu z sygnetu): widok z etykietą i odpowiedziami, klik
+  /// zmienia ustawienie od razu, a menu zostaje otwarte. Bez widoku (uprząż) — szary wiersz z bieżącym wyborem.
+  static func notchToggle(_ e: StatusMenuEntry) -> NSMenuItem {
+    let i = NSMenuItem(title: notchToggleTitle(e), action: nil, keyEquivalent: "")
+    if let v = notchToggleView?(e) { i.view = v } else { i.isEnabled = false }
+    return i
+  }
+
+  /// „Agents: Both”, „First: Newest” (tytuł pozycji: dostępność i uprząż zrzutów).
+  static func notchToggleTitle(_ e: StatusMenuEntry) -> String {
+    switch e {
+    case let .notchAgents(a):
+      return (CustomizeQuestion.agents.menuLabel ?? "") + ": " + (CustomizeQuestion.agents.options.first { $0.value == a.rawValue }?.label ?? "")
+    case let .notchOrder(o):
+      return (CustomizeQuestion.order.menuLabel ?? "") + ": " + (CustomizeQuestion.order.options.first { $0.value == o.rawValue }?.label ?? "")
+    default: return ""
     }
-    if let note = n.note { sub.addItem(info(note)) }
-    top.submenu = sub
-    return top
   }
 
   /// Bursztynowa kropka 8 pt („czeka na ciebie” w całym produkcie).

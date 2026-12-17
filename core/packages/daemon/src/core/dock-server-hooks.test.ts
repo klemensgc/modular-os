@@ -59,12 +59,13 @@ async function pollUntil(check: () => boolean | Promise<boolean>, ms = 2000) {
   assert.fail("warunek nie spełniony w czasie");
 }
 
-interface SetupOpts { store?: boolean; extra?: Partial<DockServerHooks>; syncIntervalMs?: number; windowEvidenceMs?: number }
+interface SetupOpts { store?: boolean; extra?: Partial<DockServerHooks>; syncIntervalMs?: number; windowEvidenceMs?: number;
+  log?: (event: string, fields?: Record<string, string | number | boolean | null>) => void }
 async function setup(t: { after(fn: () => void): void }, opts: SetupOpts = {}) {
   const sessions = opts.store === false ? undefined : new SessionStore();
   const server = await startDockServer(0, hooks({ ...(sessions ? { sessions } : {}), ...opts.extra }),
     { viewerTimeoutMs: LEASE, peerGuard: PeerGuard.fixed("human"), ...(opts.syncIntervalMs ? { syncIntervalMs: opts.syncIntervalMs } : {}),
-      ...(opts.windowEvidenceMs ? { windowEvidenceMs: opts.windowEvidenceMs } : {}) });
+      ...(opts.windowEvidenceMs ? { windowEvidenceMs: opts.windowEvidenceMs } : {}), ...(opts.log ? { agent: { log: opts.log } } : {}) });
   t.after(() => server.close());
   const base = `http://127.0.0.1:${server.port}`;
   const get = async (path: string) => (await fetch(base + path)).json() as Promise<any>;
@@ -590,6 +591,61 @@ test("S0 poprawka: widz tablicy wystarcza — decyzja bez okna w terminalu czeka
   server.close();
   assert.deepEqual((await late.done).output, {});
   assert.deepEqual((await d.done).output, {});
+});
+
+test("§24: zgoda sesji dnia Superagenta stoi pod wcięciem bez widza i bez dowodu okna; znika po odpowiedzi w Terminalu; inne sesje jak dotąd", async (t) => {
+  const EVIDENCE = 150;
+  const SA = SID.toUpperCase();
+  const lines: { event: string; fields?: Record<string, unknown> }[] = [];
+  const { server, post, get, decide } = await setup(t, { windowEvidenceMs: EVIDENCE, extra: { superagentSid: () => SA }, log: (event, fields) => lines.push({ event, fields }) });
+  const settled: string[] = [];
+  server.onDecisionSettled?.((info) => settled.push(info.how));
+  await post("/hook/observe", observe("UserPromptSubmit"));
+  // Nikt nie patrzy na tablicę i terminal nie przysłał Notification: sesja Superagenta i tak trzyma kartę.
+  const cmd = { command: "modularos set notch.sound=off", description: "wycisz" };
+  const d = decide({ ...permission(cmd), permission_mode: "auto" });
+  await pollUntil(() => server.hasPending(SID));
+  await sleep(EVIDENCE * 3);
+  assert.equal(server.hasPending(SID), true, "karta Superagenta czeka mimo braku dowodu okna");
+  assert.equal(d.state.output, undefined);
+  const card = (await get("/api/agents?monitor=1")).agents.find((a: any) => a.sessionId === SID);
+  assert.ok(card?.request, "karta zgody w wierszu Superagenta");
+  assert.deepEqual(settled, []);
+  // Człowiek odpowiada w Terminalu (kto pierwszy): PostToolUse zamyka kartę, hook dostaje {}.
+  await post("/hook/observe-lite", { ...observe("PostToolUse"), tool_name: "Bash", tool_use_id: "toolu_sa", tool_input: cmd, tool_response: { stdout: "" } });
+  assert.deepEqual((await d.done).output, {});
+  assert.equal(server.hasPending(SID), false);
+  assert.deepEqual(settled, ["terminal"]);
+  // Odpowiedź z karty też działa (bez widza).
+  const d2 = decide(permission({ command: "modularos do ask.install" }));
+  await pollUntil(() => server.hasPending(SID));
+  await sleep(EVIDENCE * 2);
+  const c2 = (await get("/api/agents?monitor=1")).agents.find((a: any) => a.sessionId === SID);
+  assert.equal((await post("/api/respond", { id: c2.id, requestId: c2.request.id, action: "deny" })).status, 200);
+  assert.equal(((await d2.done).output as any).hookSpecificOutput.decision.behavior, "deny");
+  // Inna sesja bez widza i bez okna: „unattended” jak dotąd.
+  const OTHER = "33333333-4444-5555-6666-777777777777";
+  const o = decide(permission({ command: "touch /tmp/o" }, "Bash", OTHER));
+  assert.deepEqual((await o.done).output, {});
+  assert.equal(settled.at(-1), "unattended");
+  // Dziennik usługi: dojście i koniec prośby sesji dnia (8 znaków sid, bez treści polecenia); inne sesje bez wierszy.
+  const decides = lines.filter((l) => l.event === "hook.decide");
+  assert.equal(decides.length, 2);
+  assert.deepEqual(decides[0]!.fields, { sid: SID.slice(0, 8), event: "PermissionRequest", tool: "Bash", windowKnown: true, viewer: false });
+  assert.deepEqual(lines.filter((l) => l.event === "hook.decide.settled").map((l) => l.fields?.how), ["terminal", "board"]);
+  assert.ok(!JSON.stringify(lines).includes("notch.sound") && !JSON.stringify(lines).includes("/tmp/o") && !JSON.stringify(lines).includes(OTHER.slice(0, 8)));
+});
+
+test("§24: bez sesji Superagenta (superagentSid null albo rzuca) nic się nie zmienia — odliczanie „unattended”", async (t) => {
+  const EVIDENCE = 120;
+  for (const superagentSid of [() => null, () => { throw new Error("x"); }]) {
+    const { server, post, decide } = await setup(t, { windowEvidenceMs: EVIDENCE, extra: { superagentSid } });
+    await post("/hook/observe", observe("UserPromptSubmit"));
+    const r = await decide(permission({ command: "touch /tmp/n" })).done;
+    assert.deepEqual(r.output, {});
+    assert.equal(server.hasPending(SID), false);
+    server.close();
+  }
 });
 
 test("S0 poprawka: decyzja subagenta w tle przeżywa prompt i Stop sesji głównej; zamyka ją SubagentStop jako „gone”", async (t) => {

@@ -138,34 +138,36 @@ struct R4LineTests {
     #expect(!frozen.tall && frozen.sentence.hasSuffix("…") && WidgetLineFit.rows(name: "Docs", sentence: frozen.sentence, glyph: false, measure: m) == 1)
   }
 
-  /// Wiersze listy równe (gęstość R2): każdy 34 pt, krótki i długi tekst; za długi kończy się wielokropkiem. Najpilniejszy
-  /// stoi w liście jako karta, pozostałe wiersze pod nią, resztę zwija „Others”; całość pod sufitem listy.
+  /// Wiersze listy równe (gęstość R2): czekający z linią pytania 50 pt (prototyp B), krótki i długi tekst; za długi
+  /// kończy się wielokropkiem. Najpilniejszy stoi w liście jako karta, pozostałe wiersze pod nią; bez limitu wierszy
+  /// lista przewija się pod sufitem.
   @Test func budzetTrzechRownychWierszy() {
     let q = WidgetAgentQuestion(text: longQuestion, options: [WidgetQuestionOption(label: "Push"), WidgetQuestionOption(label: "Review")])
     let names = ["Docs", "Deck", "Invoices", "Landing", "Faktury", "Notes", "Release"]
     let rows = (0..<7).map { agent("a\($0)", name: names[$0], "needs", question: q) }
     let b = build(model(rows))
-    #expect(b.lines.count == 5 && b.lines.allSatisfy { !$0.tall && $0.height == 34 } && b.more?.count == 2)
+    #expect(b.lines.count == 7 && b.lines.allSatisfy { !$0.tall && $0.height == WidgetLineLayout.askRow } && b.more == nil)
     #expect(b.lines.allSatisfy { $0.sentence.hasSuffix("…") && $0.full == longQuestion }, "pełne pytanie zostaje dla karty")
     #expect(b.inlineCardId == b.lines[0].id && b.open?.row.id == b.lines[0].id)
-    #expect(b.height == WidgetLineLayout.listHeight(rows: drawnRows(b) + [WidgetLineLayout.othersRow], title: false)
+    #expect(b.linesScrolls && b.linesHeight < drawnRows(b).reduce(0, +))
+    #expect(b.height == WidgetLineLayout.listHeight(rows: [b.linesHeight], title: false)
             && 38 + b.height <= WidgetLineLayout.listCeiling)
     // Krótki i długi tekst obok siebie: ta sama wysokość, krótki bez wielokropka.
     let short = WidgetAgentQuestion(text: "Push now?", options: [WidgetQuestionOption(label: "A")])
     let mixed = build(model([agent("s", name: "Docs", "needs", question: short),
                              agent("l", name: "Deck", "needs", question: q)]))
     let byId = Dictionary(uniqueKeysWithValues: mixed.lines.map { ($0.id, $0) })
-    #expect(byId["s"]?.height == 34 && byId["l"]?.height == 34)
+    #expect(byId["s"]?.height == WidgetLineLayout.askRow && byId["l"]?.height == WidgetLineLayout.askRow)
     #expect(byId["s"]?.sentence == "Push now?" && byId["l"]?.sentence.hasSuffix("…") == true)
     #expect(mixed.height == WidgetLineLayout.listHeight(rows: drawnRows(mixed), title: false) && mixed.inlineCardId != nil)
   }
 
-  /// Zamrożona lista przy rozwiniętej skorupie: pytanie się skróciło albo wydłużyło, wiersz zostaje 34 pt.
+  /// Zamrożona lista przy rozwiniętej skorupie: pytanie się skróciło albo wydłużyło, wiersz zostaje tej samej wysokości.
   @Test func wysokoscZamrozona() {
     let q = WidgetAgentQuestion(text: longQuestion, options: [WidgetQuestionOption(label: "A")])
     var i = WidgetInteraction()
     let first = build(model([agent("d", name: "Docs", "needs", question: q)]), i)
-    #expect(!first.lines[0].tall && first.lines[0].sentence.hasSuffix("…") && first.lines[0].height == 34
+    #expect(!first.lines[0].tall && first.lines[0].sentence.hasSuffix("…") && first.lines[0].height == WidgetLineLayout.askRow
             && first.height == WidgetLineLayout.listHeight(rows: drawnRows(first), title: false))
     i.freeze.hold(first)
     let shorter = WidgetAgentQuestion(text: "Push now?", options: [WidgetQuestionOption(label: "A")])
