@@ -161,7 +161,7 @@ struct WingLabelTests {
     #expect(WidgetWingLabel.group(name: "Main", state: .working, followed: false) == "Main — working")
   }
 
-  /// Postęp: workflow (faza i agenci z wiersza), zadania (bieżące + liczba), koniec workflowu.
+  /// Postęp: workflow (agenci z wiersza), zadania (bieżące + liczba), koniec workflowu.
   @Test func postepIKoniec() {
     var a = agent("d", name: "Deck", "working")
     a.workflow = WidgetWorkflow(total: 11, done: 5, phases: [WidgetWorkflowPhase(total: 3, done: 3, running: 0),
@@ -172,18 +172,18 @@ struct WingLabelTests {
     inv.tasks = WidgetTasks(done: 3, total: 5, current: "Parse PDF")
     let m = model([a, inv])
     let wf = deck(.working, progress: WidgetFollowProgress(kind: .workflow, label: "2/4", fraction: 0.45))
-    #expect(WidgetWingLabel.follow(wf, model: m) == "Workflow running · Deck · phase 2 of 4")
+    #expect(WidgetWingLabel.follow(wf, model: m) == "Workflow running · Deck · 5/11 agents")
     let t = WidgetFollowItem(key: "agent:s2", kind: .agent, id: "i", name: "Invoices", state: .working,
                              progress: WidgetFollowProgress(kind: .tasks, label: "3/5", fraction: 0.6))
     #expect(WidgetWingLabel.follow(t, model: m) == "Invoices · Parse PDF · 3/5")
-    // Bez wiersza (agent zniknął z migawki): liczba z postępu.
-    #expect(WidgetWingLabel.follow(wf, model: model([])) == "Workflow running · Deck · phase 2 of 4")
+    // Bez wiersza (agent zniknął z migawki): sama liczba z postępu, bo nie wiadomo, co liczy.
+    #expect(WidgetWingLabel.follow(wf, model: model([])) == "Workflow running · Deck · 2/4")
     // Czeka mimo postępu: słowami, nie liczbą.
     #expect(WidgetWingLabel.follow(deck(.needs, progress: wf.progress), model: m) == "Following: Deck — waiting for you")
     let e = WidgetWorkflowEnd(id: "e1", rowId: "d", name: "Wave 12", outcome: .completed, endedAt: 0, phasesDone: 4,
                               phasesTotal: 4, agentsDone: 11, agentsTotal: 11)
-    // Znak końca mówi, czym jest: „Workflow finished · <nazwa>”.
-    #expect(WidgetWingLabel.end(e) == "Workflow finished · Wave 12")
+    // Znak końca mówi, czym jest: „Workflow finished · <nazwa> · <liczba agentów>”.
+    #expect(WidgetWingLabel.end(e) == "Workflow finished · Wave 12 · 11/11 agents")
     #expect(WidgetWingLabel.follow(WidgetFollowItem(key: "k", kind: .agent, id: "x", name: String(repeating: "N", count: 80),
                                                     state: .working), model: m).count <= WidgetWingLabel.max)
   }

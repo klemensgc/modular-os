@@ -29,18 +29,6 @@
           "why": "repair",
           "reason": "not-paired"
         },
-        "decideBy": 1800086400000,
-        "delivery": "card-only",
-        "returnTo": "00000000-0000-4000-8000-000000000001",
-        "deliveryNote": "pasted",
-        "deliveryAt": 1800000060000,
-        "returnName": "api-refactor",
-        "executor": "codex-task",
-        "agent": {
-          "stage": "working",
-          "since": 1800000000000
-        },
-        "depth": 0,
         "createdAt": 1800000000000,
         "endedAt": 1800000060000,
         "live": {
@@ -62,12 +50,6 @@
     "outbox[].side",
     "outbox[].side.reason",
     "outbox[].stop",
-    "outbox[].delivery",
-    "outbox[].returnTo",
-    "outbox[].deliveryNote",
-    "outbox[].deliveryAt",
-    "outbox[].returnName",
-    "outbox[].executor",
     "outbox[].endedAt",
     "outbox[].live",
     "outbox[].live.lastContactAt",
@@ -75,9 +57,7 @@
     "outbox[].side.why",
     "outbox[].wait",
     "outbox[].wait.why",
-    "outbox[].wait.reason",
-    "outbox[].decideBy",
-    "outbox[].agent"
+    "outbox[].wait.reason"
   ],
   "optional": [
     "outbox[].cancelSaved",

@@ -14,7 +14,6 @@ import Testing
                               createdAt: 0, approvedVia: "password", lastSeenAt: 0, seq: 1, validAfter: 0, revokedAt: nil)]
     var s = SettingsState()
     s.section = .remote
-    s.screen = .section
     s.remote = RemotePaneInput(vault: .record(r), now: 1_000)
     let it = try #require(SettingsRows.remote(s, SettingsActions()).items.first { $0.id == "device:dev_00000000000000aa" })
     #expect(it.remove != nil, "the device row offers revoke")

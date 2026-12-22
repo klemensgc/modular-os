@@ -77,7 +77,7 @@ public struct TailscaleProbe: Sendable {
 
   /// Początek polecenia do wklejenia w Terminal: `tailscale` albo pełna ścieżka binarki aplikacji.
   public static func commandName(_ i: TailscaleInstall) -> String {
-    i == .app ? OnboardingResume.shellQuote(appBinary) : "tailscale"
+    i == .app ? appBinary : "tailscale"
   }
 
   /// Binarka: aplikacja Tailscale, potem `tailscale` z PATH (powłoka logowania), na końcu aplikacja w ~/Applications.

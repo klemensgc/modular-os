@@ -3,9 +3,6 @@ import assert from "node:assert/strict";
 import { Commander, CommanderError, commanderSchema, parseCommanderSpawn, type CommanderPlannerInput, type CommanderProjectSource } from "./commander";
 import { commanderSystemPrompt } from "./commander-prompt";
 import type { DockAgent } from "./dock-server";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { LEARNED_END, LEARNED_START, SEND_MAX_BYTES, TEMPLATE_INSTRUCTION, superagentFilePath } from "./superagent-file";
 
 function agent(id = "p:0:1", sid = "session-one", ready = true): DockAgent {
   return { id, sessionId: sid, canPrompt: ready, name: `Agent ${id}`, group: "idle", kind: "interactive", detail: { kind: "done", text: "Ready" },

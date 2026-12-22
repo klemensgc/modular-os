@@ -74,9 +74,6 @@ private let mac16 = builtin(1728, 1117, notch: 200, top: 32)
         #expect(wings.left.maxX + metrics.notchGap <= wings.right.minX)
         let anchor = RightSurfaceAnchor(geometry: g, leftWing: left, rightWing: right)
         #expect(anchor.bandBottom == wings.left.minY)
-        let people = RightSurfacePlacement.frame(anchor, height: 520, size: .people).rect
-        #expect(people.maxY < anchor.bandBottom && mac.frame.contains(people))
-        #expect(!people.intersects(open.shell))
       }
     }
   }

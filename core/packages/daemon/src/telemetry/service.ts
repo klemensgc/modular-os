@@ -23,7 +23,7 @@ import { TelemetryControl, type TelemetryStatus } from "./control";
 import { noteCount, noteSwallowed, takeCounters } from "./counters";
 import { buildExceptionProperties, type ExceptionInput } from "./errors";
 import { agentPreviewInput, buildFeedback, ErrorRing, FEEDBACK_EVENT, parsePreviewInput, PreviewBook, ReportQuota, RESOLVED_REPORTS, serviceLogRing, type AppVersions, type FeedbackContext, type LogRing, type PreviewInput } from "./feedback";
-import { AgentReportBook, GuideModes, newReportCode, type AgentReportRecord } from "./agent-report";
+import { AgentReportBook, newReportCode, type AgentReportRecord } from "./agent-report";
 import { snapshotDiagnostics, type RawSnapshot } from "./snapshot";
 import type { Channel, GateReason, Stream } from "./gate";
 import { defaultScrubContext, TelemetryQueue, type QueueSource } from "./queue";
@@ -183,8 +183,6 @@ export class TelemetryService {
   private readonly acceptedCodes = new Set<string>();
   /** Limit i ostatnie zgłoszenia agentów (plik w katalogu telemetrii). */
   readonly agentReports: AgentReportBook;
-  /** Tryb startu przewodnika per sesja (ze znaczników). */
-  readonly guideModes = new GuideModes();
   /** Ostatnia surowa migawka (`refreshSnapshot`). */
   private lastSnapshot: RawSnapshot | null = null;
 
@@ -344,7 +342,6 @@ export class TelemetryService {
     const props: Record<string, unknown> = {
       sessions_claude: countBucket(c.usage.sessions_claude),
       sessions_codex: countBucket(c.usage.sessions_codex),
-      glauka_messages: countBucket(c.usage.glauka_messages),
       judge_runs: countBucket(c.usage.judge_runs),
       judge_failures: countBucket(c.usage.judge_failures),
       swallowed_errors: countBucket(c.swallowedTotal),
@@ -484,9 +481,9 @@ export class TelemetryService {
     return { ok: true, outcome: sent ? "sent" : "queued", code: t.code, masked: t.masked };
   }
 
-  /** Zdarzenie o przebiegu konfiguracji (`agent_op_finished`, `guide_step_marked`): wyłącznie przy otwartym strumieniu
+  /** Zdarzenie o przebiegu konfiguracji (`agent_op_finished`): wyłącznie przy otwartym strumieniu
    *  użycia (raporty włączone, informacja pokazana); wartości tylko z zamkniętych list schematu. */
-  emitFlow(event: "agent_op_finished" | "guide_step_marked", properties: Record<string, string>): boolean {
+  emitFlow(event: "agent_op_finished", properties: Record<string, string>): boolean {
     try {
       if (!this.queue || this.stopped || !this.control.decision().usage.open) return false;
     } catch { return false; }

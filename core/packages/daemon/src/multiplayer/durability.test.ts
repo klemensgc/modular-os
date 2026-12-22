@@ -17,34 +17,12 @@ import { FileTrustStore, mintHumanApproval } from "./trust-store";
 import { KeySigner } from "./signer";
 import { PeerClient } from "./peer-client";
 import { barrier, FakeClock, listenLocal } from "./testing/harness";
-import { delivered, HUMAN, pairNodes, pump, settle, startFlowRig, type FlowNode, type FlowRig } from "./testing/flow-rig";
+import { delivered, giveOwn, HUMAN, ownPrompt, pairNodes, peerAt, pump, settle, startFlowRig, type FlowNode, type FlowRig } from "./testing/flow-rig";
 import { appJwk, blockFile, localApi, restartCore, startPeopleRig, type Api as PeopleApi, type PeopleRig } from "./testing/people";
 import { rmTemp } from "../testing/rm-temp";
-import { gone } from "./testing/fake-codex";
-import { writeFakeClaude, type FakeClaude } from "./testing/fake-claude";
 
 const LOGINS = { d: "a@example.test" };
 const SID_D = "dddddddd-4444-4444-8444-444444444444";
-
-/** WP-SUPERAGENT-CC §6: the agent that answers on `node`, Claude Code being the stand-in (never a real `claude`). */
-async function agentOn(node: FlowNode): Promise<{ fake: FakeClaude; hash(id: string): string; done(): void }> {
-  const tmp = mkdtempSync(join(tmpdir(), "mp-dur-sa-"));
-  const proj = join(tmp, "work");
-  mkdirSync(proj);
-  const fake = writeFakeClaude(join(tmp, "bin"));
-  node.host.answerer = () => ({ claudeBin: () => fake.bin, model: () => ({}) });
-  node.host.projectList = [{ cwd: proj, name: "work" }];
-  node.flow.superagent.limits.sweepMs = 0;
-  await node.flow.superagent.available();
-  const pick = (node.flow.consent as unknown as { superagentPick(t: unknown): { contentHash: string } });
-  return { fake, hash: (id) => pick.superagentPick(node.core.store.getInbound(id)!).contentHash,
-    done: () => {
-      for (const x of fake.runs()) if (!gone(x.pid)) { try { process.kill(x.pid, "SIGKILL"); } catch { /* gone */ } }
-      rmSync(tmp, { recursive: true, force: true });
-    } };
-}
-const SUPERAGENT = { kind: "superagent" } as const;
-const peerAt = (on: FlowNode, of: FlowNode) => on.core.trust.list().find((p) => p.address === of.address)!;
 
 interface Api { call(method: string, path: string, body?: unknown): Promise<{ status: number; json: any }>; close(): Promise<void> }
 
@@ -210,166 +188,24 @@ test("stop: cancel in the queue, interrupt requested, confirmed for the turn, or
   } finally { await api.close(); await r.close(); }
 });
 
-test("expiry on a fake clock: a request created and not taken for 10 minutes expires on both sides and never runs later", async () => {
-  const r = await startFlowRig(["a", "b"]);
-  try {
-    const { a, b } = r.n;
-    await pairNodes(r, a, b);
-    b.host.addSession({ sid: SID_D });
-    const peer = peerAt(a, b);
-    const pv = await a.flow.outbound.preview({ to: peer.peerId, kind: "ask-agent", quote: "Run the migration", attachment: null, returnTo: null } as never);
-    const t = a.flow.outbound.send(pv.previewToken!);
-    await delivered(a, t.id);
-    await settle(a, b);
-    const inbound = b.core.store.listInbound().find((x) => x.senderTaskId === t.id)!;
-    assert.equal(inbound.state, "received");
-    r.clock.advance(DECIDE_MS + 1);
-    await b.core.tick();
-    assert.equal(b.core.store.getInbound(inbound.id)!.state, "expired");
-    await pump(r, a, 61_000);
-    assert.equal(a.core.store.getOutbound(t.id)!.state, "expired");
-    // A late approval is refused and nothing reaches the agent, however long the nodes keep running.
-    await assert.rejects(b.flow.consent.allow(inbound.id, { contentHash: b.flow.consent.consentHash(b.core.store.getInbound(inbound.id)!), executor: SUPERAGENT }));
-    for (let i = 0; i < 3; i++) { await pump(r, a, 61_000); await b.core.tick(); }
-    assert.equal(b.host.sends.length, 0, "never executed");
-    assert.equal(b.core.store.getInbound(inbound.id)!.state, "expired");
-  } finally { await r.close(); }
-});
-
-// Parts that come after the beta (cores built without it): an approval, questions opened without a card and an
-// approved chain count only once on disk.
-test("after the beta: allowing an agent request, opening questions without a card and approving a chain count only once on disk", async () => {
-  const r = await startFlowRig(["a", "b", "c"]);
-  const cleanups: (() => void)[] = [];
-  try {
-    const { a, b, c } = r.n;
-    await pairNodes(r, a, b);
-    await pairNodes(r, b, c);
-    b.host.addSession({ sid: SID_D });
-    const ask = async (kind: string, quote: string) => {
-      const pv = await a.flow.outbound.preview({ to: peerAt(a, b).peerId, kind, quote, attachment: null, returnTo: null } as never);
-      const t = a.flow.outbound.send(pv.previewToken!);
-      await delivered(a, t.id);
-      await settle(a, b);
-      return b.core.store.listInbound().find((x) => x.senderTaskId === t.id)!;
-    };
-    // Allow: the agent gets nothing while inbox.json cannot be written.
-    const agent = await agentOn(b);
-    agent.fake.mode("sleep");
-    const inbound = await ask("ask-agent", "Run the migration");
-    const hash = agent.hash(inbound.id);
-    const held = blockFile(b, "inbox.json");
-    await assert.rejects(b.flow.consent.allow(inbound.id, { contentHash: hash, executor: SUPERAGENT }), (e: unknown) => e instanceof PersistError);
-    await settle(b);
-    assert.equal(b.core.store.getInbound(inbound.id)!.state, "received", "not allowed in the process");
-    assert.equal(agent.fake.runs().length, 0, "the agent got nothing");
-    held.unblock();
-    assert.equal((await b.flow.consent.allow(inbound.id, { contentHash: hash, executor: SUPERAGENT }) as { state: string }).state, "allowed");
-    cleanups.push(agent.done);
-
-    // Questions without a card: on counts only once peers.json holds it.
-    const api = await routesOf(r, b);
-    try {
-      const pa = peerAt(b, a);
-      const heldP = blockFile(b, "peers.json");
-      const on = await api.call("POST", "peers/always-open", { peerId: pa.peerId, on: true });
-      assert.deepEqual([on.status, on.json?.error], [503, "not-saved"]);
-      assert.equal(b.core.trust.byId(pa.peerId)!.alwaysOpenQuestions, false, "not on in the process");
-      assert.equal((await ask("ask-person", "Lunch?")).state, "received", "a question still waits on a card");
-      heldP.unblock();
-      assert.equal((await api.call("POST", "peers/always-open", { peerId: pa.peerId, on: true })).status, 200);
-      assert.equal(b.core.trust.byId(pa.peerId)!.alwaysOpenQuestions, true, "on once saved");
-      // Etap 2: the flag hands questions to this Mac's agent that answers; without one here a question stays a card.
-      assert.equal((await ask("ask-person", "Dinner?")).state, "received");
-    } finally { await api.close(); }
-
-    // A chain: nothing leaves and nothing is queued while outbox.json cannot be written.
-    const parent = b.core.store.getInbound(inbound.id)!;
-    const toC = peerAt(b, c);
-    const p = await b.flow.chains.propose({ parentTaskId: parent.id, to: toC.peerId, kind: "ask-person", quote: "Numbers?" }, { kind: "human", agentSid: null });
-    const heldO = blockFile(b, "outbox.json");
-    await assert.rejects(b.flow.chains.approve(p.id), (e: unknown) => e instanceof PersistError);
-    assert.equal(b.core.store.listOutbound().length, 0, "nothing queued");
-    assert.equal(b.flow.chains.get(p.id)!.state, "pending-human", "the proposal waits for a retry");
-    heldO.unblock();
-    const out = await b.flow.chains.approve(p.id);
-    await delivered(b, out.id);
-    assert.equal(c.core.store.listInbound().filter((x) => x.senderTaskId === out.id).length, 1);
-  } finally { await r.close(); for (const f of cleanups) f(); }
-});
-
-// ── two people: nothing is shown or confirmed as saved before it is on disk ──
+// ── two Macs of one person (Sam's prompt to a session at Nora's; both names stand for his Macs): nothing is shown or confirmed as saved before it is on disk ──
 
 async function people(): Promise<{ r: PeopleRig; n: FlowNode; s: FlowNode; apiN: PeopleApi; apiS: PeopleApi; done(): Promise<void> }> {
   const r = await startPeopleRig(["n", "s"]);
   const { n, s } = r.n;
   await pairNodes(r, n, s);
+  await giveOwn(r, n, s);
+  n.host.addSession({ sid: SID_D, name: "api" });
   const apiN = await localApi(r, n), apiS = await localApi(r, s);
   return { r, n, s, apiN, apiS, done: async () => { await apiN.close(); await apiS.close(); await r.close(); } };
 }
 const hits = (r: PeopleRig, from: string, to: string) => r.rig.serve(from, to).captured.length;
-const previewTo = async (api: PeopleApi, from: FlowNode, to: FlowNode, quote: string) =>
-  (await api.call("POST", "outbox/preview", { to: peerAt(from, to).peerId, kind: "ask-person", quote })).json.preview;
-
-test("send, answer and a decline with a reason answer 200 only once on disk; on a write error 503 not-saved, nothing reaches the other side, a retry saves", async () => {
-  const x = await people();
-  const { r, n, s, apiN, apiS } = x;
-  try {
-    // Send: Sam's outbox.json cannot be written.
-    const pv = await previewTo(apiS, s, n, "When is the demo?");
-    const before = hits(r, "s", "n");
-    const held = blockFile(s, "outbox.json");
-    const res = await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken });
-    assert.deepEqual([res.status, res.json.error], [503, "not-saved"]);
-    await s.core.tick();
-    assert.equal(hits(r, "s", "n"), before, "nothing reached Nora");
-    assert.equal(s.core.store.listOutbound().length, 0, "nothing in the queue of this process either");
-    held.unblock();
-    assert.equal(new MultiplayerStore(s.dir).listOutbound().length, 0);
-    const again = await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken });
-    assert.equal(again.status, 200, "the token was kept for the retry");
-    const out = again.json.task.id as string;
-    await delivered(s, out);
-    const inbound = n.core.store.listInbound().find((t) => t.senderTaskId === out)!;
-    const hash = (await apiN.call("GET", `inbox/${inbound.id}`)).json.card.contentHash;
-    // Answer: Nora's inbox.json cannot be written.
-    const heldIn = blockFile(n, "inbox.json");
-    const ans = await apiN.call("POST", `inbox/${inbound.id}/answer`, { contentHash: hash, text: "Friday at 10." });
-    assert.deepEqual([ans.status, ans.json.error], [503, "not-saved"]);
-    assert.equal(n.core.store.getInbound(inbound.id)!.state, "received", "the state in the process went back");
-    await pump(r, s);
-    assert.notEqual(s.core.store.getOutbound(out)!.state, "answered", "Sam still sees SUBMITTED");
-    // Decline with a reason under the same block.
-    const dec = await apiN.call("POST", `inbox/${inbound.id}/decline`, { reason: "Not this week" });
-    assert.deepEqual([dec.status, dec.json.error], [503, "not-saved"]);
-    assert.equal(n.core.store.getInbound(inbound.id)!.state, "received");
-    heldIn.unblock();
-    assert.equal((await apiN.call("POST", `inbox/${inbound.id}/answer`, { contentHash: hash, text: "Friday at 10." })).status, 200);
-    const disk = new MultiplayerStore(n.dir);
-    await disk.load();
-    assert.equal(disk.getInbound(inbound.id)!.answer!.text, "Friday at 10.", "after a restart the answer is there");
-    await pump(r, s);
-    assert.equal(s.core.store.getOutbound(out)!.state, "answered");
-  } finally { await x.done(); }
-});
-
-test("a reasoned decline reads the same after a restart: the card carries the reason this Mac wrote and when it ended", async () => {
-  const x = await people();
-  const { n, s, apiN, apiS } = x;
-  try {
-    const pv = await previewTo(apiS, s, n, "Coffee at 3?");
-    const out = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
-    await delivered(s, out);
-    const inbound = n.core.store.listInbound().find((t) => t.senderTaskId === out)!;
-    assert.equal((await apiN.call("POST", `inbox/${inbound.id}/decline`, { reason: "Busy until Friday" })).status, 200);
-    const card = (await apiN.call("GET", `inbox/${inbound.id}`)).json.card;
-    assert.deepEqual([card.state, card.declineText, typeof card.decidedAt], ["declined", "Busy until Friday", "number"]);
-    const disk = new MultiplayerStore(n.dir);
-    await disk.load();
-    const back = disk.getInbound(inbound.id)!;
-    assert.deepEqual([back.state, back.declineText, back.updatedAt], ["declined", "Busy until Friday", card.decidedAt]);
-  } finally { await x.done(); }
-});
+const previewTo = async (api: PeopleApi, from: FlowNode, to: FlowNode, text: string) =>
+  (await api.call("POST", "own/preview", { to: peerAt(from, to).peerId, sid: SID_D, text })).json.preview;
+/** Accepted there (or already typed) and not finished. */
+const isOpen = (state: string) => state === "allowed" || state === "working";
+/** It left this Mac and has no end yet. */
+const isSent = (state: string) => state === "delivered" || isOpen(state);
 
 test("canceling a queued request waits for the disk: 503 not-saved holds the cancel in the process (nothing leaves), a retry saves, a restart never sends it", async () => {
   const x = await people();
@@ -377,7 +213,7 @@ test("canceling a queued request waits for the disk: 503 not-saved holds the can
   try {
     await n.core.acceptFrame({ t: "multiplayer.state", v: 1, n: 5, enabled: false, selfAddress: n.address, displayName: "N", selfLogin: n.login });
     const pv = await previewTo(apiS, s, n, "Are you there?");
-    const id = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
+    const id = (await apiS.call("POST", "own/send", { previewToken: pv.previewToken })).json.task.id as string;
     await s.core.tick();
     assert.equal(s.core.store.getOutbound(id)!.state, "waiting-for-peer");
     await n.core.acceptFrame({ t: "multiplayer.state", v: 1, n: 6, enabled: true, selfAddress: n.address, displayName: "N", selfLogin: n.login });
@@ -414,62 +250,34 @@ test("canceling a delivered question waits for the disk: on a write error 503, n
   const { r, s, n, apiN, apiS } = x;
   try {
     const pv = await previewTo(apiS, s, n, "Did the build pass?");
-    const id = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
+    const id = (await apiS.call("POST", "own/send", { previewToken: pv.previewToken })).json.task.id as string;
     await delivered(s, id);
     const inbound = n.core.store.listInbound().find((t) => t.senderTaskId === id)!;
     const before = hits(r, "s", "n");
+    // The live view may make a plain status read due at any moment; only an answered cancel counts here.
+    const cancels = () => r.rig.serve("s", "n").captured.slice(before).filter((b) => b.includes("TASK_STATE_CANCELED")).length;
     const held = blockFile(s, "outbox.json");
     const c1 = await apiS.call("POST", `outbox/${id}/cancel`, {});
     assert.deepEqual([c1.status, c1.json.error], [503, "not-saved"]);
+    s.core.runner.wake(id);
     // The queue takes a due task on its next pass (the service ticks on a timer; the rig ticks by hand).
     await s.core.tick();
     await new Promise((res) => setTimeout(res, 30));
-    assert.equal(hits(r, "s", "n") - before, 0, "nothing left Sam's Mac");
-    assert.equal((await apiN.call("GET", `inbox/${inbound.id}`)).json.card.state, "received", "Nora's question is still open");
+    assert.equal(cancels(), 0, "no cancel left Sam's Mac");
+    assert.ok(isOpen((await apiN.call("GET", `inbox/${inbound.id}`)).json.card.state), "Nora's question is still open");
     const row = (await apiS.call("GET", "outbox")).json.outbox.find((t: { id: string }) => t.id === id);
-    assert.deepEqual([row.state, "cancelSaved" in row], ["delivered", false], "Sam's row says what is on disk: still open");
+    assert.deepEqual([isOpen(row.state), "cancelSaved" in row], [true, false], "Sam's row says what is on disk: still open");
     held.unblock();
     const c2 = await apiS.call("POST", `outbox/${id}/cancel`, {});
     assert.deepEqual([c2.status, c2.json.task.state, "cancelSaved" in c2.json.task], [200, "canceling", false], "a retry saves the cancel");
     for (let i = 0; i < 5 && s.core.store.getOutbound(id)!.state !== "canceled"; i++) await s.core.tick();
     assert.equal(s.core.store.getOutbound(id)!.state, "canceled");
+    assert.ok(cancels() > 0, "the retry did send it");
     assert.equal(n.core.store.getInbound(inbound.id)!.state, "canceled", "canceled at Nora too");
     await s.core.store.flush();
     const disk = new MultiplayerStore(s.dir);
     await disk.load();
     assert.equal(disk.getOutbound(id)!.state, "canceled");
-  } finally { await x.done(); }
-});
-
-test("a cancel of a delivered question that failed to save never reaches Nora: after a restart of Sam's service both sides read it open, and it ends like any unanswered question", async () => {
-  const x = await people();
-  const { r, n, s, apiS } = x;
-  try {
-    const pv = await previewTo(apiS, s, n, "Can we move the call?");
-    const out = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
-    await delivered(s, out);
-    // "delivered" is on disk before the file is blocked (its save runs in the background).
-    await s.core.store.flush();
-    const inbound = n.core.store.listInbound().find((t) => t.senderTaskId === out)!;
-    const before = hits(r, "s", "n");
-    const held = blockFile(s, "outbox.json");
-    const c = await apiS.call("POST", `outbox/${out}/cancel`, {});
-    assert.deepEqual([c.status, c.json.error], [503, "not-saved"]);
-    await s.core.tick();
-    await new Promise((res) => setTimeout(res, 30));
-    assert.equal(hits(r, "s", "n") - before, 0, "the cancel did not leave Sam's Mac");
-    const ndisk = new MultiplayerStore(n.dir);
-    await ndisk.load();
-    assert.equal(ndisk.getInbound(inbound.id)!.state, "received", "Nora's question is open on her disk");
-    held.unblock();
-    await apiS.close(); s.flow.stop(); await s.core.close();
-    const back = await restartCore(r, s);
-    try {
-      assert.equal(back.store.getOutbound(out)!.state, "delivered", "after a restart: the state shown before the gesture");
-      for (let i = 0; i < 30; i++) { r.clock.advance(DECIDE_MS / 25); await back.tick(); await new Promise((res) => setTimeout(res, 5)); }
-      assert.equal(back.store.getOutbound(out)!.state, "expired", "it ends, never stays open for good");
-      assert.equal(n.core.store.getInbound(inbound.id)!.state, "expired", "Nora never got a cancel");
-    } finally { await back.close(); }
   } finally { await x.done(); }
 });
 
@@ -484,7 +292,7 @@ test("a cancel during the send of the same question waits for the disk too: on a
     const back = new Promise<void>((res) => { release = res; });
     client.send = async (...args: Parameters<typeof real>) => { const res = await real(...args); reached(); await back; return res; };
     const pv = await previewTo(apiS, s, n, "Still on for six?");
-    const id = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
+    const id = (await apiS.call("POST", "own/send", { previewToken: pv.previewToken })).json.task.id as string;
     await atNora;
     const inbound = n.core.store.listInbound().find((t) => t.senderTaskId === id)!;
     const held = blockFile(s, "outbox.json");
@@ -493,38 +301,15 @@ test("a cancel during the send of the same question waits for the disk too: on a
     release();
     client.send = real;
     held.unblock();
-    const before = hits(r, "s", "n");
+    let cancels = 0;
+    const realCancel = client.cancel.bind(client);
+    client.cancel = (...args: Parameters<typeof realCancel>) => { cancels++; return realCancel(...args); };
     for (let i = 0; i < 3; i++) await s.core.tick();
     await new Promise((res) => setTimeout(res, 30));
-    assert.equal(hits(r, "s", "n") - before, 0, "no cancel went out");
-    assert.equal(s.core.store.getOutbound(id)!.state, "delivered");
-    assert.equal((await apiN.call("GET", `inbox/${inbound.id}`)).json.card.state, "received");
+    assert.equal(cancels, 0, "no cancel went out");
+    assert.ok(isSent(s.core.store.getOutbound(id)!.state));
+    assert.ok(isOpen((await apiN.call("GET", `inbox/${inbound.id}`)).json.card.state));
   } finally { client.send = real; await x.done(); }
-});
-
-test("a cancel that is being written while the question moves on (a poll reads Seen) is decided again on the new state: 200, never a 409 for the person", async () => {
-  const x = await people();
-  const { n, s, apiS } = x;
-  try {
-    const pv = await previewTo(apiS, s, n, "Is the demo at three?");
-    const id = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
-    await delivered(s, id);
-    const inbound = n.core.store.listInbound().find((t) => t.senderTaskId === id)!;
-    const file = (s.core.store as unknown as { outboxFile: { commit(snap: () => unknown, w?: () => void): Promise<void> } }).outboxFile;
-    const real = file.commit.bind(file);
-    let first = true;
-    file.commit = (snap, w) => {
-      if (!first) return real(snap, w);
-      first = false;
-      return real(() => { const data = snap(); s.core.store.updateOutbound(id, { state: "seen" }); return data; }, w);
-    };
-    const c = await apiS.call("POST", `outbox/${id}/cancel`, {});
-    file.commit = real;
-    assert.deepEqual([c.status, c.json.task?.state, c.json.task?.stop], [200, "canceling", "cancel-requested"]);
-    for (let i = 0; i < 5 && s.core.store.getOutbound(id)!.state !== "canceled"; i++) await s.core.tick();
-    assert.equal(s.core.store.getOutbound(id)!.state, "canceled");
-    assert.equal(n.core.store.getInbound(inbound.id)!.state, "canceled");
-  } finally { await x.done(); }
 });
 
 test("a cancel the other side reports for a question Sam still has open ends it canceled at Sam (it never stays open)", async () => {
@@ -532,7 +317,7 @@ test("a cancel the other side reports for a question Sam still has open ends it 
   const { r, n, s, apiS } = x;
   try {
     const pv = await previewTo(apiS, s, n, "Are we still on?");
-    const out = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
+    const out = (await apiS.call("POST", "own/send", { previewToken: pv.previewToken })).json.task.id as string;
     await delivered(s, out);
     const inbound = n.core.store.listInbound().find((t) => t.senderTaskId === out)!;
     const remote = s.core.store.getOutbound(out)!.remoteTaskId!;
@@ -540,34 +325,14 @@ test("a cancel the other side reports for a question Sam still has open ends it 
     const res = await s.core.client.cancel(n.address, n.core.signer.publicJwk(), remote);
     assert.equal(res.kind, "ok", JSON.stringify(res));
     assert.equal(n.core.store.getInbound(inbound.id)!.state, "canceled");
-    assert.equal(s.core.store.getOutbound(out)!.state, "delivered");
+    assert.ok(isSent(s.core.store.getOutbound(out)!.state));
     await pump(r, s);
     const t = s.core.store.getOutbound(out)!;
-    assert.deepEqual([t.state, t.stop], ["canceled", "queue-canceled"]);
+    assert.deepEqual([t.state, t.stop], ["canceled", "interrupt-confirmed"]);
   } finally { await x.done(); }
 });
 
-test("a cancel the other side reports for a question Sam reads as seen ends it canceled at Sam too", async () => {
-  const x = await people();
-  const { r, n, s, apiN, apiS } = x;
-  try {
-    const pv = await previewTo(apiS, s, n, "Are we still on for the review?");
-    const out = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
-    await delivered(s, out);
-    const inbound = n.core.store.listInbound().find((t) => t.senderTaskId === out)!;
-    // Nora opened the card before the cancel reached her.
-    assert.equal((await apiN.call("POST", `inbox/${inbound.id}/seen`, {})).status, 200);
-    await pump(r, s);
-    assert.equal(s.core.store.getOutbound(out)!.state, "seen");
-    const res = await s.core.client.cancel(n.address, n.core.signer.publicJwk(), s.core.store.getOutbound(out)!.remoteTaskId!);
-    assert.equal(res.kind, "ok", JSON.stringify(res));
-    assert.equal(s.core.store.getOutbound(out)!.state, "seen");
-    await pump(r, s);
-    assert.equal(s.core.store.getOutbound(out)!.state, "canceled");
-  } finally { await x.done(); }
-});
-
-test("turning acceptRequests on counts only once on disk: 503 not-saved leaves it off in the process and after a restart, Sam is still refused, a retry is 200", async () => {
+test("turning acceptRequests on counts only once on disk: 503 not-saved leaves it off in the process and after a restart, a retry is 200", async () => {
   const x = await people();
   const { r, n, s, apiN, apiS } = x;
   try {
@@ -577,13 +342,6 @@ test("turning acceptRequests on counts only once on disk: 503 not-saved leaves i
     assert.deepEqual([on.status, on.json.error], [503, "not-saved"]);
     assert.equal(n.core.store.config().acceptRequests, false, "nothing raised in the process");
     assert.equal((await apiN.call("GET", "status")).json.acceptRequests, false);
-    // Sam's question is still refused by the gate.
-    const pv = await previewTo(apiS, s, n, "Coffee?");
-    const id = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
-    await s.core.tick();
-    const t = s.core.store.getOutbound(id)!;
-    assert.deepEqual([t.state, t.heldReason], ["held", "not-accepting"]);
-    assert.equal(n.core.store.listInbound().length, 0);
     held.unblock();
     await n.core.store.flush();
     const disk = new MultiplayerStore(n.dir);
@@ -668,10 +426,10 @@ test("a cancel while the send is on the way cancels the request at Nora too: Sam
     // Nora's entrance answers, but the answer reaches Sam only after he pressed cancel.
     client.send = async (...args: Parameters<typeof real>) => { const res = await real(...args); reached(); await back; return res; };
     const pv = await previewTo(apiS, s, n, "Still on for six?");
-    const id = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
+    const id = (await apiS.call("POST", "own/send", { previewToken: pv.previewToken })).json.task.id as string;
     await atNora;
     const inbound = n.core.store.listInbound().find((t) => t.senderTaskId === id)!;
-    assert.equal(inbound.state, "received", "Nora already has the question");
+    assert.ok(isOpen(inbound.state), "Nora already has the question");
     const c = await apiS.call("POST", `outbox/${id}/cancel`, {});
     assert.equal(c.status, 200);
     release();
@@ -684,7 +442,7 @@ test("a cancel while the send is on the way cancels the request at Nora too: Sam
   } finally { await x.done(); }
 });
 
-test("the send reached Nora but its answer was lost, and Sam cancels before the retry: the cancel reaches Nora, her answer after it is refused", async () => {
+test("the send reached Nora but its answer was lost, and Sam cancels before the retry: the cancel reaches Nora", async () => {
   const x = await people();
   const { r, n, s, apiN, apiS } = x;
   const client = s.core.client;
@@ -698,12 +456,12 @@ test("the send reached Nora but its answer was lost, and Sam cancels before the 
       return { kind: "network", why: "timeout" };
     };
     const pv = await previewTo(apiS, s, n, "Lunch at noon?");
-    const out = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
+    const out = (await apiS.call("POST", "own/send", { previewToken: pv.previewToken })).json.task.id as string;
     for (let i = 0; i < 3; i++) { await s.core.tick(); await new Promise((res) => setTimeout(res, 10)); }
     const o = s.core.store.getOutbound(out)!;
     assert.deepEqual([o.state, o.remoteTaskId], ["waiting-for-peer", null], "Sam does not know Nora's task");
     const inbound = n.core.store.listInbound().find((t) => t.senderTaskId === out)!;
-    assert.equal(inbound.state, "received", "Nora stored it");
+    assert.ok(isOpen(inbound.state), "Nora stored it");
     const c = await apiS.call("POST", `outbox/${out}/cancel`, {});
     assert.deepEqual([c.status, c.json.task.state], [200, "canceling"], "it may be at Nora, so it is canceled there too");
     for (let i = 0; i < 3; i++) { r.clock.advance(20_000); await s.core.tick(); await new Promise((res) => setTimeout(res, 5)); }
@@ -711,13 +469,10 @@ test("the send reached Nora but its answer was lost, and Sam cancels before the 
     assert.deepEqual([after.state, after.remoteTaskId], ["canceled", inbound.id]);
     assert.equal(n.core.store.getInbound(inbound.id)!.state, "canceled", "Nora's question is closed too");
     assert.equal(n.core.store.listInbound().filter((t) => t.senderTaskId === out).length, 1, "no second question at Nora");
-    const card = (await apiN.call("GET", `inbox/${inbound.id}`)).json.card;
-    const ans = await apiN.call("POST", `inbox/${inbound.id}/answer`, { contentHash: card.contentHash, text: "Yes, noon works" });
-    assert.equal(ans.status, 409, "an answer after the cancel is refused");
   } finally { client.send = real; await x.done(); }
 });
 
-test("a cancel while the send is on the way, and that send then times out although Nora stored it: Nora's question ends canceled, her answer is refused", async () => {
+test("a cancel while the send is on the way, and that send then times out although Nora stored it: Nora's question ends canceled", async () => {
   const x = await people();
   const { n, s, apiN, apiS } = x;
   const client = s.core.client;
@@ -728,7 +483,7 @@ test("a cancel while the send is on the way, and that send then times out althou
     const back = new Promise<void>((res) => { release = res; });
     client.send = async (...args: Parameters<typeof real>) => { await real(...args); reached(); await back; return { kind: "network", why: "timeout" }; };
     const pv = await previewTo(apiS, s, n, "Still on for six?");
-    const id = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
+    const id = (await apiS.call("POST", "own/send", { previewToken: pv.previewToken })).json.task.id as string;
     await atNora;
     const inbound = n.core.store.listInbound().find((t) => t.senderTaskId === id)!;
     const c = await apiS.call("POST", `outbox/${id}/cancel`, {});
@@ -739,9 +494,6 @@ test("a cancel while the send is on the way, and that send then times out althou
     const out = s.core.store.getOutbound(id)!;
     assert.deepEqual([out.state, out.remoteTaskId], ["canceled", inbound.id], "Sam found Nora's task and canceled it there");
     assert.equal(n.core.store.getInbound(inbound.id)!.state, "canceled");
-    const card = (await apiN.call("GET", `inbox/${inbound.id}`)).json.card;
-    const ans = await apiN.call("POST", `inbox/${inbound.id}/answer`, { contentHash: card.contentHash, text: "Yes, six." });
-    assert.equal(ans.status, 409);
   } finally { client.send = real; await x.done(); }
 });
 
@@ -752,9 +504,9 @@ test("a send whose answer was lost but which never reached Nora, then a cancel: 
   const real = client.send.bind(client);
   try {
     let told = 0;
-    const events = (n.core as unknown as { events: { onInbound: ((t: unknown) => void) | null } }).events;
-    const prev = events.onInbound;
-    events.onInbound = (t) => { told++; prev?.(t); };
+    const events = (n.core as unknown as { events: { onOwnPrompt: ((t: unknown) => void) | null } }).events;
+    const prev = events.onOwnPrompt;
+    events.onOwnPrompt = (t) => { told++; prev?.(t); };
     // Connected, then nothing came back, and nothing was stored there either.
     let lose = true;
     client.send = async (...args: Parameters<typeof real>) => {
@@ -763,7 +515,7 @@ test("a send whose answer was lost but which never reached Nora, then a cancel: 
       return { kind: "network", why: "timeout" };
     };
     const pv = await previewTo(apiS, s, n, "Dinner on Friday?");
-    const out = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
+    const out = (await apiS.call("POST", "own/send", { previewToken: pv.previewToken })).json.task.id as string;
     await s.core.tick();
     assert.equal(s.core.store.getOutbound(out)!.state, "waiting-for-peer");
     const before = hits(r, "s", "n");
@@ -775,110 +527,6 @@ test("a send whose answer was lost but which never reached Nora, then a cancel: 
     assert.equal(hits(r, "s", "n") - before, 1, "one question to Nora's Mac");
     assert.equal(n.core.store.listInbound().length, 0, "the question asked for its task and created none");
     assert.equal(told, 0, "Nora was never told about it");
-  } finally { client.send = real; await x.done(); }
-});
-
-test("a cancel after a lost answer, while Nora's Mac does not answer: it asks again and ends canceled, unconfirmed, once her copy has run out", async () => {
-  const x = await people();
-  const { r, n, s, apiS } = x;
-  const client = s.core.client;
-  const real = client.send.bind(client);
-  try {
-    let lose = true;
-    client.send = async (...args: Parameters<typeof real>) => {
-      const res = await real(...args);
-      if (!lose) return res;
-      lose = false;
-      return { kind: "network", why: "dropped" };
-    };
-    const pv = await previewTo(apiS, s, n, "Did you get the keys?");
-    const out = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
-    await s.core.tick();
-    const inbound = n.core.store.listInbound().find((t) => t.senderTaskId === out)!;
-    let asked = 0;
-    client.send = async () => { asked++; return { kind: "network", why: "connect" }; };
-    assert.equal((await apiS.call("POST", `outbox/${out}/cancel`, {})).json.task.state, "canceling");
-    for (let i = 0; i < 5; i++) { r.clock.advance(60_000); await s.core.tick(); }
-    assert.equal(s.core.store.getOutbound(out)!.state, "canceling", "still asking while her copy may be open");
-    // Her copy waits 24 h for her: still asked just before that.
-    r.clock.advance(DECIDE_MS - 7 * 60_000);
-    await s.core.tick();
-    assert.equal(s.core.store.getOutbound(out)!.state, "canceling", "still asking at 23 h 58 min");
-    for (let i = 0; i < 8; i++) { r.clock.advance(60_000); await s.core.tick(); }
-    const t = s.core.store.getOutbound(out)!;
-    assert.deepEqual([t.state, t.stop], ["canceled", "cancel-unconfirmed"]);
-    assert.ok(asked >= 2, `asked again (${asked})`);
-    assert.equal((await apiS.call("GET", `outbox/${out}`)).json.task.stop, "cancel-unconfirmed");
-    assert.equal(n.core.handler.expireIfDue(n.core.store.getInbound(inbound.id)!).state, "expired", "Nora's copy ran out meanwhile");
-  } finally { client.send = real; await x.done(); }
-});
-
-test("the send reached Nora but its answer was lost, Nora answered, Sam's Mac slept a day: when it wakes and Nora's Mac is back, Sam reads her answer, never \"expired\"", async () => {
-  const x = await people();
-  const { r, n, s, apiN, apiS } = x;
-  const client = s.core.client;
-  const real = client.send.bind(client);
-  try {
-    let lose = true;
-    client.send = async (...args: Parameters<typeof real>) => {
-      const res = await real(...args);
-      if (!lose) return res;
-      lose = false;
-      return { kind: "network", why: "timeout" };
-    };
-    const pv = await previewTo(apiS, s, n, "Are the slides ready?");
-    const out = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
-    await s.core.tick();
-    assert.deepEqual([s.core.store.getOutbound(out)!.state, s.core.store.getOutbound(out)!.remoteTaskId], ["waiting-for-peer", null]);
-    // From here on Sam's Mac connects nowhere (the lid is closed).
-    client.send = async () => ({ kind: "network", why: "connect" });
-    const inbound = n.core.store.listInbound().find((t) => t.senderTaskId === out)!;
-    const hash = (await apiN.call("GET", `inbox/${inbound.id}`)).json.card.contentHash;
-    const ans = await apiN.call("POST", `inbox/${inbound.id}/answer`, { contentHash: hash, text: "Yes, in the shared folder." });
-    assert.deepEqual([ans.status, n.core.store.getInbound(inbound.id)!.state], [200, "answered"], "Nora answered");
-    r.clock.advance(OUTBOX_TTL_MS + 60_000);
-    client.send = real;
-    await s.core.tick();
-    const t = s.core.store.getOutbound(out)!;
-    assert.deepEqual([t.state, t.remoteTaskId, t.answer?.text], ["answered", inbound.id, "Yes, in the shared folder."], "Sam asked Nora's Mac before ending it");
-    assert.equal(n.core.store.listInbound().filter((x) => x.senderTaskId === out).length, 1, "no second question at Nora");
-  } finally { client.send = real; await x.done(); }
-});
-
-test("a send whose answer was lost, then a day without contact: it expires as \"may have reached\"; one Nora's Mac never got expires as never reached", async () => {
-  const x = await people();
-  const { r, n, s, apiS } = x;
-  const client = s.core.client;
-  const real = client.send.bind(client);
-  try {
-    const REACHED = "Is the gate code still the same?", NEVER = "Did the parcel come?";
-    const quote = (args: Parameters<typeof real>) => (args[2] as { message: { parts: { text?: string }[] } }).message.parts[0]!.text;
-    // Both sends connect and their answers are lost; only the first one was stored at Nora.
-    client.send = async (...args: Parameters<typeof real>) => {
-      if (quote(args) === REACHED) await real(...args);
-      return { kind: "network", why: "timeout" };
-    };
-    const ask = async (q: string) =>
-      (await apiS.call("POST", "outbox/send", { previewToken: (await previewTo(apiS, s, n, q)).previewToken })).json.task.id as string;
-    const reachedId = await ask(REACHED);
-    const neverId = await ask(NEVER);
-    await s.core.tick();
-    assert.deepEqual(n.core.store.listInbound().map((t) => t.senderTaskId), [reachedId]);
-    assert.ok(s.core.store.getOutbound(reachedId)!.mayHaveReachedAt && s.core.store.getOutbound(neverId)!.mayHaveReachedAt);
-    // A day later: Nora's Mac does not answer for the first one, and answers (nothing here) for the second.
-    const probed: string[] = [];
-    client.send = async (...args: Parameters<typeof real>) => {
-      probed.push(quote(args)!);
-      return quote(args) === NEVER ? real(...args) : { kind: "network", why: "connect" };
-    };
-    r.clock.advance(OUTBOX_TTL_MS + 60_000);
-    await s.core.tick();
-    assert.deepEqual(probed.sort(), [REACHED, NEVER].sort(), "each one asked Nora's Mac once before it ended");
-    const reached = (await apiS.call("GET", `outbox/${reachedId}`)).json.task;
-    assert.deepEqual([reached.state, reached.side], ["expired", { label: "Expired", reason: "may-have-reached" }]);
-    const never = (await apiS.call("GET", `outbox/${neverId}`)).json.task;
-    assert.deepEqual([never.state, never.side], ["expired", { label: "Expired", reason: null }], "Nora's Mac has nothing: never reached");
-    assert.equal(n.core.store.listInbound().length, 1, "the question created nothing at Nora");
   } finally { client.send = real; await x.done(); }
 });
 
@@ -964,57 +612,6 @@ test("own Macs: a prompt whose answer was lost, and the other Mac silent since: 
   } finally { client.send = real; await api.close(); await r.close(); }
 });
 
-test("\"seen\" reaches Sam only once on disk: 503 not-saved leaves the request unseen on both sides, a retry is 200 and Sam reads Seen", async () => {
-  const x = await people();
-  const { r, n, s, apiN, apiS } = x;
-  try {
-    const pv = await previewTo(apiS, s, n, "Lunch on Friday?");
-    const out = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
-    await delivered(s, out);
-    const inbound = n.core.store.listInbound().find((t) => t.senderTaskId === out)!;
-    const held = blockFile(n, "inbox.json");
-    const res = await apiN.call("POST", `inbox/${inbound.id}/seen`, {});
-    assert.deepEqual([res.status, res.json.error], [503, "not-saved"]);
-    assert.equal(n.core.store.getInbound(inbound.id)!.seenAt, null, "not marked in the process");
-    await pump(r, s);
-    assert.equal(s.core.store.getOutbound(out)!.state, "delivered", "Sam does not read Seen");
-    held.unblock();
-    assert.equal((await apiN.call("POST", `inbox/${inbound.id}/seen`, {})).status, 200);
-    await pump(r, s);
-    assert.equal(s.core.store.getOutbound(out)!.state, "seen");
-  } finally { await x.done(); }
-});
-
-test("the mark that Sam read the answer counts only once on disk: with inbox.json blocked Nora's task stays without it, in the process and after a restart", async () => {
-  const x = await people();
-  const { r, n, s, apiN, apiS } = x;
-  try {
-    const pv = await previewTo(apiS, s, n, "Which floor?");
-    const out = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
-    await delivered(s, out);
-    const inbound = n.core.store.listInbound().find((t) => t.senderTaskId === out)!;
-    const hash = (await apiN.call("GET", `inbox/${inbound.id}`)).json.card.contentHash;
-    assert.equal((await apiN.call("POST", `inbox/${inbound.id}/answer`, { contentHash: hash, text: "Third." })).status, 200);
-    const held = blockFile(n, "inbox.json");
-    await pump(r, s);
-    assert.equal(s.core.store.getOutbound(out)!.state, "answered");
-    assert.equal(n.core.store.getInbound(inbound.id)!.answerReadAt ?? null, null, "Nora's screen does not say delivered");
-    assert.equal((await apiN.call("GET", `inbox/${inbound.id}`)).json.card.answerReadAt, null);
-    held.unblock();
-    await n.core.store.flush();
-    const disk = new MultiplayerStore(n.dir);
-    await disk.load();
-    assert.equal(disk.getInbound(inbound.id)!.answerReadAt ?? null, null);
-    // The next read records it once the disk takes it.
-    const again = await s.core.client.get(n.address, n.core.signer.publicJwk(), s.core.store.getOutbound(out)!.remoteTaskId!);
-    assert.equal(again.kind, "ok");
-    assert.equal(typeof n.core.store.getInbound(inbound.id)!.answerReadAt, "number");
-    const disk2 = new MultiplayerStore(n.dir);
-    await disk2.load();
-    assert.equal(typeof disk2.getInbound(inbound.id)!.answerReadAt, "number");
-  } finally { await x.done(); }
-});
-
 test("a pinned key that proves alive restores the pair only once on disk: with peers.json blocked the request gets 503, nothing is created, the pair stays key-changed", async () => {
   const x = await people();
   const { r, n, s, apiS } = x;
@@ -1024,7 +621,7 @@ test("a pinned key that proves alive restores the pair only once on disk: with p
     await n.core.trust.flush();
     const held = blockFile(n, "peers.json");
     const pv = await previewTo(apiS, s, n, "Are we still paired?");
-    const id = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
+    const id = (await apiS.call("POST", "own/send", { previewToken: pv.previewToken })).json.task.id as string;
     await s.core.tick();
     assert.equal(s.core.store.getOutbound(id)!.state, "waiting-for-peer", "503 is a network error for Sam: retry");
     assert.equal(n.core.trust.byId(ps.peerId)!.state, "key-changed", "not restored in the process");
@@ -1032,7 +629,7 @@ test("a pinned key that proves alive restores the pair only once on disk: with p
     held.unblock();
     r.clock.advance(60_000);
     await delivered(s, id);
-    assert.equal(s.core.store.getOutbound(id)!.state, "delivered");
+    assert.deepEqual([s.core.store.getOutbound(id)!.state, s.core.store.getOutbound(id)!.failReason], ["failed", "own-off"], "the key change took the role with it");
     assert.equal(n.core.trust.byId(ps.peerId)!.state, "active");
     const disk = new FileTrustStore(n.dir, r.clock.now);
     await disk.load();
@@ -1040,7 +637,7 @@ test("a pinned key that proves alive restores the pair only once on disk: with p
   } finally { await x.done(); }
 });
 
-test("own Macs: the agent's answer reaches the other Mac only once on disk; stop and stop-sharing answer 200 only once on disk", { timeout: 30_000 }, async () => {
+test("own Macs: the agent's answer reaches the other Mac only once on disk; a stop answers 200 only once on disk", { timeout: 30_000 }, async () => {
   const r = await ownRig();
   const { a, d } = r.n;
   const api = await routesOf(r, d);
@@ -1086,22 +683,18 @@ test("own Macs: the agent's answer reaches the other Mac only once on disk; stop
     await disk.load();
     assert.equal(disk.getInbound(t1.inbound.id)!.answer!.text, "All green.");
 
-    // 2. Stop sharing, then stop: the change holds at once, 200 only once on disk.
+    // 2. Stop: the change holds at once, 200 only once on disk.
     const t2 = await sendOwn("long job");
     assert.equal(d.core.store.getInbound(t2.inbound.id)!.state, "working");
     const held2 = blockFile(d, "inbox.json");
-    const sh = await api.call("POST", `inbox/${t2.inbound.id}/stop-sharing`, {});
-    assert.deepEqual([sh.status, sh.json?.error], [503, "not-saved"]);
-    assert.equal(d.core.store.getInbound(t2.inbound.id)!.live, "stopped", "the stop holds in the process");
     const st = await api.call("POST", `inbox/${t2.inbound.id}/stop`, {});
     assert.deepEqual([st.status, st.json?.error], [503, "not-saved"]);
     assert.equal(d.core.store.getInbound(t2.inbound.id)!.state, "declined", "the stop holds in the process");
     held2.unblock();
-    assert.equal((await api.call("POST", `inbox/${t2.inbound.id}/stop-sharing`, {})).status, 409, "finished: nothing more to stop");
     assert.equal((await api.call("POST", `inbox/${t2.inbound.id}/stop`, {})).status, 200, "a retry saves");
     const disk2 = new MultiplayerStore(d.dir);
     await disk2.load();
-    assert.deepEqual([disk2.getInbound(t2.inbound.id)!.state, disk2.getInbound(t2.inbound.id)!.live], ["declined", "stopped"]);
+    assert.equal(disk2.getInbound(t2.inbound.id)!.state, "declined");
   } finally { await api.close(); await r.close(); }
 });
 
@@ -1133,7 +726,7 @@ test("the entrance confirms a request and an answer to our invite only once on d
   try {
     const held = blockFile(n, "inbox.json");
     const pv = await previewTo(apiS, s, n, "Lunch?");
-    const id = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
+    const id = (await apiS.call("POST", "own/send", { previewToken: pv.previewToken })).json.task.id as string;
     await s.core.tick();
     assert.equal(s.core.store.getOutbound(id)!.state, "waiting-for-peer", "503 is a network error for Sam: retry");
     assert.equal(n.core.store.listInbound().length, 0);
@@ -1141,7 +734,7 @@ test("the entrance confirms a request and an answer to our invite only once on d
     assert.equal(new MultiplayerStore(n.dir).listInbound().length, 0);
     r.clock.advance(60_000);
     await delivered(s, id);
-    assert.equal(s.core.store.getOutbound(id)!.state, "delivered");
+    assert.ok(isSent(s.core.store.getOutbound(id)!.state));
     assert.equal(n.core.store.listInbound().filter((t) => t.senderTaskId === id).length, 1, "one task for the same message id");
   } finally { await x.done(); }
 });
@@ -1211,7 +804,7 @@ test("confirm-key and resume count only once on disk: 503 not-saved, the gate ke
     assert.deepEqual([res.status, res.json.error], [503, "not-saved"]);
     assert.equal(n.core.trust.byId(ps.peerId)!.state, "paused", "not resumed in the process");
     const pv = await previewTo(apiS, s, n, "Back?");
-    const id = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
+    const id = (await apiS.call("POST", "own/send", { previewToken: pv.previewToken })).json.task.id as string;
     await s.core.tick();
     assert.deepEqual([s.core.store.getOutbound(id)!.state, s.core.store.getOutbound(id)!.heldReason], ["held", "paused"]);
     held.unblock();
@@ -1250,12 +843,12 @@ test("comparing the code at the inviting side counts only once on disk: 503 not-
     const out = peerAt(n, s);
     assert.equal(out.state, "unconfirmed");
     const pv = await previewTo(apiS, s, n, "Coffee at ten?");
-    const id = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
+    const id = (await apiS.call("POST", "own/send", { previewToken: pv.previewToken })).json.task.id as string;
     await s.core.tick();
     assert.deepEqual([s.core.store.getOutbound(id)!.state, s.core.store.getOutbound(id)!.heldReason], ["held", "not-confirmed"]);
     // Nothing goes from Nora to Sam yet, and a key other than the one she compared is refused.
-    const pvN = await apiN.call("POST", "outbox/preview", { to: out.peerId, kind: "ask-person", quote: "Hello?" });
-    assert.deepEqual([pvN.status, pvN.json.error], [409, "not-confirmed"]);
+    const pvN = await apiN.call("POST", "own/preview", { to: out.peerId, sid: SID_D, text: "Hello?" });
+    assert.deepEqual([pvN.status, pvN.json.error], [409, "not-active"]);
     const wrong = await apiN.call("POST", "peers/confirm", { peerId: out.peerId, keyId: n.core.signer.keyId() });
     assert.deepEqual([wrong.status, wrong.json.error], [409, "key-mismatch"]);
     assert.equal(peerAt(n, s).state, "unconfirmed");
@@ -1275,6 +868,8 @@ test("comparing the code at the inviting side counts only once on disk: 503 not-
     assert.equal(disk.byId(out.peerId)!.state, "unconfirmed", "after a restart: still unconfirmed");
     const again = await apiN.call("POST", "peers/confirm", { peerId: out.peerId, keyId: out.keyId });
     assert.deepEqual([again.status, again.json.peer.state], [200, "active"]);
+    await giveOwn(r, n, s);
+    n.host.addSession({ sid: SID_D, name: "api" });
     r.clock.advance(5 * 60_000);
     await delivered(s, id);
     assert.equal(n.core.store.listInbound().filter((t) => t.senderTaskId === id).length, 1, "the held question arrives once confirmed");
@@ -1287,7 +882,7 @@ test("a removal whose inbox.json write failed still closes the pair's requests a
   let back: MultiplayerCore | null = null;
   try {
     const pv = await previewTo(apiS, s, n, "Still on for Friday?");
-    const id = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
+    const id = (await apiS.call("POST", "own/send", { previewToken: pv.previewToken })).json.task.id as string;
     await delivered(s, id);
     const inbound = n.core.store.listInbound().find((t) => t.senderTaskId === id)!;
     const held = blockFile(n, "inbox.json");
@@ -1296,71 +891,37 @@ test("a removal whose inbox.json write failed still closes the pair's requests a
     held.unblock();
     const disk = new MultiplayerStore(n.dir);
     await disk.load();
-    assert.equal(disk.getInbound(inbound.id)!.state, "received", "inbox.json still holds the open request");
+    assert.ok(isOpen(disk.getInbound(inbound.id)!.state), "inbox.json still holds the open request");
     await apiN.close();
     n.flow.stop();
     await n.core.close();
     back = await restartCore(r, n);
-    assert.deepEqual([back.store.getInbound(inbound.id)!.state, back.store.getInbound(inbound.id)!.reason], ["declined", "pair-removed"]);
+    assert.deepEqual([back.store.getInbound(inbound.id)!.state, back.store.getInbound(inbound.id)!.reason], ["failed", "pair-removed"]);
   } finally { await back?.close(); await apiS.close(); await r.close(); }
 });
 
 test("an answer is shown to the sender only once outbox.json holds it; on a write error the task stays and is read again; a restart keeps the text", async () => {
   const x = await people();
-  const { r, n, s, apiN, apiS } = x;
+  const { r, n, s, apiS } = x;
   try {
     const pv = await previewTo(apiS, s, n, "Which room?");
-    const out = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
+    const out = (await apiS.call("POST", "own/send", { previewToken: pv.previewToken })).json.task.id as string;
     await delivered(s, out);
     const inbound = n.core.store.listInbound().find((t) => t.senderTaskId === out)!;
-    const hash = (await apiN.call("GET", `inbox/${inbound.id}`)).json.card.contentHash;
-    assert.equal((await apiN.call("POST", `inbox/${inbound.id}/answer`, { contentHash: hash, text: "Room 4." })).status, 200);
-    const updates: string[] = [];
-    const prev = s.core.events.onOutboundUpdate;
-    s.core.events.onOutboundUpdate = (t) => { if (t.answer) updates.push(t.answer.text); prev?.(t); };
+    await settle(n, s);
+    n.host.reply(SID_D, "Room 4.");
+    n.host.stop(SID_D);
+    await settle(n, s);
+    assert.equal(n.core.store.getInbound(inbound.id)!.state, "answered");
     const held = blockFile(s, "outbox.json");
     await pump(r, s);
     assert.notEqual(s.core.store.getOutbound(out)!.state, "answered", "not shown as answered");
-    assert.equal(updates.length, 0, "no update with the answer");
     held.unblock();
     await pump(r, s);
     assert.equal(s.core.store.getOutbound(out)!.state, "answered");
-    assert.deepEqual(updates, ["Room 4."]);
     const disk = new MultiplayerStore(s.dir);
     await disk.load();
     assert.equal(disk.getOutbound(out)!.answer!.text, "Room 4.");
-  } finally { await x.done(); }
-});
-
-test("two quick answers to one request: one is saved and reported 200, the other is refused before any write; a restart reads exactly the 200 text", async () => {
-  const x = await people();
-  const { r, n, s, apiN, apiS } = x;
-  try {
-    const pv = await previewTo(apiS, s, n, "Which day?");
-    const out = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
-    await delivered(s, out);
-    const inbound = n.core.store.listInbound().find((t) => t.senderTaskId === out)!;
-    const hash = (await apiN.call("GET", `inbox/${inbound.id}`)).json.card.contentHash;
-    // The two commits may write; every write after them fails (a background repair would never land).
-    const file = (n.core.store as unknown as { inboxFile: { commit(s: () => unknown, w?: () => void): Promise<void> } }).inboxFile;
-    const real = file.commit.bind(file);
-    let left = 2;
-    file.commit = (snap, w) => (left-- > 0 ? real(snap, w) : Promise.reject(Object.assign(new Error("blocked"), { code: "EACCES" })));
-    const texts = ["Monday.", "Tuesday."];
-    const res = await Promise.all(texts.map((text) => apiN.call("POST", `inbox/${inbound.id}/answer`, { contentHash: hash, text })));
-    await new Promise((d) => setTimeout(d, 30));
-    file.commit = real;
-    const ok = res.findIndex((x2) => x2.status === 200);
-    assert.ok(ok >= 0, JSON.stringify(res.map((x2) => [x2.status, x2.json?.error])));
-    const other = res[1 - ok];
-    assert.equal(other.status, 409);
-    assert.ok(["in-progress", "state-changed"].includes(other.json.error), other.json.error);
-    assert.equal(n.core.store.getInbound(inbound.id)!.answer!.text, texts[ok]);
-    const disk = new MultiplayerStore(n.dir);
-    await disk.load();
-    assert.equal(disk.getInbound(inbound.id)!.answer!.text, texts[ok], "after a restart: the text reported as saved, never the refused one");
-    await pump(r, s);
-    assert.equal(s.core.store.getOutbound(out)!.answer!.text, texts[ok], "Sam reads the text Nora was told was saved");
   } finally { await x.done(); }
 });
 
@@ -1369,7 +930,7 @@ test("a cancel from the sender is confirmed only once on disk: 503 not-saved (un
   const { r, n, s, apiS } = x;
   try {
     const pv = await previewTo(apiS, s, n, "Can we move the call?");
-    const out = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
+    const out = (await apiS.call("POST", "own/send", { previewToken: pv.previewToken })).json.task.id as string;
     await delivered(s, out);
     const inbound = n.core.store.listInbound().find((t) => t.senderTaskId === out)!;
     const remote = s.core.store.getOutbound(out)!.remoteTaskId!;
@@ -1381,11 +942,11 @@ test("a cancel from the sender is confirmed only once on disk: 503 not-saved (un
     const res = await s.core.client.cancel(n.address, n.core.signer.publicJwk(), remote);
     assert.equal(res.kind === "ok", false, JSON.stringify(res));
     assert.deepEqual(seen.at(-1), { status: 503, signed: false, body: "{\"error\":\"not-saved\"}" });
-    assert.equal(n.core.store.getInbound(inbound.id)!.state, "received", "the process did not take the cancel either");
+    assert.ok(isOpen(n.core.store.getInbound(inbound.id)!.state), "the process did not take the cancel either");
     held.unblock();
     const disk = new MultiplayerStore(n.dir);
     await disk.load();
-    assert.equal(disk.getInbound(inbound.id)!.state, "received", "after a restart: still received");
+    assert.ok(isOpen(disk.getInbound(inbound.id)!.state), "after a restart: still received");
     const again = await s.core.client.cancel(n.address, n.core.signer.publicJwk(), remote);
     serve.mutateResponse = null;
     assert.equal(again.kind, "ok", JSON.stringify(again));
@@ -1406,9 +967,9 @@ test("a question canceled while the queue pass waits on the network for an earli
   try {
     await n.core.acceptFrame({ t: "multiplayer.state", v: 1, n: 5, enabled: false, selfAddress: n.address, displayName: "N", selfLogin: n.login });
     const p1 = await previewTo(apiS, s, n, "First question");
-    const id1 = (await apiS.call("POST", "outbox/send", { previewToken: p1.previewToken })).json.task.id as string;
+    const id1 = (await apiS.call("POST", "own/send", { previewToken: p1.previewToken })).json.task.id as string;
     const p2 = await previewTo(apiS, s, n, "Second question, to be canceled");
-    const id2 = (await apiS.call("POST", "outbox/send", { previewToken: p2.previewToken })).json.task.id as string;
+    const id2 = (await apiS.call("POST", "own/send", { previewToken: p2.previewToken })).json.task.id as string;
     await s.core.tick();
     assert.deepEqual([s.core.store.getOutbound(id1)!.state, s.core.store.getOutbound(id2)!.state], ["waiting-for-peer", "waiting-for-peer"]);
     await n.core.acceptFrame({ t: "multiplayer.state", v: 1, n: 6, enabled: true, selfAddress: n.address, displayName: "N", selfLogin: n.login });
@@ -1427,35 +988,6 @@ test("a question canceled while the queue pass waits on the network for an earli
     assert.deepEqual(n.core.store.listInbound().map((t) => t.quote), ["First question"], "a canceled question never reaches Nora");
     assert.deepEqual([s.core.store.getOutbound(id2)!.state, s.core.store.getOutbound(id2)!.remoteTaskId], ["canceled", null]);
   } finally { client.send = orig; await x.done(); }
-});
-
-test("a decline without a reason on a write error: 503, the card stays open, Sam never reads Declined, a retry saves and a restart keeps it", async () => {
-  const x = await people();
-  const { r, n, s, apiN, apiS } = x;
-  try {
-    const pv = await previewTo(apiS, s, n, "Lunch at noon?");
-    const out = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
-    await delivered(s, out);
-    const inbound = n.core.store.listInbound().find((t) => t.senderTaskId === out)!;
-    const held = blockFile(n, "inbox.json");
-    const d = await apiN.call("POST", `inbox/${inbound.id}/decline`, {});
-    assert.deepEqual([d.status, d.json.error], [503, "not-saved"]);
-    assert.equal((await apiN.call("GET", `inbox/${inbound.id}`)).json.card.state, "received", "the card says what is on disk");
-    r.clock.advance(61_000);
-    await s.core.tick();
-    assert.equal(s.core.store.getOutbound(out)!.state, "delivered", "Sam does not read a decline that is not saved");
-    held.unblock();
-    const again = await apiN.call("POST", `inbox/${inbound.id}/decline`, {});
-    assert.deepEqual([again.status, again.json.state], [200, "declined"]);
-    await pump(r, s);
-    assert.equal(s.core.store.getOutbound(out)!.state, "declined");
-    await apiN.close();
-    n.flow.stop();
-    await n.core.close();
-    const back = await restartCore(r, n);
-    try { assert.equal(back.store.getInbound(inbound.id)!.state, "declined", "after a restart: the decline that was shown as saved"); }
-    finally { await back.close(); }
-  } finally { await apiN.close(); await apiS.close(); await r.close(); }
 });
 
 test("own Macs: a stop on a write error holds at once, but the other Mac keeps reading Working and the card says not saved until a retry saves", async () => {
@@ -1533,41 +1065,6 @@ test("own Macs with the key from the app: the agent's answer and a stop are seal
   } finally { await r.close(); }
 });
 
-test("after the beta, with the key from the app: an agent's answer shortened in review is sealed where it is written; after a restart of the recipient the sender reads the shortened text", async () => {
-  const key = appJwk();
-  const r = await startFlowRig(["a", "b"], undefined, { appKeys: { b: key } });
-  const { a, b } = r.n;
-  let b2: MultiplayerCore | null = null;
-  const cleanups: (() => void)[] = [];
-  try {
-    await pairNodes(r, a, b);
-    await b.core.setConfig({ reviewAnswers: true });
-    const agent = await agentOn(b);
-    cleanups.push(agent.done);
-    agent.fake.answer({ text: "Migration done.", knows: true, source: null });
-    const pv = await a.flow.outbound.preview({ to: peerAt(a, b).peerId, kind: "ask-agent", quote: "Run the migration", attachment: null, returnTo: null } as never);
-    const t = a.flow.outbound.send(pv.previewToken!);
-    await delivered(a, t.id);
-    await settle(a, b);
-    const inbound = b.core.store.listInbound().find((x) => x.senderTaskId === t.id)!;
-    await b.flow.consent.allow(inbound.id, { contentHash: agent.hash(inbound.id), executor: SUPERAGENT });
-    for (let i = 0; i < 500 && b.core.store.getInbound(inbound.id)!.state === "allowed"; i++) await new Promise((x) => setTimeout(x, 20));
-    await settle(a, b);
-    assert.equal(b.core.store.getInbound(inbound.id)!.state, "answer-ready", "the person reviews it first");
-    assert.equal((await b.flow.consent.send(inbound.id, { text: "Done." }) as { state: string }).state, "answered");
-    // The recipient restarts (an update in the background) before the sender read the answer.
-    b.flow.stop();
-    await b.core.close();
-    b2 = new MultiplayerCore({ dir: b.dir, peerPort: 0, sandbox: false, keyPolicy: "supervisor-only", version: "0.0.0-test", now: r.clock.now, tickMs: 0 });
-    await b2.acceptKey({ t: "multiplayer.key", v: 1, jwk: key });
-    await b2.acceptFrame({ t: "multiplayer.state", v: 1, n: 1, enabled: true, selfAddress: b.address, displayName: "B", selfLogin: b.login });
-    (b as { core: MultiplayerCore }).core = b2;
-    await pump(r, a);
-    const o = a.core.store.getOutbound(t.id)!;
-    assert.deepEqual([o.state, o.answer?.text ?? null], ["answered", "Done."], "the reviewed answer survives a restart of the recipient");
-  } finally { await r.close(); for (const f of cleanups) f(); }
-});
-
 test("own Macs: a stop that failed to save and then reached the disk with a later write is read as saved: the other Mac reads the stop, the card drops declineSaved", async () => {
   const r = await ownRig();
   const { a, d } = r.n;
@@ -1606,7 +1103,7 @@ test("a queued cancel that failed to save and then reached the disk with a later
   try {
     await n.core.acceptFrame({ t: "multiplayer.state", v: 1, n: 5, enabled: false, selfAddress: n.address, displayName: "N", selfLogin: n.login });
     const pv = await previewTo(apiS, s, n, "Are you there?");
-    const id = (await apiS.call("POST", "outbox/send", { previewToken: pv.previewToken })).json.task.id as string;
+    const id = (await apiS.call("POST", "own/send", { previewToken: pv.previewToken })).json.task.id as string;
     await s.core.tick();
     assert.equal(s.core.store.getOutbound(id)!.state, "waiting-for-peer");
     const held = blockFile(s, "outbox.json");
@@ -1615,7 +1112,7 @@ test("a queued cancel that failed to save and then reached the disk with a later
     held.unblock();
     // Another question is written to outbox.json, with the whole outbox from memory.
     const pv2 = await previewTo(apiS, s, n, "Or tomorrow?");
-    assert.equal((await apiS.call("POST", "outbox/send", { previewToken: pv2.previewToken })).status, 200);
+    assert.equal((await apiS.call("POST", "own/send", { previewToken: pv2.previewToken })).status, 200);
     await s.core.store.flush();
     const disk = new MultiplayerStore(s.dir);
     await disk.load();
@@ -1632,8 +1129,10 @@ test("Multiplayer switched off while the queue's first send is on the way: no ot
   try {
     const { a, b } = r.n;
     await pairNodes(r, a, b);
+    await giveOwn(r, b, a);
+    b.host.addSession({ sid: SID_D, name: "api" });
     const peer = a.core.trust.list().find((p) => p.address === b.address)!;
-    const ids = ["first", "second", "third"].map((q) => a.core.enqueueOutbound({ peerId: peer.peerId, kind: "ask-person", quote: q, attachment: null, returnTo: null }).id);
+    const ids = ["first", "second", "third"].map((q) => ownPrompt(r, a, b, SID_D, q).id);
     // Every transfer the queue could start is counted; the first send waits until it is released.
     const started: string[] = [];
     let release!: () => void;
@@ -1774,7 +1273,7 @@ test("a repair exchange is sealed and survives a restart: the other Mac's one cl
     // N lost its record of S (no Remove): S's question waits and S asks to pair again by itself.
     const store = n.core.trust as unknown as { peers: { address: string }[] };
     store.peers = store.peers.filter((p) => p.address !== s.address);
-    await s.core.createOutbound({ peerId: ps, kind: "ask-person", quote: "Still there?", attachment: null, returnTo: null });
+    ownPrompt(r, s, n, SID_D, "Still there?");
     await s.core.tick();
     const open = s.core.trust.byId(ps)!;
     assert.ok(open.repairInviteId && open.expectSeal, "the exchange and its sealed expected key");
@@ -1796,8 +1295,6 @@ test("a repair exchange is sealed and survives a restart: the other Mac's one cl
       const disk = new FileTrustStore(s.dir, r.clock.now);
       await disk.load();
       assert.equal(disk.byId(ps)!.state, "active");
-      await back.tick();
-      assert.ok(n.core.store.listInbound().some((t) => t.quote === "Still there?"), "the question went");
     } finally { await back.close(); }
   } finally { await x.done(); }
 });

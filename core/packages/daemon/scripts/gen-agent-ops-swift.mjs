@@ -1,4 +1,4 @@
-// Typ Swift listy operacji polecenia `modularos`: core/packages/shared/agent/operations.json →
+// Typ Swift listy operacji polecenia `modularos-app`: core/packages/shared/agent/operations.json →
 // apps/macos/Sources/MOCore/Agent/AgentOperations.generated.swift (`AgentOpKey`, `AgentOpSpec`, `AgentOperations`).
 // Przed zapisem lista przechodzi te same reguły co w usłudze (src/agent-ops/ops.ts, zbundlowany w locie esbuildem),
 // więc lista z błędem nie daje pliku. `--check` porównuje plik z wynikiem (test usługi agent-ops/ops.test.ts);
@@ -43,7 +43,7 @@ export function generate(list) {
   out.push('// Nie edytuj ręcznie: zmień listę i uruchom generator (test usługi sprawdza świeżość: --check).');
   out.push('import Foundation');
   out.push('');
-  out.push('/// Klucz operacji polecenia `modularos`. Klucz nie zmienia się po wydaniu.');
+  out.push('/// Klucz operacji polecenia `modularos-app`. Klucz nie zmienia się po wydaniu.');
   out.push('public enum AgentOpKey: String, CaseIterable, Sendable {');
   for (const o of list.operations) out.push(`  case ${caseName(o.key)} = ${lit(o.key)}`);
   out.push('}');
@@ -88,7 +88,7 @@ export function generate(list) {
   out.push('  public static let pages: [String: [String]] = [');
   for (const p of list.pages) out.push(`    ${lit(p.id)}: ${arr(p.path)},`);
   out.push('  ]');
-  out.push('  /// Ekrany, które `modularos show` może otworzyć.');
+  out.push('  /// Ekrany, które `modularos-app show` może otworzyć.');
   out.push(`  public static let screens: [String] = ${arr(list.screens.map((s) => s.id))}`);
   out.push('  public static let specs: [AgentOpKey: AgentOpSpec] = [');
   for (const o of list.operations) {

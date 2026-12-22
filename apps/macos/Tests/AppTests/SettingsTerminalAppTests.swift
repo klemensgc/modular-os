@@ -1,7 +1,7 @@
 // Settings › Agents › „Type into Terminal.app windows”: klik w przełącznik okna klasycznego idzie tą samą drogą co
 // operacja `agents.terminal-app` (`SettingsApply.setTerminalAppSend`, `POST /api/settings {terminalAppSend}`), okno
 // pokazuje stan z odpowiedzi usługi, odmowa wraca do poprzedniej wartości ze zdaniem pod wierszem, a zmiana
-// z zewnątrz (pytanie aplikacji po `modularos set`) pokazuje się w otwartym oknie. Wiersz, opis operacji i karta
+// z zewnątrz (pytanie aplikacji po `modularos-app set`) pokazuje się w otwartym oknie. Wiersz, opis operacji i karta
 // pytania mówią to samo. Usługa na niby (zapis żądań); nic nie idzie na porty aplikacji.
 import Foundation
 import Testing

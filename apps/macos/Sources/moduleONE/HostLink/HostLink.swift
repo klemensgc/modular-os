@@ -51,7 +51,6 @@ final class HostLink {
       executor: executor,
       log: { log($0) })
     c.onStateChange = { [weak self] st in DispatchQueue.main.async { self?.state = st } }
-    c.keysHandler = KeysUseBridge.shared                     // GLOS: `keys.use` — wywołanie z kluczem w imieniu superagenta
     c.appOpsHandler = AppOpsExecutor.shared                  // `app.*` — polecenie `modularos` (aplikacja jedynym wykonawcą)
     client = c
     followedPID = pid

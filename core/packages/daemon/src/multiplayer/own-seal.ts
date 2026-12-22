@@ -156,11 +156,6 @@ export function pairSealCheck(signer: Signer, p: PairStateSubject & { pairSeal?:
   return other ? "pair" : "none";
 }
 
-/** The pair carries a seal of this installation key for its current key, login, address and trust state. */
-export function pairSealValid(signer: Signer, p: PairStateSubject & { pairSeal?: PairSeal | null }): boolean {
-  return pairSealCheck(signer, p) === "state";
-}
-
 export function contentSealValid(signer: Signer, c: ContentSubject, s: ContentSeal | null | undefined): boolean {
   if (!sealShape(s)) return false;
   return verifyP256(signer.publicJwk(), contentPayload(signer.keyId(), c, s.sealedAt), s.sig);

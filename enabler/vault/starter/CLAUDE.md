@@ -165,7 +165,6 @@ This vault was set up by modularOS, the Mac app that shows what your Claude Code
 | Question | Guide |
 |---|---|
 | Install, update, uninstall, what the installer changed | `~/modularos/INSTALL.md` |
-| First start, the Set Up window, each step and its privacy | `~/modularos/docs/ONBOARDING.md` (when present) |
 | Reports the app sends to its authors and how to turn them off | `~/modularos/TELEMETRY.md` |
 
-`~/modularos` is the source folder that `start.sh` creates. A copy downloaded ready to use has no source folder: then point the owner to the app itself (menu bar icon › Set Up…, Settings…, Health Check…). The guides sit outside this vault and the privacy rules above apply to them like to any other file: you work only with what the owner pastes into the conversation, or with a source that `_claude/zgody.md` lists as ON. Never change modularOS settings, hooks or files yourself.
+`~/modularos` is the source folder that `start.sh` creates. A copy downloaded ready to use has no source folder: then point the owner to the app itself (menu bar icon › Settings…). The guides sit outside this vault and the privacy rules above apply to them like to any other file: you work only with what the owner pastes into the conversation, or with a source that `_claude/zgody.md` lists as ON. Never change modularOS settings, hooks or files yourself.

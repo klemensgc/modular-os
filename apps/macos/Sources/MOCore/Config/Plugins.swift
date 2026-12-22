@@ -1,24 +1,20 @@
 // Rejestr dodatków (Settings › Plugins): jedna fasada nad istniejącymi magazynami, bez migracji danych.
 //   · Codex → `CodexChoice` (zapisany wybór, a bez niego wykrycie Codexa na Macu),
-//   · Multiplayer → `Flags.multiplayer`, Phone → `Flags.remote` (same flagi; włączenie usługi dalej żyje w pęku
-//     kluczy i rejestr go NIE czyta ani nie zmienia),
+//   · Phone → `Flags.remote` (włączenie usługi dalej żyje w pęku kluczy i rejestr go NIE czyta ani nie zmienia),
 //   · Glauka → `WidgetSettings.glaukaCharacter` (plik `widget-settings.json`),
 //   · pozostałe → klucze `plugins.<id>` w tym samym `FlagStorage`, domyślnie wyłączone (poza Other Macs: bez
 //     klucza włączony); Dictation dodatkowo przenosi stan na flagę dyktowania Pulpitu.
 // Jednorazowe wyłączenie po aktualizacji (`disableAllOnce`): przy pierwszym starcie wersji z rejestrem wszystkie
-// dodatki poza Codexem i Multiplayerem dostają `false`, a znacznik w UserDefaults pilnuje, żeby kolejny start niczego
-// nie wyłączał. Multiplayer jest włączony od razu (flaga domyślnie `true`); instalacja, w której wcześniejsza wersja
-// rejestru wyłączyła go tą operacją, dostaje go z powrotem raz (drugi znacznik), a późniejsze ręczne wyłączenie zostaje.
-// Other Macs (znaki Twoich Maków przy wcięciu) tak samo: jednorazowe wyłączenie go nie dotyka, a instalacja, w której
-// wcześniejsza wersja zapisała mu `false` (wtedy przełącznik był niedostępny, więc nikt go nie wyłączył ręcznie), dostaje
-// go raz z powrotem (trzeci znacznik). Ani jedno, ani drugie przywrócenie nie zmienia innych dodatków.
-// Sama flaga niczego nie otwiera: nasłuch i klucz zależą od `switch-v1` zapisanego gestem w panelu.
+// dodatki poza Codexem i Other Macs dostają `false`, a znacznik pilnuje, żeby kolejny start niczego nie wyłączał.
+// Other Macs jest włączony od razu; instalacja, w której wcześniejsza wersja zapisała mu `false` (przełącznik był wtedy
+// niedostępny), dostaje go raz z powrotem. Od 3.0 ten sam dodatek włącza też samo łączenie własnych Maków (dawniej
+// osobny „Multiplayer”): kto wyłączył tamten ręcznie, ma po aktualizacji wyłączony ten.
 // Operacja zmienia tylko przełączniki: pary, hasła, klucze, sekrety i notatki zostają nietknięte, pęk kluczy nie jest
 // czytany. Teksty po angielsku. Bez AppKit.
 import Foundation
 
 public enum PluginID: String, CaseIterable, Sendable, Identifiable {
-  case codex, multiplayer, phone, otherMacs, voice, dictation, gallery, obsidian, secrets, glauka
+  case codex, phone, otherMacs, voice, dictation, obsidian, secrets, glauka
   public var id: String { rawValue }
 }
 
@@ -41,16 +37,16 @@ public struct PluginInfo: Equatable, Sendable {
 public struct Plugins {
   /// Znacznik jednorazowego wyłączenia dodatków (UserDefaults).
   public static let resetMarkerKey = "plugins.resetDone"
-  /// Znacznik jednorazowego przywrócenia Multiplayera po wersji, której `disableAllOnce` go wyłączało.
-  public static let multiplayerMarkerKey = "plugins.multiplayerOnDone"
   /// Znacznik jednorazowego włączenia Other Macs po wersji, w której dodatek był niedostępny i zapisany jako wyłączony.
   public static let otherMacsMarkerKey = "plugins.otherMacsOnDone"
+  /// Znacznik przejęcia ręcznego wyłączenia dawnego dodatku Multiplayer (3.0).
+  public static let multiplayerMergedKey = "plugins.multiplayerMerged"
 
   /// Klucz `plugins.<id>` dla dodatków bez własnego magazynu; nil = dodatek ma magazyn z innej warstwy.
   public static func key(_ id: PluginID) -> String? {
     switch id {
-    case .codex, .multiplayer, .phone, .glauka: return nil
-    case .otherMacs, .voice, .dictation, .gallery, .obsidian, .secrets: return "plugins.\(id.rawValue)"
+    case .codex, .phone, .glauka: return nil
+    case .otherMacs, .voice, .dictation, .obsidian, .secrets: return "plugins.\(id.rawValue)"
     }
   }
 
@@ -91,7 +87,6 @@ public struct Plugins {
   public func isOn(_ id: PluginID) -> Bool {
     switch id {
     case .codex: return CodexChoice.selected(storage: storage, detected: codexDetected())
-    case .multiplayer: return flags.multiplayer
     case .phone: return flags.remote
     case .glauka: return widget?.value.glaukaCharacter ?? WidgetSettings.defaults.glaukaCharacter
     default:
@@ -103,7 +98,6 @@ public struct Plugins {
   public func set(_ id: PluginID, _ on: Bool) {
     switch id {
     case .codex: CodexChoice.save(on, storage: storage)
-    case .multiplayer: flags.multiplayer = on
     case .phone: flags.remote = on
     case .glauka: widget?.update { $0.glaukaCharacter = on }
     default:
@@ -118,37 +112,29 @@ public struct Plugins {
     Dictionary(uniqueKeysWithValues: PluginID.allCases.map { ($0, isOn($0)) })
   }
 
-  /// Dodatki, których jednorazowe wyłączenie nie dotyka: Codex (wykrycie), Multiplayer i Other Macs (włączone od razu).
-  public static let keptOnReset: Set<PluginID> = [.codex, .multiplayer, .otherMacs]
+  /// Dodatki, których jednorazowe wyłączenie nie dotyka: Codex (wykrycie) i Other Macs (włączony od razu).
+  public static let keptOnReset: Set<PluginID> = [.codex, .otherMacs]
 
-  /// Jednorazowe wyłączenie wszystkich dodatków poza `keptOnReset`. true = wyłączono teraz; false = znacznik już był
-  /// i nic się nie zmieniło. Kolejność: najpierw przełączniki, na końcu znacznik. Przedtem raz `restoreMultiplayerOnce`
-  /// i `restoreOtherMacsOnce`.
+  /// Jednorazowe wyłączenie wszystkich dodatków poza `keptOnReset`. true = wyłączono teraz; false = znacznik już był.
+  /// Kolejność: najpierw przełączniki, na końcu znacznik.
   @discardableResult
   public func disableAllOnce() -> Bool {
-    restoreMultiplayerOnce()
     restoreOtherMacsOnce()
+    mergeMultiplayerOnce()
     guard !(storage.object(forKey: Plugins.resetMarkerKey) as? Bool ?? false) else { return false }
     for id in PluginID.allCases where !Plugins.keptOnReset.contains(id) { set(id, false) }
     storage.set(true, forKey: Plugins.resetMarkerKey)
     return true
   }
 
-  /// Raz na instalację: gdy wcześniejsza wersja rejestru już wykonała jednorazowe wyłączenie (jest `resetMarkerKey`),
-  /// a flaga Multiplayera ma zapisane `false`, flaga wraca do wartości domyślnej (włączony). Zapisanego `false` nie da
-  /// się odróżnić od ręcznego wyłączenia w tamtej wersji, więc przywrócenie dotyczy obu; od tej wersji ręczne
-  /// wyłączenie zostaje, bo znacznik `multiplayerMarkerKey` stoi już przy pierwszym starcie. Zapisuje wyłącznie flagę
-  /// i pęku kluczy tu nie czyta, ale skutek sięga dalej: kto ma w pęku włączony przełącznik `switch-v1` z wcześniejszej
-  /// wersji, po tym przywróceniu znów nasłuchuje (usługa dostaje `enabled:true`) bez nowego kliknięcia, bo liczy się
-  /// jego własny wcześniejszy gest: od startu, gdy aplikacja widzi ślad tego użycia poza pękiem (`MultiplayerArming`),
-  /// inaczej od pierwszego otwarcia ekranu Multiplayer w Ustawieniach. Pary i klucz zostają nietknięte.
-  func restoreMultiplayerOnce() {
-    guard !(storage.object(forKey: Plugins.multiplayerMarkerKey) as? Bool ?? false) else { return }
-    let earlierReset = storage.object(forKey: Plugins.resetMarkerKey) as? Bool ?? false
-    if earlierReset, storage.object(forKey: Flags.Key.multiplayer.rawValue) != nil, !flags.multiplayer {
-      flags.reset(.multiplayer)
-    }
-    storage.set(true, forKey: Plugins.multiplayerMarkerKey)
+  /// Raz na instalację: ręcznie wyłączony Multiplayer = wyłączone Other Macs. Inaczej wejście dla własnych Maków
+  /// otworzyłoby się po aktualizacji bez kliknięcia. Znacznik wyłączenia dodatków sprzed tego startu = wersja 2 już tu
+  /// działała, więc karta przy wcięciu podpowie, gdzie są teraz pytania do ludzi (`NotchSetup.askTeam`).
+  func mergeMultiplayerOnce() {
+    guard !(storage.object(forKey: Plugins.multiplayerMergedKey) as? Bool ?? false) else { return }
+    if storage.object(forKey: Flags.Key.multiplayer.rawValue) as? Bool == false { set(.otherMacs, false) }
+    if storage.object(forKey: Plugins.resetMarkerKey) as? Bool == true { storage.set(true, forKey: NotchSetup.askTeamKey) }
+    storage.set(true, forKey: Plugins.multiplayerMergedKey)
   }
 
   /// Raz na instalację: zapisane `false` dodatku Other Macs (z wersji, w której był niedostępny i dostawał `false`
@@ -171,18 +157,15 @@ public struct Plugins {
   /// Teksty wierszy zakładki Plugins (kolejność = `PluginID.allCases`).
   public static func info(_ id: PluginID) -> PluginInfo {
     switch id {
-    case .codex: return PluginInfo(title: "Codex", help: "Show Codex agents next to Claude Code. Codex hooks are set up in Connect.")
-    case .multiplayer: return PluginInfo(title: "Multiplayer", help: "Ask people you trust, right from a session.")
+    case .codex: return PluginInfo(title: "Codex", help: "Show Codex agents next to Claude Code. Connect its hooks in Agents.")
     case .phone: return PluginInfo(title: "Phone", help: "Reach this Mac from your phone over a private VPN.")
     case .otherMacs:
-      return PluginInfo(title: "Other Macs",
-                        help: "Show your other Macs next to the dots; click one to see its agents. Works between your own Macs paired in Multiplayer.")
+      return PluginInfo(title: "Other Macs", help: "Show your other Macs next to the dots; click one to see its agents.")
     case .voice: return PluginInfo(title: "Voice", help: "Hear what your agents need.", beta: true)
     case .dictation: return PluginInfo(title: "Dictation", help: "Speak your answers instead of typing.", beta: true)
-    case .gallery: return PluginInfo(title: "Agent Gallery", help: "Advisors that look at your work from different angles.")
     case .obsidian: return PluginInfo(title: "Obsidian", help: "Your notes next to your agents.")
     case .secrets: return PluginInfo(title: "Secrets", help: "Let agents use your keys without seeing them.")
-    case .glauka: return PluginInfo(title: "Glauka", help: "An owl that speaks for the superagent, with a chat window.")
+    case .glauka: return PluginInfo(title: "Owl", help: "An owl on your desktop that passes what you say to your superagent.")
     }
   }
 }

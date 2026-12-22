@@ -36,13 +36,6 @@
       ]
     },
     {
-      "id": "this-mac",
-      "path": [
-        "Repair modularOS",
-        "This Mac"
-      ]
-    },
-    {
       "id": "plugins",
       "path": [
         "Settings…",
@@ -54,7 +47,7 @@
       "path": [
         "Settings…",
         "Plugins",
-        "Glauka"
+        "Owl"
       ],
       "shownWhen": [
         "plugin:glauka"
@@ -83,14 +76,14 @@
       ]
     },
     {
-      "id": "multiplayer",
+      "id": "other-macs",
       "path": [
         "Settings…",
         "Plugins",
-        "Multiplayer"
+        "Other Macs"
       ],
       "shownWhen": [
-        "plugin:multiplayer"
+        "plugin:other-macs"
       ]
     },
     {
@@ -105,12 +98,6 @@
       "path": [
         "Settings…",
         "About"
-      ]
-    },
-    {
-      "id": "sources",
-      "path": [
-        "Repair modularOS"
       ]
     }
   ],
@@ -133,7 +120,7 @@
     },
     {
       "id": "glauka",
-      "what": "Opens Settings… > Plugins > Glauka. When Glauka is off, it opens Settings… > Plugins instead."
+      "what": "Opens Settings… > Plugins > Owl. When the owl is off, it opens Settings… > Plugins instead."
     },
     {
       "id": "voice",
@@ -144,44 +131,20 @@
       "what": "Opens Settings… > Plugins > Phone. When Phone is off, it opens Settings… > Plugins instead."
     },
     {
-      "id": "multiplayer",
-      "what": "Opens Settings… > Plugins > Multiplayer. When Multiplayer is off, it opens Settings… > Plugins instead."
+      "id": "other-macs",
+      "what": "Opens Settings… > Plugins > Other Macs, where the person pairs their own Macs. When Other Macs is off, it opens Settings… > Plugins instead."
     },
     {
       "id": "general",
       "what": "Opens Settings… > General."
     },
     {
-      "id": "superagent",
-      "what": "Opens Settings… > Agents, where the file What your superagent knows is. The superagent has no settings page of its own."
-    },
-    {
       "id": "about",
       "what": "Opens Settings… > About."
     },
     {
-      "id": "sources",
-      "what": "Opens Repair modularOS on the page with the data source switches."
-    },
-    {
-      "id": "past-prompts",
-      "what": "Opens the window where the person may allow reading past prompts."
-    },
-    {
-      "id": "connect",
-      "what": "Opens Connect, where the person installs or removes hooks."
-    },
-    {
-      "id": "installed",
-      "what": "Opens Installed by modularOS, where the person removes what modularOS added."
-    },
-    {
-      "id": "this-mac",
-      "what": "Opens This Mac in Repair modularOS: permissions and what needs fixing."
-    },
-    {
       "id": "tailscale",
-      "what": "Opens the Tailscale step in Get started, with its Install button. The person installs Tailscale and signs in."
+      "what": "Opens the Tailscale step in Settings… > Plugins > Other Macs, with its Install button. The person installs Tailscale and signs in."
     },
     {
       "id": "add-folder",
@@ -190,10 +153,6 @@
     {
       "id": "report",
       "what": "Opens the problem report form. Only the person sends it."
-    },
-    {
-      "id": "tour",
-      "what": "Opens How modularOS works: a short show of the dots, Allow cards, +, pins, people and the superagent. Nothing to change."
     }
   ],
   "operations": [
@@ -249,9 +208,9 @@
         "following-dots"
       ],
       "page": "notch",
-      "label": "layout",
+      "label": "sides of the notch",
       "what": "Which side of the camera the dots and the pinned agents sit on.",
-      "noRow": "Only an agent changes it, with modularos set notch.layout.",
+      "noRow": "Only an agent changes it, with modularos-app set notch.layout.",
       "class": "local",
       "value": "plain",
       "rows": [
@@ -367,7 +326,8 @@
       "label": "Pinned",
       "what": "Whether the session that runs the command is pinned, so it stays on the list at the top of the screen. Acts only on that session. At most five sessions are pinned.",
       "class": "local",
-      "value": "plain"
+      "value": "plain",
+      "rows": []
     },
     {
       "key": "session.hidden",
@@ -384,7 +344,8 @@
       "agentValues": [
         "off"
       ],
-      "value": "plain"
+      "value": "plain",
+      "rows": []
     },
     {
       "key": "session.place",
@@ -405,7 +366,8 @@
       "label": "Place in the list",
       "what": "Where the session that runs the command is in the list at the top of the screen. Under Others, the reason says why: list-full (more sessions than rows), list-open (the open list keeps its rows until it closes), hidden (the person hid it), quiet (no activity for a while), not-a-card (not an Obsidian card or tab the list shows), other-project (the list shows one project).",
       "class": "local",
-      "value": "plain"
+      "value": "plain",
+      "rows": []
     },
     {
       "key": "list.clear-finished",
@@ -414,7 +376,8 @@
       "label": "clear finished",
       "what": "Clears finished and idle sessions from the list, like clear finished in the list. Pinned, working and waiting sessions stay.",
       "class": "local",
-      "value": "plain"
+      "value": "plain",
+      "rows": []
     },
     {
       "key": "list.show-hidden",
@@ -423,7 +386,8 @@
       "label": "Show",
       "what": "Shows again every session the person hid with Hide.",
       "class": "local",
-      "value": "plain"
+      "value": "plain",
+      "rows": []
     },
     {
       "key": "plus.add-folder",
@@ -438,7 +402,7 @@
       ],
       "page": "plus",
       "label": "Choose folder…",
-      "what": "The result of the last folder picker opened with modularos show add-folder: waiting while it is open, added when the person picked a folder, cancelled when they closed it.",
+      "what": "The result of the last folder picker opened with modularos-app show add-folder: waiting while it is open, added when the person picked a folder, cancelled when they closed it.",
       "class": "person-only",
       "show": "add-folder",
       "value": "plain",
@@ -465,89 +429,6 @@
       ]
     },
     {
-      "key": "agents.setup",
-      "kind": "status",
-      "type": "enum",
-      "values": [
-        "installed",
-        "not installed"
-      ],
-      "page": "agents",
-      "label": "Set up…",
-      "what": "Whether the modularos command and its note for Claude are installed. Only the person installs them.",
-      "shownWhen": [
-        "not-set-up"
-      ],
-      "class": "person-only",
-      "show": "agents",
-      "value": "plain",
-      "rows": [
-        "SettingsRows.agentRows/agentsSetUp"
-      ]
-    },
-    {
-      "key": "agents.past-prompts",
-      "kind": "status",
-      "type": "enum",
-      "values": [
-        "allowed",
-        "not allowed"
-      ],
-      "page": "agents",
-      "label": "Your prompts",
-      "what": "Whether modularOS may read past prompts. Only the person allows it, in the modularOS window.",
-      "class": "person-only",
-      "show": "past-prompts",
-      "value": "plain",
-      "rows": [
-        "SettingsPanes/yourPrompts"
-      ]
-    },
-    {
-      "key": "agents.superagent-file",
-      "kind": "status",
-      "type": "enum",
-      "values": [
-        "missing",
-        "empty",
-        "has notes",
-        "skipped"
-      ],
-      "page": "agents",
-      "label": "What your superagent knows",
-      "what": "The file of notes about the person that the Superagent reads at the start of each day, and that the agent answering people in Multiplayer reads; after each answer the person sends, the service adds one line about where such questions go. Only its state: missing, empty (the template), has notes, or skipped (a link, too large or not plain text). Never its text. The person opens the file from its row on the Agents page; in the guide's folder, read superagent.md directly.",
-      "class": "person-only",
-      "show": "agents",
-      "value": "plain",
-      "rows": [
-        "SettingsRows.superagentFileRow/superagentFile"
-      ]
-    },
-    {
-      "key": "agents.superagent-file-kb",
-      "kind": "status",
-      "type": "int",
-      "min": 0,
-      "page": "agents",
-      "label": "What your superagent knows",
-      "what": "The size of the file What your superagent knows in KB, rounded up; 0 when it is missing.",
-      "class": "local",
-      "value": "plain",
-      "rows": []
-    },
-    {
-      "key": "agents.superagent-file-days",
-      "kind": "status",
-      "type": "int",
-      "min": 0,
-      "page": "agents",
-      "label": "What your superagent knows",
-      "what": "How many days ago the file What your superagent knows last changed; 0 is today. No value when it is missing.",
-      "class": "local",
-      "value": "plain",
-      "rows": []
-    },
-    {
       "key": "agents.hooks",
       "kind": "status",
       "type": "enum",
@@ -558,9 +439,9 @@
       ],
       "page": "agents",
       "label": "Hooks",
-      "what": "Whether the hooks that report sessions to the widget are installed.",
+      "what": "Whether the hooks that show Claude Code and Codex sessions at the notch are installed. The person connects them on this page.",
       "class": "person-only",
-      "show": "connect",
+      "show": "agents",
       "value": "plain",
       "rows": [
         "SettingsPanes/hooks"
@@ -576,60 +457,16 @@
       ],
       "page": "agents",
       "label": "Type into Terminal.app windows",
-      "what": "modularOS can add prompts to sessions that already run in Terminal.app windows, for example from the superagent or from your other Mac.",
+      "what": "modularOS can add prompts to sessions that already run in Terminal.app windows, for example from the owl or from your other Mac.",
       "class": "exposes",
       "exposesWhen": [
         "on"
       ],
-      "card": "modularOS can add prompts to sessions that already run in Terminal.app windows, for example from the superagent or from your other Mac.",
+      "card": "modularOS can add prompts to sessions that already run in Terminal.app windows, for example from the owl or from your other Mac.",
       "button": "Turn on",
       "value": "plain",
       "rows": [
         "SettingsRows.agentRows/agentsTerminalApp"
-      ]
-    },
-    {
-      "key": "models.conversation-model",
-      "kind": "set",
-      "type": "enum",
-      "values": [
-        "haiku",
-        "sonnet",
-        "opus"
-      ],
-      "page": "agents",
-      "label": "conversation model",
-      "what": "The Claude model of the agent that answers other people's questions in Multiplayer. All three run on your Claude account, so nothing goes to anyone new.",
-      "shownWhen": [
-        "plugin:glauka"
-      ],
-      "class": "local",
-      "value": "plain",
-      "rows": [
-        "SettingsRows.models/models:*",
-        "ModelsSettingsActions.pick"
-      ]
-    },
-    {
-      "key": "models.conversation-effort",
-      "kind": "set",
-      "type": "enum",
-      "values": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "page": "agents",
-      "label": "conversation effort",
-      "what": "How hard the agent that answers other people thinks.",
-      "shownWhen": [
-        "plugin:glauka"
-      ],
-      "class": "local",
-      "value": "plain",
-      "rows": [
-        "SettingsRows.models/models:*",
-        "ModelsSettingsActions.pick"
       ]
     },
     {
@@ -643,7 +480,7 @@
       ],
       "page": "agents",
       "label": "reading model",
-      "what": "The Claude model Glauka uses for reading. All three run on your Claude account, so nothing goes to anyone new.",
+      "what": "The Claude model that reads your agents' sessions for their short cards. All three run on your Claude account, so nothing goes to anyone new.",
       "shownWhen": [
         "plugin:glauka"
       ],
@@ -682,7 +519,7 @@
       "type": "int",
       "page": "agents",
       "label": "calls today",
-      "what": "Model calls the superagent made since 05:00, of the daily budget.",
+      "what": "Model calls modularOS made since 05:00, of the daily budget.",
       "shownWhen": [
         "plugin:glauka"
       ],
@@ -703,7 +540,7 @@
         "installed",
         "not installed"
       ],
-      "page": "this-mac",
+      "page": "general",
       "label": "Claude Code",
       "what": "Whether Claude Code is installed on this Mac. modularOS looks in the usual install places and never runs it.",
       "class": "local",
@@ -718,7 +555,7 @@
         "installed",
         "not installed"
       ],
-      "page": "this-mac",
+      "page": "general",
       "label": "Codex",
       "what": "Whether Codex is set up on this Mac.",
       "class": "local",
@@ -733,7 +570,7 @@
         "installed",
         "not installed"
       ],
-      "page": "this-mac",
+      "page": "general",
       "label": "Obsidian",
       "what": "Whether the Obsidian app is installed on this Mac.",
       "class": "local",
@@ -748,7 +585,7 @@
         "connected",
         "not connected"
       ],
-      "page": "this-mac",
+      "page": "general",
       "label": "Obsidian plugin",
       "what": "Whether the modularOS plugin in Obsidian is connected right now.",
       "class": "local",
@@ -764,11 +601,11 @@
         "not allowed",
         "not asked"
       ],
-      "page": "this-mac",
+      "page": "general",
       "label": "Jump to terminal",
       "what": "Whether macOS lets modularOS bring an agent's Terminal tab forward when the person clicks the agent. macOS asks the person the first time. Reading it never asks; while Terminal is not running the value is unknown.",
       "class": "person-only",
-      "show": "this-mac",
+      "show": "general",
       "value": "plain",
       "rows": []
     },
@@ -780,7 +617,7 @@
         "installed",
         "not installed"
       ],
-      "page": "this-mac",
+      "page": "general",
       "label": "Terminal",
       "what": "Whether the Terminal app is installed on this Mac. Only this fixed list of apps is checked.",
       "class": "local",
@@ -795,7 +632,7 @@
         "installed",
         "not installed"
       ],
-      "page": "this-mac",
+      "page": "general",
       "label": "iTerm",
       "what": "Whether the iTerm app is installed on this Mac. Only this fixed list of apps is checked.",
       "class": "local",
@@ -810,7 +647,7 @@
         "installed",
         "not installed"
       ],
-      "page": "this-mac",
+      "page": "general",
       "label": "Warp",
       "what": "Whether the Warp app is installed on this Mac. Only this fixed list of apps is checked.",
       "class": "local",
@@ -825,7 +662,7 @@
         "installed",
         "not installed"
       ],
-      "page": "this-mac",
+      "page": "general",
       "label": "Ghostty",
       "what": "Whether the Ghostty app is installed on this Mac. Only this fixed list of apps is checked.",
       "class": "local",
@@ -840,7 +677,7 @@
         "installed",
         "not installed"
       ],
-      "page": "this-mac",
+      "page": "general",
       "label": "VS Code",
       "what": "Whether the VS Code app is installed on this Mac. Only this fixed list of apps is checked.",
       "class": "local",
@@ -855,7 +692,7 @@
         "installed",
         "not installed"
       ],
-      "page": "this-mac",
+      "page": "general",
       "label": "Cursor",
       "what": "Whether the Cursor app is installed on this Mac. Only this fixed list of apps is checked.",
       "class": "local",
@@ -870,9 +707,9 @@
         "installed",
         "not installed"
       ],
-      "page": "this-mac",
+      "page": "general",
       "label": "Claude app",
-      "what": "Whether the Claude app app is installed on this Mac. Only this fixed list of apps is checked.",
+      "what": "Whether the Claude app is installed on this Mac. Only this fixed list of apps is checked.",
       "class": "local",
       "value": "plain",
       "rows": []
@@ -885,9 +722,9 @@
         "installed",
         "not installed"
       ],
-      "page": "this-mac",
+      "page": "general",
       "label": "Codex app",
-      "what": "Whether the Codex app app is installed on this Mac. Only this fixed list of apps is checked.",
+      "what": "Whether the Codex app is installed on this Mac. Only this fixed list of apps is checked.",
       "class": "local",
       "value": "plain",
       "rows": []
@@ -897,7 +734,7 @@
       "kind": "status",
       "type": "int",
       "min": 0,
-      "page": "this-mac",
+      "page": "general",
       "label": "Sessions in a terminal",
       "what": "How many agent sessions modularOS sees right now in a terminal window, also inside a code editor. Only the number, never names or titles.",
       "class": "local",
@@ -909,7 +746,7 @@
       "kind": "status",
       "type": "int",
       "min": 0,
-      "page": "this-mac",
+      "page": "general",
       "label": "Sessions in Obsidian",
       "what": "How many agent sessions modularOS sees right now in Obsidian. Only the number, never names or titles.",
       "class": "local",
@@ -921,7 +758,7 @@
       "kind": "status",
       "type": "int",
       "min": 0,
-      "page": "this-mac",
+      "page": "general",
       "label": "Sessions in the Claude app",
       "what": "How many agent sessions modularOS sees right now in the Claude app. Only the number, never names or titles.",
       "class": "local",
@@ -933,7 +770,7 @@
       "kind": "status",
       "type": "int",
       "min": 0,
-      "page": "this-mac",
+      "page": "general",
       "label": "Sessions in the Codex app",
       "what": "How many agent sessions modularOS sees right now in the Codex app. Only the number, never names or titles.",
       "class": "local",
@@ -945,7 +782,7 @@
       "kind": "status",
       "type": "int",
       "min": 0,
-      "page": "this-mac",
+      "page": "general",
       "label": "Other sessions",
       "what": "How many agent sessions modularOS sees right now anywhere else, for example in the background. Only the number, never names or titles.",
       "class": "local",
@@ -962,30 +799,8 @@
       ],
       "page": "plugins",
       "label": "Codex",
-      "what": "Shows Codex agents next to Claude Code. Codex hooks are set up in Connect.",
+      "what": "Shows Codex agents next to Claude Code. Codex hooks are connected on the Agents page.",
       "class": "local",
-      "value": "plain",
-      "rows": [
-        "SettingsRows.plugins/plugin:*"
-      ]
-    },
-    {
-      "key": "plugins.multiplayer",
-      "kind": "set",
-      "type": "enum",
-      "values": [
-        "on",
-        "off"
-      ],
-      "page": "plugins",
-      "label": "Multiplayer",
-      "what": "Ask people you trust, right from a session. Turning it on brings back saved pairs.",
-      "class": "exposes",
-      "exposesWhen": [
-        "on"
-      ],
-      "card": "Multiplayer turns on. People you paired with before can reach this Mac again.",
-      "button": "Turn on",
       "value": "plain",
       "rows": [
         "SettingsRows.plugins/plugin:*"
@@ -1023,7 +838,7 @@
       ],
       "page": "plugins",
       "label": "Other Macs",
-      "what": "Show your other Macs next to the dots; click one to see its agents. Works between your own Macs paired in Multiplayer. Off hides them and stops reading them.",
+      "what": "Your other Macs next to the dots, and the page where you pair them. Click one to see its agents. Off hides them and stops reading them.",
       "class": "local",
       "value": "plain",
       "rows": [
@@ -1065,23 +880,6 @@
       ]
     },
     {
-      "key": "plugins.gallery",
-      "kind": "set",
-      "type": "enum",
-      "values": [
-        "on",
-        "off"
-      ],
-      "page": "plugins",
-      "label": "Agent Gallery",
-      "what": "Shows Agent Gallery in the menu. Turning it on changes nothing else.",
-      "class": "local",
-      "value": "plain",
-      "rows": [
-        "SettingsRows.plugins/plugin:*"
-      ]
-    },
-    {
       "key": "plugins.obsidian",
       "kind": "set",
       "type": "enum",
@@ -1091,7 +889,7 @@
       ],
       "page": "plugins",
       "label": "Obsidian",
-      "what": "Shows the Obsidian step in Repair modularOS. Turning it on installs nothing.",
+      "what": "Shows the Obsidian plugin in Settings. Turning it on installs nothing.",
       "class": "local",
       "value": "plain",
       "rows": [
@@ -1129,13 +927,13 @@
         "off"
       ],
       "page": "plugins",
-      "label": "Glauka",
-      "what": "An owl that speaks for the superagent. What you write to her goes to your Superagent session of the day, on your Claude account.",
+      "label": "Owl",
+      "what": "An owl on your desktop that passes what you say to your superagent.",
       "class": "exposes",
       "exposesWhen": [
         "on"
       ],
-      "card": "Glauka turns on. What you write to her, and Look after your click, go to your Superagent session of the day in Terminal, on your Claude account.",
+      "card": "The owl turns on. What you write or say to it, and Look after your click, go to your superagent, on your Claude account.",
       "button": "Turn on",
       "value": "plain",
       "rows": [
@@ -1187,12 +985,12 @@
       ],
       "page": "glauka",
       "label": "never send images",
-      "what": "Look gives your Superagent session only the text read on this Mac. Off also gives it a picture of the screen.",
+      "what": "Look gives your superagent only the text read on this Mac. Off also gives it a picture of the screen.",
       "class": "exposes",
       "exposesWhen": [
         "off"
       ],
-      "card": "Look will give your Superagent session pictures of your screen: a copy in its folder, deleted after an hour.",
+      "card": "Look will give your superagent pictures of your screen: a copy on this Mac, deleted after a day.",
       "button": "Send pictures",
       "value": "plain",
       "rows": [
@@ -1209,12 +1007,12 @@
       ],
       "page": "glauka",
       "label": "hide from screen sharing",
-      "what": "Glauka stays out of screen sharing and recordings.",
+      "what": "The owl stays out of screen sharing and recordings.",
       "class": "exposes",
       "exposesWhen": [
         "off"
       ],
-      "card": "Glauka will show in screen sharing and recordings.",
+      "card": "The owl will show in screen sharing and recordings.",
       "button": "Show",
       "value": "plain",
       "rows": [
@@ -1239,40 +1037,6 @@
       ]
     },
     {
-      "key": "voice.read-aloud",
-      "kind": "set",
-      "type": "enum",
-      "values": [
-        "on",
-        "off"
-      ],
-      "page": "voice",
-      "label": "read replies aloud",
-      "what": "Glauka reads her replies aloud. With the cloud voice chosen, the text goes to ElevenLabs.",
-      "class": "local",
-      "value": "plain",
-      "rows": [
-        "SettingsRows.voice/readAloud"
-      ]
-    },
-    {
-      "key": "voice.remarks",
-      "kind": "set",
-      "type": "enum",
-      "values": [
-        "on",
-        "off"
-      ],
-      "page": "voice",
-      "label": "read the superagent's remarks aloud",
-      "what": "Glauka also reads her short remarks aloud. With the cloud voice chosen, the text goes to ElevenLabs.",
-      "class": "local",
-      "value": "plain",
-      "rows": [
-        "SettingsRows.voice/remarks"
-      ]
-    },
-    {
       "key": "voice.voice",
       "kind": "set",
       "type": "enum",
@@ -1282,13 +1046,13 @@
         "off"
       ],
       "page": "voice",
-      "label": "Superagent's voice",
-      "what": "Who speaks Glauka's replies: ElevenLabs, this Mac or no one.",
+      "label": "The owl's voice",
+      "what": "Who speaks for the owl: ElevenLabs, this Mac or no one.",
       "class": "exposes",
       "exposesWhen": [
         "cloud"
       ],
-      "card": "Glauka's replies will be spoken by ElevenLabs. The text of each reply goes to ElevenLabs.",
+      "card": "ElevenLabs will speak for the owl. The text of each reply goes to ElevenLabs.",
       "button": "Use ElevenLabs",
       "value": "plain",
       "rows": [
@@ -1314,32 +1078,6 @@
         "SettingsRows.glauka/elevenlabs",
         "VoiceKeyActions.save",
         "VoiceKeyActions.remove"
-      ]
-    },
-    {
-      "key": "voice.key-superagent",
-      "kind": "set",
-      "type": "enum",
-      "values": [
-        "on",
-        "off"
-      ],
-      "page": "voice",
-      "label": "let superagent use this key",
-      "what": "The superagent may speak with your ElevenLabs key without seeing it.",
-      "shownWhen": [
-        "elevenlabs-key"
-      ],
-      "class": "exposes",
-      "exposesWhen": [
-        "on"
-      ],
-      "card": "The superagent may use your ElevenLabs key. What it says goes to ElevenLabs.",
-      "button": "Allow",
-      "value": "plain",
-      "rows": [
-        "SettingsRows.voice/keySuperagent",
-        "VoiceKeyActions.setSuperagent"
       ]
     },
     {
@@ -1370,12 +1108,12 @@
       ],
       "page": "voice",
       "label": "keep a work journal",
-      "what": "Local text files about your work. When you ask Glauka about it, the entries she needs go to your model.",
+      "what": "Local text files about your work, kept on this Mac.",
       "class": "exposes",
       "exposesWhen": [
         "off"
       ],
-      "card": "Glauka stops keeping a work journal on this Mac.",
+      "card": "modularOS stops keeping a work journal on this Mac.",
       "button": "Turn off",
       "value": "plain",
       "rows": [
@@ -1399,7 +1137,7 @@
       "kind": "do",
       "page": "voice",
       "label": "test voice",
-      "what": "Says one short sentence in Glauka's voice.",
+      "what": "Says one short sentence in the chosen voice.",
       "class": "local",
       "value": "plain",
       "rows": [
@@ -1608,51 +1346,19 @@
         "on",
         "off"
       ],
-      "page": "multiplayer",
-      "label": "Turn on Multiplayer",
-      "what": "This Mac listens for people you trust over Tailscale.",
+      "page": "other-macs",
+      "label": "Turn on",
+      "what": "This Mac listens for your other Macs over Tailscale. Turning it on brings back saved pairs.",
       "class": "exposes",
       "exposesWhen": [
         "on"
       ],
-      "card": "Multiplayer turns on. This Mac listens for people you trust over Tailscale.",
-      "button": "Turn on Multiplayer",
+      "card": "This Mac will listen for your other Macs over Tailscale. Macs you paired before can reach it again.",
+      "button": "Turn on",
       "value": "plain",
       "rows": [
         "MPAction.turnOn",
         "MPAction.turnOff"
-      ]
-    },
-    {
-      "key": "multiplayer.invite",
-      "kind": "do",
-      "page": "multiplayer",
-      "label": "Copy invite link",
-      "what": "Makes an invite link for one person and puts it on the clipboard. Turns on Multiplayer if it is off; the app then keeps this Mac reachable. The command never shows the link. Macs on the same Tailscale network need no link: the person clicks + Invite on the Multiplayer page.",
-      "class": "exposes",
-      "card": "Make an invite link? Turns on Multiplayer and lets one person reach this Mac. The link goes to your clipboard.",
-      "button": "Allow",
-      "value": "plain",
-      "rows": [
-        "MultiplayerClassicView/invite.createAndCopy",
-        "MultiplayerClassicView/invite.newLinkAndCopy"
-      ]
-    },
-    {
-      "key": "multiplayer.invite-link",
-      "kind": "status",
-      "type": "enum",
-      "values": [
-        "set",
-        "not set"
-      ],
-      "page": "multiplayer",
-      "label": "Copy invite link",
-      "what": "Whether an invite link waits to be sent. Only the person copies it.",
-      "class": "secret",
-      "value": "secret",
-      "rows": [
-        "MultiplayerClassicView/invite.createAndCopy"
       ]
     },
     {
@@ -1663,7 +1369,7 @@
         "on",
         "off"
       ],
-      "page": "multiplayer",
+      "page": "other-macs",
       "label": "Prompts from your Macs",
       "what": "Prompts from your Macs that have a role are typed straight into your agents here.",
       "class": "exposes",
@@ -1686,14 +1392,14 @@
         "on",
         "off"
       ],
-      "page": "multiplayer",
-      "label": "Questions from people",
-      "what": "People you paired with may send questions and requests to this Mac. Part of the one Multiplayer switch, with no row of its own: off shows a paused line with Resume.",
+      "page": "other-macs",
+      "label": "New Macs can ask to pair",
+      "what": "Whether another Mac of yours may ask to pair with this one. Macs already paired work either way.",
       "class": "exposes",
       "exposesWhen": [
         "on"
       ],
-      "card": "People you paired with will be able to send questions and requests to this Mac.",
+      "card": "Your other Macs will be able to ask to pair with this Mac.",
       "button": "Turn on",
       "value": "plain",
       "rows": [
@@ -1708,14 +1414,14 @@
         "on",
         "off"
       ],
-      "page": "multiplayer",
+      "page": "other-macs",
       "label": "Reachable",
-      "what": "Keeps this Mac's Multiplayer entrance open over Tailscale while Multiplayer is on; off closes it. Part of the one Multiplayer switch, with no row of its own: turning Multiplayer on opens it.",
+      "what": "Keeps this Mac reachable for your other Macs over Tailscale while Other Macs listens; off closes it. It has no row of its own: turning on opens it.",
       "class": "exposes",
       "exposesWhen": [
         "on"
       ],
-      "card": "People you paired with will be able to reach this Mac over Tailscale.",
+      "card": "Your paired Macs will be able to reach this Mac over Tailscale.",
       "button": "Turn on",
       "value": "plain",
       "rows": [
@@ -1733,9 +1439,9 @@
         "needs sign-in",
         "connected"
       ],
-      "page": "multiplayer",
+      "page": "other-macs",
       "label": "Tailscale",
-      "what": "Whether Tailscale, the private network Multiplayer works over, is on this Mac and signed in. installed means it waits to be opened or for the VPN to be allowed. The person installs it and signs in: modularos show tailscale.",
+      "what": "Whether Tailscale, the private network between your Macs, is on this Mac and signed in. installed means it waits to be opened or for the VPN to be allowed. The person installs it and signs in: modularos-app show tailscale.",
       "class": "local",
       "value": "plain",
       "rows": []
@@ -1749,9 +1455,9 @@
         "no address",
         "off"
       ],
-      "page": "multiplayer",
+      "page": "other-macs",
       "label": "Listening",
-      "what": "Whether Multiplayer on this Mac listens for people. no address means Tailscale is off or signed out.",
+      "what": "Whether this Mac listens for your other Macs. no address means Tailscale is off or signed out.",
       "class": "local",
       "value": "plain",
       "rows": []
@@ -1761,7 +1467,7 @@
       "kind": "status",
       "type": "int",
       "min": 0,
-      "page": "multiplayer",
+      "page": "other-macs",
       "label": "Your other Macs",
       "what": "How many of the person's other Macs paired with this Mac. Only a number: never names, logins, addresses or codes.",
       "class": "local",
@@ -1773,7 +1479,7 @@
       "kind": "status",
       "type": "int",
       "min": 0,
-      "page": "multiplayer",
+      "page": "other-macs",
       "label": "Your other Macs",
       "what": "How many of the person's other Macs that ask to pair and wait for the person here. Only a number: never names, logins, addresses or codes.",
       "class": "local",
@@ -1785,7 +1491,7 @@
       "kind": "status",
       "type": "int",
       "min": 0,
-      "page": "multiplayer",
+      "page": "other-macs",
       "label": "Your other Macs",
       "what": "How many of the person's other Macs that wait for the person here to compare their code. Only a number: never names, logins, addresses or codes.",
       "class": "local",
@@ -1797,7 +1503,7 @@
       "kind": "status",
       "type": "int",
       "min": 0,
-      "page": "multiplayer",
+      "page": "other-macs",
       "label": "Your other Macs",
       "what": "How many of the person's other Macs this Mac invited that have not accepted yet. Only a number: never names, logins, addresses or codes.",
       "class": "local",
@@ -1809,136 +1515,12 @@
       "kind": "status",
       "type": "int",
       "min": 0,
-      "page": "multiplayer",
+      "page": "other-macs",
       "label": "Your other Macs",
       "what": "How many of the person's other Macs paused here. Only a number: never names, logins, addresses or codes.",
       "class": "local",
       "value": "plain",
       "rows": []
-    },
-    {
-      "key": "multiplayer.people.paired",
-      "kind": "status",
-      "type": "int",
-      "min": 0,
-      "page": "multiplayer",
-      "label": "People",
-      "what": "How many people paired with this Mac. Only a number: never names, logins, addresses or codes.",
-      "class": "local",
-      "value": "plain",
-      "rows": []
-    },
-    {
-      "key": "multiplayer.people.waiting-for-you",
-      "kind": "status",
-      "type": "int",
-      "min": 0,
-      "page": "multiplayer",
-      "label": "People",
-      "what": "How many people that ask to pair and wait for the person here. Only a number: never names, logins, addresses or codes.",
-      "class": "local",
-      "value": "plain",
-      "rows": []
-    },
-    {
-      "key": "multiplayer.people.compare-code",
-      "kind": "status",
-      "type": "int",
-      "min": 0,
-      "page": "multiplayer",
-      "label": "People",
-      "what": "How many people that wait for the person here to compare their code. Only a number: never names, logins, addresses or codes.",
-      "class": "local",
-      "value": "plain",
-      "rows": []
-    },
-    {
-      "key": "multiplayer.people.waiting-for-them",
-      "kind": "status",
-      "type": "int",
-      "min": 0,
-      "page": "multiplayer",
-      "label": "People",
-      "what": "How many people this Mac invited that have not accepted yet. Only a number: never names, logins, addresses or codes.",
-      "class": "local",
-      "value": "plain",
-      "rows": []
-    },
-    {
-      "key": "multiplayer.people.paused",
-      "kind": "status",
-      "type": "int",
-      "min": 0,
-      "page": "multiplayer",
-      "label": "People",
-      "what": "How many people paused here. Only a number: never names, logins, addresses or codes.",
-      "class": "local",
-      "value": "plain",
-      "rows": []
-    },
-    {
-      "key": "multiplayer.people.always-allow",
-      "kind": "status",
-      "type": "int",
-      "min": 0,
-      "page": "multiplayer",
-      "label": "Always allow",
-      "what": "How many people have Always allow: their questions go to the agent that answers here without an Allow click. Its answers wait for Send here, unless the person turned on Send without asking for that person. Only a number: never names. Only the person turns it on, on a request card.",
-      "class": "local",
-      "value": "plain",
-      "rows": []
-    },
-    {
-      "key": "multiplayer.agent-answers.day",
-      "kind": "status",
-      "type": "int",
-      "min": 0,
-      "page": "multiplayer",
-      "label": "Answered today",
-      "what": "How many answers the agent that answers people sent in the last 24 hours to people with Always allow. Answers wait for Send here, unless the person turned on Send without asking for that person. Only a number.",
-      "class": "local",
-      "value": "plain",
-      "rows": []
-    },
-    {
-      "key": "multiplayer.always-allow.revoke-all",
-      "kind": "do",
-      "page": "multiplayer",
-      "label": "Turn off Always allow for everyone",
-      "what": "Turns off Always allow for every person: their next questions wait on a card again, and the agent's answers to them that are still running stop.",
-      "class": "local",
-      "value": "plain",
-      "noRow": "Turn off Always allow in each person’s Options menu in People, or modularos do multiplayer.always-allow.revoke-all.",
-      "rows": []
-    },
-    {
-      "key": "multiplayer.hold-answers.all-on",
-      "kind": "do",
-      "page": "multiplayer",
-      "label": "Review answers for everyone",
-      "what": "The agent's answers to every person wait for the person here to click Send again: Send without asking goes off for everyone. Only the person turns review off, for one person at a time: Send without asking in their Options menu in People, only in the app.",
-      "class": "local",
-      "value": "plain",
-      "rows": [
-        "MultiplayerAgentAnswerActions.reviewAll"
-      ]
-    },
-    {
-      "key": "multiplayer.join",
-      "kind": "do",
-      "page": "multiplayer",
-      "label": "Have a link? Paste it here",
-      "what": "Joins with an invite link the person copied. modularOS reads the clipboard only after the person clicks Paste link, shows the name and Mac from the link, and connects after the person clicks Connect; it also turns on Multiplayer if it is off. The command never shows the name, the Mac or the link. A modularos:// link opened on this Mac shows the same card.",
-      "class": "exposes",
-      "card": "Paste the invite link? modularOS reads your clipboard only when you click Paste link, then shows who it is from.",
-      "button": "Paste link",
-      "value": "plain",
-      "rows": [
-        "MultiplayerClassicView/invite.paste",
-        "MultiplayerClassicView/invite.connect",
-        "MultiplayerClassicView/invite.setField",
-        "MultiplayerClassicView/invite.cancelCard"
-      ]
     },
     {
       "key": "multiplayer.pair",
@@ -1948,15 +1530,14 @@
         "waiting",
         "none"
       ],
-      "page": "multiplayer",
-      "label": "Invite someone",
-      "what": "Whether an invite this Mac sent waits for the other Mac or person to accept. Only the person types an address or sends a link.",
+      "page": "other-macs",
+      "label": "Pair a Mac",
+      "what": "Whether an invite this Mac sent waits for the person's other Mac to accept. Only the person picks the Mac or types its address.",
       "class": "person-only",
-      "show": "multiplayer",
+      "show": "other-macs",
       "value": "plain",
       "rows": [
         "MPAction.invite",
-        "MPAction.invitePerson",
         "MPAction.editName",
         "MPAction.editAddress"
       ]
@@ -1969,11 +1550,11 @@
         "waiting",
         "none"
       ],
-      "page": "multiplayer",
+      "page": "other-macs",
       "label": "code",
       "what": "Whether a request to pair or a code waits for the person to compare the code and decide. Only the person compares it.",
       "class": "person-only",
-      "show": "multiplayer",
+      "show": "other-macs",
       "value": "plain",
       "rows": [
         "MPAction.accept",
@@ -1988,11 +1569,11 @@
       "values": [
         "none"
       ],
-      "page": "multiplayer",
+      "page": "other-macs",
       "label": "reset key",
       "what": "A new key for this Mac. Only the person resets it.",
       "class": "person-only",
-      "show": "multiplayer",
+      "show": "other-macs",
       "value": "plain",
       "rows": [
         "MPAction.armReset",
@@ -2004,9 +1585,9 @@
       "kind": "status",
       "type": "int",
       "min": 0,
-      "page": "multiplayer",
-      "label": "+ Invite",
-      "what": "How many Macs on the person's Tailscale network answered as modularOS the last time + Invite looked. Only a number: never names, logins or addresses. No value until the page looked once.",
+      "page": "other-macs",
+      "label": "Pair a Mac",
+      "what": "How many Macs on the person's Tailscale network answered as modularOS the last time the page looked. Only a number: never names, logins or addresses. No value until the page looked once.",
       "class": "local",
       "value": "plain",
       "rows": []
@@ -2019,9 +1600,9 @@
         "waiting",
         "none"
       ],
-      "page": "multiplayer",
+      "page": "other-macs",
       "label": "key changed",
-      "what": "Whether a paired Mac or person set up modularOS again and its new key waits for Trust new key on this Mac.",
+      "what": "Whether a paired Mac set up modularOS again and its new key waits for Trust new key on this Mac.",
       "class": "local",
       "value": "plain",
       "rows": []
@@ -2034,11 +1615,11 @@
         "waiting",
         "none"
       ],
-      "page": "multiplayer",
+      "page": "other-macs",
       "label": "Trust new key",
-      "what": "Trust new key on the Multiplayer page. Only the person clicks it, once per Mac set up again; with Tailscale identity on, Tailscale confirms the account first.",
+      "what": "Trust new key on the Other Macs page. Only the person clicks it, once per Mac set up again; with Tailscale identity on, Tailscale confirms the account first.",
       "class": "person-only",
-      "show": "multiplayer",
+      "show": "other-macs",
       "value": "plain",
       "rows": []
     },
@@ -2050,78 +1631,17 @@
         "on",
         "off"
       ],
-      "page": "multiplayer",
+      "page": "other-macs",
       "label": "Confirm with Tailscale",
       "what": "Trust new key and pairing use the account Tailscale confirms for that Mac instead of reading codes aloud. The person still clicks each one.",
       "class": "exposes",
       "exposesWhen": [
         "on"
       ],
-      "card": "Tailscale will confirm who is on the other Mac. Trust new key and pairing then need one click, without comparing codes.",
+      "card": "Tailscale will confirm that the other Mac is yours. Trust new key and pairing then need one click, without comparing codes.",
       "button": "Turn on",
       "value": "plain",
-      "noRow": "Only an agent changes it, with modularos set multiplayer.tailscale-identity; the person sees its effect on Trust new key and on pairing.",
-      "rows": []
-    },
-    {
-      "key": "multiplayer.setup",
-      "kind": "status",
-      "type": "enum",
-      "values": [
-        "get tailscale",
-        "sign in",
-        "turn on",
-        "starting",
-        "invite",
-        "done"
-      ],
-      "page": "multiplayer",
-      "label": "Multiplayer",
-      "what": "The step of the guided first start under the notch: get Tailscale, sign in, turn on, starting, invite someone, or done.",
-      "class": "local",
-      "value": "plain",
-      "rows": []
-    },
-    {
-      "key": "ask.install",
-      "kind": "do",
-      "page": "multiplayer",
-      "label": "Install /ask",
-      "what": "Installs /ask for the agents set up on this Mac and turns on questions from agents. In Codex, use $ask NAME question and click Send in People. A verified question typed with /ask in Claude Code, or one the person allowed in Claude Code's own window, can go out without a click. Undo with modularos do ask.uninstall.",
-      "class": "exposes",
-      "card": "Install /ask? Claude Code and Codex can then ask people you paired with. A question you type with /ask in Claude Code goes out without a click; any other waits for Send.",
-      "button": "Install /ask",
-      "value": "plain",
-      "rows": [
-        "MultiplayerAgentAnswerActions.askInstall"
-      ]
-    },
-    {
-      "key": "ask.uninstall",
-      "kind": "do",
-      "page": "multiplayer",
-      "label": "Remove /ask",
-      "what": "Removes /ask from Claude Code and Codex on this Mac (both skills and the hook) and turns off questions from agents here. Claude Code's settings file goes back to how it was, unless something else changed it since.",
-      "class": "local",
-      "value": "plain",
-      "rows": [
-        "MultiplayerAgentAnswerActions.askUninstall"
-      ]
-    },
-    {
-      "key": "ask.command",
-      "kind": "status",
-      "type": "enum",
-      "values": [
-        "installed",
-        "partial",
-        "not installed"
-      ],
-      "page": "multiplayer",
-      "label": "/ask",
-      "what": "Installation status of /ask on this Mac. For a read-only check inside the asking session, use modularos ask --check. With the widget hidden, open People from the menu bar and manage /ask in Settings under Multiplayer.",
-      "class": "local",
-      "value": "plain",
+      "noRow": "Only an agent changes it, with modularos-app set multiplayer.tailscale-identity; the person sees its effect on Trust new key and on pairing.",
       "rows": []
     },
     {
@@ -2151,7 +1671,7 @@
       ],
       "page": "general",
       "label": "language",
-      "what": "The language Glauka and the board speak.",
+      "what": "The language the owl and the board speak.",
       "class": "local",
       "value": "plain",
       "rows": [
@@ -2164,7 +1684,7 @@
       "type": "text",
       "page": "general",
       "label": "your name",
-      "what": "The name Glauka uses when she talks to you.",
+      "what": "The name modularOS uses when it talks to you.",
       "class": "local",
       "max": 30,
       "pattern": "^[\\p{L}][\\p{L} '’-]{0,29}$",
@@ -2454,97 +1974,13 @@
       ],
       "page": "about",
       "label": "report a problem…",
-      "what": "The form for a problem report the person writes and sends. An agent sends its own report with modularos report, only after the person said yes.",
+      "what": "The form for a problem report the person writes and sends. An agent sends its own report with modularos-app report, only after the person said yes.",
       "class": "person-only",
       "show": "report",
       "value": "plain",
       "rows": [
         "AboutRow.report",
         "AboutAction.openReport"
-      ]
-    },
-    {
-      "key": "sources.files",
-      "kind": "status",
-      "type": "enum",
-      "values": [
-        "allowed",
-        "not allowed"
-      ],
-      "page": "sources",
-      "label": "Folders I choose",
-      "what": "Whether modularOS may read the folders the person picks on this Mac.",
-      "class": "person-only",
-      "show": "sources",
-      "value": "plain",
-      "rows": [
-        "SetupConsentID.files"
-      ]
-    },
-    {
-      "key": "sources.gmail",
-      "kind": "set",
-      "type": "enum",
-      "values": [
-        "on",
-        "off"
-      ],
-      "page": "sources",
-      "label": "Gmail",
-      "what": "Whether modularOS may read Gmail on this Mac.",
-      "class": "exposes",
-      "exposesWhen": [
-        "on"
-      ],
-      "card": "modularOS will read Gmail on this Mac. Turn it off any time in Repair modularOS.",
-      "button": "Allow",
-      "value": "plain",
-      "rows": [
-        "SetupConsentID.gmail"
-      ]
-    },
-    {
-      "key": "sources.calendar",
-      "kind": "set",
-      "type": "enum",
-      "values": [
-        "on",
-        "off"
-      ],
-      "page": "sources",
-      "label": "Google Calendar",
-      "what": "Whether modularOS may read Google Calendar on this Mac.",
-      "class": "exposes",
-      "exposesWhen": [
-        "on"
-      ],
-      "card": "modularOS will read Google Calendar on this Mac. Turn it off any time in Repair modularOS.",
-      "button": "Allow",
-      "value": "plain",
-      "rows": [
-        "SetupConsentID.calendar"
-      ]
-    },
-    {
-      "key": "sources.whatsapp",
-      "kind": "set",
-      "type": "enum",
-      "values": [
-        "on",
-        "off"
-      ],
-      "page": "sources",
-      "label": "WhatsApp",
-      "what": "Whether modularOS may read WhatsApp on this Mac.",
-      "class": "exposes",
-      "exposesWhen": [
-        "on"
-      ],
-      "card": "modularOS will read WhatsApp on this Mac. Turn it off any time in Repair modularOS.",
-      "button": "Allow",
-      "value": "plain",
-      "rows": [
-        "SetupConsentID.whatsapp"
       ]
     }
   ],
@@ -2554,12 +1990,12 @@
       "why": "Use Fit to notch in Settings > Notch. This display preference stays on this Mac."
     },
     {
-      "row": "AutoApproveReadsRow/autoApproveReads",
-      "why": "Automatic approval of file reads stays with the person; the service does not take it yet."
+      "row": "SettingsRows.notch/blackNotch",
+      "why": "Use Black notch in Settings > Notch on a screen without a notch. This display preference stays on this Mac."
     },
     {
-      "row": "SettingsRows.setUp/setup",
-      "why": "Opens Repair modularOS; use show this-mac."
+      "row": "AutoApproveReadsRow/autoApproveReads",
+      "why": "Automatic approval of file reads stays with the person; the service does not take it yet."
     },
     {
       "row": "SettingsRows.notch/service",
@@ -2642,10 +2078,6 @@
       "why": "Turns the notch into its customize mode, with sample sessions and the questions beside it. Its answers change only what the notch shows, and the person picks them there with the mouse."
     },
     {
-      "row": "SettingsPanes/learned",
-      "why": "Opens notes about the person in a window; nothing to change."
-    },
-    {
       "row": "SettingsPanes/touchTest",
       "why": "Needs a finger on the moduleONE screen."
     },
@@ -2682,12 +2114,8 @@
       "why": "Status line while settings load."
     },
     {
-      "row": "ModelsSettingsActions.key",
-      "why": "Keyboard input of the Models rows."
-    },
-    {
-      "row": "ModelsSettingsActions.tapRow",
-      "why": "Focus of the Models rows."
+      "row": "ModelsSettingsActions.showCalls",
+      "why": "Opens the list of model calls and goes back."
     },
     {
       "row": "AboutSettingsActions.perform",
@@ -2700,10 +2128,6 @@
     {
       "row": "AboutClassicRow/version",
       "why": "Shows the version; status prints it."
-    },
-    {
-      "row": "AboutClassicRow/firstLaunch",
-      "why": "Opens the first-launch window again; nothing to change."
     },
     {
       "row": "AboutAction.none",
@@ -2730,40 +2154,28 @@
       "why": "Opens the page about what reports collect."
     },
     {
-      "row": "AboutAction.showFirstLaunch",
-      "why": "Opens the first-launch window again; nothing to change."
-    },
-    {
       "row": "MultiplayerSettingsActions.press",
-      "why": "Routes clicks and keys of the Multiplayer page to the actions listed under MPAction."
+      "why": "Routes clicks and keys of the Other Macs page to the actions listed under MPAction."
     },
     {
       "row": "MultiplayerSettingsActions.perform",
-      "why": "Routes clicks and keys of the Multiplayer page to the actions listed under MPAction."
+      "why": "Routes clicks and keys of the Other Macs page to the actions listed under MPAction."
     },
     {
       "row": "MultiplayerSettingsActions.focus",
-      "why": "Routes clicks and keys of the Multiplayer page to the actions listed under MPAction."
+      "why": "Routes clicks and keys of the Other Macs page to the actions listed under MPAction."
     },
     {
       "row": "MultiplayerSettingsActions.key",
-      "why": "Routes clicks and keys of the Multiplayer page to the actions listed under MPAction."
+      "why": "Routes clicks and keys of the Other Macs page to the actions listed under MPAction."
     },
     {
       "row": "MultiplayerSettingsActions.escape",
-      "why": "Routes clicks and keys of the Multiplayer page to the actions listed under MPAction."
-    },
-    {
-      "row": "MultiplayerClassicView/invite.forget",
-      "why": "Clears the link when the window closes."
+      "why": "Routes clicks and keys of the Other Macs page to the actions listed under MPAction."
     },
     {
       "row": "MultiplayerClassicView/entrance.kick",
       "why": "Asks the entrance guardian for a fresh check; it changes no setting."
-    },
-    {
-      "row": "MultiplayerClassicView/invite.listening",
-      "why": "Follows the listening state."
     },
     {
       "row": "MPAction.copyCommand",
@@ -2803,191 +2215,51 @@
     },
     {
       "row": "MPAction.cancelInvite",
-      "why": "Acts on one named person; names never leave modularOS, so the person does it on the Multiplayer page."
+      "why": "Acts on one named Mac; names never leave modularOS, so the person does it on the Other Macs page."
     },
     {
       "row": "MPAction.decline",
-      "why": "Acts on one named person; names never leave modularOS, so the person does it on the Multiplayer page."
+      "why": "Acts on one named Mac; names never leave modularOS, so the person does it on the Other Macs page."
     },
     {
       "row": "MPAction.armRole",
-      "why": "Acts on one named person; names never leave modularOS, so the person does it on the Multiplayer page."
+      "why": "Acts on one named Mac; names never leave modularOS, so the person does it on the Other Macs page."
     },
     {
       "row": "MPAction.grantRole",
-      "why": "Acts on one named person; names never leave modularOS, so the person does it on the Multiplayer page."
+      "why": "Acts on one named Mac; names never leave modularOS, so the person does it on the Other Macs page."
     },
     {
       "row": "MPAction.dropRole",
-      "why": "Acts on one named person; names never leave modularOS, so the person does it on the Multiplayer page."
+      "why": "Acts on one named Mac; names never leave modularOS, so the person does it on the Other Macs page."
     },
     {
       "row": "MPAction.giveUp",
-      "why": "Acts on one named person; names never leave modularOS, so the person does it on the Multiplayer page."
+      "why": "Acts on one named Mac; names never leave modularOS, so the person does it on the Other Macs page."
     },
     {
       "row": "MPAction.remove",
-      "why": "Acts on one named person; names never leave modularOS, so the person does it on the Multiplayer page."
+      "why": "Acts on one named Mac; names never leave modularOS, so the person does it on the Other Macs page."
     },
     {
       "row": "MPAction.pause",
-      "why": "Acts on one named person; names never leave modularOS, so the person does it on the Multiplayer page."
+      "why": "Acts on one named Mac; names never leave modularOS, so the person does it on the Other Macs page."
     },
     {
       "row": "MPAction.resume",
-      "why": "Acts on one named person; names never leave modularOS, so the person does it on the Multiplayer page."
+      "why": "Acts on one named Mac; names never leave modularOS, so the person does it on the Other Macs page."
     },
     {
       "row": "MPAction.reconnect",
-      "why": "Acts on one named person; names never leave modularOS, so the person does it on the Multiplayer page."
-    },
-    {
-      "row": "MPAction.askUpdate",
-      "why": "Sends a message to one named person; names never leave modularOS, so the person does it on the Multiplayer page."
-    },
-    {
-      "row": "MPAction.openQuestion",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "MPAction.sendAnswer",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "MPAction.sendAsShown",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "MPAction.armDecline",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "MPAction.sendDecline",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "MPAction.copyAnswer",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "MPAction.copyText",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "MPAction.ask",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "MPAction.leavePerson",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "MPAction.previewQuestion",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "MPAction.sendQuestion",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "MPAction.sendQuestionAsShown",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "MPAction.editQuestion",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "MPAction.cancelQuestion",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "MPAction.askAgain",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "MPAction.allowAgent",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "MPAction.openProject",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "MPAction.openAccess",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "MPAction.chooseProject",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "MPAction.keepReadOnly",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "MPAction.allowChanges",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "MPAction.stopWork",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "MPAction.askAgent",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "MPAction.cycleReturn",
-      "why": "Part of a conversation with another person; only the person writes, answers and decides."
-    },
-    {
-      "row": "SetupConsentID.tools",
-      "why": "A setup step the person ticks in Repair modularOS before it runs."
-    },
-    {
-      "row": "SetupConsentID.admin",
-      "why": "A setup step the person ticks in Repair modularOS before it runs."
-    },
-    {
-      "row": "SetupConsentID.claude",
-      "why": "A setup step the person ticks in Repair modularOS before it runs."
-    },
-    {
-      "row": "SetupConsentID.app",
-      "why": "A setup step the person ticks in Repair modularOS before it runs."
-    },
-    {
-      "row": "SetupConsentID.obsidian",
-      "why": "A setup step the person ticks in Repair modularOS before it runs."
-    },
-    {
-      "row": "SetupConsentID.imessage",
-      "why": "Not available yet."
-    },
-    {
-      "row": "SetupConsentID.notes",
-      "why": "Not available yet."
-    },
-    {
-      "row": "SetupConsentID.slack",
-      "why": "Not available yet."
-    },
-    {
-      "row": "SetupConsentID.telegram",
-      "why": "Not available yet."
-    },
-    {
-      "row": "GalleryPromptsView/recent",
-      "why": "Glauka's window of recent prompts has no Settings row; it lives in the Agent Gallery window."
+      "why": "Acts on one named Mac; names never leave modularOS, so the person does it on the Other Macs page."
     },
     {
       "row": "AgentCopy/changesRow",
-      "why": "Changes by agents: read them with modularos log."
+      "why": "Changes by agents: read them with modularos-app log."
     },
     {
       "row": "SettingsRows.agentRows/agentsChanges",
-      "why": "The list of changes by agents is read with modularos log."
+      "why": "The list of changes by agents is read with modularos-app log."
     },
     {
       "row": "AboutRow.autoInstall",
@@ -2999,51 +2271,11 @@
     },
     {
       "row": "MultiplayerSettingsActions.inviteNearby",
-      "why": "Acts on one named Mac from the Tailscale network; names never leave modularOS, so the person does it on the Multiplayer page."
+      "why": "Acts on one named Mac from the Tailscale network; names never leave modularOS, so the person does it on the Other Macs page."
     },
     {
       "row": "MultiplayerSettingsActions.macPrompts",
-      "why": "Acts on one named Mac of yours (its role here, with prompts from your Macs in the same click); names never leave modularOS, so the person does it on the Multiplayer page."
-    },
-    {
-      "row": "MPAction.allowSuperagent",
-      "why": "A decision on one person's request (Let my agent answer, Always for that person from its card) stays with the person at the card."
-    },
-    {
-      "row": "MPAction.alwaysAllowSuperagent",
-      "why": "A decision on one person's request (Let my agent answer, Always for that person from its card) stays with the person at the card."
-    },
-    {
-      "row": "MultiplayerAgentAnswerActions.alwaysAllow",
-      "why": "Always allow for one named person is the person's choice on a request card; names do not leave the app, and the answers still wait for Send unless that person has Send without asking. To turn it off for everyone: modularos do multiplayer.always-allow.revoke-all."
-    },
-    {
-      "row": "MultiplayerAgentAnswerActions.holdAnswers",
-      "why": "Send without asking for one named person is the person's choice, only in the app; names do not leave the app. To review answers for everyone again: modularos do multiplayer.hold-answers.all-on."
-    },
-    {
-      "row": "MultiplayerAgentAnswerActions.openGuide",
-      "why": "Opens the modularOS guide to set what the agent knows; nothing to change here. The person edits superagent.md with the guide."
-    },
-    {
-      "row": "MPAction.sendHeldAnswer",
-      "why": "Sending a held answer of the agent to one person stays with the person at the card."
-    },
-    {
-      "row": "MPAction.editHeldAnswer",
-      "why": "Editing and sending a held answer of the agent to one person stays with the person at the card."
-    },
-    {
-      "row": "MPAction.armSelfAnswer",
-      "why": "Answer yourself, when the agent does not know, is the person's own text to one person; it stays with the person at the card."
-    },
-    {
-      "row": "MPAction.sendSelfAnswer",
-      "why": "Answer yourself, when the agent does not know, is the person's own text to one person; it stays with the person at the card."
-    },
-    {
-      "row": "MPAction.dontSend",
-      "why": "Not sending the agent's answer to one person is a decision that stays with the person at the card."
+      "why": "Acts on one named Mac of yours (its role here, with prompts from your Macs in the same click); names never leave modularOS, so the person does it on the Other Macs page."
     }
   ]
 }

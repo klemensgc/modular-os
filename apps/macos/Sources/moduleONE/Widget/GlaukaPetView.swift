@@ -55,8 +55,6 @@ enum GlaukaPetLayout {
   static let owl = CGSize(width: 52, height: 56)
   /// Odstęp sowy od dolnej krawędzi pasa (sowa schodzi 46 pt pod pas).
   static let top: CGFloat = 3
-  /// Kapsuła stoi 6 pt od sowy.
-  static let capsuleGap: CGFloat = 6
   /// Margines panelu po stronie sowy.
   static let panelMargin: CGFloat = 4
   /// Szerokość panelu (F2-APP): sowa na środku, po obu stronach odstęp + najszersze pole (360 pt z doradcą),
@@ -66,8 +64,6 @@ enum GlaukaPetLayout {
   static let panelHeight: CGFloat = 580
   /// Runda 3 (poprawka 8): dymek odpowiedzi 348 pt.
   static let bubbleWidth: CGFloat = 348
-  /// Zerknięcie (peek): mniejsza sowa bez dymka.
-  static let peekScale: CGFloat = 0.72
 }
 
 /// Sowa: klatki nastroju z arkusza albo medalion. `running` = wolno odtwarzać klatki (out/peek).
@@ -237,6 +233,8 @@ final class GlaukaPetStore: ObservableObject {
   @Published var lookAvailable = false
   /// Brak Claude Code na tym Macu (`commander.plannerAvailable == false`): sowa zostaje, pigułka mówi „needs Claude”.
   @Published var needsClaude = false
+  /// Klik w sowę bez Claude Code i Codexa: zdanie z drogą do instalacji stoi przy sowie.
+  @Published var asksClaude = false
   /// Skrót Write z ustawień do podpowiedzi („⌃⌥G”); nil = skrót Off (samo „Write”).
   @Published var writeKey: String? = GlaukaHotkey.writeDefault.display
   /// Runda 3 (§5.3): powierzchnia rozmowy po lewej od postaci — szerokość i tryb „pod postacią” (`GlaukaSurface.fit`).
@@ -244,8 +242,6 @@ final class GlaukaPetStore: ObservableObject {
   @Published var surfaceBelow = false
   /// Miejsce od lewej krawędzi ekranu do postaci (pod postacią powierzchnia nie wychodzi poza ekran).
   @Published var surfaceRoom: CGFloat = .infinity
-  /// Włączeni doradcy (stan `ready`) do „Ask an advisor ›” w menu prawego kliku (WP-SUPERAGENT-CC §16.2).
-  @Published var advisors: [Advisor] = []
 }
 
 struct GlaukaPetActions {
@@ -259,8 +255,7 @@ struct GlaukaPetActions {
   /// „esc stop” w trakcie „Thinking…”: pytanie przerwane, rozmowa zostaje.
   var stop: () -> Void = {}
   /// WP-GLAUKA-ROZMOWA §9: akcja z rozmowy („Open”), „Cancel” odliczania, głośnik, „New chat”, historia „‹ ›”.
-  var tapSuggestion: (String) -> Void = { _ in }
-  var cancelCountdown: () -> Void = {}
+  var openSuperagent: () -> Void = {}
   var toggleMute: () -> Void = {}
   var newChat: () -> Void = {}
   var previous: () -> Void = {}
@@ -273,17 +268,14 @@ struct GlaukaPetActions {
   /// „Look at my screen” w menu sowy i oko w kapsule (§16.2: jedyne wejścia Look).
   var look: () -> Void = {}
   var eye: () -> Void = {}
-  /// „Ask an advisor ›” w menu sowy: id doradcy (§16.2).
-  var askAdvisor: (String) -> Void = { _ in }
   var hide: () -> Void = {}
-  /// F4-APP: „Agent Gallery…” w menu prawego kliku.
-  var openDesk: () -> Void = {}
   /// Przeciąganie sowy: `true` = trwa, `false` = puszczona (miejsce liczy sterownik z położenia kursora).
   var drag: (Bool) -> Void = { _ in }
   /// Ramka treści (sowa + dymek + kapsuła) w układzie panelu (y w dół) — do przepuszczania kliknięć.
   var contentFrame: (CGRect) -> Void = { _ in }
-  /// „Install Claude Code” przy stanie „Needs Claude” (Set Up › Connect your agents).
+  /// „Install Claude Code” przy stanie „Needs Claude” (Settings › Agents).
   var installClaude: () -> Void = {}
+  var dismissClaude: () -> Void = {}
 }
 
 private struct GlaukaContentFrameKey: PreferenceKey {
@@ -300,7 +292,6 @@ struct GlaukaPetRoot: View {
   var lookActions = GlaukaLookActions()
   /// Look z kliknięcia stoi na lewej powierzchni (zrzut w toku, pytanie o sekret).
   @ObservedObject var loop: GlaukaLookStore = WidgetR3Bridge.shared.glaukaLook
-  @ObservedObject var voice: WidgetVoice = .shared
   /// Szkic do agenta na innym Twoim Macu (tylko przy włączonym Multiplayerze; bez niego `shown` jest nil).
   @ObservedObject var own: OwnDraftStore = .shared
   /// Lista po prawej z fokusem: szkic po lewej go wtedy nie ma (fokus jednej powierzchni naraz).
@@ -334,11 +325,11 @@ struct GlaukaPetRoot: View {
           .transition(.opacity)
       }
       let loopUp = GlaukaLoopRows.active(loop)
-      let reply = c.isOpen || loopUp ? nil : voice.bubble.state
+      let asks = !c.isOpen && !loopUp && store.asksClaude
       // Szkic do innego Maca tylko przy włączonej postaci (bez niej stoi po prawej i tam ma klawiaturę).
       let mine = c.isOpen || loopUp || !OwnDraftStore.drawsLeft ? nil : own.shown
       let ownActions = own.actions(speak: actions.talk, glauka: actions.pencil)
-      if agentCard.isOpen || c.isOpen || loopUp || reply != nil || mine != nil || (bubbleText != nil && !pill) {
+      if agentCard.isOpen || c.isOpen || loopUp || asks || mine != nil || (bubbleText != nil && !pill) {
         // Rozmowa na jednej czarnej powierzchni PO LEWEJ od postaci (przy ciasnym ekranie pod
         // postacią, prawe krawędzie równo); bez kapsuły i dymku przy sowie.
         let w = store.surfaceWidth
@@ -349,16 +340,8 @@ struct GlaukaPetRoot: View {
           } else if c.isOpen || loopUp {
             GlaukaConversationSurface(conversation: c, levels: store.levels, heard: store.heard, speaking: store.speaking,
                                       now: store.now, width: w, actions: actions, loop: loop, loopActions: lookActions)
-          } else if let r = reply {
-            GlaukaReplySurface(state: r, now: voice.now, width: w,
-                               onUndo: { voice.undoClose() }, onConfirm: { id in voice.confirmCard(agentId: id) },
-                               onCancel: { if r.card != nil { voice.cancelCard() } else { voice.dismissBubble() } },
-                               onPark: { voice.parkCard() }, onOpen: { voice.openCard() },
-                               onTell: { t, _ in voice.tellGlauka(t) },
-                               onCopy: { t in NSPasteboard.general.clearContents(); NSPasteboard.general.setString(t, forType: .string) },
-                               onSpeak: actions.talk, onInstall: actions.installClaude, speaking: store.speaking,
-                               muted: c.muted, onMute: actions.toggleMute,
-                               own: mine?.draft, ownLines: mine?.lines ?? [], ownActions: ownActions)
+          } else if asks {
+            OwlNeedsClaude(width: w, install: actions.installClaude, close: actions.dismissClaude)
           } else if let m = mine {
             GlaukaOwnDraftSurface(draft: m.draft, lines: m.lines, width: w, actions: ownActions)
           } else if let b = bubbleText {
@@ -399,8 +382,6 @@ struct GlaukaPetRoot: View {
     return (top, max(0, bottom - top), s.alignBottom)
   }
 
-  private var frameReaderAt: some View { frameReader }
-
   /// Linia podpowiedzi 12 pt w `tx2`, 4 pt pod polem, wyrównana do tekstu pola (szlif Z11e).
   private func hintText(_ t: String) -> some View {
     Text(verbatim: t).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx2)
@@ -427,7 +408,6 @@ struct GlaukaPetRoot: View {
             switch item {
             case .talk: actions.talk()
             case .look: actions.look()
-            case .openDesk: actions.openDesk()
             case .muteVoice: actions.toggleMute()
             case .hide: actions.hide()
             }
@@ -435,22 +415,13 @@ struct GlaukaPetRoot: View {
             if case let .muteVoice(on) = item, on { Label(item.title, systemImage: "checkmark") } else { Text(item.title) }
           }
           .disabled(!item.enabled(needsClaude: store.needsClaude))
-          // §16.2: „Ask an advisor ›” zaraz po „Look at my screen” (tylko gdy jest włączony doradca).
-          if case .look = item, !store.advisors.isEmpty {
-            Menu(GlaukaFloatFlags.askAdvisorTitle) {
-              ForEach(store.advisors, id: \.id) { a in
-                Button(a.name) { actions.askAdvisor(a.id) }
-              }
-            }
-            .disabled(store.needsClaude)
-          }
         }
       }
       .background(frameReader)
-      .help("Click to write to Glauka · right-click for more · drag to move")
+      .help("Click to write to your superagent · right-click for more · drag to move")
       .accessibilityElement()
-      .accessibilityLabel("Glauka")
-      .accessibilityHint("Opens the field to write to Glauka")
+      .accessibilityLabel("Owl")
+      .accessibilityHint("Opens the field to write to your superagent")
       .accessibilityAddTraits(.isButton)
   }
 
@@ -567,16 +538,5 @@ struct GlaukaPillIcon: View {
       g.stroke(p, with: .foreground, style: StrokeStyle(lineWidth: lw * k, lineCap: .round, lineJoin: .round))
     }
     .accessibilityHidden(true)
-  }
-}
-
-/// Runda 3 (K3): przejście postaci 180 ms (opadanie i wschodzenie o 6 pt); przy Reduce Motion przenikanie 120 ms.
-enum GlaukaFigureTransition {
-  static let seconds = 0.18
-  static let reducedSeconds = 0.12
-  static let drop: CGFloat = 6
-  static func make(reduceMotion: Bool) -> AnyTransition {
-    reduceMotion ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(y: drop)),
-                                          removal: .opacity.combined(with: .offset(y: drop)))
   }
 }

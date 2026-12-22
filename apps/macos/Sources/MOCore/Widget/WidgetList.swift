@@ -290,7 +290,7 @@ public enum WidgetList {
       // Jak tarcza (`focusWorkflow`): zakończony przebieg sprzed nowej tury nie udaje jej postępu.
       if let wf = WidgetModel.focusWorkflow(a, now: now) {
         frac = wf.fraction
-        if let c = wf.currentPhase { label = "\(c)/\(wf.phases.count)" }
+        label = WidgetWorkflowStack.label(wf)
       } else if let t = a.tasks, t.total > 0 {
         frac = t.fraction
         label = "\(t.done)/\(t.total)"

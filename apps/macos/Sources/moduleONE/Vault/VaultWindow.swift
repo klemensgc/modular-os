@@ -293,7 +293,7 @@ final class VaultWindow: NSObject, NSWindowDelegate {
       w.model = model
       w.delegate = self
       model.close = { [weak w] in w?.close() }
-      let host = GalleryHostingView(rootView: VaultRootView(model: model))
+      let host = FitHostingView(rootView: VaultRootView(model: model))
       host.sizingOptions = [.intrinsicContentSize]
       w.contentView = host
       w.center()

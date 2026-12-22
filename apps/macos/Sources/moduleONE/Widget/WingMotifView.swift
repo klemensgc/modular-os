@@ -622,7 +622,7 @@ struct SleepingGlauka: View {
     }
     .frame(width: WingLayout.glauka, height: WingLayout.glauka)
     .accessibilityElement()
-    .accessibilityLabel("Glauka is asleep")
+    .accessibilityLabel("The owl is asleep")
   }
 
   static let minScale = 0.94

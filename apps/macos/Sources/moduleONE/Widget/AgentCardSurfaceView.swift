@@ -1,4 +1,4 @@
-// Karta agenta (`Glauka › <agent>`) na lewej powierzchni Glauki, w miejscu rozmowy: temat, metryczka, `goal`, `done`,
+// Karta agenta (`modularOS › <agent>`) na lewej powierzchni Glauki, w miejscu rozmowy: temat, metryczka, `goal`, `done`,
 // `now`, `asks`, wiersz czasu i jedna linia klawiszy (`⌘R` po prawej). Jedna kolumna 360 pt, JetBrains Mono 12/17
 // (każdy wiersz, także zawinięty, równo 17 pt: `surfaceLeading()`), wartości z `SurfaceTokens`, bez ramek w środku.
 // Logika i teksty: `MOCore/Widget/AgentCardSurface.swift`.
@@ -97,11 +97,11 @@ final class AgentCardStore: ObservableObject, @unchecked Sendable {
     client.get(id: t.agentId) { [weak self] r in DispatchQueue.main.async { self?.loading = false; self?.apply(r, for: t.agentId) } }
   }
 
-  private func apply(_ r: Result<AgentCardData, GlaukaDeskFailure>, for id: String) {
+  private func apply(_ r: Result<AgentCardData, AgentCardFailure>, for id: String) {
     guard target?.agentId == id else { return }
     switch r {
     case let .success(c): card = c; failure = nil
-    case let .failure(f): if card == nil { failure = f == .oldService ? GlaukaDeskText.oldService : f.sentence }
+    case let .failure(f): if card == nil { failure = f.sentence }
     }
   }
 }
@@ -136,7 +136,7 @@ struct AgentCardSurfaceView: View {
     .background(SurfaceUI.shape().fill(SurfaceUI.fill))
     .background(shortcuts)
     .accessibilityElement(children: .contain)
-    .accessibilityLabel("What Glauka knows about \(t.name)")
+    .accessibilityLabel("What modularOS knows about \(t.name)")
   }
 
   /// Środek przewija się pod tytułem; tytuł, wiersz czasu i linia klawiszy stoją.
@@ -147,11 +147,11 @@ struct AgentCardSurfaceView: View {
 
   // MARK: tytuł
 
-  /// `Glauka › Landing`, po prawej kropka i słowo stanu agenta, potem `×`. Klik w `Glauka` = `esc back`.
+  /// `modularOS › Landing`, po prawej kropka i słowo stanu agenta, potem `×`. Klik w `modularOS` = `esc back`.
   private func title(_ t: AgentCardStore.Target) -> some View {
     let st = AgentCardSurface.agentState(t.state)
     let room = SurfaceYield.bodyChars(width: width) - st.word.count - 6
-    let names = SurfaceYield.names(mac: "Glauka", agent: t.name, room: room)
+    let names = SurfaceYield.names(mac: "modularOS", agent: t.name, room: room)
     return SurfaceTitleRow {
       HStack(spacing: 0) {
         Button { store.run("esc") } label: { SurfaceName(text: names.mac) }.buttonStyle(.plain).help("Back")

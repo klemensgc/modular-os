@@ -1,15 +1,9 @@
-// Sterownik „+” (nowy agent albo wiadomość do Superagenta z wcięcia, WP-SUPERAGENT-CC §21): trzyma automat
-// `WidgetPlus` (MOCore) i wykonuje jego efekty — wiadomość do sesji dnia Superagenta (`.askSuperagent` →
-// `POST /api/superagent/session {from:"plus", text}`, jak sowa: usługa otwiera albo wznawia sesję na to kliknięcie),
+// Sterownik „+” (nowy agent albo wiadomość do superagenta z wcięcia): trzyma automat `WidgetPlus` (MOCore) i wykonuje
+// jego efekty — tekst do superagenta (`EngineLink.say`) albo sama rozmowa; bez silnika na Macu zaczyna jego ustawienie,
 // start agenta w folderze (`CommanderClient.spawn`, `POST /api/spawn` z `confirm:true` i `from:"plus"`, wyłącznie
 // z efektu `.spawn`, który daje tylko kliknięcie „Start”) i dodanie folderu (systemowy wybór folderu,
 // `POST /api/projects/add`). Wyniki wracają na wątek główny z tym samym `token`. Gdzie otworzy się agent, decyduje
 // usługa jak dotąd (wtyczka Obsidiana, inaczej okno Terminala); tryb startu (auto) też wybiera usługa.
-// Dawne „Prepare” i pole wyboru „Add context from my other agents” zniknęły (2.11.0); wartość `widget.plus.addContext`
-// w ustawieniach aplikacji zostaje nieczytana.
-// Pole przewodnika (`openGuide`): zawsze droga bezpośrednia — nigdy `POST /api/spawn`; po „Start” `GuideLaunch.run`
-// (folder, skill, potem `POST /api/superagent/session {from:"start"}`: sesję dnia otwiera usługa).
-// Projekty folderu przewodnika (`~/modularOS-guide` z migawki) nie stoją na liście folderów: zastępuje je „Superagent”.
 // Dziennik: tylko klasy (`plus.*`), bez tekstu, nazw i ścieżek.
 import AppKit
 import MOCore
@@ -28,47 +22,30 @@ final class PlusAgentDriver {
   /// Powrót wyniku na wątek główny; w testach od razu.
   var deliver: (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) }
 
-  /// Folder Superagenta i otwarcie sesji dnia po „Start” (podmiana w testach: katalog tymczasowy i atrapa usługi).
-  var openSuperagent: (GuideLaunchRequest, String, DaemonPoster, @escaping @Sendable (Result<SuperagentSessionReply, WidgetPlusGuideFailure>) -> Void) -> Void = {
-    req, prompt, poster, done in DispatchQueue.global(qos: .userInitiated).async { GuideLaunch.run(req, prompt: prompt, poster: poster, done: done) }
-  }
-  /// Prośba bieżącego pola przewodnika (katalog domowy, notatki po zgodzie).
-  private(set) var guideRequest: GuideLaunchRequest?
-  /// Katalog domowy, w którym leży folder przewodnika (rozpoznanie jego projektu w migawce); podmiana w testach.
-  var home: () -> String = { NSHomeDirectory() }
+  /// Styk z silnikiem superagenta i otwarcie rozmowy (podaje kontroler wcięcia; testy podmieniają).
+  var engine: () -> EngineLink = { .shared }
+  var openSuperagent: (_ done: @escaping (String?) -> Void) -> Void = { EngineLink.shared.open(nil, from: .plus, done: $0) }
+  /// Ustawienie silnika, gdy go nie ma: nil = Claude Code otwarty z tekstem instalacji, inaczej zdanie.
+  var installEngine: () -> String? = { TestRun.isActive ? SuperagentSay.notSetUp : SetupReader.installEngine() }
+  /// Zdanie po zamknięciu pola (notka przy wcięciu).
+  var onSay: ((String) -> Void)?
 
-  /// Liczniki wywołań (testy i diagnostyka): ile razy poszło `POST /api/spawn`, wiadomość do Superagenta i przygotowanie
-  /// folderu przewodnika.
+  /// Licznik wywołań (testy i diagnostyka): ile razy poszło `POST /api/spawn`.
   private(set) var spawnCalls = 0
-  private(set) var sendCalls = 0
-  private(set) var guideLaunches = 0
-  /// Chwila ostatniego „Start” w polu przewodnika (zegar kroku 3 w oknie „Get started” liczy od niej, także gdy okno
-  /// było wtedy zamknięte); nil = jeszcze nie było „Start”.
-  private(set) var lastGuideLaunchAt: Date?
-  /// Zegar chwili „Start”; podmiana w testach.
-  var now: () -> Date = { Date() }
-
-  private func client() -> CommanderClient {
-    CommanderClient(poster: poster?() ?? LocalDaemonPoster(port: port()))
-  }
 
   // MARK: wejścia z kontrolera
 
-  /// Migawka usługi: foldery z `canSpawn` (bez folderu przewodnika), domyślny folder, Codex, okno Terminala.
+  /// Migawka usługi: foldery z `canSpawn` domyślny folder, Codex, okno Terminala.
   func snapshot(_ s: AgentsSnapshot) {
     let rows = (s.projects ?? []).filter(\.canSpawn)
     let folders = rows.map { WidgetPlusFolder.from($0) }
-    let guidePath = AgentGuideSkill.folder(home: guideRequest?.home ?? home())
-    let guideIds = Set(rows.filter { $0.cwd == guidePath }.map(\.id))
-    let def = WidgetPlus.defaultFolder(agents: s.agents, mine: s.mine.map { $0.visible + $0.others } ?? [],
-                                       folders: folders, avoid: guideIds.union(state.guideFolders))
+    let def = WidgetPlus.defaultFolder(agents: s.agents, mine: s.mine.map { $0.visible + $0.others } ?? [], folders: folders)
     // Brak pola w starszej usłudze nie oznacza pustej listy. Tylko wtedy sprawdzamy Codexa lokalnie.
     let available = s.spawnAvailable != false
     let claude = available && (s.spawnProviders?.contains("claude") ?? true)
     let codex = available && codexOn() && (s.spawnProviders?.contains("codex") ?? Plugins.detectCodex())
     let before = state
-    state.update(folders: folders, defaultId: def, claude: claude, codex: codex, opensTerminal: s.spawnOpensTerminal == true,
-                 guideFolders: guideIds)
+    state.update(folders: folders, defaultId: def, claude: claude, codex: codex, opensTerminal: s.spawnOpensTerminal == true)
     if state != before, state.open { onChange?() }
   }
 
@@ -83,18 +60,7 @@ final class PlusAgentDriver {
   func toggle(_ target: NotchLayout.Plus = .superagent, engine: WidgetEngine = .claude) {
     perform(state.toggle(target, engine: engine))
   }
-  /// „Show me” z okna „Get started”: pole z przykładowym zdaniem; bez `POST /api/spawn` (ten idzie tylko ze „Start”).
-  func openExample(_ text: String) { perform(state.openExample(text)) }
-  /// „Set up with Claude” (krok 3) albo temat z karty propozycji: pole z promptem przewodnika
-  /// (tekst prośby albo `AgentGuideSkill.prompt`). Niczego nie zakłada ani nie uruchamia.
-  func openGuide(_ r: GuideLaunchRequest) {
-    let fx = state.openGuide(GuideLaunch.field(for: r))
-    if fx.contains(.log("plus.guide")) { guideRequest = r }
-    perform(fx)
-  }
-  /// Pole zajęte (uruchamianie, wysyłka albo tekst człowieka): przewodnik by go nie zastąpił.
-  var guideBlocked: Bool { state.guideBlocked }
-  /// Enter w polu: wysyłka do Superagenta (cel „Superagent”) albo „Start” pola przewodnika; przy folderze nic.
+  /// Enter w polu: wysyłka do superagenta (cel „Superagent”); przy folderze nic.
   func submit() { perform(state.submit()) }
   func type(_ t: String) { mutate { $0.type(t) } }
   func pickSuperagent() { mutate { $0.pickSuperagent() } }
@@ -102,7 +68,7 @@ final class PlusAgentDriver {
   func pickProvider(_ p: WidgetPlusProvider) { mutate { $0.pickProvider(p) } }
   func chooseFolder() { perform(state.chooseFolder()) }
   func cancel() { perform(state.cancel()) }
-  /// „Send” (kliknięcie przy celu „Superagent”).
+  /// „Send” albo „Open” (kliknięcie przy celu „Superagent”).
   func send() { perform(state.send()) }
   /// „Start” (kliknięcie) — jedyna droga do `POST /api/spawn`.
   func start() { perform(state.start()) }
@@ -119,32 +85,28 @@ final class PlusAgentDriver {
     for e in effects {
       switch e {
       case let .askSuperagent(token, text):
-        sendCalls += 1
-        SuperagentSessionClient.open(.plus(text: text), poster: poster?() ?? LocalDaemonPoster(port: port())) { [weak self] r in
-          self?.deliver {
-            guard let self else { return }
-            self.perform(self.state.sent(token: token, r))
-          }
+        guard !engine().absent else {
+          perform(state.sent(token: token, .refused(installEngine() ?? WidgetPlusCopy.setUpFirst)))
+          break
         }
+        engine().say(text, from: .menu) { [weak self] r in
+          guard let self else { return }
+          self.perform(self.state.sent(token: token, r))
+        }
+      case let .openSuperagent(token):
+        guard !engine().absent else {
+          mutate { $0.opened(token: token, installEngine() ?? WidgetPlusCopy.setUpFirst) }
+          break
+        }
+        openSuperagent { [weak self] note in self?.mutate { $0.opened(token: token, note) } }
+      case let .say(text):
+        onSay?(text)
       case let .spawn(token, s):
         spawnCalls += 1
-        client().spawn(s, detailed: { [weak self] r, automation in
+        CommanderClient(poster: poster?() ?? LocalDaemonPoster(port: port())).spawn(s) { [weak self] r in
           self?.deliver {
             guard let self else { return }
-            self.perform(self.state.started(token: token, r, automationDenied: automation))
-          }
-        })
-      case let .openSuperagent(token, prompt):
-        guard let req = guideRequest else {
-          perform(state.guideReady(token: token, .failure(.init(AgentGuideCopy.installFailed))))
-          continue
-        }
-        guideLaunches += 1
-        lastGuideLaunchAt = now()
-        openSuperagent(req, prompt, poster?() ?? LocalDaemonPoster(port: port())) { [weak self] r in
-          self?.deliver {
-            guard let self else { return }
-            self.perform(self.state.guideReady(token: token, r))
+            self.perform(self.state.started(token: token, r))
           }
         }
       case .chooseFolder:
@@ -159,7 +121,7 @@ final class PlusAgentDriver {
     onChange?()
   }
 
-  /// `POST /api/projects/add {cwd}` (ta sama trasa co budowniczy vaulta); wynik = folder wybrany od razu.
+  /// `POST /api/projects/add {cwd}` (ścieżka bezwzględna, bez znaków sterujących); wynik = folder wybrany od razu.
   private func addFolder(_ path: String) {
     Self.addProject(path, poster: poster?() ?? LocalDaemonPoster(port: port())) { [weak self] folder in
       self?.deliver { self?.mutate { $0.folderAdded(folder) } }
@@ -169,7 +131,8 @@ final class PlusAgentDriver {
   /// Folder wybrany w systemowym oknie jako projekt (`POST /api/projects/add {cwd}`); wynik na dowolnym wątku, nil =
   /// odmowa albo usługa niedostępna. Ta sama droga dla „Choose folder…” i `modularos show add-folder`.
   static func addProject(_ path: String, poster: DaemonPoster, done: @escaping (WidgetPlusFolder?) -> Void) {
-    guard let body = try? VaultBuilderPlan.projectsAddBody(vault: path) else { return done(nil) }
+    guard path.hasPrefix("/"), !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+          let body = try? JSONSerialization.data(withJSONObject: ["cwd": path]) else { return done(nil) }
     log("plus.folder add")
     poster.postJSON(path: "/api/projects/add", body: body, timeoutMs: 10_000) { r in
       done(PlusAgentDriver.addedFolder(r, path: path))
@@ -180,9 +143,14 @@ final class PlusAgentDriver {
   static func addedFolder(_ r: LocalHTTPResult, path: String) -> WidgetPlusFolder? {
     guard case let .response(status, body) = r, status == 200,
           let o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
-          let p = o["project"] as? [String: Any], let id = p["id"] as? String, VaultBuilderPlan.isProjectID(id) else { return nil }
+          let p = o["project"] as? [String: Any], let id = p["id"] as? String, isProjectID(id) else { return nil }
     let label = (p["name"] as? String) ?? (p["label"] as? String) ?? (path as NSString).lastPathComponent
     return WidgetPlusFolder.from(WidgetProjectRow(id: id, label: label, kind: "folder", cwd: path))
+  }
+
+  /// Identyfikator projektu z usługi: `p_` albo `g_` i 8 znaków szesnastkowych.
+  static func isProjectID(_ id: String) -> Bool {
+    id.range(of: "^[pg]_[0-9a-f]{8}$", options: .regularExpression) != nil
   }
 
   /// Systemowy wybór jednego folderu (aplikacja na chwilę z przodu, bo panel wcięcia nie aktywuje aplikacji; okno

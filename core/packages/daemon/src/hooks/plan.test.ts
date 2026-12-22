@@ -245,7 +245,10 @@ test("serialize i sameContent", () => {
   const data = { model: "x", hooks: { Stop: [] } };
   assert.equal(sameContent(data, structuredClone(data), null), false, "plik nie istniał → zmiana");
   assert.equal(sameContent(data, structuredClone(data), Buffer.from("{}")), true);
-  assert.equal(sameContent({ a: 1, b: 2 }, { b: 2, a: 1 }, Buffer.from("{}")), false, "kolejność kluczy się liczy");
+  assert.equal(sameContent({ a: 1, b: 2 }, { b: 2, a: 1 }, Buffer.from("{}")), true, "kolejność kluczy nie jest zmianą");
+  assert.equal(sameContent({ a: [{ x: 1, y: 2 }] }, { a: [{ y: 2, x: 1 }] }, Buffer.from("{}")), true, "także w głębi");
+  assert.equal(sameContent({ a: [1, 2] }, { a: [2, 1] }, Buffer.from("{}")), false, "kolejność w tablicy się liczy");
+  assert.equal(sameContent({ a: 1 }, { a: 2 }, Buffer.from("{}")), false);
   // Samo przeformatowanie nie jest zmianą: plik zwarty bez naszych wpisów, odinstalowanie → bez zmian.
   const compact = '{"model":"x"}';
   const parsed = JSON.parse(compact);

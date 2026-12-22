@@ -42,7 +42,7 @@ test("schemat: nazwy, typy, brak wolnego napisu, typy wąskie tylko w swoich pol
     for (const [k, s] of Object.entries(e.properties)) { assert.ok(/^\$?[a-z][a-z0-9_]*$/.test(k), `właściwość ${k}`); walkNode(s, k); }
   }
   for (const [k, s] of Object.entries(SCHEMA.common)) walkNode(s, k);
-  assert.equal(SCHEMA.events.length, 54);
+  assert.equal(SCHEMA.events.length, 46);
   for (const [t, fields] of used) for (const f of fields) {
     assert.ok(SCHEMA.types[t].fields.some((x) => x === f || x.endsWith(`.${f}`) || x.startsWith(`${f}[`)), `typ ${t} użyty w niedozwolonym polu ${f}`);
   }

@@ -1,4 +1,4 @@
-// Odnajdywanie usługi przez polecenie `modularos`, tak jak `dockd config` (src/config-cli.ts, detectDaemon):
+// Odnajdywanie usługi przez polecenie `modularos-app`, tak jak `dockd config` (src/config-cli.ts, detectDaemon):
 // katalog z MC_DOCK_DIR albo ~/.modular-context/dock, plik dockd.lock (pid, port, instanceId), potem
 // `GET /api/health` z limitem 1,5 s i porównanie `instanceId`. Bez locka i przy martwym pid nie ma żadnego
 // żądania. Polecenie niczego nie uruchamia: ani usługi, ani `ps` (pid sprawdza samo `kill 0`), więc żywy lock

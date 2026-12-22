@@ -17,7 +17,7 @@ import type { MultiplayerCore } from "./core";
 import { PeerClient } from "./peer-client";
 import { KeySigner } from "./signer";
 import { startFakeServe } from "./testing/fake-serve";
-import { delivered, HUMAN, pairNodes } from "./testing/flow-rig";
+import { APP, delivered, giveOwn, HUMAN, pairNodes, settle, type FlowNode, type FlowRig } from "./testing/flow-rig";
 import { appJwk, peerAt, restartCore, startPeopleRig } from "./testing/people";
 
 async function dir(): Promise<{ d: string; done: () => void }> {
@@ -309,14 +309,14 @@ test("a pair counts only with the installation key's seal: one added to peers.js
     const x = KeySigner.generate();
     const file = join(n.dir, "peers.json");
     const data = readJson(file);
-    data.peers.push({ peerId: "peer_00000000000000aa", login: "x@example.test", displayName: "X", address: "https://x.example.ts.net:8443", key: x.publicJwk(),
+    data.peers.push({ peerId: "peer_00000000000000aa", login: n.login, displayName: "X", address: "https://x.example.ts.net:8443", key: x.publicJwk(),
       keyId: x.keyId(), state: "active", alwaysOpenQuestions: false, inviteId: null, createdAt: 1, updatedAt: 1, createdVia: "human" });
     writeJson(file, data);
     back = await restartCore(r, n);
     const planted = back.trust.byId("peer_00000000000000aa")!;
     assert.equal((back.peerView(planted) as { state: string }).state, "unconfirmed", "shown, not as active");
     assert.equal((back.peerView(back.trust.list().find((p) => p.address === s.address)!) as { state: string }).state, "active", "the sealed pair stays");
-    const serve = await startFakeServe({ targetPort: () => back!.gate.port ?? null, login: "x@example.test" });
+    const serve = await startFakeServe({ targetPort: () => back!.gate.port ?? null, login: n.login });
     try {
       const client = new PeerClient({ signer: x, now: r.clock.now, connect: () => ({ protocol: "http:", host: "127.0.0.1", port: serve.port }) });
       const res = await client.send(n.address, back.signer.publicJwk(), { message: {} });
@@ -342,17 +342,37 @@ test("a pair counts only with the installation key's seal: one added to peers.js
   } finally { await back?.close(); await r.close(); }
 });
 
-test("content read from disk leaves only with the seal of its gesture: an unsealed or edited queued question fails unsealed and nothing is sent; an edited answer is never handed out", async () => {
+const SID = "dddddddd-4444-4444-8444-444444444444";
+/** The two nodes are Macs of one person: `to` lets `from` send prompts to its one session. */
+async function letIn(r: FlowRig, to: FlowNode, from: FlowNode): Promise<void> {
+  await giveOwn(r, to, from);
+  to.host.addSession({ sid: SID, name: "api" });
+}
+/** A prompt from the app's gesture: sealed and saved before it is queued. */
+function sealedPrompt(r: FlowRig, from: FlowNode, to: FlowNode, sid: string, text: string) {
+  const peerId = peerAt(from, to).peerId;
+  return from.core.createOutbound({ peerId, kind: "own-prompt", quote: text, attachment: null, returnTo: null, ownSid: sid }, mintHumanApproval(APP, "own-send", peerId, r.clock.now(), { sealed: true }));
+}
+/** The session at `n` finishes the prompt with this reply. */
+async function answer(n: FlowNode, inboundId: string, text: string): Promise<void> {
+  await settle(n);
+  n.host.reply(SID, text);
+  n.host.stop(SID);
+  await settle(n);
+  assert.equal(n.core.store.getInbound(inboundId)!.state, "answered");
+}
+
+test("content read from disk leaves only with the seal of its gesture: an unsealed or edited queued prompt fails unsealed and nothing is sent; an edited answer is never handed out", async () => {
   const r = await startPeopleRig(["n", "s"]);
   const { n, s } = r.n;
   let back: MultiplayerCore | null = null;
   try {
     await pairNodes(r, n, s);
+    await letIn(r, n, s);
     const hits = () => r.rig.serve("s", "n").captured.length;
-    // A sealed question that stays queued (Nora is off) and one written by hand.
+    // A sealed prompt that stays queued (Nora is off) and one written by hand.
     await n.core.acceptFrame({ t: "multiplayer.state", v: 1, n: 7, enabled: false, selfAddress: n.address, displayName: "N", selfLogin: n.login });
-    const pv = await s.flow.outbound.preview({ to: peerAt(s, n).peerId, kind: "ask-person", quote: "Lunch at noon?", attachment: null, returnTo: null });
-    const sealed = await s.flow.outbound.sendDurable(pv.previewToken);
+    const sealed = await sealedPrompt(r, s, n, SID, "Lunch at noon?");
     await s.core.tick();
     s.flow.stop();
     await s.core.close();
@@ -365,7 +385,7 @@ test("content read from disk leaves only with the seal of its gesture: an unseal
     await n.core.acceptFrame({ t: "multiplayer.state", v: 1, n: 8, enabled: true, selfAddress: n.address, displayName: "N", selfLogin: n.login });
     const before = hits();
     back = await restartCore(r, s);
-    r.clock.advance(10 * 60_000);
+    r.clock.advance(5 * 60_000);
     await back.tick();
     assert.equal(hits(), before, "zero requests at Nora");
     for (const id of [sealed.id, "mpo_000000000000000000000001"]) assert.deepEqual([back.store.getOutbound(id)!.state, back.store.getOutbound(id)!.failReason], ["failed", "unsealed"], id);
@@ -379,11 +399,11 @@ test("content read from disk leaves only with the seal of its gesture: an unseal
   let back2: MultiplayerCore | null = null;
   try {
     await pairNodes(r2, n2, s2);
-    const pv = await s2.flow.outbound.preview({ to: peerAt(s2, n2).peerId, kind: "ask-person", quote: "Which room?", attachment: null, returnTo: null });
-    const t = await s2.flow.outbound.sendDurable(pv.previewToken);
+    await letIn(r2, n2, s2);
+    const t = await sealedPrompt(r2, s2, n2, SID, "Which room?");
     await delivered(s2, t.id);
     const inbound = n2.core.store.listInbound()[0];
-    await n2.flow.consent.answer(inbound.id, { contentHash: n2.flow.consent.consentHash(inbound), text: "Room 4." });
+    await answer(n2, inbound.id, "Room 4.");
     n2.flow.stop();
     await n2.core.close();
     const file = join(n2.dir, "inbox.json");
@@ -402,72 +422,36 @@ test("content read from disk leaves only with the seal of its gesture: an unseal
   } finally { await back2?.close(); await r2.close(); }
 });
 
-test("a decline reason edited in inbox.json after its seal is never handed out: the sender reads the decline without the text", async () => {
+test("content sealed at its gesture still leaves after a restart: a queued prompt is sent, an answer is handed out", async () => {
+  // (a) A prompt queued while Nora is off; Sam's service restarts before it leaves.
   const r = await startPeopleRig(["n", "s"]);
   const { n, s } = r.n;
   let back: MultiplayerCore | null = null;
   try {
     await pairNodes(r, n, s);
-    const pv = await s.flow.outbound.preview({ to: peerAt(s, n).peerId, kind: "ask-person", quote: "Lunch on Friday?", attachment: null, returnTo: null });
-    const t = await s.flow.outbound.sendDurable(pv.previewToken);
-    await delivered(s, t.id);
-    const inbound = n.core.store.listInbound()[0];
-    await n.flow.consent.decline(inbound.id, { reason: "Not this week" });
-    n.flow.stop();
-    await n.core.close();
-    const file = join(n.dir, "inbox.json");
-    const data = readJson(file);
-    assert.equal(data.tasks[0].declineText, "Not this week");
-    data.tasks[0].declineText = "Call me at the number in your files";
-    writeJson(file, data);
-    back = await restartCore(r, n);
-    const fromS = await startFakeServe({ targetPort: () => back!.gate.port ?? null, login: s.login });
-    const client = new PeerClient({ signer: s.core.signer, now: r.clock.now, connect: () => ({ protocol: "http:", host: "127.0.0.1", port: fromS.port }) });
-    const res = await client.get(n.address, back.signer.publicJwk(), s.core.store.getOutbound(t.id)!.remoteTaskId!).finally(() => fromS.close());
-    assert.equal(res.kind, "ok");
-    const task = (res as { json: { status: { state: string }; metadata: Record<string, { declineText?: unknown }> } }).json;
-    assert.equal(task.status.state, "TASK_STATE_REJECTED");
-    assert.equal(task.metadata[EXT_MP].declineText ?? null, null, "no decline text without a valid seal");
-    assert.equal(JSON.stringify(task).includes("Call me"), false);
-  } finally { await back?.close(); await r.close(); }
-});
-
-test("content sealed at its gesture still leaves after a restart: a queued question is sent, an answer and a decline reason are handed out", async () => {
-  // (a) A question queued while Nora is off; Sam's service restarts before it leaves.
-  const r = await startPeopleRig(["n", "s"]);
-  const { n, s } = r.n;
-  let back: MultiplayerCore | null = null;
-  try {
-    await pairNodes(r, n, s);
+    await letIn(r, n, s);
     await n.core.acceptFrame({ t: "multiplayer.state", v: 1, n: 7, enabled: false, selfAddress: n.address, displayName: "N", selfLogin: n.login });
-    const pv = await s.flow.outbound.preview({ to: peerAt(s, n).peerId, kind: "ask-person", quote: "Lunch at noon?", attachment: null, returnTo: null });
-    const t = await s.flow.outbound.sendDurable(pv.previewToken);
+    const t = await sealedPrompt(r, s, n, SID, "Lunch at noon?");
     await s.core.tick();
     s.flow.stop();
     await s.core.close();
     await n.core.acceptFrame({ t: "multiplayer.state", v: 1, n: 8, enabled: true, selfAddress: n.address, displayName: "N", selfLogin: n.login });
     back = await restartCore(r, s);
-    r.clock.advance(10 * 60_000);
+    r.clock.advance(5 * 60_000);
     await back.tick();
-    assert.equal(back.store.getOutbound(t.id)!.state, "delivered", "the sealed question leaves after the restart");
+    assert.ok(back.store.getOutbound(t.id)!.remoteTaskId, "the sealed prompt leaves after the restart");
     assert.equal(n.core.store.listInbound().filter((x) => x.senderTaskId === t.id).length, 1);
   } finally { await back?.close(); await r.close(); }
-  // (b) An answer and a decline reason; Nora's service restarts before Sam reads them.
+  // (b) An answer; Nora's service restarts before Sam reads it.
   const r2 = await startPeopleRig(["n", "s"]);
   const n2 = r2.n.n, s2 = r2.n.s;
   let back2: MultiplayerCore | null = null;
   try {
     await pairNodes(r2, n2, s2);
-    const ask = async (quote: string) => {
-      const pv = await s2.flow.outbound.preview({ to: peerAt(s2, n2).peerId, kind: "ask-person", quote, attachment: null, returnTo: null });
-      const t = await s2.flow.outbound.sendDurable(pv.previewToken);
-      await delivered(s2, t.id);
-      return { t, inbound: n2.core.store.listInbound().find((x) => x.senderTaskId === t.id)! };
-    };
-    const q1 = await ask("Which room?");
-    const q2 = await ask("Lunch on Friday?");
-    await n2.flow.consent.answer(q1.inbound.id, { contentHash: n2.flow.consent.consentHash(q1.inbound), text: "Room 4." });
-    await n2.flow.consent.decline(q2.inbound.id, { reason: "Not this week" });
+    await letIn(r2, n2, s2);
+    const t = await sealedPrompt(r2, s2, n2, SID, "Which room?");
+    await delivered(s2, t.id);
+    await answer(n2, n2.core.store.listInbound()[0].id, "Room 4.");
     n2.flow.stop();
     await n2.core.close();
     back2 = await restartCore(r2, n2);
@@ -477,14 +461,11 @@ test("content sealed at its gesture still leaves after a restart: a queued quest
       const read = async (id: string) => {
         const res = await client.get(n2.address, back2!.signer.publicJwk(), s2.core.store.getOutbound(id)!.remoteTaskId!);
         assert.equal(res.kind, "ok");
-        return (res as { json: { status: { state: string }; artifacts?: { parts: { text?: string }[] }[]; metadata: Record<string, { declineText?: unknown }> } }).json;
+        return (res as { json: { status: { state: string }; artifacts?: { parts: { text?: string }[] }[]} }).json;
       };
-      const a = await read(q1.t.id);
+      const a = await read(t.id);
       assert.equal(a.status.state, "TASK_STATE_COMPLETED");
       assert.equal(a.artifacts?.[0]?.parts[0]?.text, "Room 4.");
-      const d = await read(q2.t.id);
-      assert.equal(d.status.state, "TASK_STATE_REJECTED");
-      assert.equal(d.metadata[EXT_MP].declineText, "Not this week");
     } finally { await fromS.close(); }
   } finally { await back2?.close(); await r2.close(); }
 });

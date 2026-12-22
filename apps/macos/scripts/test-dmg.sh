@@ -22,10 +22,13 @@ N=0; ZLE=0
 sprawdz() {  # <opis> <polecenie…> — przypadek ma się udać
   N=$((N + 1)); if "${@:2}" >"$T/out" 2>&1; then ok "$1"; else ZLE=$((ZLE + 1)); blad "$1"; sed 's/^/      /' "$T/out" | tail -8 >&2; fi
 }
+jest_napis() {  # <napis> — release-appcast.sh pisze przez `tee` w tle: ostatnia linia bywa w pliku chwilę po końcu skryptu
+  local i; for i in 1 2 3 4 5 6 7 8 9 10; do grep -qF -- "$1" "$T/out" && return 0; sleep 0.2; done; return 1
+}
 odmawia() {  # <opis> <oczekiwany kod> <napis w wyjściu> <polecenie…>
   local rc=0; N=$((N + 1))
   "${@:4}" >"$T/out" 2>&1 || rc=$?
-  if [ "$rc" = "$2" ] && grep -qF -- "$3" "$T/out"; then ok "$1"; else ZLE=$((ZLE + 1)); blad "$1 (code $rc, expected $2 and \"$3\")"; sed 's/^/      /' "$T/out" | tail -8 >&2; fi
+  if [ "$rc" = "$2" ] && jest_napis "$3"; then ok "$1"; else ZLE=$((ZLE + 1)); blad "$1 (code $rc, expected $2 and \"$3\")"; sed 's/^/      /' "$T/out" | tail -8 >&2; fi
 }
 bez_podpisu() { env -u MODULEONE_SIGN_ID -u MODULEONE_TEAM_ID -u MODULEONE_NOTARY_PROFILE -u MO_SPARKLE_PUBLIC_KEY "$@"; }
 command -v node >/dev/null 2>&1 || koniec "test-dmg.sh needs node in PATH (signatures of the test key)"
@@ -281,17 +284,13 @@ for w in open(sys.argv[1], encoding="utf-8"):
 [ -n "$IGLA" ] || koniec "test-dmg.sh: no plain word on the H7 list to plant"
 uloz() {  # świeże drzewo eksportu i aplikacja z niego
   rm -rf "$DRZ" "$A"
-  mkdir -p "$DRZ/apps/macos/config" "$DRZ/scripts" "$DRZ/enabler/bin" "$DRZ/enabler/vault/skills"
+  mkdir -p "$DRZ/apps/macos/config" "$DRZ/scripts"
   printf '{"points": [[0, 0], [1, 1]]}\n' > "$DRZ/apps/macos/config/ekranik-kalibracja.json"
   printf '#!/bin/bash\nDOMYSLNE_REPO="example/release"\n' > "$DRZ/scripts/aktualizuj.sh"
-  printf '#!/bin/bash\necho setup\n' > "$DRZ/enabler/bin/modularos-setup"
-  printf '# Starter\n' > "$DRZ/enabler/vault/skills/start.md"
-  mkdir -p "$A/Contents/MacOS" "$RS/config" "$RS/update" "$RS/enabler/bin" "$RS/enabler/vault/skills"
+  mkdir -p "$A/Contents/MacOS" "$RS/config" "$RS/update"
   printf '\xcf\xfa\xed\xfe\0\0bin\0a clean binary\0' > "$A/Contents/MacOS/moduleONE"
   cp "$DRZ/apps/macos/config/ekranik-kalibracja.json" "$RS/config/"
   cp "$DRZ/scripts/aktualizuj.sh" "$RS/update/"
-  cp "$DRZ/enabler/bin/modularos-setup" "$RS/enabler/bin/"
-  cp "$DRZ/enabler/vault/skills/start.md" "$RS/enabler/vault/skills/"
   printf '{\n  "moduleONECommit": "%s",\n  "daemonCommit": "%s",\n  "exportTree": "%s"\n}\n' "${ODC:0:12}" "${ODC:0:12}" "$ODC" > "$RS/BUILDINFO.json"
 }
 bramka() { bramka_bundla "$A" "$NARZ" "$KORZEN" "$DRZ" "$ODC"; }
@@ -315,8 +314,6 @@ uloz; printf '{"points": [[3, 7], [811, 409]]}\n' > "$RS/config/ekranik-kalibrac
 odmawia "calibration of another device instead of the export tree's: refused" 1 "G4 Contents/Resources/config/ekranik-kalibracja.json" bramka
 uloz; printf '#!/bin/bash\nDOMYSLNE_REPO="example/other"\n' > "$RS/update/aktualizuj.sh"
 odmawia "updater not from the export tree: refused" 1 "G4 Contents/Resources/update/aktualizuj.sh" bramka
-uloz; printf '# Internal notes\n' > "$RS/enabler/vault/README.md"
-odmawia "vault file left out of the export: refused" 1 "G4 Contents/Resources/enabler/vault/README.md" bramka
 uloz; rm -f "$RS/config/ekranik-kalibracja.json"
 odmawia "calibration missing from the app while the tree has it: refused" 1 "G4 Contents/Resources/config/ekranik-kalibracja.json" bramka
 uloz; sed -i '' "s/\"moduleONECommit\": \"${ODC:0:12}\"/\"moduleONECommit\": \"${PRYW_HASH:0:12}\"/" "$RS/BUILDINFO.json"
@@ -334,8 +331,6 @@ cp "$A/Contents/Helpers/node" "$RS/narzedzie"
 odmawia "the same bytes as an app resource: refused" 1 "Contents/Resources/narzedzie" bramka
 uloz; ln -s "$DRZ/scripts/aktualizuj.sh" "$RS/update/aktualizuj-link.sh"; rm "$RS/update/aktualizuj.sh"; mv "$RS/update/aktualizuj-link.sh" "$RS/update/aktualizuj.sh"
 odmawia "updater as a link to the tree's file: refused" 1 "G4 Contents/Resources/update/aktualizuj.sh" bramka
-uloz; ln -s "$DRZ/scripts/aktualizuj.sh" "$RS/enabler/vault/skills/link.md"
-odmawia "a link inside the vault: refused" 1 "G4 Contents/Resources/enabler/vault/skills/link.md: nie zwykły plik" bramka
 uloz; mv "$RS/BUILDINFO.json" "$T/bi-gdzie-indziej.json"; ln -s "$T/bi-gdzie-indziej.json" "$RS/BUILDINFO.json"
 odmawia "BUILDINFO.json as a link to a correct file: refused" 1 "G5 BUILDINFO.json: exportTree, moduleONECommit" bramka
 uloz; rm -f "$RS/BUILDINFO.json"; mkfifo "$RS/BUILDINFO.json"

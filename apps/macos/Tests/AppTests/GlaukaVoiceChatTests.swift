@@ -1,15 +1,12 @@
-// Voice to Glauka on the real glue: `WidgetVoice` (microphone model, capsule target, recording id) and
+// Voice to the superagent on the real glue: `WidgetVoice` (microphone model, capsule target, recording id) and
 // `GlaukaPetController` (conversation, binding of a recording to the chat it started in, effects). Only the voice bridge
-// (microphone and speech engine) and the service poster are stand-ins. Recording A, „New chat”, recording B: only the
+// (microphone and speech engine) and the superagent engine are stand-ins. Recording A, „New chat”, recording B: only the
 // text of B reaches chat B, whichever text arrives first and whether a late text of A comes back as a bridge event or
 // straight from `WidgetVoice`.
 import Foundation
 import Testing
 @testable import MOCore
 @testable import moduleONE
-
-/// One answer of a poster (the refusing poster answers synchronously).
-private final class ResultBox: @unchecked Sendable { var value: LocalHTTPResult? }
 
 /// Voice bridge stand-in: records what the widget asks for; recording events are sent by the test.
 private final class Bridge: WidgetVoiceBridge {
@@ -23,37 +20,17 @@ private final class Bridge: WidgetVoiceBridge {
   func widgetGone() { gone += 1 }
 }
 
-/// Service stand-in: keeps the body of every question sent to Glauka and never answers (the chat stays „thinking”).
-private final class Poster: DaemonPoster, @unchecked Sendable {
-  private let lock = NSLock()
-  private var bodies: [[String: Any]] = []
-
-  func postJSON(path: String, body: Data, timeoutMs: Int, completion: @escaping @Sendable (LocalHTTPResult) -> Void) {
-    let b = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
-    lock.lock()
-    bodies.append(b.merging(["_path": path]) { a, _ in a })
-    lock.unlock()
-  }
-
-  var questions: [[String: Any]] {
-    lock.lock()
-    defer { lock.unlock() }
-    // WP-SUPERAGENT-CC §3.1: pytanie z kapsuły idzie do sesji dnia Superagenta (nie do planu Glauki).
-    return bodies.filter { $0["_path"] as? String == SuperagentSessionClient.path }
-  }
-}
-
 @MainActor
 @Suite(.serialized)
 struct GlaukaVoiceChatTests {
   private let voice = WidgetVoice.shared
   private let pet = GlaukaPetController.shared
   private let bridge = Bridge()
-  private let poster = Poster()
+  private let engine = FakeEngine()
 
   init() {
     voice.bridge = bridge
-    pet.client = SuperagentClient(poster: poster)
+    pet.engine = engine.link
     pet.wireCapsuleVoice(voice)
     if voice.capsuleTarget { voice.cancelCapsuleRecording() }
     pet.perform(pet.mutateConversation { $0.newChat() })
@@ -96,56 +73,58 @@ struct GlaukaVoiceChatTests {
     return (a, b, chatA, chatB)
   }
 
-  private func expectOnlyB(_ chatB: String) {
-    let q = poster.questions
-    #expect(q.count == 1)
-    #expect(q.first?["text"] as? String == "bravo question" && q.first?["from"] as? String == "owl")
-    #expect(q.first?["voice"] as? Bool == true)
-    #expect(pet.store.conversation.conversationId == chatB)
-    #expect(!q.contains { ($0["text"] as? String)?.contains("alpha") == true })
-    #expect(pet.store.conversation.phase == .thinking)
+  private func expectOnlyB(_ chatB: String) async {
+    #expect(await FakeEngine.wait { pet.store.conversation.phase == .reply })
+    #expect(engine.calls == ["app say --from voice|bravo question"])
+    #expect(pet.store.conversation.conversationId == chatB && pet.store.conversation.reply == SuperagentSay.sent)
   }
 
   @Test(arguments: [false, true])
-  func lateTextOfAFirstThenB(stopABeforeNewChat: Bool) throws {
+  func lateTextOfAFirstThenB(stopABeforeNewChat: Bool) async throws {
     let r = try recordAThenB(stopABeforeNewChat: stopABeforeNewChat)
     // A's text comes late: as a bridge event and straight from `WidgetVoice` with A's recording id.
     engineText(r.a, "alpha question")
     voice.onCapsuleText?("alpha question", r.a)
-    #expect(poster.questions.isEmpty, "text of A never reaches chat B")
+    #expect(engine.calls.isEmpty, "text of A never reaches chat B")
     #expect(pet.store.conversation.phase == .recording, "B keeps recording")
     engineText(r.b, "bravo question")
-    expectOnlyB(r.chatB)
+    await expectOnlyB(r.chatB)
   }
 
   @Test(arguments: [false, true])
-  func textOfBFirstThenLateA(stopABeforeNewChat: Bool) throws {
+  func textOfBFirstThenLateA(stopABeforeNewChat: Bool) async throws {
     let r = try recordAThenB(stopABeforeNewChat: stopABeforeNewChat)
     engineText(r.b, "bravo question")
     engineText(r.a, "alpha question")
     voice.onCapsuleText?("alpha question", r.a)
-    expectOnlyB(r.chatB)
+    await expectOnlyB(r.chatB)
   }
 
-  /// The default client of the owl never reaches the real service port in a test run, even when a test drives
-  /// `GlaukaPetController.shared` without replacing `client` (outside tests: `LocalDaemonPoster` on the service port).
-  @Test func defaultPosterRefusesInTestRun() {
-    #expect(TestRun.isActive)
-    #expect(GlaukaPetController.defaultPoster(test: true, port: 47823) is GlaukaPetController.RefusingPoster)
-    #expect((GlaukaPetController.defaultPoster(test: false, port: 47999) as? LocalDaemonPoster)?.port == 47999)
-    let got = ResultBox()
-    GlaukaPetController.defaultPoster(test: true, port: 47823).postJSON(path: "/api/superagent/session", body: Data(), timeoutMs: 1) {
-      got.value = $0
-    }
-    #expect(got.value == .failed(timeout: false), "answered at once, without a connection")
-  }
-
-  @Test func textWithoutRecordingIdIsDropped() throws {
+  @Test func textWithoutRecordingIdIsDropped() async throws {
     clickOwl()
     let b = try #require(voice.capsuleRid)
     voice.onCapsuleText?("alpha question", nil)
-    #expect(poster.questions.isEmpty)
+    #expect(engine.calls.isEmpty)
     engineText(b, "bravo question")
-    expectOnlyB(pet.store.conversation.conversationId)
+    await expectOnlyB(pet.store.conversation.conversationId)
+  }
+
+  /// The superagent's sentence replaces „Sent to your superagent.”; without the engine nothing leaves and the text stays.
+  @Test func saidComesBackAndNoEngineKeepsTheText() async throws {
+    clickOwl()
+    engineText(try #require(voice.capsuleRid), "what waits for me")
+    #expect(await FakeEngine.wait { pet.store.conversation.awaitsSaid })
+    engine.state(said: ("other", "Not this one."))
+    pet.saidArrived()
+    #expect(pet.store.conversation.reply == SuperagentSay.sent)
+    engine.state(said: ("say1", "Docs waits for you."))
+    pet.saidArrived()
+    #expect(pet.store.conversation.reply == "Docs waits for you." && !pet.store.conversation.awaitsSaid)
+    let calls = engine.calls.count
+    engine.state(running: false)
+    pet.perform(pet.mutateConversation { $0.pencil() })
+    pet.perform(pet.mutateConversation { $0.draft = "And tomorrow?"; return $0.submit() })
+    #expect(pet.store.conversation.note == SuperagentSay.notSetUp && pet.store.conversation.draft == "And tomorrow?")
+    #expect(engine.calls.count == calls)
   }
 }

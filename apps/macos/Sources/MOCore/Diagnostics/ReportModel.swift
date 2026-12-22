@@ -84,11 +84,6 @@ public enum StatusFix: String, CaseIterable, Codable, Sendable {
   case openInputMonitoring
   /// „Pobierz model mowy” (`VoiceAssets.install`, macOS 26; D1 v2 §8.2, §11: `model-missing` odsyła do Stanu; WP2-26).
   case downloadSpeechModel
-  /// „Copy install command”: polecenie instalacji Claude Code (`OnboardingFlow.claudeInstallHint`) do schowka
-  /// (Health Check, WP-ONBOARDING2 §4.1).
-  case copyClaudeInstall
-  /// „Turn on”: widget przy wcięciu włączony z Health Check (`widgetEnabled`).
-  case enableWidget
   /// „Open Setup…”: okno „Set Up This Mac” na stronie „Your Mac” (WP-ENABLER etap 2, D-3).
   case openSetup
 }

@@ -529,7 +529,7 @@ mo_consent_meta() {
     t.claude) CT_GROUP=tech CT_DEFAULT=true CT_TITLE="Set up Claude Code"
       CT_BODY="Installs Claude Code, opens the sign-in page for your Claude account and connects it to modularOS. Claude Code keeps asking before it does anything risky."
       if mo_has_codex; then CT_DEFAULT=false
-        CT_BODY="Optional here: Codex is already on this Mac. Installs Claude Code and opens the sign-in page for your Claude account. Glauka, notes and advisors use it."
+        CT_BODY="Optional here: Codex is already on this Mac. Installs Claude Code and opens the sign-in page for your Claude account. modularOS works with Codex alone too."
       fi
       CT_UNLOCKS="claude claude-login claude-perms" ;;
     t.app) CT_GROUP=tech CT_DEFAULT=true CT_TITLE="Build and install modularOS"
@@ -617,7 +617,7 @@ mo_state() {
         else det="$det Optional: Codex is on this Mac."; mo_var claude; eval "OPT_$MO_N=1"; fi ;;
       claude-login) mo_state claude
         if mo_nn claude; then det="Not needed without Claude Code."
-        else det="Not signed in. Glauka, notes and advisors need it: run claude and sign in."; fi
+        else det="Not signed in. modularOS works with Codex alone; to use Claude Code too, run claude and sign in."; fi
         st=off; eval "$nn=1" ;;
     esac
   fi
@@ -912,7 +912,7 @@ det_repo() {
     mo_state gh-login; mo_get gh-login; gl=$G_STATE
     if [ "$gl" != ok ]; then st=missing det="Not downloaded yet."
     elif mo_tool gh && "$MO_TP" repo view "$REPO" >/dev/null 2>&1; then st=missing det="Not downloaded yet."
-    else st=waiting det="Couldn't get the modularOS code from GitHub. Check your internet connection and that your GitHub account has access to it, then press Fix again."
+    else st=waiting det="Couldn't get the modularOS code from GitHub. Check your internet connection and that your GitHub account has access to it, then try again."
     fi
   fi
   D_STATE=$st D_DETAIL=$det D_ITEMS="[]"
@@ -1104,7 +1104,7 @@ det_plugin() {
   if [ -z "$VAULT" ]; then D_STATE=missing D_DETAIL="No vault chosen yet."; return; fi
   mo_plugin_src
   if ! mo_plugin_complete "$PSRC"; then
-    D_STATE=broken D_DETAIL="modularOS has no complete copy of the plugin to install. Build the app again, then press Fix."; return
+    D_STATE=broken D_DETAIL="modularOS has no complete copy of the plugin to install. Build the app again, then try again."; return
   fi
   d="$VAULT/.obsidian/plugins/modular-context"
   for f in $MO_PLUGIN_FILES; do
@@ -1312,7 +1312,7 @@ plan_plugin() {
   mo_vault_path
   if [ -z "$VAULT" ]; then PLAN_ERR="Choose a vault folder first: modularos-setup config set vault.path ~/Vaults/<name>"; PLAN_CODE=2; return; fi
   mo_vault_scripts; mo_plugin_src
-  if ! mo_plugin_complete "$PSRC"; then PLAN_ERR="modularOS has no complete copy of the plugin to install. Build the app again, then press Fix."; PLAN_CODE=12; return; fi
+  if ! mo_plugin_complete "$PSRC"; then PLAN_ERR="modularOS has no complete copy of the plugin to install. Build the app again, then try again."; PLAN_CODE=12; return; fi
   mo_shp "$VS"; vs=$Q; mo_shp "$VAULT"; v=$Q; mo_shp "$PSRC"; s=$Q
   padd "/bin/bash $vs/wtyczka.sh --vault $v --zrodlo $s" false "Copy the modular-context plugin into your vault."
 }
@@ -1398,12 +1398,12 @@ mo_hint() { # id sytuacja → H_FOR H_HINT
     claude-login:terminal) H_FOR=browser H_HINT="This step runs in Terminal and opens your browser to sign in to Claude." ;;
     gh-login:terminal) H_FOR=browser H_HINT="This step runs in Terminal and opens your browser to sign in to GitHub." ;;
     clt:after) H_FOR=click H_HINT="Click Install in the window from Apple. It takes 5 to 15 minutes." ;;
-    clt:before) mo_sdk_way; H_FOR=click H_HINT="$SDK_WAY, then press Fix again." ;;
+    clt:before) mo_sdk_way; H_FOR=click H_HINT="$SDK_WAY, then try again." ;;
     app:sdk) mo_sdk_way; H_FOR=click H_HINT="$SDK_WAY, then try again." ;;
-    claude-login:after) H_FOR=browser H_HINT="Finish signing in to Claude in your browser, then press Fix again." ;;
-    gh-login:after) H_FOR=browser H_HINT="Finish signing in to GitHub in your browser, then press Fix again." ;;
-    repo:*) H_FOR=invite H_HINT="Couldn't get the modularOS code from GitHub. Check your internet connection and that your GitHub account has access to it, then press Fix again." ;;
-    vault:10|plugin:10) H_FOR=click H_HINT="Quit Obsidian, then press Fix again." ;;
+    claude-login:after) H_FOR=browser H_HINT="Finish signing in to Claude in your browser, then try again." ;;
+    gh-login:after) H_FOR=browser H_HINT="Finish signing in to GitHub in your browser, then try again." ;;
+    repo:*) H_FOR=invite H_HINT="Couldn't get the modularOS code from GitHub. Check your internet connection and that your GitHub account has access to it, then try again." ;;
+    vault:10|plugin:10) H_FOR=click H_HINT="Quit Obsidian, then try again." ;;
     vault:22) mo_vault_path; mo_tilde "$VAULT"; H_FOR=click H_HINT="Open Obsidian, choose Open folder as vault and pick $TL." ;;
     plugin:22) H_FOR=click H_HINT="The plugin folder in your vault looks unusual. Nothing was changed; ask for help." ;;
     claude-perms:*) H_FOR=click
@@ -1412,19 +1412,19 @@ mo_hint() { # id sytuacja → H_FOR H_HINT
     plugin:*) H_FOR=click H_HINT="Your vault keeps its plugin with Google accounts. To use this build anyway, follow Plan B in INSTALL.md." ;;
     app:running) H_FOR=click H_HINT="Quit modularOS from its menu bar icon, then try again." ;;
     clt:undo|brew:undo) H_FOR=password H_HINT="Undoing this runs in Terminal and asks for your Mac password." ;;
-    gmail:*) H_FOR=browser H_HINT="In the Claude app open Settings, then Connectors, and connect Gmail. Then press Fix again." ;;
-    calendar:*) H_FOR=browser H_HINT="In the Claude app open Settings, then Connectors, and connect Google Calendar. Then press Fix again." ;;
+    gmail:*) H_FOR=browser H_HINT="In the Claude app open Settings, then Connectors, and connect Gmail. Then try again." ;;
+    calendar:*) H_FOR=browser H_HINT="In the Claude app open Settings, then Connectors, and connect Google Calendar. Then try again." ;;
     *) H_HINT="This step needs you. Follow the instructions on screen." ;;
   esac
   mo_term_text "$H_HINT"; H_HINT=$TT
 }
-# W rozmowie w Terminalu (run) nie ma przycisku Fix: „press Fix again” → Enter. Tryb --json (okno) bez zmian.
+# W rozmowie w Terminalu (run) „try again” to Enter; tryb --json bez zmian.
 mo_term_text() {
   TT=$1
   [ -n "${MO_IN_RUN:-}" ] && [ "$JSON" != 1 ] || return 0
   case $TT in
-    *", then press Fix again.") TT="${TT%, then press Fix again.}, then press Enter here." ;;
-    *" Then press Fix again.") TT="${TT% Then press Fix again.} Then press Enter here." ;;
+    *", then try again.") TT="${TT%, then try again.}, then press Enter here." ;;
+    *" Then try again.") TT="${TT% Then try again.} Then press Enter here." ;;
   esac
   return 0
 }
@@ -2195,7 +2195,7 @@ mo_cmd_scan() {
 # czasu, klasa kodu wyjścia, wersje. Nigdy ścieżki, katalog roboczy ani wyjście polecenia.
 
 MO_TEL_NOTICE_VERSION=1
-MO_TEL_SCHEMA_VERSION=9
+MO_TEL_SCHEMA_VERSION=10
 MO_TEL_DOC="https://github.com/klemensgc/modular-os/blob/main/TELEMETRY.md"
 MO_TEL_S1="modularOS sends usage and error reports to its authors: which features are used, what failed, and version numbers, tied to a random installation ID."
 MO_TEL_S2="It never sends your prompts, your code, file names, paths, or the names of your machines and networks."
@@ -2641,14 +2641,14 @@ mo_cmd_run() {
     [ -n "$any_admin" ] && say "macOS asks for your Mac password. Nothing shows while you type, that is normal."
   fi
   # Obsidian i vault nie należą do pierwszego przebiegu; droga do nich zostaje w aplikacji
-  [ -n "$quiet" ] || cs_effective t.obsidian || say "Not part of this setup: Obsidian and a vault. You can add them later in modularOS: menu bar › Set Up…"
+  [ -n "$quiet" ] || cs_effective t.obsidian || say "Not part of this setup: Obsidian and a vault. To add them later, see Obsidian in INSTALL.md."
   mo_state claude; local no_claude=""; mo_nn claude && no_claude=1
-  [ -n "$quiet" ] || [ -z "$no_claude" ] || say "Not part of this setup: Claude Code. Glauka, notes and advisors need it. You can add it later in modularOS: menu bar › Set Up…"
+  [ -n "$quiet" ] || [ -z "$no_claude" ] || say "Not part of this setup: Claude Code. modularOS works with the Codex on this Mac."
   if [ -z "$quiet" ]; then
     for id in $optional; do
       mo_get "$id"; mo_meta "$id"
       case $G_STATE in outdated) t="updating $M_TITLE";; *) t="repairing $M_TITLE";; esac
-      say "Not part of this setup: $t. Glauka, notes and advisors need it. You can do it later in modularOS: menu bar › Set Up…"
+      say "Not part of this setup: $t. modularOS works with the Codex on this Mac."
     done
   fi
   if [ -n "$pending" ]; then
@@ -2753,10 +2753,8 @@ mo_cmd_run() {
     say "This Mac is ready."
   fi
   if [ -n "$opened" ]; then
-    say "Next: modularOS shows “Connect your agents”. One click, and your agents appear at the notch."
-    if [ -n "$no_claude" ]; then say "After that, Set Up offers more. Glauka and advisors need Claude Code; every step can be skipped."
-    else say "After that, Set Up offers Glauka, your advisors and more. Every step can be skipped."; fi
-    say "You can add them later in modularOS: menu bar › Set Up…"
+    say "Next: at the top of the screen, click “Connect Claude Code and Codex”. Your agents then show up there as dots."
+    say "To ask your team from Claude Code or Codex, click Install next to Superagent in Settings › General."
   fi
   if [ -n "$done_t" ]; then say "Installed or updated: $done_t."; else say "Nothing to install: everything was already in place."; fi
   say "Left untouched: your Claude Code and Codex settings. modularOS shows its changes and asks before it adds its hooks."

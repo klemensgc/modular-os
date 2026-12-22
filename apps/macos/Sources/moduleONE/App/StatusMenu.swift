@@ -5,10 +5,9 @@
 // wymuszania 18×18) w dwóch stanach z `StatusIconRule` (MOCore): spokój / przygaszona przez system „usługa nie działa”
 // (`failed` albo `starting` > 10 s). Białej kropki „coś na ciebie czeka” nie ma od 16.11 (AKTUALIZACJE): czekający
 // agenci, decyzje (`pending`), hooki i aktualizacje są pozycjami menu.
-// Czekające prośby Multiplayera oznacza kropka w ikonie przy „Fit to notch” albo liczba obok ikony
-// (`StatusMenuLayout.badge`, `MultiplayerWiring.waitingCount`: pytania i prośby ze skrzynki plus karta osoby
-// w „Waiting for you”, także przy ukrytej sowie People); `routines.due` z `/api/health` zostaje ukryte. Podpowiedź
-// i etykieta dostępności = „modularOS — ” + nagłówek menu (+ „ · N requests are waiting for you”).
+// Rzeczy od ludzi z silnika oznacza kropka w ikonie przy „Fit to notch” albo liczba obok ikony
+// (`StatusMenuLayout.badge`); `routines.due` z `/api/health` zostaje ukryte. Podpowiedź i etykieta dostępności =
+// „modularOS — ” + nagłówek menu (+ zdanie o czekających).
 //
 // Menu (§3): układ i teksty liczy `StatusMenuLayout` (MOCore, testy `StatusMenuLayoutTests`), pozycje buduje
 // `StatusMenuItems`. Nagłówek liczy MOICH agentów (`MenuAgents`, D3); czekający agenci są pozycjami (klik = skok do
@@ -41,7 +40,6 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
     var updateReminder = false
     var updateReminderVersion = ""
     /// Zaległe przypomnienia rutyn (`/api/health` → `routines.due`).
-    var routinesDue = 0
   }
 
   /// Wiersz demona — z `SupervisorState` (`row(for:)`) albo z `/api/health` (`daemonFromHealth`).
@@ -87,7 +85,7 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
   private var shownEntries: [StatusMenuEntry] = []
   private var headerLinked = false
   private var lastJump = 0
-  private var jumpNotice: String?
+  private(set) var jumpNotice: String?
   private var hooksToken: UUID?
   private var observers: [UUID: () -> Void] = [:]
 
@@ -122,13 +120,11 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
     // Kropka zamiast liczby próśb tylko przy ekranie z wcięciem: podpięcie albo odpięcie monitora przelicza ikonę.
     NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil,
                                            queue: .main) { [weak self] _ in self?.render() }
-    GuideBridge.openSettings = { raw in
-      SettingsWindow.show(section: SettingsSection(rawValue: raw) ?? .general)
-    }
+    EngineLink.shared.observe { [weak self] in self?.waitingChanged() }
     render()
   }
 
-  // MARK: obserwatorzy (Health Check, Settings › Notifications)
+  // MARK: obserwatorzy (Settings › Notifications)
 
   /// Zmiana agentów albo hooków (wątek główny).
   @discardableResult
@@ -171,16 +167,15 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
   private func poll(gen: Int) {
     guard gen == pollGen, let port = pollPort else { return }
     LocalHTTP.shared.get(port: port, path: "/api/health", timeoutMs: 1000) { [weak self] r in
-      var pending = 0, due = 0, ok = false
+      var pending = 0, ok = false
       if case let .response(200, body) = r, body.count <= LocalHTTP.maxBody {
-        (pending, due) = StatusMenu.counts(fromHealth: body)
+        pending = StatusMenu.pending(fromHealth: body)
         ok = true
       }
       DispatchQueue.main.async {
         guard let self, gen == self.pollGen else { return }
         if self.daemonFromHealth { self.daemonRow = ok ? .running : .failed }
         self.badges.pending = pending
-        self.badges.routinesDue = due
         if ok, self.snapshotStale { self.fetchAgents() }
         self.render()                                 // próg 10 s „starting” mija bez zmiany znaczników
         self.schedule(after: self.boardVisible() ? 10 : 2, gen: gen)
@@ -188,16 +183,12 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
     }
   }
 
-  /// `pending` i `routines.due` z ciała `/api/health`; brak pola, zły typ albo wartość ujemna → 0.
-  static func counts(fromHealth body: Data) -> (pending: Int, routinesDue: Int) {
-    guard let o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return (0, 0) }
-    func count(_ v: Any?) -> Int {
-      guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return 0 }
-      let d = n.doubleValue
-      return d.isFinite && d > 0 && d < 1e6 ? Int(d) : 0
-    }
-    let routines = o["routines"] as? [String: Any]
-    return (count(o["pending"]), count(routines?["due"]))
+  /// `pending` z ciała `/api/health`; brak pola, zły typ albo wartość ujemna → 0.
+  static func pending(fromHealth body: Data) -> Int {
+    guard let o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], let n = o["pending"] as? NSNumber,
+          CFGetTypeID(n) != CFBooleanGetTypeID() else { return 0 }
+    let d = n.doubleValue
+    return d.isFinite && d > 0 && d < 1e6 ? Int(d) : 0
   }
 
   // MARK: agenci (§3.5)
@@ -235,20 +226,25 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
   private func fetchAgents() {
     guard !agentsInFlight else { return }
     agentsInFlight = true
-    LocalHTTP.shared.get(port: port, path: AgentsSnapshot.path, timeoutMs: 1500) { [weak self] r in
+    StatusMenu.readSnapshot(port: port) { [weak self] snap in
+      guard let self else { return }
+      self.agentsInFlight = false
+      guard let snap else { return }
+      self.snapshotAt = Date()
+      self.codexLastEvent = CodexLastEvent.from(snap, receivedAt: Date())
+      // Własne nazwy sesji (2.14.1) z tego samego magazynu co wcięcie: w menu ta sama nazwa co w wierszu.
+      self.apply(MenuAgents.from(snap.withNames(WidgetController.shared.sessionNames.value)))
+    }
+  }
+
+  /// Jeden odczyt migawki z usługi; nil = nie odpowiedziała. Wynik na wątku głównym.
+  static func readSnapshot(port: Int, done: @escaping (AgentsSnapshot?) -> Void) {
+    LocalHTTP.shared.get(port: port, path: AgentsSnapshot.path, timeoutMs: 1500) { r in
       var snap: AgentsSnapshot?
       if case let .response(200, body) = r, body.count <= LocalHTTP.maxBody {
         snap = (try? AgentsSnapshot.decode(body))?.withPlugins(codex: Plugins.codexOn())
       }
-      DispatchQueue.main.async {
-        guard let self else { return }
-        self.agentsInFlight = false
-        guard let snap else { return }
-        self.snapshotAt = Date()
-        self.codexLastEvent = CodexLastEvent.from(snap, receivedAt: Date())
-        // Własne nazwy sesji (2.14.1) z tego samego magazynu co wcięcie: w menu ta sama nazwa co w wierszu.
-        self.apply(MenuAgents.from(snap.withNames(WidgetController.shared.sessionNames.value)))
-      }
+      DispatchQueue.main.async { done(snap) }
     }
   }
 
@@ -289,18 +285,17 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
   func iconInput() -> StatusMenuInput {
     var i = StatusMenuInput(daemon: layoutDaemon, agents: agents ?? .empty, hooks: hooksState)
     i.keepMenuBarClear = NotchVisibilityStore.shared.fitsNotch(physicalNotch: WidgetScreenWatcher.hasPhysicalNotch())
-    i.waitingCount = MultiplayerWiring.shared.waitingCount
-    i.routinesDue = badges.routinesDue
+    let waiting = EngineLink.shared.reader.state?.waiting ?? []
+    i.waitingCount = waiting.count
+    i.waitingFiles = waiting.filter { $0.kind == .file }.count
     return i
   }
 
-  /// Zmiana czekających próśb Multiplayera (odczyt skrzynki albo kart osób): sygnał na pasku i wiersz w otwartym menu.
+  /// Zmiana rzeczy czekających w silniku: sygnał na pasku i wiersz w otwartym menu.
   func waitingChanged() {
     render()
     if menuOpen { rebuild() }
   }
-  /// Wiersze biurka superagenta w menu (postęp nauki, „Your notes are ready”): ukryte, nauka jest na liście startowej.
-  static let showsDeskLines = false
 
   /// Sygnet z `StatusIcon.pdf` w rozmiarze strony PDF (12×18 pt), szablon; bez pliku — symbol zapasowy.
   /// Nowa prośba nie może wypchnąć sąsiednich ikon. Liczba pozostaje w etykiecie, podpowiedzi i samym menu.
@@ -354,7 +349,6 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
     i.runsDevice = mode.launched.runsDevice
     i.module = i.runsDevice ? moduleRow() : .absent
     i.modulePresent = ModuleDevice.usbPresence == .absent ? false : nil
-    i.soundsOn = mode.soundsOn
     i.restartNeeded = mode.restartNeeded
     i.pending = daemonRow == .running ? badges.pending : 0
     i.version = GitUpdater.versionLabel
@@ -362,32 +356,36 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
     let plugins = Plugins.standard
     i.remoteSignIn = plugins.isOn(.phone) && RemoteWiring.shared.menuLine
     i.glauka = plugins.isOn(.glauka)
-    i.gallery = plugins.isOn(.gallery)
+    i.superagent = EngineLink.shared.running
     i.secretsActive = plugins.isOn(.secrets) ? VaultWiring.shared.activeCount : nil
     i.notchLayout = NotchLayoutStore.shared.value
-    i.multiplayer = plugins.isOn(.multiplayer)
     i.widgetShown = widgetShown
     i.focusNotice = jumpNotice
-    i.agentSwitch = AgentSwitch.standard.enabled
-    i.claudeCode = i.agentSwitch && HubController.claudeOnDisk(home: NSHomeDirectory())
-    if Self.showsDeskLines {
-      i.learnProgress = HubMenuState.shared.learnPercent
-      i.notesReady = HubMenuState.shared.notesReady
-    }
     return i
   }
 
 
-  /// Klik w wiersz „N requests are waiting for you”: otwiera czekającą prośbę (People pod wcięciem albo Settings ›
-  /// Multiplayer). Ukrytej sowy nie przywraca.
-  @objc func openWaiting(_ sender: Any?) { MultiplayerWiring.shared.openWaiting() }
+  /// Klik w „N questions are waiting for you”: ta sama droga co klik w głowę osoby przy wcięciu.
+  /// W następnym obiegu pętli: `menuDidClose` kasuje obejrzane zdanie, a to po kliknięciu ma doczekać otwarcia menu.
+  @objc func openWaiting(_ sender: Any?) { DispatchQueue.main.async { WidgetController.shared.openWaiting(done: self.note) } }
 
-  /// Ta sama powierzchnia co przy sowie, także przed pierwszą parą i przy wyłączonym widgecie.
-  @objc func openPeople(_ sender: Any?) { MultiplayerWiring.shared.openPeople() }
+  /// „Open Superagent…”: skok do działającej rozmowy superagenta albo nowa.
+  @objc func openSuperagent(_ sender: Any?) { DispatchQueue.main.async { WidgetController.shared.openSuperagent(from: .menu, done: self.note) } }
+
+  /// Zdanie po kliknięciu: przy wcięciu, a bez widżetu w tym menu (jak po nieudanym skoku do agenta).
+  func note(_ line: String?) {
+    if widgetShown {
+      if let line { WidgetController.shared.showNoteText(line) }
+      return
+    }
+    jumpNotice = line
+    if menuOpen { rebuild() }
+    if line != nil { TestRun.beep() }
+  }
 
   /// „Customize notch…”: tryb dopasowania na prawdziwym wcięciu z pięcioma pytaniami w panelu obok (włącza się
   /// wyłącznie tym kliknięciem; bez osobnego okna).
-  @objc func customizeNotch(_ sender: Any?) { CustomizeNotchMode.show(.full) }
+  @objc func customizeNotch(_ sender: Any?) { CustomizeNotchMode.show() }
 
   /// WP-REMOTE: zmiana oczekujących urządzeń albo otwarcie Ustawień — linia „A device wants to sign in”.
   func refreshRemote() { rebuild() }
@@ -425,12 +423,10 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
 
   @objc func restartService(_ sender: Any?) { AppActions.shared.retryDaemon?() }
 
-  /// Pozycja hooków = okno Health Check z kartą hooków (podgląd → zapis z `--expect`, `StatusModel`); bez hooków —
-  /// karta instalacji. Woła ją też przewodnik (`StatusMenu.shared.updateHooks(nil)`).
-  /// Onboarding 2 (projekt §2): pozycje hooków otwierają Set Up na kroku Connect.
-  @objc func updateHooks(_ sender: Any?) { HubWindow.show(.connect) }
+  /// Pozycja hooków: Settings › Agents (podgląd, potem zapis).
+  @objc func updateHooks(_ sender: Any?) { SettingsWindow.show(section: .claude) }
 
-  /// Ta sama ścieżka co „Install now” w wierszu aktualizacji Health Check (`StatusFix.installUpdate`); przy samym
+  /// Odłożona instalacja Sparkle; przy samym
   /// przypomnieniu Sparkle (bez odłożonej instalacji) — okno Sparkle przez „Check for Updates”.
   @objc func installUpdate(_ sender: Any?) {
     if AppUpdater.shared.pendingInstallVersion != nil { AppUpdater.shared.resumePendingInstall() } else { AppUpdater.shared.checkNow() }
@@ -470,7 +466,6 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
 
   @objc func repairDriver(_ sender: Any?) { AppActions.shared.repairDriver?() }
 
-  @objc func toggleSounds(_ sender: Any?) { AppModeWiring.shared.toggleSounds() }
 
   @objc func toggleFocusTab(_ sender: NSMenuItem) {
     guard let id = sender.representedObject as? String else { return }
@@ -536,17 +531,6 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
 
   @objc func restartForMode(_ sender: Any?) { AppModeWiring.shared.restartNow() }
 
-  // Onboarding 2: dawne wejścia (Guide, Set Up This Mac, Health Check) prowadzą do jednego okna Set Up.
-  @objc func showGuide(_ sender: Any?) { HubWindow.showHowItWorks() }
-
-  @objc func setupMac(_ sender: Any?) { HubWindow.show(nil) }
-
-  @objc func openNotes(_ sender: Any?) { HubWindow.show(.learn) }
-
-  /// „Open Superagent…”: sesja dnia Superagenta w Terminal.app (otwarcie, wznowienie albo wysunięcie okna).
-  @objc func askClaude(_ sender: Any?) { HubController.askClaudeFromMenu() }
-
-  @objc func healthCheck(_ sender: Any?) { HubWindow.show(.thisMac) }
   @objc func openSecrets(_ sender: Any?) { VaultWiring.shared.openWindow(tab: .access) }
 
   @objc func openSettings(_ sender: Any?) { AppActions.shared.openSettings?() }
@@ -559,8 +543,6 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     switch item.action {
     case #selector(restartService(_:)): return AppActions.shared.retryDaemon != nil
-    case #selector(updateHooks(_:)), #selector(healthCheck(_:)), #selector(showGuide(_:)), #selector(setupMac(_:)):
-      return true
     case #selector(openSettings(_:)): return AppActions.shared.openSettings != nil
     case #selector(checkUpdates(_:)):
       return GitUpdater.shared.enabled ? !GitUpdater.shared.busy : AppUpdater.shared.canCheck

@@ -80,7 +80,7 @@ public enum MPKeyRoute: Equatable, Sendable {
     case .down: return .press(.down)
     case .escape: return .press(.esc)
     case .tab: return .press(.tab)
-    case .enter: return .press(e.command ? .cmdEnter : (e.shift ? .shiftEnter : .enter))
+    case .enter: return .press(e.command ? .cmdEnter : .enter)
     case .delete: return e.command ? .press(.cmdDelete) : .backspace
     case .space:
       if e.command { return .ignore }
@@ -91,8 +91,6 @@ public enum MPKeyRoute: Equatable, Sendable {
         case "c": return .press(.cmdC)
         case "r": return .press(.cmdR)
         case "g": return .press(.cmdG)
-        case "e": return .press(.cmdE)
-        case ".": return .press(.cmdPeriod)
         case "v": return .paste
         default: return .ignore
         }

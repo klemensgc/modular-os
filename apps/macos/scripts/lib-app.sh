@@ -1370,30 +1370,11 @@ _dym_sprzataj() {
   if [ -n "${T-}" ] && [ -d "$T" ]; then rm -rf "$T"; fi
 }
 
-# ── Instalator „Set Up This Mac” w bundlu (WP-ENABLER etap 2, K-1) ────────────────────────────────────────────
-# Contents/Resources/enabler/bin/modularos-setup (wykonywalny), vault/ (skrypty E3 bez test/), plugin/ (cztery pliki
-# zbudowanej wtyczki). Źródło: MO_ENABLER_DIR, domyślnie <korzeń monorepo>/enabler; wtyczka z <core>/packages/plugin.
-# Aplikacja uruchamia wyłącznie silnik z własnego, podpisanego bundla (WP-ENABLER §8 pkt 5), więc build bez silnika
-# odmawia. Funkcje zwracają kod (1 = brak albo niezgodność) z jednym zdaniem na stderr.
-ENABLER_SKRYPTY_VAULTA="zaloz-vault.sh zarejestruj-vault.sh wtyczka.sh zgody-do-vaulta.sh"
+# ── Wtyczka Obsidiana w bundlu ────────────────────────────────────────────────────────────────────────────────
+# Contents/Resources/enabler/plugin/: cztery pliki zbudowanej wtyczki z <core>/packages/plugin; bierze je stąd
+# aktualizacja (scripts/aktualizuj.sh). Od 3.0 paczka nie niesie instalatora (enabler/bin) ani skryptów vaulta.
+# Funkcje zwracają kod (1 = brak albo niezgodność) z jednym zdaniem na stderr.
 WTYCZKA_PLIKI="main.js styles.css manifest.json mcp-server.js"
-
-katalog_enablera() { printf '%s\n' "${MO_ENABLER_DIR:-$EKRANIK_ROOT/../../enabler}"; }
-
-sprawdz_zrodlo_enablera() {  # <katalog enabler>
-  local e=${1-} s
-  if [ ! -f "$e/bin/modularos-setup" ]; then
-    blad "missing installer engine: $e/bin/modularos-setup. Without it the \"Set Up This Mac\" window does not work, so the build stops. Build from a tree that has enabler/bin/, or point to the folder: MO_ENABLER_DIR=<path>/enabler"
-    return 1
-  fi
-  head -1 "$e/bin/modularos-setup" | grep -q '^#!/bin/bash' \
-    || { blad "$e/bin/modularos-setup does not start with #!/bin/bash: it is not the installer engine"; return 1; }
-  for s in $ENABLER_SKRYPTY_VAULTA; do
-    [ -f "$e/vault/$s" ] || { blad "missing vault script $e/vault/$s"; return 1; }
-  done
-  [ -d "$e/vault/starter" ] || { blad "missing vault starter $e/vault/starter"; return 1; }
-  return 0
-}
 
 # Najnowsza wersja z versions.json wtyczki (klucze „X.Y.Z”, porządek liczbowy członów). plutil czyta JSON bez Node.
 najnowsza_wersja_wtyczki() {  # <versions.json>
@@ -1449,37 +1430,12 @@ sprawdz_wtyczke_wydania() {  # <katalog z main.js>
   return 0
 }
 
-skladaj_enabler() {  # <Contents/Resources> <katalog enabler> <katalog wtyczki>
-  local r=${1-} e=${2-} p=${3-} f d="${1-}/enabler"
+skladaj_enabler() {  # <Contents/Resources> <katalog wtyczki>
+  local d="${1-}/enabler" p=${2-} f
   rm -rf "$d"
-  mkdir -p "$d/bin" "$d/plugin"
-  install -m 755 "$e/bin/modularos-setup" "$d/bin/modularos-setup" || return 1
-  ditto "$e/vault" "$d/vault" || return 1
-  rm -rf "$d/vault/test"
-  find "$d/vault" \( -name .DS_Store -o -name '*.pyc' \) -type f -delete
-  find "$d/vault" -name __pycache__ -type d -prune -exec rm -rf {} +
+  mkdir -p "$d/plugin"
   for f in $WTYCZKA_PLIKI; do cp "$p/$f" "$d/plugin/$f" || return 1; done
   return 0
-}
-
-# Układ Contents/Resources/Advisors/ (część listy dozwolonych `sprawdz_uklad`; Agent Gallery, korekta bramki 5):
-# katalog na każdy wbudowany wygląd (`<ref>` jak `GlaukaAdvisorLook.bundled`: [a-z0-9][a-z0-9_-]{0,40}) i w nim
-# wyłącznie card.png, look.json, sheet.webp. Brak katalogu jest dozwolony (wygląd zastępczy w aplikacji).
-sprawdz_uklad_doradcow() {  # <Contents>
-  local c=${1-} w r zle=0
-  while IFS= read -r w; do
-    r=${w#Advisors}; r=${r#/}
-    if [ -z "$r" ]; then continue; fi
-    case "$r" in
-      */*/*) blad "Contents/Resources/$w: no subfolders in Advisors/<ref>/"; zle=1; continue ;;
-      */card.png|*/look.json|*/sheet.webp) r=${r%/*} ;;
-      */*) blad "Contents/Resources/$w: Advisors/<ref>/ may hold only card.png, look.json, sheet.webp"; zle=1; continue ;;
-    esac
-    if ! printf '%s' "$r" | grep -Eq '^[a-z0-9][a-z0-9_-]{0,40}$' || [ ! -d "$c/Resources/Advisors/$r" ]; then
-      blad "Contents/Resources/$w: bad advisor look name (a-z, 0-9, _ and -)"; zle=1
-    fi
-  done < <(cd "$c/Resources" 2>/dev/null && find Advisors 2>/dev/null | LC_ALL=C sort)
-  return $zle
 }
 
 # Układ Contents/Resources/Pets/ (część listy dozwolonych `sprawdz_uklad`): katalog na każdą wbudowaną postać
@@ -1501,49 +1457,18 @@ sprawdz_uklad_postaci() {  # <Contents>
   return $zle
 }
 
-# Układ Contents/Resources/Skills/ (część listy dozwolonych `sprawdz_uklad`): dokładnie dwa skille — modularos-notes
-# (SKILL.md, scripts/notes wykonywalny, scripts/notes.mjs) i modularos-guide (sam SKILL.md); nic poza tym
-# (żadnych paths.json, ustawień ani plików roboczych).
-sprawdz_uklad_skilli() {  # <Contents>
-  local c=${1-} w zle=0
-  while IFS= read -r w; do
-    case "$w" in
-      Skills|Skills/modularos-notes|Skills/modularos-notes/scripts|Skills/modularos-guide) ;;
-      Skills/modularos-notes/SKILL.md|Skills/modularos-notes/scripts/notes|Skills/modularos-notes/scripts/notes.mjs) ;;
-      Skills/modularos-guide/SKILL.md) ;;
-      *) blad "Contents/Resources/$w: Skills/ may hold only modularos-notes/{SKILL.md,scripts/notes,scripts/notes.mjs} and modularos-guide/SKILL.md"; zle=1 ;;
-    esac
-  done < <(cd "$c/Resources" 2>/dev/null && find Skills 2>/dev/null | LC_ALL=C sort)
-  if [ -d "$c/Resources/Skills" ]; then
-    for w in modularos-notes/SKILL.md modularos-notes/scripts/notes modularos-notes/scripts/notes.mjs \
-             modularos-guide/SKILL.md; do
-      [ -f "$c/Resources/Skills/$w" ] || { blad "missing Contents/Resources/Skills/$w"; zle=1; }
-    done
-    [ -x "$c/Resources/Skills/modularos-notes/scripts/notes" ] || { blad "Contents/Resources/Skills/modularos-notes/scripts/notes is not executable"; zle=1; }
-  fi
-  return $zle
-}
-
-# Układ Contents/Resources/enabler/ (część listy dozwolonych `sprawdz_uklad`): tylko bin/modularos-setup, vault/ bez
-# test/ i plików roboczych Pythona, plugin/ z dokładnie czterema plikami; obowiązkowe minimum musi istnieć.
+# Układ Contents/Resources/enabler/ (część listy dozwolonych `sprawdz_uklad`): plugin/ z dokładnie czterema plikami.
 sprawdz_uklad_enablera() {  # <Contents>
-  local c=${1-} w f s zle=0
+  local c=${1-} w f zle=0
   while IFS= read -r w; do
     case "$w" in
-      enabler|enabler/bin|enabler/bin/modularos-setup|enabler/plugin|enabler/vault) ;;
+      enabler|enabler/plugin) ;;
       enabler/plugin/main.js|enabler/plugin/styles.css|enabler/plugin/manifest.json|enabler/plugin/mcp-server.js) ;;
-      enabler/vault/test|enabler/vault/test/*) blad "Contents/Resources/$w: vault script tests do not ship in the bundle"; zle=1 ;;
-      */__pycache__|*/__pycache__/*|*.pyc|*/.DS_Store) blad "Contents/Resources/$w: a work file in the bundle"; zle=1 ;;
-      enabler/vault/*) ;;
-      *) blad "Contents/Resources/$w: outside the installer layout (enabler/bin, enabler/vault, enabler/plugin)"; zle=1 ;;
+      *) blad "Contents/Resources/$w: enabler/ may hold only the plugin ($WTYCZKA_PLIKI)"; zle=1 ;;
     esac
   done < <(cd "$c/Resources" 2>/dev/null && find enabler 2>/dev/null | LC_ALL=C sort)
-  [ -x "$c/Resources/enabler/bin/modularos-setup" ] || { blad "missing executable Contents/Resources/enabler/bin/modularos-setup"; zle=1; }
   for f in $WTYCZKA_PLIKI; do
     [ -s "$c/Resources/enabler/plugin/$f" ] || { blad "missing Contents/Resources/enabler/plugin/$f"; zle=1; }
-  done
-  for s in $ENABLER_SKRYPTY_VAULTA; do
-    [ -f "$c/Resources/enabler/vault/$s" ] || { blad "missing Contents/Resources/enabler/vault/$s"; zle=1; }
   done
   return $zle
 }

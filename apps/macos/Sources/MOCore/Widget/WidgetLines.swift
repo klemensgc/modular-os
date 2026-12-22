@@ -27,7 +27,6 @@ public enum WidgetLineLayout {
   /// Linia „Listening…” (WIDGET-R4): zapas pod linią na pierścień przycisku Glauki.
   public static let listeningExtra: CGFloat = 10
   public static let lineLead: CGFloat = 18
-  public static let lineTrail: CGFloat = 16
   public static let dot = SurfaceTokens.dot
   public static let gap = SurfaceTokens.dotToName
   /// Rząd znacznika „+N” w prawym dolnym rogu (fix: minimalistyczny znacznik „More” w prawym
@@ -38,24 +37,15 @@ public enum WidgetLineLayout {
   public static let questionLine: CGFloat = 18
   public static let maxQuestionLines = 3
   public static let questionGap: CGFloat = 4
-  public static let questionGapTight: CGFloat = 2
   /// Wiersz opcji i wiersz głosu; odstęp między nimi.
   public static let option: CGFloat = 24
   public static let optionGap: CGFloat = 2
-  public static let optionSide: CGFloat = 12
-  public static let optionPad: CGFloat = 6
   public static let optionRadius: CGFloat = 7
   public static let badge: CGFloat = 16
   public static let badgeRadius: CGFloat = 4
-  public static let openPadBottom: CGFloat = 6
-  public static let openPadBottomTight: CGFloat = 4
-  /// Pole polecenia: jedna linia mono 12 pt = 22, każda kolejna +16, najwyżej 8 (dłuższe: bez Allow, terminal).
-  public static let commandField: CGFloat = 22
-  public static let commandStep: CGFloat = 16
   public static let maxCommandLines = 8
   /// „Allow” / „Deny” / „Send N”.
   public static let pill: CGFloat = 22
-  public static let pillPad: CGFloat = 10
   /// Promień dolnych rogów, ten sam w spoczynku i po rozwinięciu.
   public static let radius: CGFloat = 14
 
@@ -86,7 +76,7 @@ public enum WidgetLineLayout {
   public static let rowEdge = SurfaceTokens.rowEdge
   public static let rowHighlightRadius = SurfaceTokens.highlightRadius
   public static let rowHighlightOutset = SurfaceTokens.highlightOutset
-  /// Przebieg workflowu pod wierszem agenta: 17 pt, wcięcie 14 pt.
+  /// Przebieg workflowu i jego agenci pod wierszem rozmowy: 17 pt, wcięcie 14 pt.
   public static let stackRow: CGFloat = 17
   public static let stackIndent: CGFloat = 14
   /// Pole rogu: czas trzema znakami mono 12 pt (`31m`). Słowo śledzenia pod kursorem leży nakładką na końcu zdania
@@ -163,8 +153,6 @@ public enum WidgetLineLayout {
       .reduce(0) { $0 + max(1, Int((Double($1.count) / Double(perLine)).rounded(.up))) }
     return min(m, max(1, n))
   }
-  public static let questionCharsPerLine = 52
-  public static let commandCharsPerLine = 50
 }
 
 /// Geometria otwartego pytania (z reguły ciasnej).
@@ -272,8 +260,9 @@ public struct WidgetLine: Equatable, Sendable, Identifiable {
   public var glyph: WidgetLineGlyph?
   /// Pracujący workflow: mini-pasek postępu z „x/y” zamiast zdania.
   public var progress: WidgetLineProgress?
-  /// przebiegi śledzonego agenta (≥ 2) jako stos mini-wierszy 18 pt pod nazwą.
+  /// Przebiegi rozmowy (z ich agentami) i agenci w tle: wiersze po 17 pt pod nazwą.
   public var stack: [WidgetWorkflowMini] = []
+  public var crew: [WidgetAgentRow] = []
   /// Liczba mini-wierszy stosu (z „+N”); 0 = bez stosu. Zamrożenie trzyma tę liczbę, treść się odświeża.
   public var stackRows = 0
   /// Wiersz pochodzenia pod agentem (Mac docelowy): agent wykonuje prompt z innego Twojego Maca.
@@ -307,8 +296,8 @@ public struct WidgetLine: Equatable, Sendable, Identifiable {
     headHeight + (origin != nil ? WidgetLineLayout.row : 0) + CGFloat(stackRows) * WidgetLineLayout.stackRow
   }
 
-  /// Treść stosu w jego wierszach (przebiegi, „+N”, puste wiersze zamrożonego stosu).
-  public var stackFit: WidgetWorkflowFit { WidgetWorkflowStack.fit(stack, rows: stackRows) }
+  /// Treść stosu w jego wierszach (przebiegi, agenci, „+N”, puste wiersze zamrożonego stosu).
+  public var stackFit: WidgetWorkflowFit { WidgetWorkflowStack.fit(stack, crew: crew, rows: stackRows) }
 
   /// D5: pod kursorem jest tylko pinezka Follow — w każdym stanie i przy każdym demonie.
   public var hoverControls: [WidgetLineControl] { kind == .agent && !gone ? [.follow] : [] }
@@ -358,22 +347,22 @@ public struct WidgetLineProgress: Equatable, Sendable {
   public var times: Int?
   /// Nazwa workflowu („ci-matrix”); nil = zadania agenta.
   public var name: String?
-  /// Fazy („phase 2 of 4”); false = zadania albo pod-agenci („3 of 5”).
-  public var phases: Bool
-  public init(label: String, fraction: Double, times: Int? = nil, name: String? = nil, phases: Bool = false) {
+  /// Agenci workflowu („0/3 agents”); false = zadania („3 of 5 tasks”).
+  public var agents: Bool
+  public init(label: String, fraction: Double, times: Int? = nil, name: String? = nil, agents: Bool = false) {
     self.label = label
     self.fraction = min(1, max(0, fraction))
     self.times = times
     self.name = name
-    self.phases = phases
+    self.agents = agents
   }
 
-  /// Faza jako tekst w zdaniu wiersza, bez paska: `ci-matrix · phase 2 of 4`, `3 of 5 tasks`, `web-app · 2 workflows`
+  /// Postęp jako tekst w zdaniu wiersza, bez paska: `ci-matrix · 0/3 agents`, `3 of 5 tasks`, `web-app · 2 workflows`
   /// przy kilku przebiegach (przebiegi stoją wtedy pod wierszem albo w podpowiedzi).
   public var text: String {
     if let t = times, t > 1 { return "\(t) workflows" }
     let of = WidgetLineProgress.of(label)
-    if phases { return (name.map { "\($0) · " } ?? "") + "phase " + of }
+    if agents { return (name.flatMap { $0.isEmpty ? nil : "\($0) · " } ?? "") + label + " agents" }
     return (name.map { "\($0) · " } ?? "") + of + (name == nil ? " tasks" : "")
   }
 
@@ -507,10 +496,11 @@ public struct WidgetLinesBody: Equatable, Sendable {
   public var mode: Mode
   /// Tryb `lines`: linie agentów.
   public var lines: [WidgetLine] = []
-  /// Etap 3: wiersze agenta, który odpowiada innym (najwyżej `MPRunLine.shown`, reszta jako `mpRunsMore`); nie zabierają
-  /// miejsc agentom.
-  public var mpRuns: [MPRunLine] = []
-  public var mpRunsMore = 0
+  /// Jeden wiersz „co jeszcze ustawić” pod ludźmi, także gdy usługa nie działa.
+  public var setup: NotchSetup?
+  /// Ludzie nad agentami (najwyżej `EngineRows.shown`, reszta jako `peopleMore`), także gdy usługa nie działa.
+  public var people: [EngineRow] = []
+  public var peopleMore = 0
   public var more: WidgetMoreLine?
   /// Tryb `lines` przy rozwiniętej szufladzie „Others”: pozostali agenci pod wierszem „Others”, w kolejności demona.
   public var drawer: [WidgetLine] = []
@@ -752,20 +742,22 @@ public enum WidgetLines {
     // Linie.
     var b = WidgetLinesBody(mode: .lines)
     b.keepOpen = keepOpen
+    b.people = Array(r3.people.prefix(EngineRows.shown))
+    b.peopleMore = r3.people.count - b.people.count
+    b.setup = r3.setup
+    let peopleHeight = CGFloat(b.people.count + (b.setup == nil ? 0 : 1)) * WidgetLineLayout.line
     switch link {
     case .down:
       b.lines = [WidgetLine.note(RemarkModel.Template.down, id: "link")]
-      b.height = WidgetLineLayout.listHeight(rows: [WidgetLineLayout.row], title: false)
+      b.height = peopleHeight + WidgetLineLayout.listHeight(rows: [WidgetLineLayout.row], title: false)
       return b
     case .connecting:
       b.lines = [WidgetLine.note(RemarkModel.Template.connecting, id: "link")]
-      b.height = WidgetLineLayout.listHeight(rows: [WidgetLineLayout.row], title: false)
+      b.height = peopleHeight + WidgetLineLayout.listHeight(rows: [WidgetLineLayout.row], title: false)
       return b
     case .up:
       break
     }
-    b.mpRuns = Array(r3.mpRuns.prefix(MPRunLine.shown))
-    b.mpRunsMore = max(0, r3.mpRuns.count - MPRunLine.shown)
     var shown: [WidgetLine]
     if let held = i.freeze.lines {
       // Rozwinięta skorupa: te same linie w tych samych miejscach, świeża tylko treść; zniknięty agent zostaje
@@ -788,8 +780,7 @@ public enum WidgetLines {
       // stosy przebiegów w granicach sufitu (pierwsze narysowanie; potem trzyma zamrożenie). Lista, która i tak się
       // przewija, trzyma stosy.
       let more = all.universe.count > shown.count
-      let fixed = (r3.note != nil ? WidgetLineLayout.row : 0)
-        + CGFloat(b.mpRuns.count) * WidgetLineLayout.line
+      let fixed = peopleHeight + (r3.note != nil ? WidgetLineLayout.row : 0)
         + (more ? WidgetLineLayout.othersRow : 0)
       let flat = shown.map { var x = $0; x.stackRows = 0; return x }
       if WidgetLineLayout.listHeight(rows: flat.map(\.height), title: false) <= bodyMax - fixed {
@@ -823,14 +814,14 @@ public enum WidgetLines {
     if let n = r3.note, n.agentId == nil || all.byId[n.agentId!] == nil || !shownIds.contains(n.agentId!) {
       b.looseNote = n.text
     }
-    if b.lines.isEmpty && b.more == nil && b.looseNote == nil && b.mpRuns.isEmpty {
+    if b.lines.isEmpty && b.more == nil && b.looseNote == nil && b.people.isEmpty {
       b.lines = [WidgetLine.note(noAgents, id: "empty")]
     }
     b.hints = r3.keyHints
     b.dictation = r3.dictation
     // Lista bez wiersza tytułu (także przy kilku Makach): resztę zwija wiersz „› Others · N” pod listą.
     var heights = b.lines.map(\.height)
-    var fixed = b.mpRuns.map { _ in WidgetLineLayout.line }.reduce(0, +)
+    var fixed = peopleHeight
     if b.looseNote != nil { fixed += WidgetLineLayout.row }
     if b.title == nil, b.more != nil { fixed += WidgetLineLayout.othersRow }
     let chrome = WidgetLineLayout.listPadTop + (b.title != nil ? WidgetLineLayout.titleBlock : 0) + WidgetLineLayout.listPadBottom
@@ -895,11 +886,6 @@ public enum WidgetLines {
     return out
   }
 
-  /// Wiersze stosu na starcie: wszystkie przebiegi do 3, więcej = 3 + „+N”.
-  public static func stackRows(_ n: Int) -> Int {
-    n < 2 ? 0 : (n <= WidgetWorkflowStack.listMax ? n : WidgetWorkflowStack.listMax + 1)
-  }
-
   /// Linia agenta, który zniknął przy rozwiniętej skorupie: ostatnia znana treść, 50 % krycia, bez akcji i pinezki.
   public static func gone(_ l: WidgetLine) -> WidgetLine {
     var x = l
@@ -944,7 +930,8 @@ public enum WidgetLines {
     let gone = i.dismissed.filter { !pin($0).pinned }
     let staleIds = Set(mn.stale)
     let unseen = Set(mn.unseen)
-    let unseenEnds = Set((m.workflowEnds ?? []).filter { !$0.seen }.map(\.rowId))
+    let ends = WidgetWorkflowEnds.current(m)
+    let unseenEnds = Set(ends.filter { !$0.seen }.map(\.rowId))
     let visibleIds = mn.visible
     let othersIds = mn.others.filter { !visibleIds.contains($0) }
     let order = Dictionary((visibleIds + othersIds).enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
@@ -1001,7 +988,7 @@ public enum WidgetLines {
         if case let .working(_, frac, label) = r.card, let lb = label, let f = frac {
           let wf = WidgetModel.focusWorkflow(a, now: m.daemonNow)
           l.progress = WidgetLineProgress(label: lb, fraction: f, name: wf.map { WidgetLineText.name($0.name) },
-                                          phases: wf?.currentPhase != nil)
+                                          agents: wf != nil)
           l.corner = a.elapsedMs.map(WidgetShortClock.text)
         }
       case .done:
@@ -1013,28 +1000,28 @@ public enum WidgetLines {
       case .idle:
         break
       }
-      if endUnseen, let e = m.workflowEnds?.first(where: { $0.rowId == id && !$0.seen }) {
+      if endUnseen, let e = ends.first(where: { $0.rowId == id && !$0.seen }) {
         l.sentence = WidgetWorkflowEnds.sentence(e)
         l.glyph = e.failed ? .cross : .check
         l.allowTall = true
         l.progress = nil
       }
-      // kilka przebiegów. Najświeższy na mini-pasku z „×N”; śledzony wprost dostaje stos pod nazwą
-      // w kolejności startu, jak odcinki w pasie.
-      if let st = WidgetWorkflowStack.stack(a, ends: m.workflowEnds), !endUnseen || fol?.contains(id) == true {
+      // Przebiegi i agenci pod nazwą, w kolejności startu, jak odcinki w pasie; kilka przebiegów = najświeższy na
+      // mini-pasku z „×N”.
+      let listed = WidgetWorkflowStack.listed(a, ends: ends, followed: fol?.contains(id) == true, now: m.daemonNow)
+      l.stack = listed.minis
+      l.crew = listed.crew
+      l.stackRows = WidgetWorkflowStack.rowCount(l.stack, crew: l.crew)
+      if l.stackRows > 0 { l.allowTall = false }
+      if let st = WidgetWorkflowStack.stack(a, ends: ends), !endUnseen || !l.stack.isEmpty {
         if let top = WidgetWorkflowStack.freshest(st), let lb = top.label {
           l.progress = WidgetLineProgress(label: lb, fraction: top.fraction, times: st.count,
-                                          name: WidgetLineText.name(top.shortName))
+                                          name: WidgetLineText.name(top.shortName), agents: true)
           l.corner = a.elapsedMs.map(WidgetShortClock.text)
         } else if l.progress != nil {
           l.progress?.times = st.count
         }
-        if fol?.contains(id) == true {
-          l.stack = st.map { x in var y = x; y.clock = WidgetWorkflowStack.clock(x, now: m.daemonNow); return y }
-          l.stackRows = stackRows(st.count)
-          if endUnseen { l.sentence = lineSentence(a, r); l.glyph = r.state == .done ? .check : nil }
-          l.allowTall = false
-        }
+        if endUnseen, !l.stack.isEmpty { l.sentence = lineSentence(a, r); l.glyph = r.state == .done ? .check : nil }
       }
       l.origin = r3.trails[id]
       if let n = r3.note, n.agentId == id {
@@ -1252,37 +1239,10 @@ public enum WidgetLines {
     return o
   }
 
-  /// Karta w języku powierzchni sprzed R2 (krój maszynowy, linia klawiszy): zostaje jako wzór geometrii.
-  static func surfaceOpenLine(_ line: WidgetLine, row: WidgetListRow, r3: WidgetR3Context, bodyMax: CGFloat) -> WidgetOpenLine? {
-    switch row.card {
-    case let .question(q):
-      // Pytanie za kolumną znaku krojem mono 12 pt: tyle znaków w wierszu co polecenie.
-      let ql = r3.openQuestionLines
-        ?? WidgetLineLayout.estimateLines(q.text, perLine: WidgetOpenCard.commandChars(listWidth: r3.listWidth, cellWidth: r3.cellWidth),
-                                          max: WidgetLineLayout.maxQuestionLines)
-      let g = q.inTerminal
-        ? WidgetLineLayout.terminalQuestion(questionLines: ql, options: q.options.count, bodyMax: bodyMax)
-        : WidgetLineLayout.question(questionLines: ql, options: q.options.count, bodyMax: bodyMax)
-      return WidgetOpenLine(line: line, row: row, content: .question(q), geometry: g, commandLines: 0, height: g.height)
-    case let .permission(p):
-      // Wiersze polecenia liczone tu w kolumnach kroju mono: karta rysuje dokładnie te wiersze. Bez Allow (zgoda
-      // Codexa dla polecenia uciętego przez usługę) pole niesie jedno zdanie zamiast polecenia: jedna linia.
-      let cmd = WidgetOpenCard.command(p, listWidth: r3.listWidth, cellWidth: r3.cellWidth)
-      let c = !p.allowable ? 1 : min(WidgetLineLayout.maxCommandLines, max(1, cmd.lines.count))
-      let h = min(bodyMax, WidgetLineLayout.permissionHeight(commandLines: c))
-      let g = WidgetOpenGeometry(height: h, questionLines: 0, questionGap: 0, padBottom: WidgetLineLayout.listPadBottom,
-                                 optionsScroll: false)
-      return WidgetOpenLine(line: line, row: row, content: .permission(p), geometry: g, commandLines: c, height: h,
-                            command: cmd)
-    default:
-      return nil
-    }
-  }
-
   // MARK: linie samoczynne
 
-  /// Linia końca workflowu: nazwa workflowu, „Finished 14:33 · 4/4 phases · 11/11 agents”.
-  /// gdy agent `row` ma jeszcze inny biegnący przebieg — nazwa agenta i „review finished 3/3”.
+  /// Linia końca workflowu: nazwa workflowu, „Finished 14:33 · 11/11 agents”.
+  /// gdy agent `row` ma jeszcze inny biegnący przebieg — nazwa agenta i „review finished 3/3 agents”.
   public static func endLine(_ e: WidgetWorkflowEnd, row: WidgetAgent? = nil, timeZone: TimeZone = .current) -> WidgetLine {
     let several = WidgetWorkflowStack.endSentence(e, row: row)
     let name = several != nil ? (row?.name ?? "") : e.name
@@ -1313,7 +1273,7 @@ public enum WidgetLines {
       x.tall = forced ?? false
       return x
     }
-    // Workflow i zadania: faza jako tekst w zdaniu, jeden wiersz.
+    // Workflow i zadania: postęp jako tekst w zdaniu, jeden wiersz.
     if let p = x.progress {
       let f = WidgetLineFit.fit(name: x.name, sentence: p.text, allowTall: false, forced: false)
       x.sentence = f.sentence
@@ -1328,6 +1288,7 @@ public enum WidgetLines {
   }
 
   public static let listeningText = "Listening…"
+  static let listeningName = "Superagent"
 
   /// WIDGET-R4: linia „Listening…” przy rozmowie z Glauką z przycisku; z transkrypcją na żywo — ostatnie słowa (koniec
   /// tekstu, bo tam przybywa), przycięte od początku na granicy słowa.
@@ -1336,7 +1297,7 @@ public enum WidgetLines {
     var s = listeningText
     if !t.isEmpty {
       s = "Listening:"
-      let room = WidgetLineFit.charsPerLine - "Glauka".count - WidgetLineFit.nameGap - s.count - 1
+      let room = WidgetLineFit.charsPerLine - listeningName.count - WidgetLineFit.nameGap - s.count - 1
       var tail = t
       if tail.count > room {
         tail = String(tail.suffix(room - 1))
@@ -1345,7 +1306,7 @@ public enum WidgetLines {
       }
       s += " " + tail
     }
-    var l = WidgetLine(id: "glauka-listening", kind: .note, name: "Glauka", hue: .cu, sentence: s)
+    var l = WidgetLine(id: "glauka-listening", kind: .note, name: listeningName, hue: .cu, sentence: s)
     l.strong = true
     l.action = .none
     return l

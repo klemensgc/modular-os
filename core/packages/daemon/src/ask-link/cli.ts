@@ -1,151 +1,82 @@
-/** `dockd ask-link install|uninstall|status [--json] [--codex-only] [--claude-dir <abs>] [--codex-dir <abs>] [--claude-version <v>] [--client-dir <dir>] [--port <n>]`
- *  — the CLI over `runAskLink` (`link.ts`). `main.ts` hands `argv.slice(1)` here when `argv[0] === "ask-link"`.
+/** `dockd ask-link uninstall [--json] [--claude-dir <abs>] [--codex-dir <abs>] [--client-dir <dir>]`: the CLI over
+ *  `removeAskLink` (`link.ts`), used by `scripts/odinstaluj.sh`; `removeAskLinkAtStart` is the same step at the
+ *  service's start.
  *
- *  Claude directory: `--claude-dir` > `CLAUDE_CONFIG_DIR` (env, then the login shell) > `~/.claude`. Claude Code
- *  version: `--claude-version` > the running service's `GET /api/health` (`claude.version`, 2 s; never `claude`
- *  itself). Not known = the skill without the hook. `<dir>` and port of the service from `resolveDockPaths(env)`.
- *  Etap 6, Codex directory: `--codex-dir` > `CODEX_HOME` (env) > `~/.codex`; the Codex skill only when it exists.
- *
- *  `--json`: `{schema: 1, command, result, exitCode, skill, hook, codex, paths: {skill, settings, codexSkill}, backups,
- *  warnings, summary, error?}`.
- *  Exit codes: 0 result (status: `ok`); 1 status other than `ok`, lock, I/O; 2 refusal and wrong usage. */
-import { request } from "node:http";
+ *  Claude directory: `--claude-dir` > `CLAUDE_CONFIG_DIR` (env, then the login shell) > `~/.claude`. Codex: `--codex-dir`
+ *  > `CODEX_HOME` (env) > `~/.codex` together with `~/.agents`. `<dir>` of the service from `resolveDockPaths(env)`.
+ *  `--json`: `{schema: 1, command, result, exitCode, paths, warnings, summary, error?}`. Exit codes: 0 result; 1 lock or
+ *  I/O; 2 wrong usage. */
 import { homedir } from "node:os";
-import { HooksLockedError } from "../hooks/hooks-lock";
+import { HooksLockedError, type HooksLockDeps } from "../hooks/hooks-lock";
 import { absolutePath } from "../hooks/install";
 import { DockPathsError, resolveDockPaths } from "../paths";
 import { claudeConfigDir, processAgentLinkIo, type AgentLinkIo } from "../agent-link/cli";
-import { AskLinkRefusal, refreshAskSkill, runAskLink, type AskLinkCommand, type AskLinkDeps, type AskLinkReport, type AskSkillRefresh } from "./link";
+import { removeAskLink, type AskLinkReport } from "./link";
 
 export const ASK_LINK_SCHEMA = 1;
-const COMMANDS: readonly AskLinkCommand[] = ["install", "uninstall", "status"];
-const VALUE = new Set(["--claude-dir", "--codex-dir", "--claude-version", "--client-dir", "--port"]);
-const VERSION_RE = /^\d{1,4}\.\d{1,4}\.\d{1,5}$/;
+const FLAGS = ["--claude-dir", "--codex-dir", "--client-dir"] as const;
+interface Dirs { claudeDir: string | null; codexDir: string | null; clientDir: string | null }
 
-export class AskLinkUsageError extends Error {}
+class AskLinkUsageError extends Error {}
 
-export interface AskLinkArgs { command: AskLinkCommand; json: boolean; codexOnly?: boolean; claudeDir: string | null; codexDir: string | null; claudeVersion: string | null; clientDir: string | null; port: number | null }
-
-export function parseAskLinkArgs(argv: readonly string[]): AskLinkArgs {
-  let command: AskLinkCommand | null = null;
-  const seen = new Map<string, string | true>();
+function parse(argv: readonly string[]): Dirs {
+  const seen = new Map<string, string>();
+  const words: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const t = argv[i];
-    if (!t.startsWith("-")) {
-      if (command !== null || !(COMMANDS as readonly string[]).includes(t)) throw new AskLinkUsageError(`unexpected argument: ${t}`);
-      command = t as AskLinkCommand;
-      continue;
-    }
-    const eq = t.indexOf("=");
-    const name = eq > 0 ? t.slice(0, eq) : t;
-    if ((name === "--json" || name === "--codex-only") && eq < 0) { seen.set(name, true); continue; }
-    if (!VALUE.has(name)) throw new AskLinkUsageError(`unknown flag: ${name}`);
-    const v = eq > 0 ? t.slice(eq + 1) : argv[++i];
-    if (!v) throw new AskLinkUsageError(`${name} needs a value`);
-    seen.set(name, v);
+    if (t === "--json") continue;
+    if (!t.startsWith("-")) { words.push(t); continue; }
+    if (!(FLAGS as readonly string[]).includes(t)) throw new AskLinkUsageError(`unknown flag: ${t}`);
+    const v = argv[++i];
+    if (!v || !v.startsWith("/") || v.includes("\0")) throw new AskLinkUsageError(`${t} must be an absolute path`);
+    seen.set(t, v);
   }
-  if (!command) throw new AskLinkUsageError("no command (install, uninstall or status)");
-  const str = (n: string): string | null => { const v = seen.get(n); return typeof v === "string" ? v : null; };
-  for (const n of ["--claude-dir", "--codex-dir", "--client-dir"]) { const v = str(n); if (v !== null && (!v.startsWith("/") || v.includes("\0"))) throw new AskLinkUsageError(`${n} must be an absolute path`); }
-  const ver = str("--claude-version");
-  if (ver !== null && !VERSION_RE.test(ver)) throw new AskLinkUsageError("--claude-version must look like 2.1.341");
-  const portRaw = str("--port");
-  const port = portRaw === null ? null : Number(portRaw);
-  if (port !== null && (!Number.isInteger(port) || port < 1025 || port > 65535)) throw new AskLinkUsageError("--port must be 1025..65535");
-  return { command, json: seen.has("--json"), ...(seen.has("--codex-only") ? { codexOnly: true } : {}), claudeDir: str("--claude-dir"), codexDir: str("--codex-dir"), claudeVersion: ver, clientDir: str("--client-dir"), port };
+  if (words.length !== 1 || words[0] !== "uninstall") throw new AskLinkUsageError("the only command is uninstall");
+  const [claudeDir, codexDir, clientDir] = FLAGS.map((f) => seen.get(f) ?? null);
+  return { claudeDir, codexDir, clientDir };
 }
 
-/** `claude.version` from the running service (2 s); null = not known. */
-export function serviceClaudeVersion(port: number, timeoutMs = 2000): Promise<string | null> {
-  return new Promise((resolve) => {
-    const req = request({ host: "127.0.0.1", port, path: "/api/health", method: "GET", headers: { "X-MC-Dock": "1", Accept: "application/json" }, timeout: timeoutMs }, (res) => {
-      const parts: Buffer[] = [];
-      let size = 0;
-      res.on("data", (c: Buffer) => { size += c.length; if (size < 256 * 1024) parts.push(c); });
-      res.on("end", () => {
-        try {
-          const v = (JSON.parse(Buffer.concat(parts).toString("utf8")) as { claude?: { version?: unknown } })?.claude?.version;
-          resolve(typeof v === "string" && VERSION_RE.test(v) ? v : null);
-        } catch { resolve(null); }
-      });
-      res.on("error", () => resolve(null));
-    });
-    req.on("timeout", () => { req.destroy(); resolve(null); });
-    req.on("error", () => resolve(null));
-    req.end();
-  });
+async function remove(dirs: Dirs, io: AgentLinkIo, home: string, deps: { lock?: HooksLockDeps }): Promise<AskLinkReport> {
+  const claudeDir = await claudeConfigDir({ command: "status", json: false, dryRun: false, expect: null, claudeDir: dirs.claudeDir, app: null, clientDir: null }, io, home);
+  const env = io.env.CODEX_HOME;
+  const codexDir = dirs.codexDir ?? (env?.startsWith("/") && !env.includes("\0") ? env : null);
+  // A custom Codex root stays self-contained.
+  const codexRoots = codexDir ? [codexDir] : [`${home}/.codex`, `${home}/.agents`];
+  const clientDir = absolutePath(dirs.clientDir ?? resolveDockPaths({ env: { ...io.env }, home }).dir, { home, cwd: io.cwd });
+  return removeAskLink({ claudeDir, clientDir, codexRoots }, deps);
 }
 
-export interface AskLinkOutcome { command: AskLinkCommand | null; report: AskLinkReport | null; error: { kind: "refusal" | "usage" | "locked" | "io"; code: string; message: string; path: string | null } | null }
-
-export async function runAskLinkCli(argv: readonly string[], io: AgentLinkIo, deps: AskLinkDeps & { version?: (port: number) => Promise<string | null> } = {}): Promise<AskLinkOutcome> {
-  let args: AskLinkArgs | null = null;
-  try {
-    args = parseAskLinkArgs(argv);
-    const home = absolutePath(io.env.HOME || homedir(), { cwd: io.cwd });
-    const dock = resolveDockPaths({ env: { ...io.env }, home });
-    const port = args.port ?? dock.port;
-    const claudeDir = args.codexOnly ? `${home}/.claude` : await claudeConfigDir({ command: "status", json: false, dryRun: false, expect: null, claudeDir: args.claudeDir, app: null, clientDir: null }, io, home);
-    const claudeVersion = args.claudeVersion ?? (args.command === "uninstall" || args.codexOnly ? null : await (deps.version ?? serviceClaudeVersion)(port));
-    const codexHome = io.env.CODEX_HOME && io.env.CODEX_HOME.startsWith("/") && !io.env.CODEX_HOME.includes("\0") ? io.env.CODEX_HOME : null;
-    const codexDir = args.codexDir ?? codexHome ?? `${home}/.codex`;
-    // A custom Codex root stays self-contained. On the standard setup prefer the user skills directory.
-    const codexSkillRoot = !args.codexDir && codexDir === `${home}/.codex` ? `${home}/.agents` : undefined;
-    const report = await runAskLink({ command: args.command, claudeDir, codexDir, codexOnly: args.codexOnly, codexSkillRoot, clientDir: absolutePath(args.clientDir ?? dock.dir, { home, cwd: io.cwd }), port, claudeVersion }, deps);
-    return { command: args.command, report, error: null };
-  } catch (e) {
-    const command = args?.command ?? (COMMANDS.find((c) => argv.includes(c)) ?? null);
-    if (e instanceof AskLinkUsageError || e instanceof DockPathsError) return { command, report: null, error: { kind: "usage", code: "usage", message: e.message, path: null } };
-    if (e instanceof AskLinkRefusal) return { command, report: null, error: { kind: "refusal", code: e.code, message: e.message, path: e.path } };
-    if (e instanceof HooksLockedError) return { command, report: null, error: { kind: "locked", code: "locked", message: "Another modularOS step is writing these files. Try again in a moment.", path: e.path } };
-    const errno = e as NodeJS.ErrnoException | null;
-    const code = errno && typeof errno.code === "string" && /^E[A-Z0-9]+$/.test(errno.code) ? errno.code : "unexpected";
-    return { command, report: null, error: { kind: "io", code, message: code, path: typeof errno?.path === "string" ? errno.path : null } };
-  }
-}
-
-export function askLinkExitCode(o: AskLinkOutcome): number {
-  if (o.error) return o.error.kind === "usage" || o.error.kind === "refusal" ? 2 : 1;
-  if (o.report?.command === "status") return o.report.result === "ok" ? 0 : 1;
-  return 0;
-}
-
-export function askLinkJson(o: AskLinkOutcome): Record<string, unknown> {
-  const exitCode = askLinkExitCode(o);
-  if (o.error || !o.report) {
-    return { schema: ASK_LINK_SCHEMA, command: o.command, result: o.error?.kind === "refusal" ? "refused" : "error", exitCode, skill: null, hook: null, codex: null,
-      paths: null, backups: [], warnings: [], summary: o.error?.message ?? "error", error: o.error };
-  }
-  const r = o.report;
-  return { schema: ASK_LINK_SCHEMA, command: r.command, result: r.result, exitCode, skill: r.skill, hook: r.hook, codex: r.codex, paths: r.paths,
-    backups: r.backups, warnings: r.warnings, summary: r.summary };
-}
-
-export async function askLinkMain(argv: readonly string[], io: Partial<AgentLinkIo> = {}, deps: AskLinkDeps & { version?: (port: number) => Promise<string | null> } = {}): Promise<number> {
+export async function askLinkMain(argv: readonly string[], io: Partial<AgentLinkIo> = {}, deps: { lock?: HooksLockDeps } = {}): Promise<number> {
   const full: AgentLinkIo = { ...processAgentLinkIo(), ...io };
   if (!io.loginVar && io.env) delete full.loginVar;
-  const o = await runAskLinkCli(argv, full, deps);
-  if (argv.includes("--json")) await full.stdout(`${JSON.stringify(askLinkJson(o), null, 2)}\n`);
-  else if (o.error) await full.stderr(`dockd ask-link: ${o.error.message}\n`);
-  else {
-    const r = o.report!;
-    await full.stdout(`${r.command === "status" ? `skill: ${r.skill}\nhook: ${r.hook}\ncodex: ${r.codex}\n` : ""}${r.summary}\n${r.backups.map((b) => `Backup: ${b}\n`).join("")}`);
-    if (r.warnings.length) await full.stderr(r.warnings.map((w) => `warning: ${w.message}\n`).join(""));
+  const doc = { schema: ASK_LINK_SCHEMA, command: "uninstall" };
+  const json = argv.includes("--json");
+  try {
+    const r = await remove(parse(argv), full, absolutePath(full.env.HOME || homedir(), { cwd: full.cwd }), deps);
+    if (json) await full.stdout(`${JSON.stringify({ ...doc, ...r, exitCode: 0 }, null, 2)}\n`);
+    else {
+      await full.stdout(`${r.summary}\n`);
+      if (r.warnings.length) await full.stderr(r.warnings.map((w) => `warning: ${w.message}\n`).join(""));
+    }
+    return 0;
+  } catch (e) {
+    const usage = e instanceof AskLinkUsageError || e instanceof DockPathsError;
+    const locked = e instanceof HooksLockedError;
+    const code = (e as NodeJS.ErrnoException | null)?.code;
+    const message = usage ? (e as Error).message : locked ? "Another modularOS step is writing these files. Try again in a moment."
+      : typeof code === "string" && /^E[A-Z0-9]+$/.test(code) ? code : "unexpected";
+    const exitCode = usage ? 2 : 1;
+    if (json) await full.stdout(`${JSON.stringify({ ...doc, result: "error", exitCode, paths: null, warnings: [], summary: message, error: { kind: usage ? "usage" : locked ? "locked" : "io", message } }, null, 2)}\n`);
+    else await full.stderr(`dockd ask-link: ${message}\n`);
+    return exitCode;
   }
-  return askLinkExitCode(o);
 }
 
-/** WP-SUPERAGENT-CC §4.1, the service's start: `refreshAskSkill` in the Claude directory the CLI would use
- *  (`CLAUDE_CONFIG_DIR` from the env, then from the login shell when `loginVar` is given, else `~/.claude`) and the
- *  service's `<dir>`. `custom` (a `MC_DOCK_DIR` service: tests, sandboxes) = `skipped`, so no test run ever touches a
- *  real `~/.claude`. Never throws: a held lock or an I/O error = `skipped` (tried again at the next start).
- *  The service calls it once after it holds its lock (`daemon.ts`, integration). */
-export async function refreshAskSkillAtStart(o: { env: NodeJS.ProcessEnv; home: string; clientDir: string; custom: boolean;
-  loginVar?: (name: string) => Promise<string | null> }, deps: AskLinkDeps = {}): Promise<AskSkillRefresh | "skipped"> {
+/** Once at the service's start, after it holds its lock. `custom` (a `MC_DOCK_DIR` service: tests, sandboxes) =
+ *  `skipped`, so no test run ever touches a real `~/.claude`. Never throws: tried again at the next start. */
+export async function removeAskLinkAtStart(o: { env: NodeJS.ProcessEnv; home: string; clientDir: string; custom: boolean;
+  loginVar?: (name: string) => Promise<string | null> }): Promise<AskLinkReport["result"] | "skipped"> {
   if (o.custom) return "skipped";
-  try {
-    const io: AgentLinkIo = { stdout: () => undefined, stderr: () => undefined, env: o.env, cwd: o.home, script: "", ...(o.loginVar ? { loginVar: o.loginVar } : {}) };
-    const claudeDir = await claudeConfigDir({ command: "status", json: false, dryRun: false, expect: null, claudeDir: null, app: null, clientDir: null }, io, o.home);
-    return await refreshAskSkill({ claudeDir, clientDir: o.clientDir }, deps);
-  } catch { return "skipped"; }
+  const io: AgentLinkIo = { stdout: () => undefined, stderr: () => undefined, env: o.env, cwd: o.home, script: "", ...(o.loginVar ? { loginVar: o.loginVar } : {}) };
+  return remove({ claudeDir: null, codexDir: null, clientDir: o.clientDir }, io, o.home, {}).then((r) => r.result, () => "skipped" as const);
 }

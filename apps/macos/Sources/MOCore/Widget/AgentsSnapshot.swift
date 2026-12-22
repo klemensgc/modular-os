@@ -70,6 +70,9 @@ public struct WidgetWorkflow: Equatable, Sendable {
   public var name: String = ""
   public var startedAt: Double?
   public var updatedAt: Double?
+  /// Suma tokenów i agenci przebiegu; nil i puste = starsza usługa.
+  public var tokens: Int?
+  public var agents: [WidgetSubagent] = []
 
   public init(total: Int, done: Int, phases: [WidgetWorkflowPhase] = [], id: String? = nil,
               state: WidgetWorkflowState = .running, outcome: WidgetWorkflowOutcome? = nil, endedAt: Double? = nil,
@@ -95,15 +98,14 @@ public struct WidgetWorkflow: Equatable, Sendable {
   public var agentFraction: Double { total > 0 ? min(1, max(0, Double(done) / Double(total))) : 0 }
 
   /// Linia skrzydła (WIDGET-FAZY 14.11, wzór tarczy modułu `wfFrac` w `dock-page.ts`): domknięte fazy plus udział
-  /// bieżącej (pierwszej z pracującym pod-agentem) przez liczbę faz. Start następnej fazy z nowymi pod-agentami linii
+  /// bieżących (z pracującym pod-agentem; bywa ich kilka naraz) przez liczbę faz. Start następnej fazy z nowymi pod-agentami linii
   /// nie cofa (liczeni razem pod-agenci by cofali: 4/5 → 6/9). Bez faz = pod-agenci razem.
   public var fraction: Double {
     guard !phases.isEmpty else { return agentFraction }
-    let cur = phases.firstIndex { $0.running > 0 }
     var closed = 0.0, part = 0.0
-    for (i, p) in phases.enumerated() {
-      if p.total > 0 && p.done >= p.total { closed += 1 }
-      else if i == cur && p.total > 0 { part = min(1, max(0, Double(p.done) / Double(p.total))) }
+    for p in phases where p.total > 0 {
+      if p.done >= p.total { closed += 1 }
+      else if p.running > 0 { part += min(1, max(0, Double(p.done) / Double(p.total))) }
     }
     return min(1, (closed + part) / Double(phases.count))
   }
@@ -160,6 +162,8 @@ public struct WidgetAgent: Equatable, Sendable {
   public var workflow: WidgetWorkflow?
   /// wszystkie przebiegi wiersza (biegnące i zakończone z `outcome`), w kolejności demona.
   public var workflowRuns: [WidgetWorkflow] = []
+  /// Agenci narzędzia Agent tej rozmowy (`subagents`); puste = brak albo starsza usługa.
+  public var subagents: [WidgetSubagent] = []
   /// ms od początku bieżącej tury (tylko `working`).
   public var elapsedMs: Double?
   /// Ostatni znak życia (ms epoch demona).
@@ -516,6 +520,7 @@ public struct AgentsSnapshot: Equatable, Sendable {
     }
     w.workflow = decodeWorkflow(a)
     w.workflowRuns = decodeWorkflowRuns(a)
+    w.subagents = decodeSubagents(a, "subagents")
     w.elapsedMs = try a.optDouble("elapsedMs")
     w.lastActive = try a.optDouble("lastActive")
     w.closed = try a.optBool("closed") ?? false
@@ -555,26 +560,10 @@ public struct AgentsSnapshot: Equatable, Sendable {
   /// (pobłażliwie: zły kształt = pominięty, wiersz zostaje). Zakończony bez `outcome` (stary demon, przebieg bez
   /// rekordu) jest pomijany jak dawniej.
   static func decodeWorkflow(_ a: JSONFields) -> WidgetWorkflow? {
-    var ended: (run: WidgetWorkflow, at: Double)?
-    for w in lenientObjects(a, "workflows") {
-      guard let state = (try? w.optString("state")).flatMap(WidgetWorkflowState.init(rawValue:)),
-            let total = try? w.optInt("total"), total > 0 else { continue }
-      let done = max(0, min(total, (try? w.optInt("done")) ?? 0))
-      let phases = lenientObjects(w, "phases").compactMap { p -> WidgetWorkflowPhase? in
-        guard let title = try? p.optString("title"), !title.isEmpty else { return nil }
-        return WidgetWorkflowPhase(total: max(0, (try? p.optInt("total")) ?? 0), done: max(0, (try? p.optInt("done")) ?? 0),
-                                   running: max(0, (try? p.optInt("running")) ?? 0))
-      }
-      let id = try? w.optString("id")
-      if state == .running { return WidgetWorkflow(total: total, done: done, phases: phases, id: id) }
-      guard let outcome = (try? w.optString("outcome")).flatMap(WidgetWorkflowOutcome.init(rawValue:)) else { continue }
-      let endedAt = try? w.optDouble("endedAt")
-      let at = endedAt ?? (try? w.optDouble("updatedAt")) ?? 0
-      if let e = ended, e.at >= at { continue }
-      ended = (WidgetWorkflow(total: total, done: done, phases: phases, id: id, state: state, outcome: outcome,
-                              endedAt: endedAt), at)
-    }
-    return ended?.run
+    let runs = decodeWorkflowRuns(a)
+    if let r = runs.first(where: \.isRunning) { return r }
+    func at(_ w: WidgetWorkflow) -> Double { w.endedAt ?? w.updatedAt ?? 0 }
+    return runs.reduce(nil) { best, w in best.map { at($0) >= at(w) } ?? false ? best : w }
   }
 
   /// każdy przebieg z `workflows[]` (te same reguły co `decodeWorkflow`: `total > 0`, zakończony
@@ -590,11 +579,14 @@ public struct AgentsSnapshot: Equatable, Sendable {
         return WidgetWorkflowPhase(total: max(0, (try? p.optInt("total")) ?? 0), done: max(0, (try? p.optInt("done")) ?? 0),
                                    running: max(0, (try? p.optInt("running")) ?? 0))
       }
-      return WidgetWorkflow(total: total, done: max(0, min(total, (try? w.optInt("done")) ?? 0)), phases: phases,
-                            id: try? w.optString("id"), state: state, outcome: state == .running ? nil : outcome,
-                            endedAt: state == .running ? nil : (try? w.optDouble("endedAt")) ?? nil,
-                            name: ((try? w.optString("name")) ?? nil) ?? "",
-                            startedAt: (try? w.optDouble("startedAt")) ?? nil, updatedAt: (try? w.optDouble("updatedAt")) ?? nil)
+      var run = WidgetWorkflow(total: total, done: max(0, min(total, (try? w.optInt("done")) ?? 0)), phases: phases,
+                               id: try? w.optString("id"), state: state, outcome: state == .running ? nil : outcome,
+                               endedAt: state == .running ? nil : (try? w.optDouble("endedAt")) ?? nil,
+                               name: ((try? w.optString("name")) ?? nil) ?? "",
+                               startedAt: (try? w.optDouble("startedAt")) ?? nil, updatedAt: (try? w.optDouble("updatedAt")) ?? nil)
+      run.tokens = decodeTokens(w)
+      run.agents = decodeSubagents(w, "agents")
+      return run
     }
   }
 

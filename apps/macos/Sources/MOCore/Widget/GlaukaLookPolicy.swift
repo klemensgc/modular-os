@@ -187,17 +187,15 @@ public enum GlaukaLookDecision: Equatable, Sendable {
 /// Odpowiedź na pytanie o sekret.
 public enum GlaukaSecretChoice: String, Equatable, Sendable { case textOnly, anyway, cancel }
 
-/// Look do sesji dnia (`SuperagentSessionRequest.look`, WP-SUPERAGENT-CC §16.2): zrzut, tekst, aplikacja z przodu.
+/// Look do superagenta: zrzut, tekst, aplikacja z przodu.
 public struct GlaukaLookPayload: Equatable, Sendable {
   public var shot: String?
   public var text: String
   public var frontApp: String?
   public var noImage: Bool
-  /// Z1: `true` tylko po „Send anyway” — bez tego usługa przy sekrecie w tekście wymusza tryb tekstowy.
-  public var secretOk: Bool
 
-  public init(shot: String?, text: String, frontApp: String?, noImage: Bool, secretOk: Bool = false) {
-    self.shot = shot; self.text = text; self.frontApp = frontApp; self.noImage = noImage; self.secretOk = secretOk
+  public init(shot: String?, text: String, frontApp: String?, noImage: Bool) {
+    self.shot = shot; self.text = text; self.frontApp = frontApp; self.noImage = noImage
   }
 
   /// Sekret: „Send text only” (domyślne) = bez obrazu i tekst maskowany; „Send anyway” = jak jest.
@@ -210,16 +208,8 @@ public struct GlaukaLookPayload: Equatable, Sendable {
                                noImage: true)
     default:
       return GlaukaLookPayload(shot: noImage ? nil : shot, text: GlaukaLookPolicy.clipText(text), frontApp: frontApp,
-                               noImage: noImage || shot == nil, secretOk: choice == .anyway)
+                               noImage: noImage || shot == nil)
     }
-  }
-
-  public var json: [String: Any] {
-    var o: [String: Any] = ["text": text, "noImage": noImage]
-    if secretOk { o["secretOk"] = true }
-    if let s = shot { o["shot"] = s }
-    if let f = frontApp { o["frontApp"] = f }
-    return o
   }
 }
 

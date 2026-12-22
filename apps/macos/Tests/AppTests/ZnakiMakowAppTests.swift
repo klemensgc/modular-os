@@ -1,7 +1,6 @@
 // Znaki Twoich Maków przy wcięciu: prawdziwy `WidgetController` (komórki z tej samej drogi co sterownik pasa,
 // `setMacCells`) i prawdziwy `MacWingView` narysowany do bitmapy poza ekranem (bez okna, bez dźwięku).
 //   · aktywny własny Mac daje jeden znak na prawym końcu prawego skrzydła, lewe skrzydło bez zmian;
-//   · znak i sowa People stoją w jednej grupie, sowa raz, głowy osoby nie ma;
 //   · znak jest narysowany (piksele w pierwszej komórce), a grupa ma szerokość z układu.
 import AppKit
 import Foundation
@@ -71,20 +70,14 @@ struct ZnakiMakowAppTests {
     #expect(wing(c) == nil && c.viewState.rightWing == before.rightWing)
   }
 
-  @Test func znakINarysowanyISowaRazWJednejGrupie() {
+  @Test func znakJestNarysowany() {
     let mac = MacSignCell(peerId: "peer_0000000000000001", label: "1", name: "Studio", kind: .studio)
-    let owl = MacWingOwl(dot: false, count: 1)
-    let s = WidgetViewState.empty.withPeers([mac], person: MultiplayerBandAsk(peerId: "p2", metal: "gold", count: 1,
-                                                                              questionId: "q1"),
-                                            owl: owl, budget: 192)
+    let s = WidgetViewState.empty.withPeers([mac], budget: 192)
     guard case let .macs(w)? = s.right.last else { Issue.record("brak grupy"); return }
-    #expect(w.cells == [.mac(mac), .owl(owl)], "znak, za nim sowa; bez głowy osoby")
+    #expect(w.cells == [.mac(mac)])
     let size = CGSize(width: w.width, height: SurfaceTokens.macCell.height)
     let cell = SurfaceTokens.macCell.width
     let sign = inked(MacWingView(wing: w, animate: false), size: size, from: 0, to: cell)
     #expect(sign > 0, "znak Maca narysowany w pierwszej komórce")
-    // Sama sowa: w miejscu, gdzie stał znak, stoi teraz sowa (grupa krótsza o jedną komórkę).
-    let alone = MacWing(cells: [.owl(owl)])
-    #expect(alone.width + SurfaceTokens.macCellGap + cell == w.width)
   }
 }

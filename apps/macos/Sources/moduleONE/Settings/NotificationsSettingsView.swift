@@ -10,8 +10,6 @@ struct NotificationsActions {
   var setBanners: (Bool) -> Void = { _ in }
   var setAway: (Int) -> Void = { _ in }
   var clearFocus: () -> Void = {}
-  /// nil = przewodnika nie ma w tej kopii (odnośnik wygaszony, jak pozycja „Show Guide” w menu).
-  var showGuide: (() -> Void)? = {}
   /// nil = brak nadzorcy (tryb deweloperski): notka bez przycisku.
   var restartService: (() -> Void)? = nil
 }

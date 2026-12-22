@@ -31,7 +31,7 @@ enum GlaukaLookFailure: Error, Equatable {
 
   var sentence: String {
     switch self {
-    case .noPermission: return "Glauka needs Screen Recording to look. Turn it on in Settings."
+    case .noPermission: return "The owl needs Screen Recording to look. Turn it on in Settings."
     case .passwordManager: return GlaukaLookPolicy.refuseSentence
     case .failed: return "I couldn't take the shot."
     }

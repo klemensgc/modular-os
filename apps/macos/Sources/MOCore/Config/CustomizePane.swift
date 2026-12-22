@@ -70,12 +70,7 @@ public struct CustomizeProjectDraft: Equatable, Sendable {
 
 public enum CustomizePane {
   public static let title = "Customize"
-  public static let dotsTitle = "Dots show"
   public static let needsPlugin = "Needs the Obsidian plugin."
-  public static let layoutTitle = "Layout"
-  public static let layoutSub = "Which side of the notch shows what you follow."
-  public static let projectsTitle = "Projects"
-  public static let projectsSub = "Other folders are grouped automatically by repo or folder."
   public static let newProject = "New project…"
   public static let edit = "Edit"
   public static let followingTitle = WidgetFollowCopy.following
@@ -112,10 +107,6 @@ public enum CustomizePane {
   /// Segmenty „Dots show”: (id, etykieta, aktywny).
   public static func dotsOptions(pluginConnected: Bool) -> [(id: String, label: String, enabled: Bool)] {
     WidgetDotsSetting.allCases.map { ($0.rawValue, $0.title, $0 != .obsidianTabs || pluginConnected) }
-  }
-
-  public static var layoutOptions: [(id: String, label: String)] {
-    WidgetSides.allCases.map { ($0.rawValue, $0.title) }
   }
 
   /// „2 folders” / „1 folder”.

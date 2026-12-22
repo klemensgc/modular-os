@@ -130,20 +130,8 @@ private func plikStrings() throws -> [String: String] {
     #expect(koniec.contains("UpdateQuitPolicy.asksAboutBusyWork("))
   }
 
-  /// D3 §3.2: „Status…” w menu statusu (bez skrótu) otwiera okno Stanu — akcja ustawiana w `installStatusMenu()`.
-  @Test func oknoStanuZMenuStatusu() throws {
-    let app = try kod("Sources/moduleONE/App/AppDelegate.swift")
-    let menu = try #require(blok(po: "private func installStatusMenu()", w: app))
-    #expect(menu.contains("AppActions.shared.openStatus = { StatusWindow.show() }"))
-    #expect(ile("AppActions.shared.openStatus", w: app) == 1)
-    // WP-ONBOARDING2 §3.3: „Health Check…” (dawne „Status…”) = `AppActions.openStatus`, wyszarzone bez niego.
-    let pasek = try bezKomentarzy("Sources/moduleONE/App/StatusMenu.swift")
-    // Onboarding 2: dawne „Health Check…” prowadzi do okna Set Up na „This Mac”; pozycje zawsze aktywne.
-    #expect(pasek.contains("@objc func healthCheck(_ sender: Any?) { HubWindow.show(.thisMac) }"))
-    #expect(pasek.contains("case #selector(updateHooks(_:)), #selector(healthCheck(_:)), #selector(showGuide(_:)), #selector(setupMac(_:)):"))
-    let akcje = try kod("Sources/moduleONE/App/MainMenu.swift")
-    #expect(akcje.contains("case #selector(status(_:)): return openStatus != nil"))
-    #expect(akcje.contains("@objc func status(_ sender: Any?) { openStatus?() }"))
+  /// Pozycje aktualizacji i hooków w menu paska.
+  @Test func pozycjeAktualizacjiWMenuPaska() throws {
     // „Check for Updates…” tylko przy działającym aktualizatorze (otwarta bramka, WP2-21a); bez Sparkle (build lokalny)
     // — droga z gita, gdy jej bramka jest otwarta, inaczej pozycji nie ma.
     let pasekKod = try kod("Sources/moduleONE/App/StatusMenu.swift")
@@ -157,8 +145,8 @@ private func plikStrings() throws -> [String: String] {
 
   /// WP-ONBOARDING2 §3 (zastępuje DT-14): menu paska składa wyłącznie `StatusMenuLayout.entries` (układ testowany
   /// w `StatusMenuLayoutTests`), pozycje buduje `StatusMenuItems` — `rebuild()` nie dokłada nic obok układu; bez tablicy,
-  /// nowych zadań i kreatora; moduł nieobecny na USB → `modulePresent: false`; pozycja hooków otwiera Health Check
-  /// z kartą hooków (ta sama ścieżka co karta w oknie, K0-16); agenci z haka widgetu, zapas `AgentsSnapshot.path`.
+  /// nowych zadań i kreatora; moduł nieobecny na USB → `modulePresent: false`; pozycja hooków otwiera
+  /// Settings › Agents; agenci z haka widgetu, zapas `AgentsSnapshot.path`.
   @Test func menuPaskaZUkladuDT14() throws {
     let pasek = try kod("Sources/moduleONE/App/StatusMenu.swift")
     let budowa = try #require(blok(po: "private func rebuild()", w: pasek))
@@ -170,11 +158,10 @@ private func plikStrings() throws -> [String: String] {
     #expect(ile("menu.addItem(", w: pasek) == 1)
     // pozycja z układu, nagłówek dostaje tylko akcję „otwórz widget” — nic obok układu.
     #expect(ile("StatusMenuItems.make(e,", w: budowa) == 1 && ile("menu.addItem(item)", w: budowa) == 1)
-    for zakazane in ["openTask", "newTask", "newVoiceTask", "AppActions.wizard", "AppActions.board", "sessions"] {
+    for zakazane in ["openTask", "newTask", "newVoiceTask", "AppActions.wizard", "AppActions.board"] {
       #expect(!pasek.contains(zakazane), "\(zakazane) w menu paska")
     }
-    // Onboarding 2 (projekt §2): pozycje hooków otwierają Set Up na kroku Connect.
-    #expect(pasek.contains("@objc func updateHooks(_ sender: Any?) { HubWindow.show(.connect) }"))
+    #expect(pasek.contains("@objc func updateHooks(_ sender: Any?) { SettingsWindow.show(section: .claude) }"))
     #expect(pasek.contains("WidgetController.shared.onSnapshotForMenu = {"))
     #expect(pasek.contains("LocalHTTP.shared.get(port: port, path: AgentsSnapshot.path, timeoutMs: 1500)"))
     let widget = try kod("Sources/moduleONE/Widget/WidgetController.swift")
@@ -193,25 +180,14 @@ private func plikStrings() throws -> [String: String] {
     #expect(!wylaczony.contains(".warn") && !wylaczony.contains(".fail"))
   }
 
-  /// D3 §6.1: „Zainstaluj teraz” w wierszu „Aktualizacje” = `AppUpdater.resumePendingInstall()`, ta sama ścieżka co
-  /// pozycja menu statusu „Zainstaluj aktualizację X.Y.Z…”; aktywny tylko przy odłożonym bloku instalacji.
-  @Test func zainstalujTerazTaSamaSciezkaCoMenu() throws {
-    let model = try kod("Sources/moduleONE/Status/StatusModel.swift")
-    let wykonaj = try #require(blok(po: "func perform(_ fix: StatusFix, row id: String)", w: model))
-    #expect(wykonaj.contains("case .installUpdate: AppUpdater.shared.resumePendingInstall()"))
-    let mozna = try #require(blok(po: "func canPerform(_ fix: StatusFix)", w: model))
-    #expect(mozna.contains("case .installUpdate: return AppUpdater.shared.pendingInstallVersion != nil"))
-    let wiersz = try #require(blok(po: "private func updatesRow()", w: model))
-    #expect(wiersz.contains("StatusRules.updates(state, installDeferred: u.pendingInstallVersion != nil)"))
-    #expect(wiersz.contains("level,") && wiersz.contains("fix)"))
+  /// D3 §6.1: pozycja menu „Install Update X.Y.Z…” dokańcza odłożoną instalację, bez niej otwiera okno aktualizacji.
+  @Test func odlozonaInstalacjaZMenuPaska() throws {
     let pasek = try kod("Sources/moduleONE/App/StatusMenu.swift")
     let pozycja = try #require(blok(po: "@objc func installUpdate(_ sender: Any?)", w: pasek))
     // Odłożona instalacja → ta sama ścieżka co „Install now”; samo przypomnienie Sparkle (od 16.11 pozycja menu zamiast
     // kropki na ikonie) → okno Sparkle.
     #expect(pozycja.contains("if AppUpdater.shared.pendingInstallVersion != nil { AppUpdater.shared.resumePendingInstall() }"))
     #expect(pozycja.contains("else { AppUpdater.shared.checkNow() }"))
-    let okno = try bezKomentarzy("Sources/moduleONE/Status/StatusWindow.swift")
-    #expect(okno.contains(#"case .installUpdate: return L10n.t("status.fix.installUpdate", "Install now")"#))
   }
 
   /// K0-32c: dotyk z wynikiem otwarcia (brak zgody → Monitorowanie wejścia), historia nadzorcy (restarty, kod
@@ -225,11 +201,9 @@ private func plikStrings() throws -> [String: String] {
     let modul = try #require(blok(po: "private func moduleRows()", w: model))
     #expect(modul.contains("TouchOpenResult.infer(accessGranted: Permissions.shared.status(.inputMonitoring).isAllowed"))
     #expect(modul.contains("StatusRules.touch(touch, modulePresent: ModuleDevice.usbPresence == .present)"))
-    let wykonaj = try #require(blok(po: "func perform(_ fix: StatusFix, row id: String)", w: model))
-    #expect(wykonaj.contains("case .openInputMonitoring: Permissions.shared.openSettings(.inputMonitoring)"))
     let demon = try #require(blok(po: "private func daemonRows()", w: model))
     #expect(demon.contains("StatusTexts.supervisorHistory(h)"))
-    let odswiez = try #require(blok(po: "func refresh(probe withProbe: Bool)", w: model))
+    let odswiez = try #require(blok(po: "func refresh(_ done: @escaping () -> Void)", w: model))
     #expect(odswiez.contains("ProjectCount.from(status: status, body:"))
     let ustawienia = try #require(blok(po: "private func settingsRows()", w: model))
     #expect(ile("projectsRow", w: ustawienia) == 3)                         // definicja + w obu gałęziach

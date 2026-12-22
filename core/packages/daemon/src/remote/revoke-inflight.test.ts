@@ -1,43 +1,11 @@
 /** Odwołanie albo wylogowanie urządzenia w trakcie wywołania: furtka przerywa jego `signal` i po wykonaniu sprawdza
- *  żeton jeszcze raz, więc odwołany telefon nie dostaje wyniku (dotyczy każdego rodzaju, także wpisu do sesji dnia). */
+ *  żeton jeszcze raz, więc odwołany telefon nie dostaje wyniku (dotyczy każdego rodzaju). */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { installRemoteApi } from "./api";
-import type { RemoteCoreApi } from "../dock-core";
 import { makeRig, makeDeviceKeys, envelope } from "./testing/gate-rig";
 import type { RemoteState } from "./state-schema";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-
-test("Revoke during glauka.ask: the revoked phone gets no reply (WP-SUPERAGENT-CC §16.5: a write to the session of the day)", async (t) => {
-  const clock = { now: Date.now() };
-  const r = await makeRig(t, clock);
-  let release!: () => void;
-  let asked = false;
-  const fakeGlauka = {
-    ask: async () => {
-      asked = true;
-      await new Promise<void>((res) => { release = res; });
-      return { status: 200, body: { ok: true, result: "sent", sentAt: clock.now } };
-    },
-    session: () => ({ talk: true, session: { state: "working", lastReply: "Deck is refactoring the billing module.", lastReplyAt: clock.now } }),
-    card: async () => null, work: async () => [], lang: () => "en" as const,
-  };
-  const core = { agents: () => ({ now: clock.now, agents: [] }), glauka: () => fakeGlauka, viewerLease: () => undefined, inputStatus: () => null } as unknown as RemoteCoreApi;
-  const api = installRemoteApi({ gate: r.gate, authority: r.authority, core: () => core, feedTickMs: 20 });
-  t.after(() => api.close());
-  const keys = await makeDeviceKeys();
-  const l = await r.login(keys);
-  assert.equal(l.status, 200);
-  const dev = l.json.device.id as string, sess = l.json.session.token as string;
-  const pending = r.post("/r/api/call", await envelope(keys, { dev, sess, seq: 1, ts: clock.now, kind: "glauka.ask", body: { text: "What is Deck doing?" } }));
-  for (let i = 0; i < 100 && !asked; i++) await sleep(10);
-  assert.ok(asked, "ask called");
-  await r.revoke(dev);
-  release();
-  const res = await pending;
-  assert.deepEqual([res.status, res.json?.error, res.json?.body], [403, "device-revoked", undefined]);
-});
 
 /** Furtka z jednym wolnym rodzajem (`test.slow`): handler czeka na zwolnienie i zwraca treść. */
 async function slowRig(t: { after(fn: () => unknown): void }) {

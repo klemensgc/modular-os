@@ -139,13 +139,13 @@ fi
 grep -qF 'ok "Smoke tests: PASS. Unit tests: not run (use --testy)."' "$ROOT/scripts/zbuduj.sh"; sprawdz "zbuduj.sh mówi, które testy poszły (bez --testy: jednostkowe nie)" 0 $?
 grep -qF 'MAKE_ARGS+=(--bez-testow-demona)' "$ROOT/scripts/zbuduj.sh"; sprawdz "zbuduj.sh bez --testy przekazuje make-app.sh --bez-testow-demona" 0 $?
 ( b=""; n=""; eval "$(sed -n '/^podsumowanie() {/,/^}/p' "$ROOT/scripts/zbuduj.sh")"; podsumowanie /Applications/moduleONE.app ) > "$TMP/o" 2>&1
-sprawdz "podsumowanie: pierwszy ekran Connect your agents" 0 $? "Connect your agents" "$TMP/o"
-grep -qF "menu bar icon › Set Up…" "$TMP/o"; sprawdz "podsumowanie: dodatek Obsidian w Set Up…" 0 $?
+sprawdz "podsumowanie: najpierw Connect Claude Code and Codex" 0 $? "Connect Claude Code and Codex" "$TMP/o"
+grep -qF "see Obsidian in INSTALL.md" "$TMP/o"; sprawdz "podsumowanie: dodatek Obsidian w INSTALL.md" 0 $?
 ! grep -qF "zainstaluj-wtyczke.sh" "$TMP/o"; sprawdz "podsumowanie: bez ręcznej wtyczki" 0 $?
 [ "$(grep -c . "$TMP/o")" = 4 ]; sprawdz "podsumowanie: cztery wiersze" 0 $?
 ( b=""; n=""; ok() { echo "  OK  $1"; }; eval "$(sed -n '/^podsumowanie() {/,/^}/p' "$ROOT/scripts/zbuduj.sh")"
   MO_ZBUDUJ_CICHO=1 podsumowanie /Applications/moduleONE.app ) > "$TMP/o" 2>&1
-[ "$(grep -c . "$TMP/o")" = 1 ] && ! grep -qF "Connect your agents" "$TMP/o"
+[ "$(grep -c . "$TMP/o")" = 1 ] && ! grep -qF "Connect Claude Code and Codex" "$TMP/o"
 sprawdz "podsumowanie z instalatora (MO_ZBUDUJ_CICHO=1): jeden wiersz, bez drugiego zakończenia" 0 $?
 
 # ── zbuduj.sh --sprawdz: plan (na macOS z narzędziami; bez zmian w systemie) ────────────────────────────────────────

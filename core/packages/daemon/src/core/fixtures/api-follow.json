@@ -336,7 +336,7 @@
               "state": "working",
               "urgentId": "p:0:1",
               "agents": ["p:0:1"],
-              "progress": {"kind": "workflow", "id": "wf_ab12cd34", "label": "2/4", "fraction": 0.455}
+              "progress": {"kind": "workflow", "id": "wf_ab12cd34", "label": "5/11", "fraction": 0.455}
             },
             {
               "key": "tab:t_aaaaaaa1",
@@ -756,7 +756,7 @@
               "state": "working",
               "urgentId": "p:0:1",
               "agents": ["p:0:1"],
-              "progress": {"kind": "workflow", "id": "wf_ab12cd34", "label": "2/4", "fraction": 0.455}
+              "progress": {"kind": "workflow", "id": "wf_ab12cd34", "label": "5/11", "fraction": 0.455}
             },
             {
               "key": "tab:t_aaaaaaa1",
@@ -1176,7 +1176,7 @@
               "state": "working",
               "urgentId": "p:0:1",
               "agents": ["p:0:1"],
-              "progress": {"kind": "workflow", "id": "wf_ab12cd34", "label": "2/4", "fraction": 0.455}
+              "progress": {"kind": "workflow", "id": "wf_ab12cd34", "label": "5/11", "fraction": 0.455}
             },
             {
               "key": "tab:t_aaaaaaa1",
@@ -1615,7 +1615,7 @@
               "state": "working",
               "urgentId": "p:0:1",
               "agents": ["p:0:1"],
-              "progress": {"kind": "workflow", "id": "wf_ab12cd34", "label": "2/4", "fraction": 0.455}
+              "progress": {"kind": "workflow", "id": "wf_ab12cd34", "label": "5/11", "fraction": 0.455}
             },
             {
               "key": "tab:t_aaaaaaa1",

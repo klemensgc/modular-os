@@ -93,12 +93,12 @@ struct AgentCardSurfaceTests {
     #expect(lines[0].sign == .blank && lines[0].tone == .muted)
     #expect(lines[1].text == "as of 17:46 · 2 turns behind" && lines[1].sign == .middot)
     #expect(lines[2].text == "reading 2 new turns…" && lines[2].sign == .dot)
-    #expect(lines[3].text == "Nothing read yet. Glauka reads Scraper when its first turn ends.")
-    #expect(lines[4].text == "Glauka paused reading agents for this hour. Reading resumes at 18:46." && lines[4].sign == .question && lines[4].tone == .text)
+    #expect(lines[3].text == "Nothing read yet. modularOS reads Scraper when its first turn ends.")
+    #expect(lines[4].text == "modularOS paused reading agents for this hour. Reading resumes at 18:46." && lines[4].sign == .question && lines[4].tone == .text)
     let day = try #require(AgentCardData.decode(json(state: "limit", card: fullCard, resumesAt: 1_900_044_000_000, limit: "day")))
-    #expect(AgentCardSurface.timeLine(day, agent: "Scraper", agentDone: false, nowMs: now, calendar: utc).text.hasPrefix("Glauka paused reading agents for today."))
+    #expect(AgentCardSurface.timeLine(day, agent: "Scraper", agentDone: false, nowMs: now, calendar: utc).text.hasPrefix("modularOS paused reading agents for today."))
     let codex = try #require(AgentCardData.decode(json(state: "codex")))
-    #expect(AgentCardSurface.timeLine(codex, agent: "Docs", agentDone: false, nowMs: now, calendar: utc).text == "Glauka does not read Codex sessions yet.")
+    #expect(AgentCardSurface.timeLine(codex, agent: "Docs", agentDone: false, nowMs: now, calendar: utc).text == "modularOS does not read Codex sessions yet.")
     // Codex bez Claude Code: stan z usługi, bez czytania na żądanie i bez zapowiedzi „Nothing read yet”.
     let noClaude = try #require(AgentCardData.decode(json(state: "needs-claude")))
     #expect(noClaude.state == .needsClaude && !AgentCardSurface.canRead(noClaude.state))
@@ -156,7 +156,7 @@ struct AgentCardSurfaceTests {
   @Test func cardYieldsToANewConversationQuestionAnswerDraftAndHiding() {
     var c = GlaukaConversation()
     func mark(loop: Bool = false, shown: Bool = true) -> AgentCardMark { AgentCardMark(conversation: c, loop: loop, shown: shown) }
-    // Karta z menu wiersza przy zamkniętej rozmowie; skrót albo „Talk to Glauka” otwiera rozmowę.
+    // Karta z menu wiersza przy zamkniętej rozmowie; skrót albo „Talk to your superagent” otwiera rozmowę.
     var old = mark()
     _ = c.tapOwl(now: 1_000)
     #expect(AgentCardSurface.yields(from: old, to: mark()), "nowa rozmowa")
@@ -169,7 +169,7 @@ struct AgentCardSurfaceTests {
     #expect(AgentCardSurface.yields(from: old, to: mark()), "nowe pytanie")
     // Karta otwarta w czasie myślenia Glauki: odpowiedź (wiadomość przyjęta przez sesję dnia) zamyka kartę.
     old = mark()
-    _ = c.superagentSent(.init(result: .sent), now: 3_000)
+    c.superagent(.new, now: 3_000)
     #expect(AgentCardSurface.yields(from: old, to: mark()), "nowa odpowiedź")
     // Szkic albo Look, schowanie albo wyłączenie Glauki; pokazanie Glauki karty nie zamyka.
     old = mark()
@@ -225,7 +225,7 @@ struct AgentCardSurfaceTests {
     let p = Poster()
     p.reply = .response(status: 200, body: try JSONSerialization.data(withJSONObject: json(state: "reading", card: fullCard, behind: 1)))
     let client = AgentCardClient(poster: p)
-    nonisolated(unsafe) var got: Result<AgentCardData, GlaukaDeskFailure>?
+    nonisolated(unsafe) var got: Result<AgentCardData, AgentCardFailure>?
     client.refresh(id: "p:0:3") { got = $0 }
     #expect(p.calls.first?.0 == "/api/glauka/card")
     #expect(p.calls.first?.1["op"] as? String == "refresh")

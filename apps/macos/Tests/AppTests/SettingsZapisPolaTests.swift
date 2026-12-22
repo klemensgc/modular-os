@@ -46,8 +46,6 @@ private func controller() -> (SettingsController, HeldService) {
 
 private func nameRow(_ c: SettingsController) throws -> SettingsItem {
   var s = c.state
-  s.classic = true
-  s.screen = .section
   s.section = .general
   return try #require(SettingsRows.model(s, c.actions).items.first { $0.id == "name" })
 }
@@ -187,8 +185,6 @@ private let owner = #"{"owner":{"name":"Nora"}}"#
       return o?.hasPrefix("https://") ?? true
     }
     var s = SettingsState()
-    s.classic = true
-    s.screen = .section
     s.section = .remote
     var r = RemoteRecord.fresh(macName: "Test Mac")
     r.enabled = true
@@ -213,8 +209,6 @@ private let owner = #"{"owner":{"name":"Nora"}}"#
     var a = SettingsActions()
     a.voiceKey.save = { keys.append($0) }
     var s = SettingsState()
-    s.classic = true
-    s.screen = .section
     s.section = .voice
     s.widget.replyVoice = .cloud
     s.voiceKey = VoiceKeyPane(cloudVoice: true, key: .none)

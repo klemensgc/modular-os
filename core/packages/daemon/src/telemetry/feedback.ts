@@ -32,8 +32,8 @@ export const ERROR_RING_MAX = 20;
 /** Podgląd ważny tyle czasu; starszy trzeba pobrać jeszcze raz. */
 export const PREVIEW_TTL_MS = 15 * 60 * 1000;
 export const PREVIEW_MAX = 8;
-export const REPORTS_PER_HOUR = 5;
-export const REPORTS_PER_DAY = 20;
+export const REPORTS_PER_HOUR = 20;
+export const REPORTS_PER_DAY = 100;
 /** Największa paczka diagnostyczna (bajty JSON). */
 export const DIAGNOSTICS_MAX_BYTES = 64 * 1024;
 
@@ -360,7 +360,7 @@ export class PreviewBook {
   }
 }
 
-/** Limit zgłoszeń: 5 na godzinę i 20 na dobę (okna przesuwne). Liczy tylko zgłoszenia zapisane w kolejce. */
+/** Limit zgłoszeń: `REPORTS_PER_HOUR` na godzinę i `REPORTS_PER_DAY` na dobę (okna przesuwne). Liczy tylko zgłoszenia zapisane w kolejce. */
 export class ReportQuota {
   private hits: number[] = [];
   constructor(private readonly now: () => number) {}

@@ -44,15 +44,6 @@
           "side": null,
           "stop": null,
           "wait": null,
-          "decideBy": null,
-          "delivery": null,
-          "returnTo": null,
-          "deliveryNote": null,
-          "deliveryAt": null,
-          "returnName": null,
-          "executor": null,
-          "agent": null,
-          "depth": 0,
           "createdAt": 1794996000000,
           "endedAt": null,
           "live": {
@@ -62,7 +53,6 @@
             "lastContactAt": null
           },
           "quote": "Deploy the staging branch and tell me the URL",
-          "attachment": null,
           "answer": null
         }
       },
@@ -118,15 +108,6 @@
           "side": null,
           "stop": null,
           "wait": null,
-          "decideBy": null,
-          "delivery": null,
-          "returnTo": null,
-          "deliveryNote": null,
-          "deliveryAt": null,
-          "returnName": null,
-          "executor": null,
-          "agent": null,
-          "depth": 0,
           "createdAt": 1794996000000,
           "endedAt": null,
           "live": {
@@ -136,7 +117,6 @@
             "lastContactAt": 1794996000000
           },
           "quote": "Deploy the staging branch and tell me the URL",
-          "attachment": null,
           "answer": null
         }
       },
@@ -199,15 +179,6 @@
           "side": null,
           "stop": null,
           "wait": null,
-          "decideBy": null,
-          "delivery": null,
-          "returnTo": null,
-          "deliveryNote": null,
-          "deliveryAt": null,
-          "returnName": null,
-          "executor": null,
-          "agent": null,
-          "depth": 0,
           "createdAt": 1794996000000,
           "endedAt": null,
           "live": {
@@ -217,7 +188,6 @@
             "lastContactAt": 1794996001000
           },
           "quote": "Deploy the staging branch and tell me the URL",
-          "attachment": null,
           "answer": null
         }
       },
@@ -300,15 +270,6 @@
           "side": null,
           "stop": null,
           "wait": null,
-          "decideBy": null,
-          "delivery": null,
-          "returnTo": null,
-          "deliveryNote": null,
-          "deliveryAt": null,
-          "returnName": null,
-          "executor": null,
-          "agent": null,
-          "depth": 0,
           "createdAt": 1794996000000,
           "endedAt": null,
           "live": {
@@ -318,7 +279,6 @@
             "lastContactAt": 1794996002000
           },
           "quote": "Deploy the staging branch and tell me the URL",
-          "attachment": null,
           "answer": null
         }
       },
@@ -394,15 +354,6 @@
           "side": null,
           "stop": null,
           "wait": null,
-          "decideBy": null,
-          "delivery": null,
-          "returnTo": null,
-          "deliveryNote": null,
-          "deliveryAt": null,
-          "returnName": null,
-          "executor": null,
-          "agent": null,
-          "depth": 0,
           "createdAt": 1794996000000,
           "endedAt": null,
           "live": {
@@ -412,7 +363,6 @@
             "lastContactAt": 1794996003000
           },
           "quote": "Deploy the staging branch and tell me the URL",
-          "attachment": null,
           "answer": null
         }
       },
@@ -482,15 +432,6 @@
           "side": null,
           "stop": null,
           "wait": null,
-          "decideBy": null,
-          "delivery": "card-only",
-          "returnTo": null,
-          "deliveryNote": null,
-          "deliveryAt": null,
-          "returnName": null,
-          "executor": null,
-          "agent": null,
-          "depth": 0,
           "createdAt": 1794996000000,
           "endedAt": 1794996065000,
           "live": {
@@ -500,12 +441,10 @@
             "lastContactAt": 1794996004000
           },
           "quote": "Deploy the staging branch and tell me the URL",
-          "attachment": null,
           "answer": {
             "text": "The push was rejected; I will rebase on the remote branch first.\n\nDeployed. Staging is at https://staging.example.test",
             "truncated": false,
-            "masked": 0,
-            "viaAgent": false
+            "masked": 0
           }
         }
       },

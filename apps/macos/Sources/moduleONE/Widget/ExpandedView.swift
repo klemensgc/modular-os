@@ -7,11 +7,6 @@ import SwiftUI
 
 struct ExpandedView: View {
   let body_: WidgetBody
-  var micActive = false
-  var micSlot: AnyView?
-  /// Wiersz dyktowania toru głosu (`WidgetDictation`, makieta `Notch-dyktowanie`) w miejscu wiersza Glauki; nil =
-  /// zwykły wiersz Glauki. Wpina integrator (DT-22).
-  var dictation: AnyView?
   var animate = true
   let actions: WidgetActions
 
@@ -34,12 +29,7 @@ struct ExpandedView: View {
       }
       if let w = body_.waiting { waiting(w) }
       if body_.hasGlaukaRow {
-        if let dictation {
-          dictation.frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-          GlaukaLine(line: body_.glauka, trailing: body_.trailing, micActive: micActive, micSlot: micSlot,
-                     actions: actions)
-        }
+        GlaukaLine(line: body_.glauka, trailing: body_.trailing, actions: actions)
       }
     }
     .padding(.top, body_.head != nil ? WidgetLayout.padTop : WidgetLayout.padTopNoHead)

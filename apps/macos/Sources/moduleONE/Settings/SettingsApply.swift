@@ -30,7 +30,6 @@ enum SettingsApplied {
   case terminalAppSend(Bool)
   case language(String)
   case ownerName(String)
-  case autoApproveReads(Bool)
   case dots(WidgetDotsSetting)
   case notifications(NotificationRules)
   case neverSendImages(Bool)
@@ -142,6 +141,11 @@ final class SettingsApply {
     visibility.setKeepMenuBarClear(on)
   }
 
+  func setBlackNotch(_ on: Bool) {
+    onMain()
+    visibility.setBlackNotch(on)
+  }
+
   func setGlaukaCharacter(_ on: Bool) {
     onMain()
     store.update { $0.glaukaCharacter = on }
@@ -166,17 +170,6 @@ final class SettingsApply {
     onMain()
     store.update { $0.writeHotkey = hk }
     log("settings.writeHotkey \(hk?.storage ?? "off")")
-  }
-
-  func setReadAloud(_ on: Bool) {
-    onMain()
-    store.update { $0.readAloud = on }; log("settings.readAloud \(on ? 1 : 0)")
-  }
-
-  func setReadRemarks(_ on: Bool) {
-    onMain()
-    store.update { $0.readRemarks = on }
-    log("settings.readRemarks \(on ? 1 : 0)")
   }
 
   func setCloudVoice(_ on: Bool) {
@@ -326,31 +319,6 @@ final class SettingsApply {
     return true
   }
 
-  static let autoApproveReadsPath = "/api/config"
-
-  /// `{"agents":{"autoApproveReads":on}}`.
-  static func autoApproveReadsBody(_ on: Bool) -> Data {
-    (try? JSONSerialization.data(withJSONObject: ["agents": ["autoApproveReads": on]])) ?? Data()
-  }
-
-  /// `agents.autoApproveReads` z widoku konfiguracji; brak pola (usługa bez przełącznika) = wyłączone.
-  static func autoApproveReads(fromConfig body: Data) -> Bool {
-    let o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
-    return (o?["agents"] as? [String: Any])?["autoApproveReads"] as? Bool ?? false
-  }
-
-  /// „Approve file reads automatically” trasą tylko dla człowieka; `done(nil)` = zapis nie przeszedł.
-  func setAutoApproveReads(_ on: Bool, done: @escaping (Bool?) -> Void = { _ in }) {
-    onMain()
-    postToService(Self.autoApproveReadsPath, Self.autoApproveReadsBody(on)) { [weak self] status, data in
-      log("settings.autoApproveReads \(on ? 1 : 0) http=\(status.map(String.init) ?? "-")")
-      guard status == 200 else { done(nil); return }
-      let v = Self.autoApproveReads(fromConfig: data)
-      self?.changed(.autoApproveReads(v))
-      done(v)
-    }
-  }
-
   // MARK: usługa: wcięcie i powiadomienia
 
   /// Źródło kropek (`POST /api/settings {dotsSource}`).
@@ -414,7 +382,7 @@ final class SettingsApply {
     onMain()
     guard let body = try? JSONSerialization.data(withJSONObject: patch.json) else { return }
     postToService("/api/glauka/models", body) { [weak self] status, data in
-      log("settings.models.set \(patch.group) http=\(status.map(String.init) ?? "-")")
+      log("settings.models.set http=\(status.map(String.init) ?? "-")")
       let snap = ModelsSnapshot.decode(data)
       if status == 200, let snap { self?.changed(.models(snap)) }
       done(snap, status == 200)

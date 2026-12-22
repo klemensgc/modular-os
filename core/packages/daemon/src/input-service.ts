@@ -36,13 +36,9 @@ import { AGENT_TURNS, type AgentTurns } from "./core/agent-verdict";
 
 /** "board" = zarezerwowane na przyszłe wysyłki z tablicy (polityka jak commander).
  *  "remote" = zalogowany telefon przez furtkę (WP-REMOTE Z9): własne limity, kubełek osobny od `api`. */
-export type InputCaller = "board" | "commander" | "nudge" | "retry" | "api" | "remote" | "peer" | "peer-answer" | "own" | "superagent";
-/** WP-SUPERAGENT-CC §3.2: `superagent` = tekst właściciela z kliknięcia (sowa, People „Ask my agent”, „Continue in
- *  Superagent”, Learn) do jego własnej sesji dnia Superagenta, tylko w Terminal.app. Własne limity
- *  (`SUPERAGENT_MIN_INTERVAL_MS`, `SUPERAGENT_PER_HOUR`); wpis wyłącznie do sesji w trybie bezpiecznym (`default`/`plan`
- *  z hooka; inny = `unsafe-mode`, brak = `mode-unknown`), bezczynnej, bez czekającej zgody i z pustym edytorem.
- *  `peer-answer` (wklejka odpowiedzi drugiej osoby) od 2.10.0 jest zawsze odrzucany (`disabled`, §4.5 i §7.1): treść
- *  odpowiedzi nigdy nie trafia do sesji. Typ zostaje do scalenia z P1 (usługa przestaje go wołać). */
+export type InputCaller = "board" | "commander" | "nudge" | "retry" | "api" | "remote" | "peer" | "peer-answer" | "own";
+/** `peer-answer` (wklejka odpowiedzi drugiej osoby) od 2.10.0 jest zawsze odrzucany (`disabled`): treść odpowiedzi nigdy
+ *  nie trafia do sesji. */
 /** Multiplayer (experimental): a request of another person approved by the owner of this Mac (`peer`) and the
  *  answer to a request the owner sent (`peer-answer`); stage 1c: `own`, a prompt from another Mac of the same person
  *  with the role `own`. All need a one-time consent grant bound to the session and the exact text; without it the send
@@ -58,7 +54,7 @@ export type InputReason = "disabled" | "unknown-target" | "no-session" | "unsupp
   | "bad-text" | "too-long" | "multiline-unsupported" | "terminal-app-disabled" | "busy" | "rate-limited" | "restored"
   | "not-idle" | "pending" | "unstable" | "stale-cli" | "rev-mismatch" | "not-ready" | "draft" | "screen-unknown"
   | "not-foreground" | "no-tab" | "changed" | "not-submitted" | "tcc" | "osascript" | "osascript-timeout" | `host-${HostRefusal}`
-  | "agent-caller" | "peer-unknown" | "paste-only" | "unsafe-mode" | "mode-unknown" | "error";
+  | "agent-caller" | "peer-unknown" | "paste-only" | "error";
 export type InputOutcome = "sent" | "refused" | "typed-not-submitted";
 
 export interface InputRequest {
@@ -74,10 +70,6 @@ export interface InputRequest {
   pin?: { termId: string; state: string };
   /** Multiplayer: one-time consent grant id (required for callers `peer` and `peer-answer`). */
   grant?: string;
-  /** WP-SUPERAGENT-CC §16.2 (R5): wpis wołającego `superagent`, którego tekst nie pochodzi od człowieka w tym oknie
-   *  (telefon, Look, doradca): tura po nim jest obca dla polecenia `modularos`, jak po `FOREIGN_TURN_CALLERS`. Bramki
-   *  wpisu bez zmian. */
-  foreign?: true;
 }
 
 /** Multiplayer: verifier of one-time consent grants (issued only by the Multiplayer flow). */
@@ -182,10 +174,6 @@ export interface InputServiceDeps {
   codexConfirmMs?: number;
   /** Tury sesji dla polecenia `modularos` (znacznik obcej tury, licznik tur). Brak = wspólne `AGENT_TURNS` procesu. */
   turns?: Pick<AgentTurns, "markInput" | "onEvent">;
-  /** WP-SUPERAGENT-CC §21 (2.11.0): czy sesja `sid` to sesja dnia Superagenta otwarta przez usługę w trybie `auto`
-   *  z profilem `superagent` (`SuperagentSession.autoAllowed`). Tylko wtedy wołający `superagent` pisze do sesji
-   *  w trybie `auto`; brak = nigdy (każda sesja w `auto` = `unsafe-mode`, jak dotąd). */
-  superagentAuto?: (sid: string) => boolean;
 }
 
 export const INPUT_MIN_INTERVAL_MS = 10_000;
@@ -193,20 +181,6 @@ export const INPUT_PER_HOUR = 12;
 /** WP-REMOTE Z9: telefon — ≥ 3 s od ostatniej wysyłki DOWOLNEGO nadawcy do sesji i 60/h we własnym kubełku. */
 export const REMOTE_MIN_INTERVAL_MS = 3_000;
 export const REMOTE_PER_HOUR = 60;
-/** Superagent (§3.2): co najmniej 5 s między wpisami do sesji dnia i 60 na godzinę (własny kubełek). */
-export const SUPERAGENT_MIN_INTERVAL_MS = 5_000;
-export const SUPERAGENT_PER_HOUR = 60;
-/** Stałe prompty kliknięć „Start”, Learn i karty „Set up with Claude” (zamknięta lista, §10.1): jedyne teksty
- *  `superagent` zaczynające się od `/`. Jedno źródło: trasa sesji dnia (`SESSION_PROMPTS`) to ta sama tablica,
- *  a test aplikacji porównuje z nią listę Swifta (`SuperagentSessionClient.prompts`). */
-export const SUPERAGENT_FIXED_PROMPTS: readonly string[] = Object.freeze([
-  "/modularos-guide Hi! Help me set up modularOS.", "/modularos-guide Help me set what my agent knows.", "/modularos-notes",
-  // Temat z karty „Set up with Claude” (AgentCopy.usageOfferPrompt): stały tekst aplikacji, nie tekst człowieka.
-  "/modularos-guide I want a sound or a banner when a pinned agent needs me.",
-]);
-/** Tryby sesji, do których wolno wpisać tekst `superagent` (tryb bezpieczny: każde narzędzie spoza allow czeka na klik).
- *  §21 (2.11.0): `auto` dochodzi WYŁĄCZNIE dla sesji dnia Superagenta z jej profilem (`superagentAuto`), nie tutaj. */
-export const SUPERAGENT_SAFE_MODES: readonly string[] = Object.freeze(["default", "plan"]);
 /** Multiplayer callers `peer` / `peer-answer`: at most 1 per 30 s and 30 per hour per session (loop protection). */
 export const PEER_INPUT_MIN_INTERVAL_MS = 30_000;
 export const PEER_INPUT_PER_HOUR = 30;
@@ -221,7 +195,6 @@ const CODEX_CONFIRM_POLL_MS = 500;
 export const CODEX_CALLERS: ReadonlySet<InputCaller> = new Set(["commander", "peer-answer"]);
 /** prompt z hooka może mieć znacznik odrobinę sprzed sentAt (zegar receivedAt vs nasz). */
 const CONFIRM_SKEW_MS = 50;
-const CLI_FRESH_MS = 10_000;
 /** Migawka CLI musi wystartować co najmniej tyle po ostatnim zapisie transkryptu (bramka bez hooków). */
 export const CLI_SNAPSHOT_MARGIN_MS = 250;
 /** Terminal.app: maks. długość tekstu (każdy tryb) — stała w @mc/shared (text-rules.ts), tu
@@ -259,9 +232,6 @@ export class InputService {
   private readonly hourly = new Map<string, number[]>();
   /** Kubełek godzinowy nadawcy `remote` (osobny od api/nudge). */
   private readonly hourlyRemote = new Map<string, number[]>();
-  /** Kubełek godzinowy wołającego `superagent` (§3.2). */
-  private readonly hourlySuper = new Map<string, number[]>();
-  private readonly lastSuper = new Map<string, number>();
   /** Multiplayer buckets (`peer`, `peer-answer`): last send and hourly list per caller and session. */
   private readonly lastPeer = new Map<string, number>();
   private readonly hourlyPeer = new Map<string, number[]>();
@@ -277,7 +247,7 @@ export class InputService {
   private unsubscribe: (() => void) | null = null;
   private readonly counters = {
     sent: 0, refused: 0, typedNotSubmitted: 0, confirmed: 0, unconfirmed: 0, phase2: 0, lastAt: null as number | null,
-    byCaller: { api: emptyCallerStats(), board: emptyCallerStats(), commander: emptyCallerStats(), nudge: emptyCallerStats(), retry: emptyCallerStats(), remote: emptyCallerStats(), peer: emptyCallerStats(), "peer-answer": emptyCallerStats(), own: emptyCallerStats(), superagent: emptyCallerStats() } as Record<InputCaller, ReturnType<typeof emptyCallerStats>>,
+    byCaller: { api: emptyCallerStats(), board: emptyCallerStats(), commander: emptyCallerStats(), nudge: emptyCallerStats(), retry: emptyCallerStats(), remote: emptyCallerStats(), peer: emptyCallerStats(), "peer-answer": emptyCallerStats(), own: emptyCallerStats() } as Record<InputCaller, ReturnType<typeof emptyCallerStats>>,
   };
 
   constructor(deps: InputServiceDeps) {
@@ -355,7 +325,6 @@ export class InputService {
     const rid = randomUUID();
     // 2.10.0 (§4.5, §7.1): odpowiedź drugiej osoby nigdy nie jest wklejana do sesji, bez względu na zgodę.
     if (r.caller === "peer-answer") return this.finish(r, rid, { outcome: "refused", reason: "disabled" }, null);
-    if (r.caller === "superagent" && (r.pin || r.mode !== "line")) return this.finish(r, rid, { outcome: "refused", reason: "bad-text" }, null);
     if (PEER_CALLERS.has(r.caller) && r.pin) return this.finish(r, rid, { outcome: "refused", reason: "disabled" }, null);
     if (r.pin) return this.sendPinned(r, rid);
     if (r.mode === "nudge" || r.mode === "retry") return this.finish(r, rid, { outcome: "refused", reason: "bad-text" }, null);
@@ -465,22 +434,11 @@ export class InputService {
     if (out.target === "terminal-app") out.tty = this.ttyOf(view.pid);
     if (out.target !== "obsidian" && out.target !== "app" && out.target !== "terminal-app") return { ...out, reason: "unsupported-terminal" };
     if (out.target === "terminal-app" && !out.tty) return { ...out, reason: "unsupported-terminal" };
-    if (caller === "superagent") {
-      // Sesja dnia Superagenta żyje wyłącznie w Terminal.app (D1) i przyjmuje tekst tylko w trybie bezpiecznym (§3.2).
-      if (out.target !== "terminal-app") return { ...out, reason: "unsupported-terminal" };
-      const pm = view.rec?.permissionMode;
-      if (pm === undefined || pm === null) return { ...out, reason: "mode-unknown" };
-      // §21: `auto` tylko dla sesji dnia Superagenta otwartej przez usługę w tym trybie (profil z regułami `ask`).
-      const autoOk = pm === "auto" && (() => { try { return this.d.superagentAuto?.(sid) === true; } catch { return false; } })();
-      if (!SUPERAGENT_SAFE_MODES.includes(pm) && !autoOk) return { ...out, reason: "unsafe-mode" };
-    }
     if (text !== null) {
-      const fixed = caller === "superagent" && SUPERAGENT_FIXED_PROMPTS.includes(text);
-      const bad = fixed ? null : this.textReason(text, mode, out.target);
+      const bad = this.textReason(text, mode, out.target);
       if (bad) return { ...out, reason: bad };
     }
-    // Flaga `dockTerminalAppSend` rządzi wpisami z API; sesja dnia Superagenta to sesja modularOS otwarta kliknięciem.
-    if (out.target === "terminal-app" && caller !== "superagent" && !this.d.terminalAppSend()) return { ...out, reason: "terminal-app-disabled" };
+    if (out.target === "terminal-app" && !this.d.terminalAppSend()) return { ...out, reason: "terminal-app-disabled" };
     out.keys = [`s:${sid}`, res.fact ? `t:${res.fact.termId}` : `y:${out.tty}`];
     if (out.keys.some((k) => this.held.has(k))) return { ...out, reason: "busy" };
     const limit = this.limitReason(caller, sid);
@@ -583,14 +541,6 @@ export class InputService {
    *  z własnymi zabezpieczeniami). Zwraca retryAfterMs albo null. */
   private limitReason(caller: InputCaller, sid: string): number | null {
     const now = this.now();
-    if (caller === "superagent") {
-      const last = this.lastSuper.get(sid);
-      if (last !== undefined && now - last < SUPERAGENT_MIN_INTERVAL_MS) return last + SUPERAGENT_MIN_INTERVAL_MS - now;
-      const list = (this.hourlySuper.get(sid) ?? []).filter((t) => now - t < HOUR_MS);
-      this.hourlySuper.set(sid, list);
-      if (list.length >= SUPERAGENT_PER_HOUR) return list[0] + HOUR_MS - now;
-      return null;
-    }
     if (caller === "peer" || caller === "peer-answer") {
       const key = `${caller}:${sid}`;
       const last = this.lastPeer.get(key);
@@ -625,12 +575,7 @@ export class InputService {
   private recordExec(caller: InputCaller, sid: string): void {
     const now = this.now();
     this.lastExec.set(sid, now);
-    if (caller === "superagent") {
-      this.lastSuper.set(sid, now);
-      const list = this.hourlySuper.get(sid) ?? [];
-      list.push(now);
-      this.hourlySuper.set(sid, list);
-    } else if (caller === "peer" || caller === "peer-answer") {
+    if (caller === "peer" || caller === "peer-answer") {
       const key = `${caller}:${sid}`;
       this.lastPeer.set(key, now);
       const list = this.hourlyPeer.get(key) ?? [];
@@ -918,7 +863,7 @@ export class InputService {
     else if (out.outcome === "typed-not-submitted") { c.typedNotSubmitted++; by.typedNotSubmitted++; }
     else { c.refused++; by.refused++; }
     const executed = out.outcome !== "refused" || out.uncertain === true;
-    if (sid && executed && (FOREIGN_TURN_CALLERS.has(r.caller) || r.foreign === true)) {
+    if (sid && executed && (FOREIGN_TURN_CALLERS.has(r.caller))) {
       (this.d.turns ?? AGENT_TURNS).markInput(sid, sentAt ?? now);
     }
     if (sid && executed) {

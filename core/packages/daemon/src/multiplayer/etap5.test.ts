@@ -1,5 +1,5 @@
 /** Etap 5 (connecting without a link): the key route and its proof, the list of Macs on the same network, a trust
- *  change by the Tailscale identity, a link made for one account, and a Mac set up again (new key, empty directory)
+ *  change by the Tailscale identity, and a Mac set up again (new key, empty directory)
  *  that pairs back by one click on each side: it invites (R1), or the other Mac reconnects (R2). Two instances in one
  *  process with real HTTP and stand-ins for `tailscale serve` (they inject the caller's login), fake clock. */
 import test from "node:test";
@@ -8,11 +8,12 @@ import { createServer, request, type Server } from "node:http";
 import type { PeerInfo } from "../core/peer-guard";
 import { mintHumanApproval, type ApprovalAction } from "./trust-store";
 import { listenLocal, startRig, type Node, type Rig } from "./testing/harness";
+import { giveOwn, ownPrompt } from "./testing/flow-rig";
 import { KeySigner } from "./signer";
 import { KEY_PATH, KEYS_PER_MIN_PER_LOGIN, OUTBOX_TTL_MS, PEER_WAIT_ROUTES } from "./constants";
 import { PeerClient } from "./peer-client";
 import { IdentityError } from "./core";
-import { parseIdentity, parseInviteInput, parseLinkInput, parseNearbyInput, sanitizePeerRecord, SchemaError } from "./schema";
+import { parseIdentity, parseInviteInput, parseNearbyInput, sanitizePeerRecord, SchemaError } from "./schema";
 import type { PeerRecord } from "./types";
 
 const HUMAN: PeerInfo = { pid: 4242, kind: "human" };
@@ -26,6 +27,14 @@ async function pair(rig: Rig, a: Node, b: Node): Promise<void> {
   await a.core.confirmPair(appr(rig, "confirm-pair", out.peerId), out.peerId, out.keyId!);
   assert.equal(a.core.trust.byLogin(b.login)!.state, "active");
   assert.equal(b.core.trust.byLogin(a.login)!.state, "active");
+}
+
+/** The pair works from `from` to `to`: a prompt lets itself in there. */
+async function sendOwn(rig: Rig, from: Node, to: Node, text: string): Promise<void> {
+  await giveOwn(rig, to, from);
+  const t = ownPrompt(rig, from, to, "dddddddd-4444-4444-8444-444444444444", text);
+  await from.core.tick();
+  assert.ok(from.core.store.getOutbound(t.id)!.remoteTaskId, `${text}: ${from.core.store.getOutbound(t.id)!.state}`);
 }
 
 /** What a full reinstall leaves on a Mac: a new installation key and no pairs. */
@@ -115,7 +124,7 @@ test("nearby: modularOS with its key, an older build by its card, this Mac and a
   } finally { await rig.close(); }
 });
 
-test("local route parsers: nearby takes at most 16 peer addresses, identity needs both fields, link takes one login", () => {
+test("local route parsers: nearby takes at most 16 peer addresses, identity needs both fields", () => {
   assert.deepEqual(parseNearbyInput({ addresses: ["https://x.example.ts.net:8443", "https://x.example.ts.net:8443"] }, {}, 16).addresses, ["https://x.example.ts.net:8443"]);
   assert.throws(() => parseNearbyInput({ addresses: Array.from({ length: 17 }, (_, i) => `https://m${i}.example.ts.net:8443`) }, {}, 16), SchemaError);
   assert.throws(() => parseNearbyInput({ addresses: ["http://10.0.0.1"] }, {}, 16), SchemaError);
@@ -125,9 +134,6 @@ test("local route parsers: nearby takes at most 16 peer addresses, identity need
   assert.throws(() => parseIdentity({ identity: "words", tsLogin: "nora@example.test" }), SchemaError);
   assert.equal(parseInviteInput({ address: "https://n.example.ts.net:8443", displayName: "Nora" }, {}).identity, undefined);
   assert.throws(() => parseInviteInput({ address: "https://n.example.ts.net:8443", displayName: "Nora", extra: 1 }, {}), SchemaError);
-  assert.deepEqual(parseLinkInput({}), { forLogin: null });
-  assert.deepEqual(parseLinkInput({ forLogin: " Nora@Example.test " }), { forLogin: "nora@example.test" });
-  assert.throws(() => parseLinkInput({ forLogin: "no spaces please" }), SchemaError);
   // The app's client waits longer than the service on every new route (peer-wait.test.ts reads the app's limits).
   for (const r of ["POST peers/nearby", "POST peers/identity", "POST peers/confirm", "POST peers/confirm-key"]) assert.ok(r in PEER_WAIT_ROUTES, r);
 });
@@ -159,7 +165,6 @@ test("invite with the identity of another account: the answer waits for the code
     await b.core.accept(appr(rig, "accept", inB.peerId), inB.peerId, inB.keyId!);
     const at = a.core.trust.byLogin(b.login)!;
     assert.equal(at.state, "unconfirmed");
-    assert.equal(at.linkKeyMismatch, undefined, "no link: no link warning");
   } finally { await rig.close(); }
 });
 
@@ -225,12 +230,8 @@ test("R1: B set up again invites A; A trusts the new key by one click (identity)
     assert.equal(a.core.trust.byLogin(b.login)!.keyId, fresh.keyId());
     // B's invite was answered with A's key, which B proved before inviting: active there without a code.
     assert.equal(b.core.trust.byLogin(a.login)!.state, "active");
-    const t = b.core.enqueueOutbound({ peerId: b.core.trust.byLogin(a.login)!.peerId, kind: "ask-person", quote: "Back?", attachment: null, returnTo: null });
-    await b.core.tick();
-    assert.equal(b.core.store.getOutbound(t.id)!.state, "delivered");
-    const u = a.core.enqueueOutbound({ peerId: a.core.trust.byLogin(b.login)!.peerId, kind: "ask-person", quote: "Yes", attachment: null, returnTo: null });
-    await a.core.tick();
-    assert.equal(a.core.store.getOutbound(u.id)!.state, "delivered");
+    await sendOwn(rig, b, a, "Back?");
+    await sendOwn(rig, a, b, "Yes");
   } finally { await rig.close(); }
 });
 
@@ -276,9 +277,7 @@ test("R2: A reconnects to B set up again; the key proven at B's address waits as
     const done = a.core.trust.byLogin(b.login)!;
     assert.deepEqual([done.state, done.keyId, done.repairInviteId ?? null], ["active", fresh.keyId(), null]);
     assert.equal(b.core.trust.byLogin(a.login)!.owedAcceptUntil ?? null, null);
-    const u = a.core.enqueueOutbound({ peerId: done.peerId, kind: "ask-person", quote: "Hello again", attachment: null, returnTo: null });
-    await a.core.tick();
-    assert.equal(a.core.store.getOutbound(u.id)!.state, "delivered");
+    await sendOwn(rig, a, b, "Hello again");
   } finally { await rig.close(); }
 });
 
@@ -301,53 +300,6 @@ test("R2 lowering only: an answer with another key never changes the pinned key 
     rig.clock.advance(OUTBOX_TTL_MS / 4);
     await b.core.tick();
     assert.equal(a.core.trust.byLogin(b.login)!.keyId, pinned);
-  } finally { await rig.close(); }
-});
-
-// ── a link for one account ──
-
-test("link for one account: that login's request is accepted without a second click; both sides active", async () => {
-  const rig = await startRig(["a", "b"]);
-  try {
-    const { a, b } = rig.nodes;
-    const { link } = await a.core.createLink(appr(rig, "invite-link", `link:${b.login}`), undefined, b.login);
-    // The approval is bound to that account: a plain `link` approval does not make it.
-    await assert.rejects(a.core.createLink(appr(rig, "invite-link", "link"), undefined, b.login));
-    const { parseInviteLink } = await import("./schema");
-    const out = await b.core.join(appr(rig, "invite", a.address), parseInviteLink(link, rig.clock.now()));
-    assert.equal(out.delivered, true);
-    await a.core.rejoins;
-    assert.equal(a.core.trust.byLogin(b.login)!.state, "active", "accepted by the link made for this account");
-    assert.equal(b.core.trust.byLogin(a.login)!.state, "active", "the link named A's key: no code");
-  } finally { await rig.close(); }
-});
-
-test("link for another account: the request waits for the person's Connect, as today", async () => {
-  const rig = await startRig(["a", "b"]);
-  try {
-    const { a, b } = rig.nodes;
-    const { link } = await a.core.createLink(appr(rig, "invite-link", "link:nora@example.test"), undefined, "nora@example.test");
-    const { parseInviteLink } = await import("./schema");
-    await b.core.join(appr(rig, "invite", a.address), parseInviteLink(link, rig.clock.now()));
-    await a.core.rejoins;
-    assert.equal(a.core.trust.byLogin(b.login)!.state, "invited-in");
-    assert.equal(b.core.trust.list().find((p) => p.address === a.address)!.state, "invited-out");
-  } finally { await rig.close(); }
-});
-
-test("sealed links: a link for one account keeps its account across a restart; the account edited on disk drops the link", async () => {
-  const rig = await startRig(["a", "b"], undefined, { testSigners: ["a"] });
-  try {
-    const { a } = rig.nodes;
-    const APP: PeerInfo = { pid: 4242, kind: "human", supervisor: true };
-    const a2 = (act: ApprovalAction, s: string) => mintHumanApproval(APP, act, s, rig.clock.now(), { sealed: true })!;
-    await a.core.createLink(a2("invite-link", "link:nora@example.test"), undefined, "nora@example.test");
-    const trust = a.core.trust as unknown as { links: { forLogin?: string; seal?: string }[]; loadLinks(): Promise<void>; linkSealer: { check(l: unknown): boolean } };
-    assert.equal(trust.links[0].forLogin, "nora@example.test");
-    assert.equal(trust.linkSealer.check(trust.links[0]), true);
-    assert.equal(trust.linkSealer.check({ ...trust.links[0], forLogin: "eve@example.test" }), false, "another account breaks the seal");
-    const { forLogin: _f, ...anyone } = trust.links[0];
-    assert.equal(trust.linkSealer.check(anyone), false, "dropping the account never widens the link to anyone");
   } finally { await rig.close(); }
 });
 

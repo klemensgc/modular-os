@@ -1,49 +1,36 @@
-// Co widać przy wcięciu z prawego skrzydła: znaki Twoich Maków i sowa People. Jedno miejsce prawdy dla trzech dróg
-// (prawy klik na znaku albo sowie „Hide from the notch”, przycisk w nagłówku People, sekcja „Visible in the notch”
-// w oknie „Customize your notch” z menu ikony modularOS — dawne podmenu, WP-NOTCH-DOPASOWANIE §8.4). Czysta logika
-// i mały magazyn w ustawieniach aplikacji (`UserDefaults`), bez AppKit.
+// Które znaki Twoich Maków widać przy wcięciu (prawy klik na znaku „Hide from the notch” i sekcja „Visible in the
+// notch” panelu „Customize your notch”) oraz „Fit to notch” i „Black notch”. Czysta logika i mały magazyn w ustawieniach
+// aplikacji (`UserDefaults`), bez AppKit.
 //
-// Zasady, których pilnuje (testy w `NotchVisibilityTests`):
-//   · ukrycie to wyłącznie widok przy wcięciu: para zostaje sparowana, prompty z tamtego Maca, karta sterowania, ślad
-//     „From <Mac>” i pytania od ludzi działają jak dotąd; usługa niczego się nie dowiaduje;
-//   · ukryty Mac jest zapisany po trwałym identyfikatorze pary (`peerId`), nie po nazwie; wpis znika, gdy pary już
-//     nie ma w odczycie `GET own`, a przy wyłączonym dodatku Other Macs w odczycie `GET peers` przy wejściu w tryb
-//     „Customize your notch” (żadnych martwych identyfikatorów); zapis przeżywa restart aplikacji;
-//   · ukryty Mac nie jest odpytywany o agentów (`OwnBand.own(_:hidden:)`); jego etykieta (`1`, `2`…) zostaje ta sama
-//     co w liście po prawej;
-//   · Hide zawsze chowa (decyzja właściciela, MULTIPLAYER-OD-NOWA §3): ukryta sowa nie wraca sama, także gdy coś czeka
-//     na decyzję człowieka; przywraca ją tylko człowiek (sekcja „Visible in the notch” panelu „Customize your notch”). To, co czeka (pytanie od
-//     osoby, prośba do agenta, karta osoby w „Waiting for you”: prośba o sparowanie, porównanie kodów), liczy
-//     `waitingCount` — licznik na ikonie modularOS w pasku menu i wiersz w jej menu, z ukryciem i bez; powiadomienie
-//     o nowej prośbie bez zmian;
-//   · nazwy Maków zostają w aplikacji (menu i podpowiedź); nic stąd nie wychodzi przez polecenie modularos.
+// Zasady (testy w `NotchVisibilityTests`):
+//   · ukrycie to wyłącznie widok: para zostaje, prompty z tamtego Maca i karta sterowania działają jak dotąd;
+//   · ukryty Mac jest zapisany po identyfikatorze pary (`peerId`), nie po nazwie; wpis znika razem z parą;
+//   · ukryty Mac nie jest odpytywany o agentów (`OwnBand.own(_:hidden:)`), a jego etykieta (`1`, `2`…) zostaje ta sama;
+//   · nazwy Maków zostają w aplikacji; nic stąd nie wychodzi przez polecenie `modularos-app`.
 import Foundation
 
 /// Słowa ukrywania przy wcięciu (wzór: „Hide” przy sesjach agentów).
 public enum NotchVisibilityCopy {
-  /// Pozycja menu prawego kliku na znaku Maca i na sowie oraz przycisk w nagłówku People.
+  /// Pozycja menu prawego kliku na znaku Maca.
   public static let hide = "Hide from the notch"
-  /// Podpowiedź przycisku „Hide from the notch” w nagłówku People (Hide zawsze chowa; prośby liczy ikona w pasku menu).
-  public static let hideHelp = "Hides the People owl. Requests still show on the modularOS menu-bar icon."
   /// Tytuł sekcji panelu „Customize your notch” (dawne podmenu w menu ikony modularOS).
   public static let menuTitle = "Visible in the notch"
   public static let keepMenuBarClear = "Fit to notch"
-  /// Przycisk sowy w sekcji.
-  public static let people = "People"
+  /// Czarne pole u góry ekranu bez wcięcia (2.14.3): tylko na ekranie bez fizycznego wcięcia, w miejscu „Fit to notch”.
+  public static let blackNotch = "Black notch"
+  public static let blackNotchHelp = "Shows a black notch at the top of this screen, like a MacBook’s."
   /// Zdanie pod nieaktywnymi pozycjami Maków przy wyłączonym dodatku Other Macs.
   public static let macsOff = "Turn on \(Plugins.info(.otherMacs).title) in \(AgentCopy.settingsPath(.plugins)) to show your Macs here."
-  /// Ciche słowo przy wierszu ukrytego Maca w Settings › Plugins › Multiplayer.
+  /// Ciche słowo przy wierszu ukrytego Maca w Settings › Plugins › Other Macs.
   public static let hiddenWord = "Hidden from the notch"
 }
 
-/// Stan widoczności: ukryte Maki po `peerId` i ukryta sowa People.
+/// Stan widoczności: ukryte Maki po `peerId`.
 public struct NotchVisibility: Equatable, Sendable, Codable {
   public var hiddenMacs: Set<String>
-  public var peopleHidden: Bool
 
-  public init(hiddenMacs: Set<String> = [], peopleHidden: Bool = false) {
+  public init(hiddenMacs: Set<String> = []) {
     self.hiddenMacs = hiddenMacs
-    self.peopleHidden = peopleHidden
   }
 
   public func macHidden(_ peerId: String) -> Bool { hiddenMacs.contains(peerId) }
@@ -51,23 +38,6 @@ public struct NotchVisibility: Equatable, Sendable, Codable {
   /// Znaki do pasa: bez ukrytych Maków (kolejność i etykiety pozostałych bez zmian).
   public func visibleMacs(_ cells: [MacSignCell]) -> [MacSignCell] {
     hiddenMacs.isEmpty ? cells : cells.filter { !hiddenMacs.contains($0.peerId) }
-  }
-
-  /// Coś czeka na decyzję człowieka: pytanie od osoby albo prośba do agenta (`count`) albo karta osoby w „Waiting for
-  /// you” (`pairing`, `RightPeople.pairRequest`).
-  public static func waiting(_ o: MacWingOwl) -> Bool { o.count > 0 || o.pairing }
-
-  /// Liczba czekających próśb do licznika na ikonie w pasku menu: pytania od osób i prośby do agentów (`asks`, ten sam
-  /// odczyt skrzynki co liczba przy sowie) plus jedna karta osoby w „Waiting for you” (`pairing`). Zero bez
-  /// Multiplayera. Ukrycie sowy niczego tu nie zmienia.
-  public static func waitingCount(asks: Int, pairing: Bool, multiplayerOn: Bool) -> Int {
-    guard multiplayerOn else { return 0 }
-    return max(0, asks) + (pairing ? 1 : 0)
-  }
-
-  /// Sowa do pasa: ukryta znika zawsze (nie wraca sama, gdy coś czeka; czekające liczy licznik w pasku menu).
-  public func owl(_ o: MacWingOwl?) -> MacWingOwl? {
-    peopleHidden ? nil : o
   }
 
   /// Wpisy par, których już nie ma (`ids` = wszystkie pary własnych Maków z odczytu, w każdym stanie).
@@ -81,10 +51,13 @@ public struct NotchVisibility: Equatable, Sendable, Codable {
 /// Zapis w ustawieniach aplikacji. Wątek główny.
 public final class NotchVisibilityStore {
   public static let macsKey = "notch.hiddenMacs"
-  public static let peopleKey = "notch.peopleHidden"
   public static let positionKey = "notch.keepMenuBarClear"
   /// „Fit to notch” bez zapisanego wyboru: wyłączone.
   public static let positionDefault = false
+  /// „Black notch” (2.14.3): czarne pole na ekranie bez wcięcia. Jedno ustawienie dla wszystkich ekranów bez wcięcia.
+  public static let blackNotchKey = "notch.blackNotch"
+  /// Bez zapisanego wyboru wyłączone: po aktualizacji nic się nie zmienia.
+  public static let blackNotchDefault = false
   public static let shared = NotchVisibilityStore(storage: .standard)
 
   private let storage: UserDefaults
@@ -96,6 +69,7 @@ public final class NotchVisibilityStore {
 
   public private(set) var value: NotchVisibility
   public private(set) var keepMenuBarClear: Bool
+  public private(set) var blackNotch: Bool
 
   public init(storage: UserDefaults) {
     self.storage = storage
@@ -103,9 +77,9 @@ public final class NotchVisibilityStore {
     // z kropkami obok wcięcia, bo w spoczynku dopasowane wcięcie nie pokazuje czekającego agenta. Zapisany wybór
     // (także true z 2.14.0/2.14.1) zostaje.
     keepMenuBarClear = storage.object(forKey: Self.positionKey) as? Bool ?? Self.positionDefault
+    blackNotch = storage.object(forKey: Self.blackNotchKey) as? Bool ?? Self.blackNotchDefault
     let macs = storage.stringArray(forKey: Self.macsKey) ?? []
-    value = NotchVisibility(hiddenMacs: Set(macs.filter(MultiplayerClient.safeId)),
-                            peopleHidden: storage.bool(forKey: Self.peopleKey))
+    value = NotchVisibility(hiddenMacs: Set(macs.filter(MultiplayerClient.safeId)))
   }
 
   /// Zmiana stanu (pas przelicza się od razu).
@@ -129,16 +103,19 @@ public final class NotchVisibilityStore {
     set(v)
   }
 
-  public func setPeople(hidden: Bool) {
-    var v = value
-    v.peopleHidden = hidden
-    set(v)
-  }
-
   public func setKeepMenuBarClear(_ on: Bool) {
     guard keepMenuBarClear != on else { return }
     keepMenuBarClear = on
     storage.set(on, forKey: Self.positionKey)
+    notify()
+  }
+
+  /// „Black notch”: geometria przelicza się od razu (obserwator w `WidgetController`), także na ekranie z wcięciem,
+  /// gdzie niczego nie zmienia.
+  public func setBlackNotch(_ on: Bool) {
+    guard blackNotch != on else { return }
+    blackNotch = on
+    storage.set(on, forKey: Self.blackNotchKey)
     notify()
   }
 
@@ -151,7 +128,7 @@ public final class NotchVisibilityStore {
   public func toggle(_ item: NotchMenuItem.Target) {
     switch item {
     case .position: setKeepMenuBarClear(!keepMenuBarClear)
-    case .people: setPeople(hidden: !value.peopleHidden)
+    case .blackNotch: setBlackNotch(!blackNotch)
     case let .mac(id): setMac(id, hidden: !value.macHidden(id))
     }
   }
@@ -170,7 +147,6 @@ public final class NotchVisibilityStore {
     guard v != value else { return }
     value = v
     storage.set(v.hiddenMacs.sorted(), forKey: Self.macsKey)
-    storage.set(v.peopleHidden, forKey: Self.peopleKey)
     notify()
   }
 }
@@ -181,7 +157,8 @@ public final class NotchVisibilityStore {
 public struct NotchMenuItem: Equatable, Sendable {
   public enum Target: Equatable, Sendable {
     case position
-    case people
+    /// „Black notch” (tylko ekran bez wcięcia).
+    case blackNotch
     case mac(String)
   }
 
@@ -191,7 +168,7 @@ public struct NotchMenuItem: Equatable, Sendable {
   public var enabled: Bool
 }
 
-/// Sekcja „Visible in the notch” panelu „Customize your notch”: „People” (gdy jest para z osobą) i każdy aktywnie sparowany własny Mac z nazwą;
+/// Sekcja „Visible in the notch” panelu „Customize your notch”: każdy aktywnie sparowany własny Mac z nazwą;
 /// przy wyłączonym dodatku Other Macs pozycje Maków są nieaktywne, a pod nimi stoi jedno zdanie.
 public struct NotchMenu: Equatable, Sendable {
   public var items: [NotchMenuItem]
@@ -209,11 +186,8 @@ public struct NotchMenu: Equatable, Sendable {
   }
 
   /// nil = sekcji w oknie nie ma (żadnej pary).
-  public static func make(people: Bool, macs: [Mac], macsOn: Bool, visibility v: NotchVisibility) -> NotchMenu? {
+  public static func make(macs: [Mac], macsOn: Bool, visibility v: NotchVisibility) -> NotchMenu? {
     var items: [NotchMenuItem] = []
-    if people {
-      items.append(NotchMenuItem(target: .people, title: NotchVisibilityCopy.people, checked: !v.peopleHidden, enabled: true))
-    }
     for m in macs {
       let name = m.name.isEmpty ? "Mac" : m.name
       items.append(NotchMenuItem(target: .mac(m.peerId), title: name, checked: !v.macHidden(m.peerId), enabled: macsOn))
@@ -226,17 +200,16 @@ public struct NotchMenu: Equatable, Sendable {
   /// (`GET own` stoi) najpierw czyści w magazynie wpisy par, których już nie ma w odczycie wszystkich par, a Maki bierze
   /// z tej listy; przy włączonym bierze znaki pasa (`bandMacs`), a wpisy czyści odczyt `GET own`.
   public static func build(multiplayerOn: Bool, macsPlugin: Bool, bandMacs: [Mac], peers: [MultiplayerPeer]?,
-                           intents: [String: String], people: Bool, store: NotchVisibilityStore) -> NotchMenu? {
+                           store: NotchVisibilityStore) -> NotchMenu? {
     guard multiplayerOn else { return nil }
     if !macsPlugin { store.forget(peers: peers) }
-    let macs = macsPlugin ? bandMacs : ownMacs(peers: peers ?? [], intents: intents)
-    return make(people: people, macs: macs, macsOn: macsPlugin, visibility: store.value)
+    let macs = macsPlugin ? bandMacs : ownMacs(peers: peers ?? [])
+    return make(macs: macs, macsOn: macsPlugin, visibility: store.value)
   }
 
-  /// Własne Maki z listy par (`GET peers`), gdy sterownik znaków nie czyta (`GET own` stoi przy wyłączonym dodatku):
-  /// aktywne pary, które nie są osobami.
-  public static func ownMacs(peers: [MultiplayerPeer], intents: [String: String]) -> [Mac] {
-    peers.filter { $0.state == "active" && !MultiplayerPane.isPerson($0, intents: intents) }
+  /// Własne Maki z listy par (`GET peers`), gdy sterownik znaków nie czyta (`GET own` stoi przy wyłączonym dodatku).
+  public static func ownMacs(peers: [MultiplayerPeer]) -> [Mac] {
+    peers.filter { $0.state == "active" && MultiplayerPane.isOwn($0) }
       .map { Mac(peerId: $0.peerId, name: OwnText.clean($0.displayName, 40)) }
   }
 }

@@ -162,6 +162,7 @@ export class WorkflowEndLedger {
         if (!ended) {
           // Nowy przebieg tej sesji: obejrzane końce sesji schodzą.
           if (prev === undefined) changed = this.dropSeenOf(a.sessionId, r.startedAt) || changed;
+          changed = this.reopen(r) || changed;
           continue;
         }
         const known = this.entries.find((e) => e.id === r.id);
@@ -197,6 +198,15 @@ export class WorkflowEndLedger {
     changed = this.prune(now) || changed;
     if (this.lastState.size > 1024) for (const id of [...this.lastState.keys()].slice(0, this.lastState.size - 1024)) this.lastState.delete(id);
     if (changed) this.persist();
+  }
+
+  /** Przebieg wznowiony pod tym samym id znowu biegnie: jego poprzedni koniec z rekordu jest nieaktualny, a następny ma być nowym wpisem.
+   *  Koniec wywnioskowany z ciszy zostaje (rozstrzyga go rekord, `settle`). */
+  private reopen(r: WorkflowRun): boolean {
+    if (this.dropped.get(r.id) === false) this.dropped.delete(r.id);
+    const before = this.entries.length;
+    this.entries = this.entries.filter((e) => e.id !== r.id || e.inferred === true);
+    return this.entries.length !== before;
   }
 
   /** Rekord końcowy przyszedł po wyniku wywnioskowanym: wynik, czas końca i liczby z rekordu. Inny wynik niż sukces wraca jako

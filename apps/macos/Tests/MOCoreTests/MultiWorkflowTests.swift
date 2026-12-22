@@ -87,16 +87,16 @@ struct StackOrderTests {
   @Test func koniecZKsiegi() {
     let gone = run("wf_g", "review", running: false, phase: 3)
     let m = WidgetWorkflowStack.minis(agent("p:1", "Deck", [run("wf_b", "build")]), ends: [end(gone, row: "p:1")])
-    #expect(m.map(\.id) == ["wf_b", "wf_g"] && m[1].label == "3/3" && !m[1].seen)
+    #expect(m.map(\.id) == ["wf_b", "wf_g"] && m[1].label == "4/6" && !m[1].seen)
   }
 
-  /// Liczby: biegnący „bieżąca/wszystkie”, ukończony „3/3”, porażka „domknięte/wszystkie”.
+  /// Liczby: skończeni z uruchomionych agentów, tak samo dla biegnącego, ukończonego i nieudanego.
   @Test func liczby() {
     let m = WidgetWorkflowStack.minis(agent("p:1", "Deck", [run("a", "build", phase: 2),
                                                           run("b", "review", running: false, phase: 3),
                                                           run("c", "deploy-check", running: false, phase: 1, failed: true)]),
                                       ends: [])
-    #expect(m.map { $0.label ?? "-" } == ["2/3", "3/3", "1/3"])
+    #expect(m.map { $0.label ?? "-" } == ["2/6", "4/6", "0/6"])
     #expect(m.map(\.status) == [.running, .completed, .failed])
   }
 
@@ -125,11 +125,11 @@ struct StackListTests {
     #expect(five.lines[0].stackFit.shown.count == 3 && five.lines[0].stackFit.more == 2)
   }
 
-  /// Nieśledzony: jeden mini-pasek z najważniejszym przebiegiem i „×N”, bez stosu.
+  /// Nieśledzony: jeden mini-pasek z najważniejszym przebiegiem i „×N”, a pod nim ten sam stos co u śledzonego.
   @Test func niesledzonyRazyN() {
     let b = lines(model([agent("p:1", "Deck", [run("a", "build", at: now - 9_000), run("b", "review", phase: 2, at: now)])]),
                   follow: [])
-    #expect(b.lines[0].stackRows == 0 && b.lines[0].progress?.times == 2 && b.lines[0].progress?.label == "2/3")
+    #expect(b.lines[0].stackRows == 2 && b.lines[0].progress?.times == 2 && b.lines[0].progress?.label == "2/6")
   }
 
   /// Sufit: trzy śledzone stosy 5 przebiegów mieszczą się pod sufitem listy (3 + „+N”); przy niższym sufcie skracają
@@ -164,19 +164,21 @@ struct StackListTests {
     #expect(shrunk.lines[0].stackRows == 2 && shrunk.height == first.height && shrunk.lines[0].stackFit.blanks >= 1)
   }
 
-  /// Koniec jednego z trzech: linia samoczynna „Deck · review finished 3/3”; jedyny przebieg = zdanie jak przy jednym przebiegu.
+  /// Koniec jednego z trzech: linia samoczynna „Deck · review finished 4/6 agents”; jedyny przebieg = zdanie jak przy jednym przebiegu.
   @Test func koniecJednegoZTrzech() {
     let rv = run("wf_r", "review", running: false, phase: 3)
     let a = agent("p:1", "Deck", [run("wf_b", "build"), run("wf_d", "deploy-check"), rv])
     let e = end(rv, row: "p:1")
     let l = WidgetLines.endLine(e, row: a)
-    #expect(l.name == "Deck" && l.sentence == "review finished 3/3" && l.glyph == .check)
+    #expect(l.name == "Deck" && l.sentence == "review finished 4/6 agents" && l.glyph == .check)
     let lone = WidgetLines.endLine(e, row: agent("p:1", "Deck", [rv]))
     #expect(lone.name == "review" && lone.sentence.hasPrefix("Finished "))
     var f = e
     f.outcome = .failed
-    f.phasesDone = 2
-    #expect(WidgetWorkflowStack.endSentence(f, row: a) == "review failed 2/3")
+    #expect(WidgetWorkflowStack.endSentence(f, row: a) == "review failed 4/6 agents")
+    // Koniec bez policzonych agentów: fazy, nazwane fazami.
+    (f.agentsDone, f.agentsTotal, f.phasesDone) = (0, 0, 2)
+    #expect(WidgetWorkflowStack.endSentence(f, row: a) == "review failed 2/3 phases")
   }
 }
 

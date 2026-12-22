@@ -1,9 +1,5 @@
-// Klient tras usługi dla widgetu (WP-DESKTOP DT-9; K0-58, K0-62, K0-84, R2): odpowiedzi wzorcowe (kształty z
-// `dock-server.ts`, `fixtures/api-spawn.json`) → modele; nagłówki i ciała żądań; 403 peer guarda → `noPermission`
-// bez ponawiania, 403 zwykłym tekstem → `forbidden`; 409/410/429/503; limit długości z `capabilities.maxMessageChars`;
-// spawn zawsze z `confirm:true`. WP-SUPERAGENT-CC §16.3: planu z personą Glauki nie ma (żadna trasa
-// `/api/commander/plan`, żadne `persona`/`spawnFor` w ciele). T-INT-DT9 (tylko `MO_IT=1` + `MO_DOCKD` + `MO_NODE`):
-// zapis strzeżony na piaskownicy demona (port ≠ 47823).
+// Start agenta z „+” (`CommanderClient.spawn`, `POST /api/spawn`): nagłówki i ciało żądania zawsze z `confirm:true`,
+// `from:"plus"` tylko z „+”, odpowiedzi i kody błędów usługi, bez ponawiania po odmowie.
 import Foundation
 import Testing
 @testable import MOCore
@@ -35,99 +31,37 @@ private func run<T>(_ f: (@escaping @Sendable (T) -> Void) -> Void) -> T? {
 }
 
 struct CommanderClientTests {
-  /// §16.3: klient nie zna planu Glauki — żadna trasa nie prowadzi do `/api/commander/plan`, a żadne ciało nie niesie
-  /// `persona` ani `spawnFor` (tę drogę usługa odrzuca 410 `retired`).
-  @Test func bezPlanuIPersony() throws {
-    #expect(!CommanderRoute.allCases.map(\.rawValue).contains("/api/commander/plan"))
-    #expect(CommanderRoute.allCases.allSatisfy { $0.timeoutMs == 10_000 })
-    let ok = #"{"ok":true,"spawnId":"s_1","provider":"claude","sessionId":null,"target":"terminal","id":null,"project":{"id":"p_1","label":"repo"}}"#
-    let p = FakePoster([json(200, ok), json(200, #"{"ok":true}"#), json(200, #"{"ok":true,"watched":[]}"#)])
-    let c = CommanderClient(poster: p)
-    _ = run { c.spawn(CommanderSpawn(project: "p_1", projectLabel: "repo", prompt: "Hi", provider: "claude"), completion: $0) }
-    _ = run { c.ackAlarm(id: "p:0:1", completion: $0) }
-    _ = run { c.watch(id: "p:0:1", on: false, completion: $0) }
-    #expect(p.calls.map(\.path) == ["/api/spawn", "/api/alarm/ack", "/api/watch"])
-    for call in p.calls {
-      #expect(call.body["persona"] == nil && call.body["spawnFor"] == nil && call.body["glauka"] == nil, "\(call.path)")
-    }
-  }
+  private let site = CommanderSpawn(project: "p_1", projectLabel: "repo", prompt: "Hi", provider: "claude")
 
-  // MARK: błędy (bez ponawiania)
-
-  @Test func peerGuard403BezPonawiania() {
-    for code in ["agent-caller", "peer-unknown"] {
-      let p = FakePoster([json(403, #"{"ok":false,"error":"\#(code)"}"#), json(200, #"{"ok":true}"#)])
-      let c = CommanderClient(poster: p)
-      let r = run { c.ackAlarm(id: "c:00000000-0000-4000-8000-000000000000", completion: $0) }
-      #expect(r.map { if case .failure(.noPermission(code)) = $0 { return true }; return false } == true)
-      #expect(p.calls.count == 1)                                 // zero ponowień
+  @Test func odmowaBezPonawiania() {
+    for (reply, want) in [(json(403, #"{"ok":false,"error":"agent-caller"}"#), CommanderFailure.noPermission("agent-caller")),
+                          (.response(status: 403, body: Data("Forbidden".utf8)), .forbidden),
+                          (.failed(timeout: true), .timeout), (.failed(timeout: false), .unreachable)] {
+      let p = FakePoster([reply, json(200, #"{"ok":true}"#)])
+      let r = run { CommanderClient(poster: p).spawn(site, completion: $0) }
+      #expect(r == .failure(want) && p.calls.count == 1)
     }
-    let plain = run { CommanderClient(poster: FakePoster([.response(status: 403, body: Data("Forbidden".utf8))])).undo(closeId: "c_1", completion: $0) }
-    #expect(plain.map { if case .failure(.forbidden) = $0 { return true }; return false } == true)
   }
 
   @Test func kodyHTTP() {
-    func fail(_ route: CommanderRoute, _ status: Int, _ body: String) -> CommanderFailure {
-      CommanderClient.failure(status: status, json: (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any], route: route)
+    func fail(_ status: Int, _ body: String) -> CommanderFailure {
+      CommanderClient.failure(status: status, json: (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any])
     }
-    #expect(fail(.send, 409, #"{"ok":false,"error":"Plan wygasł albo został już wysłany."}"#) == .expired)
-    #expect(fail(.spawn, 409, #"{"ok":false,"error":"no-host"}"#) == .conflict("no-host"))
-    #expect(fail(.watch, 409, #"{"ok":false,"error":"limit"}"#) == .conflict("limit"))
-    #expect(fail(.undo, 410, #"{"ok":false,"error":"too-late"}"#) == .tooLate)
-    #expect(fail(.spawn, 429, #"{"ok":false,"error":"rate-limit","retryAfterMs":41000}"#) == .rateLimited(retryAfterMs: 41000))
-    #expect(fail(.send, 503, #"{"ok":false,"error":"The assistant model is not available."}"#) == .unavailable)
-    #expect(fail(.spawn, 501, #"{"ok":false,"error":"spawn-unavailable"}"#) == .unavailable)
-    #expect(fail(.spawn, 400, #"{"ok":false,"error":"bad-request","field":"prompt"}"#) == .badRequest("bad-request:prompt"))
-    #expect(fail(.send, 400, #"{"ok":false,"error":"Type a message for the assistant."}"#) == .badRequest(nil))   // tekst nie jest kodem
-    #expect(fail(.spawn, 404, #"{"ok":false,"error":"unknown-project"}"#) == .notFound("unknown-project"))
-    #expect(fail(.spawn, 502, #"{"ok":false,"error":"host-error"}"#) == .badResponse)
-    #expect(fail(.spawn, 500, #"{"ok":false,"error":"Internal error"}"#) == .status(500))
+    #expect(fail(409, #"{"ok":false,"error":"no-host"}"#) == .conflict("no-host"))
+    #expect(fail(429, #"{"ok":false,"error":"rate-limit","retryAfterMs":41000}"#) == .rateLimited(retryAfterMs: 41000))
+    #expect(fail(501, #"{"ok":false,"error":"spawn-unavailable"}"#) == .unavailable)
+    #expect(fail(400, #"{"ok":false,"error":"bad-request","field":"prompt"}"#) == .badRequest("bad-request:prompt"))
+    #expect(fail(404, #"{"ok":false,"error":"unknown-project"}"#) == .notFound("unknown-project"))
+    #expect(fail(502, #"{"ok":false,"error":"host-error"}"#) == .badResponse)
+    #expect(fail(500, #"{"ok":false,"error":"Internal error"}"#) == .status(500))
   }
 
-  @Test func siecIZegar() {
-    let a = run { CommanderClient(poster: FakePoster([.failed(timeout: true)])).ackAlarm(id: "p:0:1", completion: $0) }
-    #expect(a.map { if case .failure(.timeout) = $0 { return true }; return false } == true)
-    let b = run { CommanderClient(poster: FakePoster([.failed(timeout: false)])).ackAlarm(id: "p:0:1", completion: $0) }
-    #expect(b.map { if case .failure(.unreachable) = $0 { return true }; return false } == true)
-  }
-
-  // MARK: wiadomość
-
-  @Test func limitDlugosciZCapabilities() throws {
-    let caps = Data(#"{"ok":true,"commander":{"name":"Glauka","plannerAvailable":true,"maxMessageChars":12,"maxTargets":8}}"#.utf8)
-    #expect(CommanderClient.maxMessageChars(fromCapabilities: caps) == 12)
-    #expect(CommanderClient.maxMessageChars(fromCapabilities: Data(#"{"ok":true}"#.utf8)) == nil)
-    let p = FakePoster([])
-    let c = CommanderClient(poster: p)
-    #expect(c.maxMessageChars == CommanderClient.defaultMaxMessageChars)
-    c.maxMessageChars = 12
-    #expect(c.normalize("thirteen chars") == .failure(.tooLong(max: 12)))
-    #expect(p.calls.isEmpty)                                       // nic nie wyszło
-    c.maxMessageChars = 0                                          // spoza zakresu: pominięte
-    #expect(c.maxMessageChars == 12)
-    #expect(try c.normalize("twelve chars").get() == "twelve chars")
-  }
-
-  @Test func regulyWiadomosciJakDemon() {
-    let c = CommanderClient(poster: FakePoster([]))
-    for bad in ["", "   \n", "/clear", "!rm", "a\u{07}b"] {
-      #expect(c.normalize(bad) == .failure(.invalidMessage), "\(bad.debugDescription)")
-    }
-    #expect(c.normalize(" line1\r\nline2\t ") == .success("line1\nline2"))
-    #expect(c.normalize(String(repeating: "ą", count: 4000)) == .success(String(repeating: "ą", count: 4000)))
-    #expect(c.normalize(String(repeating: "a", count: 4001)) == .failure(.tooLong(max: 4000)))
-  }
-
-  // MARK: pozostałe trasy
-
-  @Test func wysylka() throws {
-    let p = FakePoster([json(200, #"{"ok":false,"results":[{"agentId":"p:0:3","agentName":"Quarterly deck","ok":true,"message":"Wysłano."},{"agentId":"p:0:4","agentName":"Docs","ok":false,"message":"Agent pracuje."}]}"#)])
-    let r = try #require(run { CommanderClient(poster: p).send(planId: "7a5e", completion: $0) }).get()
-    #expect(!r.ok)
-    #expect(r.results == [CommanderSendResult(agentId: "p:0:3", agentName: "Quarterly deck", ok: true),
-                          CommanderSendResult(agentId: "p:0:4", agentName: "Docs", ok: false)])
-    #expect(p.calls[0].path == "/api/commander/send" && p.calls[0].body["planId"] as? String == "7a5e")
-    #expect(p.calls[0].timeoutMs == 10_000)
+  /// Każda przyczyna ma jedno zdanie bez żargonu usługi.
+  @Test func zdaniaOdmowy() {
+    #expect(CommanderFailure.rateLimited(retryAfterMs: 12_000).spawnText == "Too many new agents. Try again in 12 s.")
+    #expect(CommanderFailure.conflict("no-host").spawnText == "Open Obsidian to start agents there.")
+    #expect(CommanderFailure.badResponse.spawnText.contains("Automation"))
+    #expect(CommanderFailure.status(500).spawnText == "Couldn't start the agent.")
   }
 
   @Test func spawnZawszeZPotwierdzeniem() throws {
@@ -151,7 +85,7 @@ struct CommanderClientTests {
     #expect(p2.calls[0].body["prompt"] == nil && p2.calls[0].body["confirm"] as? Bool == true)
   }
 
-  /// 2.11.0 (§21): start z pola „+” niesie `from:"plus"` (tryb wybiera usługa); inne drogi pola `from` nie mają.
+  /// Start z pola „+” niesie `from:"plus"` (tryb wybiera usługa); inne drogi pola `from` nie mają.
   /// Tryb uprawnień (`permissionMode`) nigdy nie idzie od aplikacji.
   @Test func fromPlusTylkoZPolaPlus() throws {
     let ok = #"{"ok":true,"spawnId":"s_3f2a1b0c","provider":"claude","sessionId":null,"target":"terminal","id":null,"project":{"id":"p_1a2b3c4d","label":"repo"}}"#
@@ -170,90 +104,7 @@ struct CommanderClientTests {
     #expect(CommanderClient.spawnBody(odd)["from"] == nil)
   }
 
-  /// Odmowa Automatyzacji przy starcie agenta: wyłącznie 502 `host-error` z przyczyną `tcc` (pole `reason` albo
-  /// komunikat usługi „Terminal.app did not open a window (tcc).”); inne 502, inne 5xx i 200 to nie ta odmowa.
-  @Test func odmowaAutomatyzacjiTylkoPrzy502Tcc() throws {
-    let tcc = #"{"ok":false,"error":"host-error","message":"Terminal.app did not open a window (tcc)."}"#
-    #expect(CommanderClient.automationDenied(json(502, tcc)))
-    #expect(CommanderClient.automationDenied(json(502, #"{"ok":false,"error":"host-error","reason":"tcc"}"#)))
-    #expect(!CommanderClient.automationDenied(json(502, #"{"ok":false,"error":"host-error","message":"Terminal.app did not open a window (error)."}"#)))
-    #expect(!CommanderClient.automationDenied(json(502, #"{"ok":false,"error":"host-error","message":"The terminal host could not open a new terminal."}"#)))
-    #expect(!CommanderClient.automationDenied(json(502, #"{"ok":false,"error":"other","reason":"tcc"}"#)))
-    #expect(!CommanderClient.automationDenied(json(503, #"{"ok":false,"error":"host-error","reason":"tcc"}"#)))
-    #expect(!CommanderClient.automationDenied(json(500, tcc)))
-    #expect(!CommanderClient.automationDenied(.failed(timeout: false)))
-    // Pełna droga: ten sam błąd co `spawn` i znacznik odmowy.
-    let s = CommanderSpawn(project: "p_1a2b3c4d", projectLabel: "repo", prompt: "Hi", provider: "claude", name: "Guide")
-    let p = FakePoster([json(502, tcc)])
-    let r = try #require(run { done in CommanderClient(poster: p).spawn(s, detailed: { r, a in done((r, a)) }) })
-    #expect(r.1 && r.0.map { _ in false } == .failure(.badResponse))
-    #expect(p.calls[0].path == "/api/spawn" && p.calls[0].body["confirm"] as? Bool == true && p.calls[0].body["name"] as? String == "Guide")
-    let other = try #require(run { done in
-      CommanderClient(poster: FakePoster([json(500, #"{"ok":false,"error":"internal"}"#)])).spawn(s, detailed: { r, a in done((r, a)) })
-    })
-    #expect(!other.1)
-  }
-
-  @Test func zamkniecieUndoAckWatch() throws {
-    let p = FakePoster([
-      json(200, #"{"ok":true,"closeId":"c_5d1e2f3a","ids":["p:0:3"],"at":1763129705000}"#),
-      json(200, #"{"ok":true,"undone":true}"#),
-      json(410, #"{"ok":false,"error":"too-late"}"#),
-      json(200, #"{"ok":true}"#),
-      json(200, #"{"ok":true,"watched":["p:0:3","p:0:5"]}"#),
-    ])
-    let c = CommanderClient(poster: p)
-    #expect(try run { c.close(ids: ["p:0:3"], completion: $0) }?.get() == CloseHandle(closeId: "c_5d1e2f3a", ids: ["p:0:3"], at: 1_763_129_705_000))
-    #expect((try? run { c.undo(closeId: "c_5d1e2f3a", completion: $0) }?.get()) != nil)
-    let late = run { c.undo(closeId: "c_5d1e2f3a", completion: $0) }
-    #expect(late.map { if case .failure(.tooLate) = $0 { return true }; return false } == true)
-    #expect((try? run { c.ackAlarm(id: "p:0:3", completion: $0) }?.get()) != nil)
-    #expect(try run { c.watch(id: "p:0:5", on: true, completion: $0) }?.get() == ["p:0:3", "p:0:5"])
-    #expect(p.calls.map(\.path) == ["/api/close", "/api/close/undo", "/api/close/undo", "/api/alarm/ack", "/api/watch"])
-    #expect(p.calls[0].body["confirm"] == nil)
-    #expect(p.calls[4].body["on"] as? Bool == true)
-  }
-
   @Test func naglowkiAplikacjiBezOrigin() {
     #expect(LocalDaemonPoster.headers == ["X-MC-Dock": "1", "Content-Type": "application/json"])
-    #expect(LocalDaemonPoster.headers["Origin"] == nil)
-    #expect(CommanderRoute.allCases.allSatisfy { $0.rawValue.hasPrefix("/api/") })
-  }
-
-  // MARK: T-INT-DT9 (prawdziwy demon; tylko MO_IT=1 + MO_DOCKD + MO_NODE)
-
-  @Test(.enabled(if: DaemonProcessTests.itEnabled), .tags(.integration))
-  func tIntZapisStrzezonyNaPiaskownicyDemona() throws {
-    let loc = try #require(DaemonLocation.development(env: ProcessInfo.processInfo.environment))
-    let dir = try makeTempDir("tdt9")
-    defer { try? FileManager.default.removeItem(at: dir) }
-    let port = try freePort()
-    #expect(port != DOCK_PORT_DEFAULT)
-    let sup = try DaemonSupervisor(
-      location: loc, loginEnv: ["HOME": dir.path, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_US.UTF-8"],
-      extraEnv: ["HOME": dir.path, "MC_DOCK_DIR": dir.path, "MC_DOCK_PORT": String(port), "MC_DOCK_NOTIFY": "0",
-                 "MC_DOCK_OFFLINE": "1"],
-      launcher: FoundationProcessLauncher(), health: URLSessionHealthClient(), inspector: SystemProcessInspector(),
-      clock: DispatchSupervisorClock(label: "test.tdt9"), timing: .standard, log: { _ in })
-    defer {
-      let sem = DispatchSemaphore(value: 0)
-      sup.stop { sem.signal() }
-      _ = sem.wait(timeout: .now() + .seconds(8))
-    }
-    sup.start()
-    let up = waitUntil(10_000) { if case .running = sup.state { return true }; return false }
-    #expect(up != nil, "running ≤ 10 s; stan: \(sup.state)")
-
-    let client = CommanderClient(poster: LocalDaemonPoster(port: port))
-    // Zapis strzeżony z procesu testu: człowiek (200) albo — gdy testy biegną z powłoki agenta — 403 agent-caller.
-    // Nigdy `forbidden` (to znaczyłoby zepsute nagłówki aplikacji).
-    let ack = Box<Result<Void, CommanderFailure>>()
-    let sem2 = DispatchSemaphore(value: 0)
-    client.ackAlarm(id: "c:00000000-0000-4000-8000-000000000000") { ack.v = $0; sem2.signal() }
-    #expect(sem2.wait(timeout: .now() + .seconds(10)) == .success)
-    switch ack.v {
-    case .success?, .failure(.noPermission)?: break
-    default: Issue.record("ack: \(String(describing: ack.v))")
-    }
   }
 }

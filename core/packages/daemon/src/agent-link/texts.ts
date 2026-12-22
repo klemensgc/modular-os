@@ -1,8 +1,8 @@
-/** Treść dwóch plików, które zakłada `dockd agent-link install`: skrypt `~/.local/bin/modularos` (szablon
+/** Treść dwóch plików, które zakłada `dockd agent-link install`: skrypt `~/.local/bin/modularos-app` (szablon
  *  `core/packages/shared/agent/shim.sh` z pierwszym kandydatem = pakiet, który instaluje) i notka dla Claude
  *  `$CLAUDE_CONFIG_DIR/skills/modularos/SKILL.md`.
  *
- *  Notka kieruje wyłącznie do `modularos guide`: jedno polecenie samo w zdaniu (Claude Code odrzuca polecenie
+ *  Notka kieruje wyłącznie do `modularos-app guide`: jedno polecenie samo w zdaniu (Claude Code odrzuca polecenie
  *  złożone z `||` przy regule po nazwie, więc droga zapasowa stoi w osobnym zdaniu jako osobne polecenie), bez pola `allowed-tools`
  *  (karta Allow jest zgodą na każdą zmianę) i bez etykiet ekranów aplikacji (te zmieniają się między wersjami,
  *  aktualny tekst daje `guide`). Ostatnie zdanie mówi, co zrobić, gdy aplikacji już nie ma. */
@@ -29,10 +29,10 @@ export const NOTE_TEXT = [
   "description: Use when the person asks about modularOS (the app at the top of their Mac screen that shows their AI agents), how it is set up, or to change one of its settings.",
   "---",
   NOTE_MARKER,
-  "Run `modularos guide` as a single command, alone, and follow what it prints.",
+  "Run `modularos-app guide` as a single command, alone, and follow what it prints.",
   "Do not rely on what you remember about modularOS; it changes between versions.",
-  "Only if the shell answers \"command not found\", run `~/.local/bin/modularos guide` as a new, separate command. Never join commands with `||` or `&&`.",
-  "If that is not found either, modularOS is not installed on this Mac: tell the person and stop.",
+  "Only if the shell answers \"command not found\", run `~/.local/bin/modularos-app guide` as a new, separate command. Never join commands with `||` or `&&`.",
+  "If that is not found either, the modularOS app is not installed on this Mac: tell the person and stop.",
   "",
 ].join("\n");
 
@@ -50,9 +50,23 @@ export const NOTE_TEXT_V1 = [
   "",
 ].join("\n");
 
+/** Treść notki sprzed 3.0 (polecenie nazywało się `modularos`). */
+export const NOTE_TEXT_V2 = [
+  "---",
+  "name: modularos",
+  "description: Use when the person asks about modularOS (the app at the top of their Mac screen that shows their AI agents), how it is set up, or to change one of its settings.",
+  "---",
+  NOTE_MARKER,
+  "Run `modularos guide` as a single command, alone, and follow what it prints.",
+  "Do not rely on what you remember about modularOS; it changes between versions.",
+  "Only if the shell answers \"command not found\", run `~/.local/bin/modularos guide` as a new, separate command. Never join commands with `||` or `&&`.",
+  "If that is not found either, modularOS is not installed on this Mac: tell the person and stop.",
+  "",
+].join("\n");
+
 /** Wcześniejsze własne treści notki: taka notka bez ręcznych zmian jest nasza także bez pliku stanu, więc
  *  `install` i `refresh` ją zastępują, a `uninstall` usuwa. Nowa treść = poprzednia dopisana tutaj. */
-export const NOTE_PREVIOUS: readonly string[] = [NOTE_TEXT_V1];
+export const NOTE_PREVIOUS: readonly string[] = [NOTE_TEXT_V1, NOTE_TEXT_V2];
 
 /** Notka bajt w bajt równa obecnej albo którejś z wcześniejszych własnych treści. */
 export function isKnownNote(bytes: Uint8Array): boolean {
@@ -79,14 +93,16 @@ export function isOwnCommand(bytes: Uint8Array): boolean {
   return lines.length >= 2 && lines[0].startsWith("#!") && lines[1] === COMMAND_MARKER;
 }
 
-/** Skrypt równy szablonowi poza linią pierwszego kandydata (`first="…"`): nasz plik bez ręcznych zmian. */
+/** Skrypt równy szablonowi poza linią pierwszego kandydata (`first="…"`): nasz plik bez ręcznych zmian. Szablon sprzed
+ *  3.0 różnił się tylko nazwą polecenia (`modularos`), więc nazwa nie rozstrzyga. */
 export function matchesCommandTemplate(bytes: Uint8Array): boolean {
   const text = Buffer.from(bytes).toString("utf8");
   const lines = text.split("\n");
   const at = lines.findIndex((l) => /^first=".*"$/.test(l));
   if (at < 0) return false;
   lines[at] = APP_PLACEHOLDER;
-  return lines.join("\n") === SHIM_TEMPLATE;
+  const anyName = (s: string): string => s.replace(/modularos-app/g, "modularos");
+  return anyName(lines.join("\n")) === anyName(SHIM_TEMPLATE);
 }
 
 /** Własna notka: nagłówek z `name: modularos` i linia znacznika. */

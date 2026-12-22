@@ -41,16 +41,12 @@ export interface RigOptions {
   /** Nodes that behave as stage-1 (no live view). */
   stage1?: string[];
   liveTimings?: { hbMs?: number; connMaxMs?: number; silenceMs?: number; reconnectMs?: number };
-  /** Tailscale login per node (default `<name>@example.test`); two nodes with one login = two Macs of one person. */
+  /** Tailscale login per node (default `a@example.test` for all: 3.0 pairs only Macs of one person). */
   logins?: Record<string, string>;
   /** Nodes built like the real service: no sandbox, `keyPolicy: "supervisor-only"`, key given as the app's frame. */
   appKeys?: Record<string, Record<string, string>>;
   /** Nodes built like the real service but with a test signer instead of the app's key (`ownReady` stays false). */
   testSigners?: string[];
-  /** The beta scope between people (as the real service). Default false here: older tests cover the whole protocol. */
-  beta?: boolean;
-  /** Requests to an agent in the beta (as the app's frame turns them on); default on with the beta here. */
-  agentRequests?: boolean;
 }
 
 export async function startRig(names: string[], _base?: number, opts: RigOptions = {}): Promise<Rig> {
@@ -59,7 +55,7 @@ export async function startRig(names: string[], _base?: number, opts: RigOptions
   const nodes: Record<string, Node> = {};
   const serves = new Map<string, FakeServe>();
   const addr = (n: string) => `https://${n}.example.ts.net:8443`;
-  const loginOf = (n: string) => opts.logins?.[n] ?? `${n}@example.test`;
+  const loginOf = (n: string) => opts.logins?.[n] ?? "a@example.test";
   for (const from of names) for (const to of names) {
     if (from === to) continue;
     serves.set(`${from}>${to}`, await startFakeServe({ targetPort: () => nodes[to]?.core.gate?.port ?? null, login: loginOf(from) }));
@@ -70,7 +66,7 @@ export async function startRig(names: string[], _base?: number, opts: RigOptions
     const strict = !!appKey || (opts.testSigners ?? []).includes(name);
     const core = new MultiplayerCore({ dir, peerPort: 0, sandbox: !strict, ...(strict ? { keyPolicy: "supervisor-only" as const } : {}),
       ...(strict && !appKey ? { signer: KeySigner.generate() } : {}), version: "0.0.0-test", now: clock.now, tickMs: 0,
-      liveView: !(opts.stage1 ?? []).includes(name), ...(opts.liveTimings ? { liveTimings: opts.liveTimings } : {}), beta: opts.beta === true, agentRequests: opts.agentRequests ?? opts.beta === true,
+      liveView: !(opts.stage1 ?? []).includes(name), ...(opts.liveTimings ? { liveTimings: opts.liveTimings } : {}),
       connect: (a) => {
         const to = names.find((n) => addr(n) === a);
         const s = to ? serves.get(`${name}>${to}`) : undefined;

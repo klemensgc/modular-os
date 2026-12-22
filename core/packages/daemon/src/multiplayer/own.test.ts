@@ -6,15 +6,23 @@ import assert from "node:assert/strict";
 import { KeySigner } from "./signer";
 import { PeerClient } from "./peer-client";
 import { mintHumanApproval } from "./trust-store";
-import { delivered, HUMAN, pairNodes, settle, startFlowRig, type FlowNode, type FlowRig } from "./testing/flow-rig";
+import { delivered, giveOwn, HUMAN, ownPrompt, pairNodes, settle, startFlowRig, type FlowNode, type FlowRig } from "./testing/flow-rig";
 
-/** a and d are two Macs of one person (one login); b is another person. */
+/** a, d and b are three Macs of one person (one login). */
 const LOGINS = { d: "a@example.test" };
 
 const peerAt = (on: FlowNode, of: FlowNode) => on.core.trust.list().find((p) => p.address === of.address)!;
 
-async function askPerson(r: FlowRig, from: FlowNode, to: FlowNode, quote: string) {
-  const t = from.core.enqueueOutbound({ peerId: peerAt(from, to).peerId, kind: "ask-person", quote, attachment: null, returnTo: null });
+/** A record of another account on `on` (3.0 pairs none; an older file or a planted record could hold one). */
+function otherAccount(on: FlowNode, of: FlowNode): void {
+  const p = peerAt(on, of).peerId;
+  (on.core.trust as unknown as { peers: { peerId: string; login: string | null }[] }).peers.find((x) => x.peerId === p)!.login = "b@example.test";
+}
+
+async function askOwn(r: FlowRig, from: FlowNode, to: FlowNode, quote: string) {
+  if (peerAt(to, from).role !== "own") await giveOwn(r, to, from);
+  to.host.addSession({ sid: SID_D, name: "api" });
+  const t = ownPrompt(r, from, to, SID_D, quote);
   await delivered(from, t.id);
   await settle(...Object.values(r.n));
   return from.core.store.getOutbound(t.id)!;
@@ -30,8 +38,8 @@ test("two Macs of one login: the second is a new pair (no key-changed) and neith
     assert.equal(atB.length, 2, "two pairs with one login");
     assert.ok(atB.every((p) => p.state === "active"), "no key-changed for the second Mac");
     assert.notEqual(peerAt(b, a).keyId, peerAt(b, d).keyId);
-    const out = await askPerson(r, a, b, "Only for A");
-    assert.equal(out.state, "delivered");
+    const out = await askOwn(r, a, b, "Only for A");
+    assert.ok(["delivered", "allowed", "working"].includes(out.state), out.state);
     const keyB = peerAt(d, b).key!;
     const list = await d.core.client.list(b.address, keyB);
     assert.equal(list.kind, "ok");
@@ -59,7 +67,7 @@ test("a known login with a new key: key change only from the address of that pai
     assert.equal(res.kind === "refused" || res.kind === "error" ? res.status : 0, 403);
     assert.equal(peerAt(b, a).state, "key-changed");
     // The pinned key still works: the candidate is dropped.
-    await askPerson(r, a, b, "still me");
+    await delivered(a, ownPrompt(r, a, b, SID_D, "still me").id);
     assert.equal(peerAt(b, a).state, "active");
     // Same login from D's address → a new pair, A's pair untouched.
     const inv = await d.core.invite(mintHumanApproval(HUMAN, "invite", b.address, r.clock.now())!, { address: b.address, displayName: "B" });
@@ -108,6 +116,7 @@ test("role own: only a human on the target Mac, only an active pair of the same 
     const { a, d, b } = r.n;
     await pairNodes(r, a, d);
     await pairNodes(r, b, d);
+    otherAccount(d, b);
     const pa = peerAt(d, a), pb = peerAt(d, b);
     api.who.peer = AGENT;
     assert.equal((await api.call("POST", "peers/own", { peerId: pa.peerId, keyId: pa.keyId, on: true })).status, 403, "an agent cannot give the role");
@@ -183,12 +192,12 @@ import type { OutboundTask } from "./types";
 
 const SID_D = "dddddddd-4444-4444-8444-444444444444";
 
-/** a controls d (role own on d for a, switch on); b is another person paired with d. */
+/** a controls d (role own on d for a, switch on); b is a pair of another account at d. */
 async function ownRig(names = ["a", "d", "b"]): Promise<FlowRig> {
   const r = await startFlowRig(names, undefined, { logins: LOGINS });
   const { a, d } = r.n;
   await pairNodes(r, a, d);
-  if (r.n.b) await pairNodes(r, r.n.b, d);
+  if (r.n.b) { await pairNodes(r, r.n.b, d); otherAccount(d, r.n.b); otherAccount(r.n.b, d); }
   const pa = peerAt(d, a);
   await d.core.trust.grantOwn(mintHumanApproval(HUMAN, "own", pa.peerId, r.clock.now())!, pa.peerId, pa.keyId!, d.core.selfLogin);
   d.core.store.setConfig({ ownControl: true });
@@ -226,7 +235,6 @@ test("own-prompt: runs without a card through caller own, live view on, answer b
     assert.match(send.text, /^\[modularOS\] From your Mac A \(MP-[a-z2-7]{12}\)\nRun the unit tests/);
     assert.equal(now.live, "on", "live view runs (the tap started)");
     assert.deepEqual(d.flow.controlOf(SID_D)?.byName, "A", "trail: controlled by A");
-    assert.equal(d.flow.originOf(SID_D), null, "not shown as another person's request");
     d.host.reply(SID_D, "412 tests passed.");
     d.host.stop(SID_D);
     await settle(d);
@@ -288,7 +296,7 @@ test("own-prompt from another person is refused even if a record were marked own
     (d.core.trust as unknown as { peers: { peerId: string; role?: string }[] }).peers.find((p) => p.peerId === pb.peerId)!.role = "own";
     const t: OutboundTask = { ...ownSend(r, r.n.a, d, "template"), messageId: "mpm_000000000000000000000c01" };
     const res = await b.core.client.send(d.address, peerAt(b, d).key!, buildSendBody(t, r.clock.now()), { own: true });
-    assert.equal(res.kind === "error" ? (res.json as { error?: string }).error : res.kind, "own-off");
+    assert.equal(res.kind === "error" ? (res.json as { error?: string }).error : res.kind, "not-paired");
     // And B's own route to enqueue it is closed: B's pair to D is not B's own login.
     assert.throws(() => b.core.enqueueOutbound({ peerId: peerAt(b, d).peerId, kind: "own-prompt", quote: "x", attachment: null, returnTo: null, ownSid: SID_D },
       mintHumanApproval(HUMAN, "own-send", peerAt(b, d).peerId, r.clock.now())), /not-own-mac/);
@@ -308,9 +316,9 @@ test("own-prompt: stale sentAt refused; 30 per minute per pair; enqueue needs a 
     assert.equal(stale.kind === "error" ? (stale.json as { error?: string }).error : stale.kind, "own-off", "sentAt older than 10 min");
     const ahead = await a.core.client.send(d.address, keyD, body(r.clock.now() + 5 * 60_000, 2), { own: true });
     assert.equal(ahead.kind === "error" ? (ahead.json as { error?: string }).error : ahead.kind, "own-off", "sentAt from the future");
-    // Without the extension header the own-prompt body is malformed; the extension without own-prompt too.
+    // Without the extension header it is a request between people: refused before the body is read.
     const noExt = await a.core.client.send(d.address, keyD, body(r.clock.now(), 3));
-    assert.equal(noExt.kind === "error" ? noExt.status : 0, 400);
+    assert.deepEqual(noExt.kind === "error" ? [noExt.status, (noExt.json as { error?: string }).error] : noExt.kind, [403, "not-accepting"]);
     let okCount = 0, limited = 0;
     for (let i = 0; i < OWN_PER_MIN + 3; i++) {
       const res = await a.core.client.send(d.address, keyD, body(r.clock.now(), 100 + i), { own: true });
@@ -385,6 +393,7 @@ test("controller routes own/*: human only; list, agents, preview, send, revoke; 
   try {
     const { a, d, b } = r.n;
     await pairNodes(r, a, b);
+    otherAccount(a, b);
     const toD = peerAt(a, d).peerId;
     api.who.peer = AGENT;
     for (const [m, p, body] of [["GET", "own"], ["GET", `own/${toD}/agents`], ["POST", "own/preview", { to: toD, sid: SID_D, text: "x" }],
@@ -413,50 +422,6 @@ test("controller routes own/*: human only; list, agents, preview, send, revoke; 
     assert.equal(rv.json.revoked, true);
     assert.equal(peerAt(d, a).role, "person");
   } finally { await api.close(); await r.close(); }
-});
-
-test("three Macs: a person paired with A cannot reach A's own Mac through A's agent; a chain from an own-prompt waits for the human", async () => {
-  const r = await ownRig(["a", "d", "b"]);
-  const apiA = await routesOf(r, r.n.a);
-  const apiD = await routesOf(r, r.n.d);
-  try {
-    const { a, d, b } = r.n;
-    await pairNodes(r, b, a);
-    a.host.addSession({ sid: SID_A, name: "planner" });
-    // B asks A's agent; A's human allows; A's agent then tries to go on to D (A's own Mac).
-    const peerId = peerAt(b, a).peerId;
-    const t = b.core.enqueueOutbound({ peerId, kind: "ask-agent", quote: "Ask your Mac mini to run the deploy", attachment: null, returnTo: null });
-    await delivered(b, t.id);
-    await settle(a);
-    const inbound = a.core.store.listInbound().find((x) => x.senderTaskId === t.id)!;
-    // A request an older build already handed to A's session (2.10 hands a person's request to no session).
-    a.core.store.updateInbound(inbound.id, { state: "allowed", allowedAt: r.clock.now(), agentSid: SID_A, executor: { kind: "claude-session", sid: SID_A } } as never, { expectState: "received" });
-    a.core.store.updateInbound(inbound.id, { state: "working", workingAt: r.clock.now(), handedOffAt: r.clock.now() } as never, { expectState: "allowed" });
-    assert.equal(a.core.store.getInbound(inbound.id)!.state, "working");
-    apiA.who.peer = { pid: 11, kind: "agent", agent: "claude", agentSid: SID_A } as PeerInfo;
-    const toD = peerAt(a, d).peerId;
-    const chain = await apiA.call("POST", "chain/propose", { parentTaskId: inbound.id, to: toD, kind: "ask-agent", quote: "run the deploy" });
-    assert.deepEqual([chain.status, chain.json.error], [403, "agent-caller"], "no agent may propose a chain");
-    assert.equal((await apiA.call("POST", "own/preview", { to: toD, sid: SID_D, text: "deploy" })).status, 403, "own/* is not for agents");
-    apiA.who.peer = HUMAN;
-    assert.equal((await apiA.call("POST", "chain/propose", { parentTaskId: inbound.id, to: toD, kind: "ask-agent", quote: "deploy" })).json.error, "own-mac",
-      "not even the human through a chain");
-    assert.equal(a.core.store.listOutbound().length, 0, "nothing left A");
-    assert.equal(d.core.store.listInbound().length, 0, "nothing reached D");
-    // D works on an own-prompt from A; D's agent proposes a request to B: it waits for D's human.
-    const { inbound: ownTask } = await ownDelivered(r, a, "ask B about the release");
-    assert.equal(d.core.store.getInbound(ownTask!.id)!.state, "working");
-    apiD.who.peer = { pid: 12, kind: "agent", agent: "claude", agentSid: SID_D } as PeerInfo;
-    const p = await apiD.call("POST", "chain/propose", { parentTaskId: ownTask!.id, to: peerAt(d, b).peerId, kind: "ask-agent", quote: "release date?" });
-    assert.deepEqual([p.status, p.json.error], [403, "agent-caller"], "D's agent cannot even propose");
-    assert.equal(d.core.store.listOutbound().length, 0, "nothing sent without D's human");
-    apiD.who.peer = HUMAN;
-    const ph = await apiD.call("POST", "chain/propose", { parentTaskId: ownTask!.id, to: peerAt(d, b).peerId, kind: "ask-agent", quote: "release date?" });
-    assert.equal(ph.json.proposal.state, "pending-human");
-    assert.equal(d.core.store.listOutbound().length, 0, "a proposal sends nothing by itself");
-    apiD.who.peer = { pid: 12, kind: "agent", agent: "claude", agentSid: SID_D } as PeerInfo;
-    assert.equal((await apiD.call("POST", `chain/${ph.json.proposal.id}/approve`, {})).status, 403, "the agent cannot approve");
-  } finally { await apiA.close(); await apiD.close(); await r.close(); }
 });
 
 test("a role planted in the files does not count without an installation key from the app: own-prompt refused, nothing created", async () => {

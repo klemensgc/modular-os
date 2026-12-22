@@ -1,15 +1,9 @@
-// „+” przy kropkach wcięcia: jedno pole nad listą (stan: `WidgetPlus`, MOCore, WP-SUPERAGENT-CC §21). Tekst, pod nim
-// pigułka celu (pierwsza pozycja menu „Superagent”, domyślna przy każdym otwarciu; potem foldery i „Choose folder…”),
-// narzędzie (tylko przy folderze), „Cancel” i główny przycisk: „Send” (Superagent) albo „Start” (folder: agent rusza
-// od razu). Bez sowy, bez paska akcentu z lewej, bez legend klawiszy: Esc = Cancel; Enter w polu wysyła wyłącznie do
-// Superagenta (`actions.plusSubmit`). Agent w folderze startuje WYŁĄCZNIE kliknięciem „Start” (`actions.plusStart`):
-// przycisk nie bierze fokusu i nie ma skrótu klawiszowego, więc Enter ani spacja go nie naciśną.
-// Decyzja z 2.13.0 (WP-SUPERAGENT-CC §23): Enter przy celu Superagent wysyła zawsze, także pierwszy raz (usługa otwiera
-// sesję dnia) — świadomy wyjątek właściciela, tylko „+” → Superagent. Pigułka silnika stoi też przy Superagencie:
-// „Claude Code”, a jej menu ma Codex wyszarzony z dopiskiem „Soon” (niewybieralny).
-// Pole przewodnika (`WidgetPlus.guide`): ten sam układ ze stałą pigułką folderu przewodnika (bez menu), napisem
-// „Claude Code” i zdaniami pod polem (okno Terminala i folder; ewentualnie ostrzeżenie).
-// Prompt przewodnika nie jest zaznaczony i pole nie bierze fokusu samo, więc pisanie ani Enter go nie kasują.
+// „+” przy kropkach wcięcia: jedno pole nad listą (stan: `WidgetPlus`, MOCore). Tekst, pod nim pigułka celu (pierwsza
+// pozycja menu „Superagent”, domyślna przy każdym otwarciu; potem foldery i „Choose folder…”), silnik (tylko przy
+// folderze), „Cancel” i główny przycisk: „Send” (superagent; w pustym polu „Open”) albo „Start” (folder: agent rusza od
+// razu). Bez paska akcentu z lewej i bez legend klawiszy: Esc = Cancel; Enter w polu wysyła wyłącznie do superagenta
+// (`actions.plusSubmit`). Agent w folderze startuje WYŁĄCZNIE kliknięciem „Start” (`actions.plusStart`): przycisk nie
+// bierze fokusu i nie ma skrótu klawiszowego, więc Enter ani spacja go nie naciśną.
 // Wysokość liczy `PlusAgentLayout.height` tym samym rachunkiem co widok (każdy kawałek ma stałą ramkę), więc kontroler
 // zna wysokość skorupy przed narysowaniem.
 import AppKit
@@ -21,21 +15,24 @@ enum PlusRowButton: Hashable {
   case cancel
   /// „Start” (folder albo przewodnik), w trakcie „Starting…”.
   case start(starting: Bool)
-  /// „Send” (Superagent), w trakcie „Sending…”.
+  /// „Send” (superagent), w trakcie „Sending…”.
   case send(sending: Bool)
+  /// „Open” (superagent, puste pole), w trakcie „Opening…”.
+  case open(opening: Bool)
 
   var title: String {
     switch self {
     case .cancel: return "Cancel"
     case let .start(starting): return starting ? WidgetPlusCopy.starting : WidgetPlusPrimary.start.title
     case let .send(sending): return sending ? WidgetPlusCopy.sending : WidgetPlusPrimary.send.title
+    case let .open(opening): return opening ? WidgetPlusCopy.opening : WidgetPlusPrimary.open.title
     }
   }
 
   var role: MOButtonRole {
     switch self {
     case .cancel: return .quiet
-    case .start, .send: return .primary
+    case .start, .send, .open: return .primary
     }
   }
 }
@@ -90,10 +87,14 @@ enum PlusAgentLayout {
 
   // MARK: wiersz przycisków pola
 
-  /// Przyciski wiersza pola w kolejności: „Cancel” i główny („Send” albo „Start”).
+  /// Przyciski wiersza pola w kolejności: „Cancel” i główny.
   static func composeButtons(_ p: WidgetPlus) -> [PlusRowButton] {
     let busy = p.phase == .starting
-    return [.cancel, p.primary == .send ? .send(sending: busy) : .start(starting: busy)]
+    switch p.primary {
+    case .send: return [.cancel, .send(sending: busy)]
+    case .open: return [.cancel, .open(opening: busy)]
+    case .start: return [.cancel, .start(starting: busy)]
+    }
   }
 
   /// Pomiar napisu krojem widoku (Inter Tight albo systemowy; maszynowy dla ścieżek), w górę do pełnego punktu.
@@ -132,7 +133,7 @@ enum PlusAgentLayout {
   /// Napis pigułki celu i czy krojem maszynowym (ścieżka z „~”).
   static func folderText(_ p: WidgetPlus) -> (text: String, mono: Bool) {
     let t = p.targetLabel
-    return (t, p.guide == nil && !p.toSuperagent && p.folder?.label.hasPrefix("~") == true)
+    return (t, !p.toSuperagent && p.folder?.label.hasPrefix("~") == true)
   }
 
   /// Nazwa skrócona w środku do `WidgetPlusRow.folderMinChars` znaków (miara najwęższej pigułki folderu).
@@ -142,31 +143,27 @@ enum PlusAgentLayout {
     return String(s.prefix(head)) + "…" + String(s.suffix(tail))
   }
 
-  /// Przy wyborze narzędzia rezerwujemy najszerszą pigułkę (także przy Superagencie: pigułka „Claude Code” z menu
-  /// silników, decyzja 5). Jedyny dostawca bez menu to stały napis.
+  /// Przy wyborze silnika rezerwujemy najszerszą pigułkę. Jedyny dostawca bez menu to stały napis.
   static func toolWidth(_ p: WidgetPlus) -> CGFloat {
     guard p.showsProvider else { return 0 }
     return p.showsProviderMenu ? (WidgetPlusProvider.allCases.map { pillWidth($0.title, mono: false) }.max() ?? 0) + pillLogo
-      : textWidth(p.shownProvider.title, size: 13) + slack
+      : textWidth(p.provider.title, size: 13) + slack
   }
 
-  /// Wszystkie zestawy przycisków, które pole może pokazać: Send, Start, „Sending…” i „Starting…”. Układ liczy
+  /// Wszystkie zestawy przycisków, które pole może pokazać. Układ liczy
   /// najszerszy z nich, więc nie zmienia się w trakcie wysyłki ani uruchamiania.
   static let buttonSets: [[PlusRowButton]] = [
     [.cancel, .send(sending: false)], [.cancel, .start(starting: false)],
     [.cancel, .send(sending: true)], [.cancel, .start(starting: true)],
+    [.cancel, .open(opening: false)], [.cancel, .open(opening: true)],
   ]
-
-  /// Pole przewodnika pokazuje tylko „Start”: jego układ liczą te zestawy.
-  static let guideButtonSets: [[PlusRowButton]] = [[.cancel, .start(starting: false)], [.cancel, .start(starting: true)]]
 
   /// Układ wiersza przycisków pola w szerokości wcięcia (`WidgetPlusRow.layout`), stały dla pola i celu.
   static func composeRow(_ p: WidgetPlus, width: CGFloat) -> WidgetPlusRow {
     let f = folderText(p)
-    let sets = p.guide == nil ? buttonSets : guideButtonSets
     return WidgetPlusRow.layout(width: inner(width), folder: pillWidth(f.text, mono: f.mono),
                                 folderMin: pillWidth(middle(f.text, chars: WidgetPlusRow.folderMinChars), mono: f.mono),
-                                tool: toolWidth(p), buttonSets: sets.map { $0.map(buttonWidth) })
+                                tool: toolWidth(p), buttonSets: buttonSets.map { $0.map(buttonWidth) })
   }
 
   /// Napis pigułki celu w szerokości `width` z modelu: pełna nazwa albo najdłuższy skrót w środku, który się mieści.
@@ -189,14 +186,12 @@ enum PlusAgentLayout {
     var h = top + fieldHeight(p, width: width) + gap + row
     if composeRow(p, width: width).twoRows { h += WidgetPlusRow.rowGap + row }
     h += noteHeight(p.providerNotice ?? p.notice, width: w, inset: 0)
-    if let g = p.guide {
-      h += noteHeight(g.note, width: w, inset: 0) + noteHeight(g.warning, width: w, inset: 0)
-    } else if terminalInField(p) { h += noteHeight(WidgetPlusCopy.terminal, width: w, inset: 0) }
+    if terminalInField(p) { h += noteHeight(WidgetPlusCopy.terminal, width: w, inset: 0) }
     return h + bottom
   }
 
   /// Zdanie „Opens in a new Terminal window.” pod wierszem przycisków pola (przed kliknięciem „Start” przy folderze).
-  static func terminalInField(_ p: WidgetPlus) -> Bool { p.opensTerminal && p.guide == nil && p.primary == .start }
+  static func terminalInField(_ p: WidgetPlus) -> Bool { p.opensTerminal && p.primary == .start }
 
   /// Wysokość pola (0 = zamknięte). `room` zostaje dla zgodności wywołań (pole nie przewija treści).
   static func height(_ p: WidgetPlus?, width: CGFloat, room: CGFloat = .greatestFiniteMagnitude) -> CGFloat {
@@ -245,9 +240,7 @@ struct PlusAgentView: View {
 
   @ViewBuilder private var compose: some View {
     let starting = plus.phase == .starting
-    let empty = !plus.providerAvailable || plus.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    PlusField(text: plus.draft, lines: L.fieldLines(plus, width: width), placeholder: plus.placeholder, actions: actions,
-              selectAll: plus.example)
+    PlusField(text: plus.draft, lines: L.fieldLines(plus, width: width), placeholder: plus.placeholder, actions: actions)
       .frame(height: L.fieldHeight(plus, width: width))
       .disabled(starting)
     Color.clear.frame(height: L.gap)
@@ -264,7 +257,7 @@ struct PlusAgentView: View {
       Color.clear.frame(height: WidgetPlusRow.rowGap)
       HStack(spacing: WidgetPlusRow.spacing) {
         Spacer(minLength: WidgetPlusRow.minGap)
-        buttons(starting: starting, empty: empty)
+        buttons(starting: starting)
       }
       .frame(height: L.row)
     } else {
@@ -272,57 +265,38 @@ struct PlusAgentView: View {
         folderMenu(layout.folderWidth).disabled(starting)
         providerMenu.disabled(starting)
         Spacer(minLength: WidgetPlusRow.minGap)
-        buttons(starting: starting, empty: empty)
+        buttons(starting: starting)
       }
       .frame(height: L.row)
     }
     if let n = plus.providerNotice ?? plus.notice { note(n, inset: 0) }
-    if let g = plus.guide {
-      note(g.note, inset: 0)
-      if let w = g.warning { note(w, inset: 0) }
-    } else if L.terminalInField(plus) { note(WidgetPlusCopy.terminal, inset: 0) }
+    if L.terminalInField(plus) { note(WidgetPlusCopy.terminal, inset: 0) }
   }
 
   /// „Cancel” i przycisk główny (`PlusAgentLayout.composeButtons`), każdy w pełnym napisie.
-  @ViewBuilder private func buttons(starting: Bool, empty: Bool) -> some View {
+  @ViewBuilder private func buttons(starting: Bool) -> some View {
     ForEach(L.composeButtons(plus), id: \.self) { b in
       switch b {
       case .cancel:
         Button(b.title) { actions.plusCancel() }.moButton(.quiet, size: .small).disabled(starting)
-      case .send:
-        // Wysyłka do Superagenta: to samo co Enter w polu. Przycisk nie bierze fokusu (spacja go nie naciśnie).
+      case .send, .open:
+        // Wysyłka do superagenta: to samo co Enter w polu; „Open” otwiera samą rozmowę. Przycisk nie bierze fokusu (spacja go nie naciśnie).
         Button(b.title) { actions.plusSend() }.moButton(.primary, size: .small, arrow: false)
           .focusable(false)
-          .disabled(empty || starting)
+          .disabled(!plus.primaryEnabled)
       case .start:
         // Agent rusza wyłącznie kliknięciem: przycisk nie bierze fokusu i nie ma skrótu (Enter ani spacja go nie
         // naciśnie).
         Button(b.title) { actions.plusStart() }.moButton(.primary, size: .small, arrow: false)
           .focusable(false)
-          .disabled(empty || starting)
+          .disabled(!plus.primaryEnabled)
       }
     }
   }
 
   /// Pigułka celu najwyżej w szerokości z modelu: nazwa skrócona w środku (`folderShown`), pełna w podpowiedzi,
   /// w menu i w etykiecie dostępności.
-  @ViewBuilder private func folderMenu(_ w: CGFloat) -> some View {
-    let f = L.folderText(plus)
-    if plus.guide != nil {
-      // Folder przewodnika jest stały: pigułka bez daszka i bez menu.
-      Text(verbatim: L.folderShown(plus, width: w)).font(WidgetUI.sans(13)).foregroundStyle(WidgetUI.tx)
-        .lineLimit(1).truncationMode(.middle)
-        .padding(.horizontal, 10).frame(width: w, height: 24)
-        .overlay(Capsule().strokeBorder(WidgetUI.cardLine, lineWidth: 1))
-        .fullOutline()
-        .help(f.text)
-        .accessibilityLabel("Folder: \(f.text)")
-    } else {
-      folderButton(w)
-    }
-  }
-
-  private func folderButton(_ w: CGFloat) -> some View {
+  private func folderMenu(_ w: CGFloat) -> some View {
     let f = L.folderText(plus)
     return Button { actions.plusMenu(true) } label: { pill(L.folderShown(plus, width: w), mono: f.mono) }
       .buttonStyle(.plain)
@@ -336,16 +310,15 @@ struct PlusAgentView: View {
     if !plus.showsProvider {
       EmptyView()
     } else if plus.showsProviderMenu {
-      // Przy Superagencie: „Claude Code”, menu z Codexem „Soon” (decyzja 5).
       Button { actions.plusMenu(false) } label: {
-        pill(plus.shownProvider.title, mono: false, logo: plus.shownProvider == .codex ? .codex : .claude)
+        pill(plus.provider.title, mono: false, logo: plus.provider == .codex ? .codex : .claude)
       }
         .buttonStyle(.plain)
         .focusable(false)
         .fixedSize()
-        .accessibilityLabel("Agent: \(plus.shownProvider.title)")
+        .accessibilityLabel("Agent: \(plus.provider.title)")
     } else {
-      Text(verbatim: plus.shownProvider.title).font(WidgetUI.sans(13)).foregroundStyle(WidgetUI.dim)
+      Text(verbatim: plus.provider.title).font(WidgetUI.sans(13)).foregroundStyle(WidgetUI.dim)
         .lineLimit(1).fixedSize()
     }
   }
@@ -375,7 +348,7 @@ struct PlusAgentView: View {
   }
 }
 
-/// Pole na tekst: do 3 linii, potem przewija; Enter = wysyłka do Superagenta (przy folderze nic), Esc = Cancel. Fokus
+/// Pole na tekst: do 3 linii, potem przewija; Enter = wysyłka do superagenta (przy folderze nic), Esc = Cancel. Fokus
 /// od razu po pokazaniu.
 struct PlusField: View {
   let text: String

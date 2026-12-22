@@ -12,7 +12,6 @@ import { isMineRow, rowPermission } from "../core/mine";
 import type { InputReason, InputStatus } from "../input-service";
 import { maskSecrets, maskText } from "./secret-mask";
 import { hasHiddenChars, stripHiddenChars } from "../core/hidden-chars";
-import type { PhonePerson } from "./people";
 
 export type SlimGroup = "needs" | "working" | "done" | "idle";
 export type SlimAsk = "question" | "permission" | "plan" | "codex" | "terminal";
@@ -46,13 +45,8 @@ export interface SlimState {
   history?: { count: number };
   /** Prośby od osób czekające na tym Macu (jedna pozycja na osobę); brak pola = nic nie czeka. Bez treści prośby:
    *  strona mówi tylko „<imię> asks …” i „Answer on your Mac”. */
-  people?: PhonePerson[];
   /** Glauka na telefonie: rozmowa działa (`talk`) i odcisk widocznego szkicu (zmiana = nowy `rev`, telefon dociąga szkic). */
-  glauka?: SlimGlauka;
 }
-
-/** Sowa w `state.get` (§16.5): `talk` = pytanie dojdzie do sesji dnia; `session` = stan i ostatnia odpowiedź po masce. */
-export interface SlimGlauka { talk: boolean; session: { state: string; lastReply: string | null; lastReplyAt: number | null } | null }
 
 export const LINE_MAX = 200;
 export const FEED_MAX_ITEMS = 12;
@@ -161,10 +155,6 @@ export interface SlimInput {
   inputStatus: (id: string) => InputStatus | null;
   /** Telefon, etap I: wiersze schowane i w trakcie zamykania (`RemoteCoreApi.closeInfo`); brak = puste. */
   closeInfo?: { tidied: ReadonlySet<string>; closing: ReadonlySet<string> } | null;
-  /** Prośby od osób już przefiltrowane (`phonePeople`); puste = pole `people` nie wchodzi do widoku. */
-  people?: readonly PhonePerson[];
-  /** Glauka na telefonie (`glaukaState`); brak = pole `glauka` nie wchodzi do widoku. */
-  glauka?: SlimGlauka | null;
 }
 
 /** Telefon, etap I (§7): flagi akcji wiersza. */
@@ -211,10 +201,8 @@ export function buildSlimState(inp: SlimInput): SlimState {
   // Schowany (etap I) nie liczy się w grupach: telefon pokazuje go tylko w „Hidden · N”.
   for (const a of agents) if (!a.tidied) counts[a.group]++;
   const history = { count: Math.max(0, Math.floor(inp.historyCount ?? 0)) };
-  const people = inp.people?.length ? inp.people.map((p) => ({ ...p })) : null;
-  const glauka = inp.glauka ? { talk: inp.glauka.talk === true, session: inp.glauka.session ? { ...inp.glauka.session } : null } : null;
-  const view = { v: 1 as const, mac: { id: inp.mac.id, name: maskLine(inp.mac.name, 60) }, counts, agents, queue, history, ...(people ? { people } : {}), ...(glauka ? { glauka } : {}) };
-  return { v: 1, rev: revOf(view), now, mac: view.mac, counts, agents, queue, history, ...(people ? { people } : {}), ...(glauka ? { glauka } : {}) };
+  const view = { v: 1 as const, mac: { id: inp.mac.id, name: maskLine(inp.mac.name, 60) }, counts, agents, queue, history };
+  return { v: 1, rev: revOf(view), now, mac: view.mac, counts, agents, queue, history };
 }
 
 /** `mine.visible` → `main`, `mine.others` → `recent` (kontrakt §2.1); zły kształt = pusta mapa. */

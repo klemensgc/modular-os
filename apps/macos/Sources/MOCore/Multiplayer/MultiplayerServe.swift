@@ -60,8 +60,6 @@ public enum MPServeState: Equatable, Sendable {
 /// `reach off`). Po restarcie stan zaczyna się od `idle`: zapamiętane ustawienie niczego nie pokazuje jako „on”.
 public final class MultiplayerServeModel {
   public static let sharing = "People on another Tailscale account also need this Mac shared with them in Tailscale."
-  public static let sharingLink = "How to share a Mac in Tailscale"
-  public static let sharingURL = URL(string: "https://tailscale.com/kb/1084/sharing")!
   public static let noBinary = "Tailscale isn’t installed where modularOS looks. Run this once in Terminal instead:"
   public static let refused = "Tailscale didn’t turn it on. Run this once in Terminal instead:"
   public static let tooSlow = "Tailscale didn’t answer in time. Run this once in Terminal instead:"
@@ -93,9 +91,6 @@ public final class MultiplayerServeModel {
     self.main = main
     self.log = log
   }
-
-  /// Polecenie wyłączenia do skopiowania (gdy wyłączenie nie zadziałało).
-  public static func offCommand(_ name: String) -> String { ([name] + MultiplayerServe.offArguments).joined(separator: " ") }
 
   /// Otwarcie wejścia (naprawa strażnika).
   public func turnOn() { run(MultiplayerServe.onArguments, success: .on, refusal: Self.refused) }

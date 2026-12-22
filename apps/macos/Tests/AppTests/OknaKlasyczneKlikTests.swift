@@ -1,8 +1,8 @@
-// Trzy okna w prostym stylu, klikane prawdziwą drogą: okno powstaje funkcją, którą tworzy je aplikacja
-// (`LearnDeleteSheet.makeWindow`, `GitUpdater.makeWindow`, `ReportWindow(controller:)`), kapsułki naciska prawdziwe
+// Dwa okna w prostym stylu, klikane prawdziwą drogą: okno powstaje funkcją, którą tworzy je aplikacja
+// (`GitUpdater.makeWindow`, `ReportWindow(controller:)`), kapsułki naciska prawdziwe
 // zdarzenie myszy (wciśnięcie i puszczenie w środku kapsułki, położenie z obrazu, który okno rysuje), klawisze idą
 // prawdziwymi zdarzeniami `keyDown` do okna. Sprawdza twarde linie:
-//   · usunięcie (Learn › „Delete everything…”), restart i aktualizacja („Update modularOS”) oraz wysyłka zgłoszenia
+//   · restart i aktualizacja („Update modularOS”) oraz wysyłka zgłoszenia
 //     („Report a problem”) ruszają wyłącznie po kliknięciu: Enter, Enter z klawiatury numerycznej, spacja, ⌘Enter,
 //     Tab i `⌘⌫` niczego nie uruchamiają;
 //   · `esc` robi tylko wyjście bez skutku (Cancel, Later);
@@ -84,13 +84,8 @@ import Testing
 @Suite(.serialized) @MainActor struct OknaKlasyczneKlikTests {
   // MARK: decyzje klawiszy (czyste funkcje)
 
-  /// Okna w prostym stylu: z klawiatury tylko `esc` (bez powtórzenia) i ⌘W; nic, co usuwa albo restartuje.
-  @Test func klawiszeNieUsuwajaINieRestartuja() {
-    for k in [LearnDelete.Key.enter, .space, .commandDelete, .up, .down, .other] {
-      #expect(LearnDelete.windowKey(k, isRepeat: false) == .none, "\(k)")
-    }
-    #expect(LearnDelete.windowKey(.escape, isRepeat: false) == .cancel)
-    #expect(LearnDelete.windowKey(.escape, isRepeat: true) == .none)
+  /// Okna w prostym stylu: z klawiatury tylko `esc` (bez powtórzenia) i ⌘W; nic, co restartuje.
+  @Test func klawiszeNieRestartuja() {
     for k in [UpdateKey.enter, .space, .tab, .commandEnter, .up, .down, .other] {
       #expect(UpdateKeys.classic(k, isRepeat: false, escape: .later) == nil, "\(k)")
     }
@@ -102,64 +97,6 @@ import Testing
   }
 
   /// Przycisk usuwania nazywa to, co zniknie; zdania pomocy są te same co w dawnym widoku.
-  @Test func learnDeleteSlowaPrzycisku() {
-    var m = LearnDelete(notesCount: 29, workCount: 8)
-    #expect(m.deleteTitle == "Delete notes")
-    m.set(1, true)
-    #expect(m.deleteTitle == "Delete notes and work history" && m.confirm() == .delete(notes: true, work: true))
-    m.set(0, false)
-    #expect(m.deleteTitle == "Delete work history" && m.confirm() == .delete(notes: false, work: true))
-    #expect(m.notesHelp == "29 notes Glauka wrote (topics, preferences, decisions) and your saved prompts.")
-    #expect(m.workHelp == "8 entries: what your finished agents did, by project. Kept for 180 days.")
-  }
-
-  // MARK: Learn › „Delete everything…”
-
-  /// Pada, gdy Enter, spacja albo `⌘⌫` znowu usuwają, gdy klik w przycisk usuwania przestaje działać albo gdy `esc`
-  /// usuwa zamiast zamknąć.
-  @Test func learnDeleteTylkoKlikiem() throws {
-    var got: [LearnDelete.Outcome] = []
-    let w = LearnDeleteSheet.makeWindow(model: LearnDelete(notesCount: 3, workCount: 2)) { got.append($0) }
-    w.stageKeyAndFront()
-    defer { w.close() }
-    plainKeys(w)
-    #expect(got.isEmpty, "klawisz usunął: \(got)")
-    let b = footer(w)
-    #expect(b.count == 2, "stopka: Cancel i przycisk usuwania, znaleziono \(b)")
-    click(w, at: try #require(b.last))
-    #expect(got == [.delete(notes: true, work: false)], "klik w „Delete notes”: \(got)")
-
-    var esc: [LearnDelete.Outcome] = []
-    let w2 = LearnDeleteSheet.makeWindow(model: LearnDelete(notesCount: 3, workCount: 2)) { esc.append($0) }
-    w2.stageKeyAndFront()
-    defer { w2.close() }
-    send(w2, "\u{1b}", 53)
-    send(w2, "\u{1b}", 53)
-    #expect(esc == [.cancel], "esc zamyka raz i nic nie usuwa: \(esc)")
-
-    var cancel: [LearnDelete.Outcome] = []
-    let w3 = LearnDeleteSheet.makeWindow(model: LearnDelete(notesCount: 3, workCount: 2)) { cancel.append($0) }
-    w3.stageKeyAndFront()
-    defer { w3.close() }
-    click(w3, at: try #require(footer(w3).first))
-    #expect(cancel == [.cancel], "klik w Cancel: \(cancel)")
-  }
-
-  /// Bez wyboru zakresu przycisk usuwania jest wygaszony: klik nic nie usuwa.
-  @Test func learnDeleteBezWyboruNicNieUsuwa() throws {
-    var m = LearnDelete(notesCount: 3, workCount: 2)
-    m.set(0, false)
-    #expect(m.deleteTitle == nil && m.confirm() == .none)
-    var got: [LearnDelete.Outcome] = []
-    let w = LearnDeleteSheet.makeWindow(model: m) { got.append($0) }
-    w.stageKeyAndFront()
-    defer { w.close() }
-    let b = footer(w)
-    #expect(b.count == 2, "\(b)")
-    click(w, at: try #require(b.last))
-    #expect(got.isEmpty, "wygaszony przycisk usunął: \(got)")
-  }
-
   // MARK: „Update modularOS”
 
   /// Pytanie o restart: Enter, spacja, ⌘Enter, Tab nic nie robią; `esc` = „Later”; jeden klik w „Restart now” restartuje.

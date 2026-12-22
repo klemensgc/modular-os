@@ -17,8 +17,6 @@ import { ProcTable } from "../proc-table";
 import { HostRegistry, RemoteHost, type AppHost, type AppOp, type AppReply } from "../hosts";
 import { SessionStore } from "../session-store";
 import type { DaemonCmdFrame, HostCmdArgs } from "@mc/shared";
-import type { AgentAskBridge, AskReply } from "./agent-ask-routes";
-import type { TakenAsk } from "../multiplayer/ask-typed";
 
 const PKG = "/Applications/modularOS.app";
 const NODE = `${PKG}/Contents/Helpers/node`;
@@ -30,11 +28,11 @@ const PS = [
   "  100     1 ??       S    10:00 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
   "  101   100 ttys001  Ss   10:00 -zsh",
   `  200   101 ttys001  S+   09:00 claude --session-id ${SID}`,
-  "  201   200 ttys001  S    00:01 /bin/zsh -c modularos",
+  "  201   200 ttys001  S    00:01 /bin/zsh -c modularos-app",
   `  202   201 ttys001  S    00:01 ${NODE} ${CLI} set notch.sound=on`,
   "  203   201 ttys001  S    00:01 curl -s -X POST http://127.0.0.1:47960/api/agent/change",
   "  520     1 ??       S    01:00 /Applications/Codex.app/Contents/Resources/codex app-server",
-  "  521   520 ??       S    00:01 /bin/zsh -lc modularos ask Sam",
+  "  521   520 ??       S    00:01 /bin/zsh -lc modularos-app ask Sam",
   "  522   521 ??       S    00:01 " + NODE + " " + CLI + " ask Sam",
   `  110   101 ttys001  S    00:01 ${NODE} ${CLI} status`,
   `  900     1 ??       S    10:00 ${NODE} ${PKG}/Contents/Resources/daemon/dockd.cjs`,
@@ -79,7 +77,7 @@ interface Srv {
 async function serve(t: { after(fn: () => void): void }, o: { app?: FakeApp | null; switchDefault?: boolean; hooks?: Partial<DockServerHooks>;
   codex?: { hooks: HookPids; thread: string; hiddenShell?: boolean };
   appFn?: () => AppHost | null; doWaitMs?: number; folder?: string; tailscaleWaitMs?: number; now?: () => number;
-  askBridge?: () => AgentAskBridge | null; inputBusy?: (sid: string) => boolean;
+  inputBusy?: (sid: string) => boolean;
   superagentSid?: () => string | null; startAgent?: AgentRoutesDeps["startAgent"] } = {}): Promise<Srv> {
   const table = new ProcTable({ run: async () => PS });
   await table.refresh();
@@ -118,7 +116,6 @@ async function serve(t: { after(fn: () => void): void }, o: { app?: FakeApp | nu
       ...(o.doWaitMs ? { doWaitMs: o.doWaitMs } : {}),
       ...(o.tailscaleWaitMs ? { tailscaleWaitMs: o.tailscaleWaitMs } : {}),
       ...(o.now ? { now: o.now } : {}),
-      ...(o.askBridge ? { askBridge: o.askBridge } : {}),
       ...(o.inputBusy ? { inputBusy: o.inputBusy } : {}),
       ...(o.superagentSid ? { superagentSid: o.superagentSid } : {}),
       ...(o.startAgent ? { startAgent: o.startAgent } : {}),
@@ -165,7 +162,7 @@ test("odmowy werdyktu na state, log, change i show: zdalny, nieustalony, curl, z
   assert.equal(s.app.calls.length, 0, "żadna ramka do aplikacji");
 });
 
-test("WP-SUPERAGENT-CC §21 /api/agent/start: tylko sesja dnia Superagenta na tym Macu; obca tura, wpis z zewnątrz, zdalny i curl = odmowa bez startu; wynik = sama etykieta", async (t) => {
+test("WP-SUPERAGENT-CC §21 /api/agent/start: tylko otwarta rozmowa superagenta na tym Macu; obca tura, wpis z zewnątrz, zdalny i curl = odmowa bez startu; wynik = sama etykieta", async (t) => {
   const starts: { project: string; engine: string; prompt: string }[] = [];
   let day: string | null = SID;
   let busy = false;
@@ -199,7 +196,7 @@ test("WP-SUPERAGENT-CC §21 /api/agent/start: tylko sesja dnia Superagenta na ty
   busy = true;
   await refused("foreign-turn");
   busy = false;
-  // Inna sesja niż sesja dnia, brak sesji dnia: superagent-only.
+  // Inna sesja niż rozmowa superagenta, brak otwartej rozmowy: superagent-only.
   day = "11111111-1111-4111-8111-111111111111";
   await refused("superagent-only");
   day = null;
@@ -245,17 +242,17 @@ test("nagłówek X-MC-Dock i brak Origin są obowiązkowe; zła metoda i nieznan
 test("change: jedna ramka app.do z całą paczką, wołający z sesji, wynik i undo tylko z pól kontraktu", async (t) => {
   const s = await serve(t);
   s.app.replies["app.do"] = [{ ok: true, value: { result: "applied", results: [
-    { key: "notch.sound", result: "applied", undo: "modularos set notch.sound=on" },
-    { key: "notch.dots", result: "applied", undo: "modularos set notch.dots=auto" },
-    { key: "remote.access", result: "applied", undo: "modularos set remote.access=on" },
+    { key: "notch.sound", result: "applied", undo: "modularos-app set notch.sound=on" },
+    { key: "notch.dots", result: "applied", undo: "modularos-app set notch.dots=auto" },
+    { key: "remote.access", result: "applied", undo: "modularos-app set remote.access=on" },
   ], extra: "x" } as never }];
   const r = await s.post("/api/agent/change", { changes: [{ key: "notch.sound", value: "off" }, { key: "notch.dots", value: "projects" }] });
   assert.equal(r.status, 200);
   assert.deepEqual(Object.keys(r.body).sort(), ["id", "result", "results"]);
   assert.equal(r.body.result, "applied");
   assert.deepEqual(r.body.results, [
-    { key: "notch.sound", result: "applied", undo: "modularos set notch.sound=on" },
-    { key: "notch.dots", result: "applied", undo: "modularos set notch.dots=auto" },
+    { key: "notch.sound", result: "applied", undo: "modularos-app set notch.sound=on" },
+    { key: "notch.dots", result: "applied", undo: "modularos-app set notch.dots=auto" },
   ], "klucz spoza paczki odpada");
   assert.equal(s.app.calls.length, 1);
   const a = s.app.calls[0];
@@ -452,7 +449,7 @@ test("show: ekran z listy, wynik tylko z listy, powód spoza listy = failed, lim
   // Odmowa z aplikacji (okno otwarte przed chwilą) jest bez znacznika limitu usługi.
   const s2 = await serve(t);
   s2.app.replies["app.show"] = [{ ok: true, value: { result: "declined", reason: "cooling-down" } }];
-  const app = await s2.post("/api/agent/show", { screen: "past-prompts" });
+  const app = await s2.post("/api/agent/show", { screen: "agents" });
   assert.deepEqual([app.status, app.body.error, "limit" in app.body], [409, "cooling-down", false]);
   assert.deepEqual(s.app.calls[0].args, { screen: "notch", from: { sid8: "abcdef12", agent: "claude", folder: "my-project" } });
 });
@@ -694,8 +691,6 @@ test("zgodność: aplikacja sprzed kluczy środowiska — status i list działaj
   assert.deepEqual([mixed.status, mixed.body.values], [200, { "notch.sound": "on" }]);
   const only = await s2.get("/api/agent/state?keys=mac.claude-code,multiplayer.tailscale");
   assert.deepEqual([only.status, only.body.error], [503, "old-app"]);
-  const set = await s2.post("/api/agent/change", { changes: [{ key: "ask.uninstall", value: "run" }] });
-  assert.deepEqual([set.status, set.body.error], [503, "old-app"]);
   for (const screen of ["tailscale", "add-folder"]) {
     const shown = await s2.post("/api/agent/show", { screen });
     assert.deepEqual([shown.status, shown.body.error], [503, "old-app"], screen);
@@ -766,173 +761,40 @@ test("Tailscale: limit czekania i czas świeżości usługi = te same liczby co 
   assert.equal(Number(fresh![1]) * 1000, TAILSCALE_APP_FRESH_MS);
 });
 
-// ── Etap 4: /ask z terminala ────────────────────────────────────────────────────────────────
+// ── Sesja Codexa, z której woła polecenie: widać ją po `modularos-app start` (tylko rozmowa superagenta) ──
 
-/** Atrapa strony Multiplayer: zapisuje sesję i tekst, odpowiada kodami. */
-function fakeBridge() {
-  const seen: { how: string; sid: string; taken?: TakenAsk; person?: string; text?: string }[] = [];
-  const b: AgentAskBridge = {
-    people: async () => [{ name: "Sam", state: "connected" }],
-    typed: async (sid, taken): Promise<AskReply> => { seen.push({ how: "typed", sid, taken }); return taken.consent ? { result: "sent", name: "Sam", masked: 0 } : { result: "waiting", name: "Sam" }; },
-    propose: async (sid, person, text): Promise<AskReply> => { seen.push({ how: "agent", sid, person, text }); return { result: "waiting", name: "Sam" }; },
-    position: async () => ({ stage: "sent", name: "Sam", outId: "mpo_x" }),
-    answer: async () => null,
-    detach: async () => "none",
-  };
-  return { b, seen };
-}
-
-const SKILL_HOOK = { session_id: SID, hook_event_name: "PreSkillShellCommand", prompt_id: "p-1", tool_name: "Bash",
-  tool_input: { command: "~/.local/bin/modularos ask --typed" }, invoked_by: "user", command_name: "ask", command_source: "userSettings" };
-const PROMPT = { session_id: SID, hook_event_name: "UserPromptSubmit", prompt_id: "p-1", prompt: "/ask Sam which port?", cwd: "/w", transcript_path: "/t.jsonl" };
 const HOOK_H = { "X-MC-Dock": "1", "Content-Type": "application/json" };
-const ASK_H = { ...HOOK_H, "X-MC-Ask": "1" };
+const STARTED = { result: "started", label: "Landing" };
+const dayIs = (sid: string) => ({ superagentSid: () => sid, startAgent: async () => ({ ok: true as const, label: "Landing" }) });
 
-test("/ask: macOS ukrywa środowisko powłoki, jeden trwający prompt może złożyć prośbę do zatwierdzenia", async t => {
+test("sesja Codexa: macOS ukrywa środowisko powłoki, wołającego wskazuje jeden trwający prompt", async t => {
   const other = "019a3333-1111-7222-8333-000000000003";
   const codex = { hooks: new HookPids(), thread: SID, hiddenShell: true };
   codex.hooks.note(520, SID, Date.now() - 3_000, "codex", "UserPromptSubmit");
-  const f = fakeBridge();
-  const s = await serve(t, { askBridge: () => f.b, codex });
+  const s = await serve(t, { ...dayIs(SID), codex });
   s.on.client = 522;
-  const submit = () => s.post("/api/agent/ask", { to: "Sam", text: "Which port?" });
-  assert.deepEqual((await submit()).body, { result: "waiting", name: "Sam" });
+  const submit = () => s.post("/api/agent/start", { project: "Landing", prompt: "fix the totals" });
+  assert.deepEqual((await submit()).body, STARTED);
   codex.hooks.note(520, other, Date.now() - 500, "codex", "UserPromptSubmit");
   assert.equal((await submit()).body.error, "unknown-caller");
   codex.thread = other;
   assert.equal((await submit()).body.error, "unknown-caller");
-  assert.deepEqual(f.seen.map(x => x.sid), [SID]);
 });
 
-test("/ask: app-server wybiera wątek wołającej powłoki, obcy nagłówek nie wybierze sesji ani nie ominie R5", async t => {
+test("sesja Codexa: app-server wybiera wątek wołającej powłoki, obcy nagłówek nie wybierze sesji ani nie ominie R5", async t => {
   const other = "019a3333-1111-7222-8333-000000000003";
   const codex = { hooks: new HookPids(), thread: SID };
   codex.hooks.note(520, SID, Date.now() - 3_000, "codex");
   codex.hooks.note(520, other, Date.now() - 500, "codex");
-  const f = fakeBridge();
-  const s = await serve(t, { askBridge: () => f.b, codex });
+  const s = await serve(t, { ...dayIs(SID), codex });
   s.on.client = 522;
-  const submit = () => s.post("/api/agent/ask", { to: "Sam", text: "Which port?" }, { ...HOOK_H, "X-Codex-Thread-Id": other });
-  assert.deepEqual((await submit()).body, { result: "waiting", name: "Sam" });
-  assert.deepEqual(f.seen.map(x => x.sid), [SID]);
+  const submit = () => s.post("/api/agent/start", { project: "Landing", prompt: "fix the totals" }, { ...HOOK_H, "X-Codex-Thread-Id": other });
+  assert.deepEqual((await submit()).body, STARTED);
   codex.thread = "";
   assert.equal((await submit()).body.error, "unknown-caller");
   codex.thread = other;
   s.turns.markInput(SID);
   assert.equal((await submit()).body.error, "foreign-turn");
-  assert.equal(f.seen.length, 1);
-});
-
-test("/ask: tekst z UserPromptSubmit i zgoda z PreSkillShellCommand tylko z procesu Claude'a tej sesji; polecenie pod Claude'em ich nie podrobi", async (t) => {
-  const f = fakeBridge();
-  const s = await serve(t, { askBridge: () => f.b });
-  const at = Date.now() + 600_000;
-  s.turns.vouch(SID, at);
-  s.turns.onPrompt(SID, at);
-  // Hook /ask/typed: bez X-MC-Ask 403; z nim zawsze 200 {} (nigdy nie blokuje polecenia).
-  s.on.client = 200;
-  assert.equal((await fetch(`${s.base}/ask/typed`, { method: "POST", headers: HOOK_H, body: JSON.stringify(SKILL_HOOK) })).status, 403);
-  // T1 i T2 z procesu Claude'a (pid 200), T3 z polecenia pod nim (pid 202, sesja z werdyktu).
-  await s.post("/hook/observe", PROMPT, HOOK_H);
-  const g = await s.post("/ask/typed", SKILL_HOOK, ASK_H);
-  assert.deepEqual([g.status, g.body], [200, {}]);
-  s.on.client = 202;
-  const r = await s.post("/api/agent/ask", { typed: true });
-  assert.deepEqual([r.status, r.body], [200, { result: "sent", name: "Sam", masked: 0 }]);
-  assert.deepEqual(f.seen.at(-1), { how: "typed", sid: SID, taken: { text: "Sam which port?", consent: true } });
-  assert.deepEqual((await s.post("/api/agent/ask", { typed: true })).body, { result: "none" }, "zgoda i tekst zużyte");
-  // Ten sam ciąg zdarzeń wysłany przez polecenie spod Claude'a (pid 202): tekst bez zgody (czeka na Send).
-  await s.post("/hook/observe", PROMPT, HOOK_H);
-  await s.post("/ask/typed", SKILL_HOOK, ASK_H);
-  assert.deepEqual((await s.post("/api/agent/ask", { typed: true })).body, { result: "waiting", name: "Sam" }, "podrobiony prompt: najwyżej prośba czekająca na Send");
-  assert.equal(f.seen.at(-1)?.taken?.consent, false);
-  s.on.client = 200;
-  await s.post("/hook/observe", PROMPT, HOOK_H);
-  s.on.client = 202;
-  await s.post("/ask/typed", SKILL_HOOK, ASK_H);
-  const forged = await s.post("/api/agent/ask", { typed: true });
-  assert.deepEqual(forged.body, { result: "waiting", name: "Sam" });
-  assert.equal(f.seen.at(-1)?.taken?.consent, false, "zgoda z procesu spoza Claude'a się nie liczy");
-  assert.equal(s.app.calls.length, 0, "żadnej ramki do aplikacji");
-});
-
-test("/ask: werdykt R1–R5 na trasach ask; przełącznik zmian (R6) ich nie dotyczy; człowiek w Terminalu tylko people", async (t) => {
-  const f = fakeBridge();
-  const s = await serve(t, { askBridge: () => f.b });
-  s.on.switch = false;
-  const at = Date.now() + 600_000;
-  s.turns.vouch(SID, at);
-  s.turns.onPrompt(SID, at);
-  s.on.client = 202;
-  assert.deepEqual((await s.get("/api/agent/people")).body, { result: "people", people: [{ name: "Sam", state: "connected" }] });
-  const a = await s.post("/api/agent/ask", { to: "Sam", text: "Which port?" });
-  assert.deepEqual(a.body, { result: "waiting", name: "Sam" });
-  assert.deepEqual(f.seen.at(-1), { how: "agent", sid: SID, person: "Sam", text: "Which port?" });
-  assert.equal((await s.post("/api/agent/ask", { to: "Sam", text: "x", sid: "other" })).status, 400, "sesji nie podaje ciało");
-  for (const [client, error] of [["remote", "remote"], ["lsof-fails", "unknown-caller"], [203, "use-command"], [912, "service-spawned"]] as const) {
-    s.on.client = client;
-    for (const call of [() => s.get("/api/agent/people"), () => s.post("/api/agent/ask", { typed: true }), () => s.get("/api/agent/ask/wait")]) {
-      const r = await call();
-      assert.deepEqual([r.status, r.body.error], [403, error], `${client}`);
-    }
-  }
-  s.on.client = 202;
-  s.turns.markInput(SID);
-  assert.equal((await s.post("/api/agent/ask", { typed: true })).body.error, "foreign-turn");
-  s.on.client = 110;
-  assert.equal((await s.get("/api/agent/people")).status, 200);
-  const human = await s.post("/api/agent/ask", { typed: true });
-  assert.deepEqual([human.status, human.body.error], [403, "no-session"]);
-});
-
-test("/ask: wysyłka z zewnątrz do sesji w toku (telefon, inny Mac) = bez zgody", async (t) => {
-  const f = fakeBridge();
-  let busy = false;
-  const s = await serve(t, { askBridge: () => f.b, inputBusy: () => busy });
-  const at = Date.now() + 600_000;
-  s.turns.vouch(SID, at);
-  s.turns.onPrompt(SID, at);
-  for (const when of ["T1", "T2", "T3"] as const) {
-    s.on.client = 200;
-    busy = when === "T1";
-    await s.post("/hook/observe", PROMPT, HOOK_H);
-    busy = when === "T2";
-    await s.post("/ask/typed", SKILL_HOOK, ASK_H);
-    busy = when === "T3";
-    s.on.client = 202;
-    await s.post("/api/agent/ask", { typed: true });
-    assert.equal(f.seen.at(-1)?.taken?.consent, false, when);
-  }
-  busy = false;
-});
-
-test("/ask bez Multiplayer: people i ask mówią off", async (t) => {
-  const s = await serve(t);
-  const at = Date.now() + 600_000;
-  s.turns.vouch(SID, at);
-  s.turns.onPrompt(SID, at);
-  s.on.client = 202;
-  assert.deepEqual((await s.get("/api/agent/people")).body, { result: "off" });
-  assert.deepEqual((await s.post("/api/agent/ask", { typed: true })).body, { result: "refused", code: "off" });
-});
-
-test("WP-SUPERAGENT-CC §4.5: /hook/superagent-prompt — bez nagłówków 403; UserPromptSubmit z gotową odpowiedzią = jedna stała linia w additionalContext; inne zdarzenie i błąd strony = {}", async (t) => {
-  const f = fakeBridge();
-  const notes: string[] = [];
-  let note: string | null = "modularOS: Sam answered your question (A1). Run: modularos ask --wait";
-  f.b.promptNote = async (sid) => { notes.push(sid); return note; };
-  const s = await serve(t, { askBridge: () => f.b });
-  assert.equal((await fetch(`${s.base}/hook/superagent-prompt`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(PROMPT) })).status, 403);
-  const r = await s.post("/hook/superagent-prompt", PROMPT, HOOK_H);
-  assert.deepEqual([r.status, r.body], [200, { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: note } }]);
-  assert.deepEqual(notes, [SID]);
-  note = null;
-  assert.deepEqual((await s.post("/hook/superagent-prompt", PROMPT, HOOK_H)).body, {});
-  assert.deepEqual((await s.post("/hook/superagent-prompt", { ...PROMPT, hook_event_name: "Stop" }, HOOK_H)).body, {});
-  assert.equal(notes.length, 2, "only UserPromptSubmit asks the page");
-  f.b.promptNote = async () => { throw new Error("down"); };
-  assert.deepEqual((await s.post("/hook/superagent-prompt", PROMPT, HOOK_H)).body, {});
-  assert.equal(JSON.stringify(PROMPT).includes("A1"), false);
 });
 
 test("WP-SUPERAGENT-CC §21: dawna trasa /hook/superagent-stop (Prepare usunięte) — strażnik jak /hook/superagent-prompt (403), każde ciało = 200 {} bez `decision`", async (t) => {
@@ -958,64 +820,16 @@ test("WP-SUPERAGENT-CC §21: dawna trasa /hook/superagent-stop (Prepare usunięt
   }
 });
 
-test("WP-SUPERAGENT-CC §10.1: /api/superagent/session — usługa tylko rozdziela: bez haka P3 501; bez nagłówka, z innego źródła, POST bez JSON, agent, nieustalony i zdalny = 403 bez wołania haka; człowiek tutaj dostaje odpowiedź haka", async (t) => {
-  const route = "/api/superagent/session";
-  const start = async (peer: PeerInfo["kind"] | PeerInfo, withHook = true) => {
-    const calls: { method: string; body: unknown; peer: PeerInfo | null }[] = [];
-    const hooks: DockServerHooks = {
-      listAgents: () => [], focusAgent: () => "gone", master: () => ({ judge: false, nudges: false }),
-      setMaster: async () => ({ judge: false, nudges: false }), nudgeAction: () => false, sessions: new SessionStore(),
-      ...(withHook ? { superagentSession: async (r: { method: "GET" | "POST"; body: unknown; peer: PeerInfo | null }) => { calls.push(r); return { status: 200, body: { ok: true, result: "focused" } }; } } : {}),
-    };
-    const server = await startDockServer(0, hooks, { peerGuard: PeerGuard.fixed(peer) });
-    t.after(() => server.close());
-    const base = `http://127.0.0.1:${server.port}${route}`;
-    const call = async (method: "GET" | "POST", headers: Record<string, string>, body?: string) => {
-      const r = await fetch(base, { method, headers, ...(body !== undefined ? { body } : {}) });
-      const text = await r.text();
-      let parsed: unknown = text;
-      try { parsed = JSON.parse(text); } catch { /* a plain 403 before routing */ }
-      return { status: r.status, body: parsed };
-    };
-    return { calls, call, base };
-  };
-  const JSON_H = { "X-MC-Dock": "1", "Content-Type": "application/json" };
-  const none = await start("human", false);
-  assert.deepEqual(await none.call("POST", JSON_H, "{}"), { status: 501, body: { ok: false, error: "superagent-session-unavailable" } });
-
-  const human = await start("human");
-  for (const [label, method, headers, body] of [
-    ["bez X-MC-Dock", "POST", { "Content-Type": "application/json" }, "{}"],
-    ["inne źródło", "POST", { ...JSON_H, Origin: "https://example.com" }, "{}"],
-    ["POST bez JSON", "POST", { "X-MC-Dock": "1", "Content-Type": "text/plain" }, "{}"],
-    ["GET bez X-MC-Dock", "GET", {}, undefined],
-  ] as const) {
-    const r = await human.call(method, headers as Record<string, string>, body);
-    // 403: the route's own refusal, or the server's plain one before any route (another origin).
-    assert.equal(r.status, 403, label);
-    assert.ok(r.body === "Forbidden" || JSON.stringify(r.body) === JSON.stringify({ ok: false, error: "peer-unknown" }), `${label}: ${JSON.stringify(r.body)}`);
+test("3.0: rozmowy superagenta przez usługę nie ma (404 także dla człowieka); hooki sesji sprzed aktualizacji dostają `{}`", async (t) => {
+  const server = await startDockServer(0, { listAgents: () => [], focusAgent: () => "gone", master: () => ({ judge: false, nudges: false }),
+    setMaster: async () => ({ judge: false, nudges: false }), nudgeAction: () => false }, { peerGuard: PeerGuard.fixed("human") });
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.port}`, headers = { "X-MC-Dock": "1", "Content-Type": "application/json" };
+  for (const route of ["/api/superagent/session", "/api/onboarding", "/api/glauka/advisors", "/api/glauka/prompts", "/api/glauka/recent", "/api/glauka/vault", "/api/glauka/work"]) {
+    assert.equal((await fetch(base + route, { method: "POST", headers, body: "{}" })).status, 404, route);
   }
-  assert.equal(human.calls.length, 0, "żadna odmowa nie woła haka");
-  assert.deepEqual(await human.call("POST", JSON_H, JSON.stringify({ from: "menu" })), { status: 200, body: { ok: true, result: "focused" } });
-  assert.deepEqual(await human.call("GET", { "X-MC-Dock": "1" }), { status: 200, body: { ok: true, result: "focused" } });
-  // §16.3: the board page's owl (its own origin) writes and reads like the app
-  const own = new URL(human.base).origin;
-  assert.deepEqual(await human.call("POST", { ...JSON_H, Origin: own }, JSON.stringify({ from: "owl", text: "hi" })), { status: 200, body: { ok: true, result: "focused" } });
-  assert.deepEqual(await human.call("GET", { "X-MC-Dock": "1", Origin: own }), { status: 200, body: { ok: true, result: "focused" } });
-  assert.deepEqual(human.calls.map((c) => [c.method, c.body, c.peer?.kind]), [["POST", { from: "menu" }, "human"], ["GET", null, "human"],
-    ["POST", { from: "owl", text: "hi" }, "human"], ["GET", null, "human"]]);
-
-  for (const peer of [
-    { pid: 4242, kind: "agent", agent: "claude", agentSid: null, chain: [4242, 1] } as PeerInfo,
-    "unknown" as const,
-    { pid: null, kind: "human", remote: { device: "dev_0011223344556677" } } as PeerInfo,
-  ]) {
-    const s = await start(peer);
-    assert.deepEqual(await s.call("POST", JSON_H, JSON.stringify({ from: "menu" })), { status: 403, body: { ok: false, error: "peer-unknown" } }, JSON.stringify(peer));
-    // U-N2 (§16.3): „+”, Look i doradca też tylko od pewnego człowieka na tym Macu
-    for (const body of [{ from: "plus", text: "x", project: "p_0123abcd" }, { from: "look", noImage: true }, { from: "advisor", text: "x" }, { from: "owl", text: "x" }]) {
-      assert.deepEqual(await s.call("POST", JSON_H, JSON.stringify(body)), { status: 403, body: { ok: false, error: "peer-unknown" } }, `${body.from} ${JSON.stringify(peer)}`);
-    }
-    assert.equal(s.calls.length, 0, "agent, nieustalony i zdalny nie sterują sesją");
+  for (const route of ["/hook/superagent-prompt", "/hook/superagent-stop"]) {
+    const r = await fetch(base + route, { method: "POST", headers, body: JSON.stringify({ session_id: "x" }) });
+    assert.deepEqual([r.status, await r.json()], [200, {}], route);
   }
 });

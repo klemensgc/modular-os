@@ -1,5 +1,5 @@
 // Tryb dopasowania wcięcia „Customize your notch” (WP-NOTCH-DOPASOWANIE §8, decyzja 6a): bez osobnego
-// okna. „Customize notch…” (menu sygnetu, krok „Get started”, „What's new”, Settings › Notch) włącza tryb na PRAWDZIWYM
+// okna. „Customize notch…” (menu sygnetu, Settings › Notch) włącza tryb na PRAWDZIWYM
 // wcięciu: wcięcie rozwija się i pokazuje sesje przykładowe (`CustomizeNotchDemo`, ta sama logika i te same wiersze co
 // sesje usługi, z cichym podpisem „Sample sessions”), a obok niego (domyślnie po prawej, góra na górze skorupy, po
 // lewej, gdy po prawej brak miejsca; zawsze w `visibleFrame`) stoi panel z pytaniami. Zmiana odpowiedzi idzie od razu
@@ -21,8 +21,10 @@ final class CustomizeNotchModel: ObservableObject {
   @Published private(set) var layout: NotchLayout { didSet { changed() } }
   @Published private(set) var state: CustomizeState { didSet { if state != oldValue { changed() } } }
   @Published private(set) var visibility: NotchMenu?
-  /// Stan z geometrii widżetu. Bez fizycznego wcięcia i podczas onboardingu pomijamy przełącznik.
+  /// Stan z geometrii widżetu. Bez fizycznego wcięcia pomijamy przełącznik.
   @Published var fitToNotch: Bool?
+  /// „Black notch” (2.14.3): stan z geometrii widżetu tylko na ekranie bez fizycznego wcięcia; inaczej nil (przełącznika nie ma). Nigdy razem z `fitToNotch`.
+  @Published var blackNotch: Bool?
   /// Prawdziwe sesje czekające na człowieka (pytanie, zgoda, błąd) w czasie trybu; ustawia kontroler wcięcia.
   @Published var waiting = 0
   let store: NotchLayoutStore
@@ -31,10 +33,8 @@ final class CustomizeNotchModel: ObservableObject {
   /// Sekcja „Visible in the notch” (nil = bez Multiplayera albo bez par); przy budowie czyści martwe wpisy ukrycia.
   var buildVisibility: () -> NotchMenu? = { nil }
   var toggleVisible: (NotchMenuItem.Target) -> Void = { NotchVisibilityStore.shared.toggle($0) }
-  /// Koniec trybu („Done” z menu albo ekranu końcowego, „×”).
+  /// Koniec trybu („Done” i „×”).
   var close: () -> Void = {}
-  /// Po „Done” w kroku 4 (lista „Get started” odświeża krok).
-  var onOnboarded: () -> Void = {}
   /// Zmiana tego, co rysuje wcięcie (ustawienia, wskazanie, podgląd, szuflada): kontroler przelicza sesje przykładowe.
   var changed: () -> Void = {}
 
@@ -43,10 +43,10 @@ final class CustomizeNotchModel: ObservableObject {
   private var tick = 0
   private var token: UUID?
 
-  init(mode: CustomizeMode, store: NotchLayoutStore) {
+  init(store: NotchLayoutStore) {
     self.store = store
     layout = store.value
-    state = CustomizeState(mode: mode)
+    state = CustomizeState()
     token = store.observe { [weak self] in
       guard let self, self.layout != self.store.value else { return }
       withAnimation(.easeInOut(duration: CustomizeNotchStyle.rows)) { self.layout = self.store.value }
@@ -55,15 +55,14 @@ final class CustomizeNotchModel: ObservableObject {
 
   deinit { if let token { store.removeObserver(token) } }
 
-  /// Wejście (albo ponowne wejście) w trybie `mode`: sekcja „Visible in the notch” liczona od nowa (z czyszczeniem).
-  func open(_ mode: CustomizeMode) {
-    state.open(mode)
+  /// Wejście (albo ponowne wejście): sekcja „Visible in the notch” liczona od nowa (z czyszczeniem).
+  func open() {
     hovered = [:]
     state.leaveAll()
     refreshVisibility()
   }
 
-  func refreshVisibility() { visibility = state.mode == .full ? buildVisibility() : nil }
+  func refreshVisibility() { visibility = buildVisibility() }
 
   // MARK: odpowiedzi
 
@@ -83,32 +82,6 @@ final class CustomizeNotchModel: ObservableObject {
     guard item.enabled else { return }
     toggleVisible(item.target)
     refreshVisibility()
-  }
-
-  // MARK: stopka i kroki
-
-  func primary() {
-    var effects: [CustomizeState.Effect] = []
-    withAnimation(.easeOut(duration: 0.15)) { effects = state.primaryTap() }
-    hovered = [:]
-    for e in effects {
-      switch e {
-      case .markOnboarded:
-        store.setOnboarded()
-        onOnboarded()
-      case .close: close()
-      }
-    }
-  }
-
-  func back() {
-    withAnimation(.easeOut(duration: 0.15)) { state.back() }
-    hovered = [:]
-  }
-
-  func go(to step: Int) {
-    withAnimation(.easeOut(duration: 0.15)) { state.go(to: step) }
-    hovered = [:]
   }
 
   /// „Others · N” w sesjach przykładowych: szuflada w miejscu (jedyny klik w wierszach przykładowych, który coś robi).
@@ -148,11 +121,11 @@ final class CustomizeNotchModel: ObservableObject {
   /// Ustawienia, które pokazuje wcięcie (z podglądem na próbę).
   var shown: NotchLayout { state.preview(layout) }
   var mark: CustomizeMark? { state.mark(layout) }
-  var link: CustomizeLink? { state.shown(layout) }
+  var link: CustomizeLink? { state.link }
 
-  /// Rozmiar panelu (tryb, sekcja „Visible in the notch”, linia czekających).
+  /// Rozmiar panelu (sekcja „Visible in the notch”, linia czekających).
   var panelSize: CGSize {
-    CustomizeNotchLayout.panelSize(mode: state.mode, visible: CustomizeNotchView.visibleHeight(visibility),
+    CustomizeNotchLayout.panelSize(visible: CustomizeNotchView.visibleHeight(visibility),
                                    waiting: CustomizeNotchCopy.waiting(waiting) != nil)
   }
 }
@@ -176,7 +149,7 @@ final class CustomizeNotchMode {
   static var widget: () -> WidgetController = { .shared }
   /// Panel na ekranie (w testach false: nic się nie pokazuje).
   static var showsPanel = !TestRun.isActive
-  /// Widget wyłączony w Ustawieniach albo przed końcem onboardingu: start na czas trybu (jak „Show me in the notch”).
+  /// Widget wyłączony w Ustawieniach start na czas trybu (jak „Show me in the notch”).
   static var startWidget: (WidgetController) -> Void = { $0.start(port: { AppConfig.paths.port }) }
   /// Po trybie: widget zostaje tylko, gdy ustawienia go chcą (nil = brak okablowania, zostaje).
   static var widgetWanted: () -> Bool? = { DesktopWiring.shared.applier?.widgetIsOn }
@@ -193,14 +166,13 @@ final class CustomizeNotchMode {
   private var shell: (frame: CGRect, visible: CGRect)?
   private var subs: [AnyCancellable] = []
 
-  /// Włącza tryb w trybie panelu `mode` (już włączony: przełącza tryb panelu). Wyłącznie po kliknięciu człowieka.
+  /// Włącza tryb (już włączony: odświeża panel). Wyłącznie po kliknięciu człowieka.
   /// false = brak ekranu dla wcięcia (nic się nie zmienia).
   @discardableResult
-  static func show(_ mode: CustomizeMode) -> Bool {
+  static func show() -> Bool {
     if let c = current {
-      c.model.open(mode)
+      c.model.open()
       c.fit()
-      log("notch.customize mode=\(mode.rawValue)")
       return true
     }
     let w = widget()
@@ -209,14 +181,12 @@ final class CustomizeNotchMode {
       startWidget(w)
       startedHere = true
     }
-    let model = CustomizeNotchModel(mode: mode, store: store)
+    let model = CustomizeNotchModel(store: store)
     let c = CustomizeNotchMode(model: model, widget: w)
     c.startedHere = startedHere
     model.buildVisibility = { Self.visibility() }
     model.close = { Self.end() }
-    // Krok „Customize your notch” w otwartym „Get started” staje się zrobiony od razu po „Done”.
-    model.onOnboarded = { HubWindow.openController?.serviceChanged() }
-    model.open(mode)
+    model.open()
     w.onCustomizeShell = { [weak c] frame, visible in c?.follow(frame, visible) }
     w.onCustomizeLost = { Self.end() }
     current = c
@@ -229,7 +199,7 @@ final class CustomizeNotchMode {
       return false
     }
     c.subs.append(model.objectWillChange.sink { [weak c] in DispatchQueue.main.async { c?.fit() } })
-    log("notch.customize on mode=\(mode.rawValue)")
+    log("notch.customize on")
     return true
   }
 
@@ -278,15 +248,15 @@ final class CustomizeNotchMode {
     }
   }
 
-  /// Sekcja „Visible in the notch” (dawne podmenu w menu ikony, §8.4): sowa People przy parze z osobą i Twoje aktywne
-  /// Maki (z odczytu znaków, a przy wyłączonym dodatku Other Macs z listy par). Bez Multiplayera i bez par nil. Przy
+  /// Sekcja „Visible in the notch” (dawne podmenu w menu ikony, §8.4): Twoje aktywne
+  /// Maki (z odczytu znaków, a przy wyłączonym dodatku Other Macs z listy par). Bez par nil. Przy
   /// każdym wejściu w tryb z menu `build` czyści wpisy ukrycia par, których już nie ma.
   static func visibility() -> NotchMenu? {
     guard OwnDraftStore.multiplayerOn() else { return nil }
     let s = RightSurfaceStore.shared
     return NotchMenu.build(multiplayerOn: true, macsPlugin: s.band.macsPlugin,
                            bandMacs: s.band.band.macs.map { NotchMenu.Mac(peerId: $0.peerId, name: $0.name) },
-                           peers: s.peopleModel.peers, intents: s.peopleModel.intents, people: s.peopleModel.hasPair,
+                           peers: nil,
                            store: NotchVisibilityStore.shared)
   }
 }

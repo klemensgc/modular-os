@@ -214,7 +214,7 @@ eng config set vault.path "~/Vaults/Moj Vault" 2>/dev/null
 eq "config get vault.path (~ rozwinięte)" "$(eng config get vault.path)" "$SB/home/Vaults/Moj Vault"
 st obsidian_running
 jrun vault-obsidian-otwarty 10 fix vault --json
-has "Obsidian otwarty: prośba o zamknięcie" "$(cat "$OUT")" '"for":"click","hint":"Quit Obsidian, then press Fix again."'
+has "Obsidian otwarty: prośba o zamknięcie" "$(cat "$OUT")" '"for":"click","hint":"Quit Obsidian, then try again."'
 unst obsidian_running
 jrun fix-vault 0 fix vault --json
 has "vault: zarejestruj-vault.sh wywołany" "$(calls)" "CHANGE zarejestruj-vault.sh --vault $SB/home/Vaults/Moj Vault"
@@ -302,15 +302,15 @@ has "run: zdanie o haśle" "$R1" "macOS asks for your Mac password. Nothing show
 has "run: Enter albo Ctrl-C" "$R1" "Press Enter to start, or Ctrl-C to stop."
 has "run: polecenie pokazane przed uruchomieniem" "$R1" '  $ HOMEBREW_NO_ANALYTICS=1 brew install python node git ripgrep gh jq uv wget'
 has "run: jedno zakończenie" "$R1" "modularOS is open. Look at the top of your screen."
-has "run: co dalej (Connect)" "$R1" "Next: modularOS shows “Connect your agents”. One click, and your agents appear at the notch."
-has "run: Set Up po Connect" "$R1" "After that, Set Up offers Glauka, your advisors and more. Every step can be skipped."
-has "run: droga do Set Up" "$R1" "You can add them later in modularOS: menu bar › Set Up…"
+has "run: co dalej (Connect)" "$R1" "Next: at the top of the screen, click “Connect Claude Code and Codex”. Your agents then show up there as dots."
+has "run: Superagent po Connect" "$R1" "To ask your team from Claude Code or Codex, click Install next to Superagent in Settings › General."
+hasnt "run: bez usuniętego okna Set Up" "$R1" "Set Up…"
 hasnt "run: bez starej nazwy kreatora" "$R1" "Set Up This Mac"
 has "run: co zainstalowano" "$R1" "Installed or updated: Apple developer tools, Homebrew"
 eq "run: jedno zakończenie (raz)" "$(grep -c 'Look at the top of your screen' "$SB/run.txt")" "1"
 hasnt "run: bez zdań o przycisku Fix" "$R1" "press Fix"
 hasnt "run: bez starego zakończenia" "$R1" "modularOS will now ask what it may do"
-has "Obsidian poza pierwszym przebiegiem, z drogą" "$R1" "Not part of this setup: Obsidian and a vault. You can add them later in modularOS: menu bar › Set Up…"
+has "Obsidian poza pierwszym przebiegiem, z drogą" "$R1" "Not part of this setup: Obsidian and a vault. To add them later, see Obsidian in INSTALL.md."
 hasnt "żaden krok Obsidiana w planie" "$R1" "brew install --cask obsidian"
 has "run: otwiera aplikację" "$(calls)" "CHANGE open $SB/root/Applications/moduleONE.app"
 hasnt "run: open bez zmiennych agenta" "$(calls)" "open-env-agent"
@@ -1080,7 +1080,7 @@ out=$(eng run --dry-run < /dev/null 2>&1); rc=$?
 eq "sam Codex na sucho: kod 0" "$rc" "0"
 hasnt "sam Codex na sucho: bez instalatora Claude Code" "$out" "claude.ai/install.sh"
 hasnt "sam Codex na sucho: Claude nie na liście pominiętych" "$out" "(skipped:"
-has "sam Codex na sucho: zdanie pod planem" "$out" "Not part of this setup: Claude Code. Glauka, notes and advisors need it. You can add it later in modularOS: menu bar › Set Up…"
+has "sam Codex na sucho: zdanie pod planem" "$out" "Not part of this setup: Claude Code. modularOS works with the Codex on this Mac."
 has "zdanie wstępne bez wymuszonego Claude Code" "$out" "Claude Code is added only if no coding agent is on this Mac."
 eq "sam Codex na sucho: zero zmian" "$(changes)" "0"
 printf '\n' | eng run --phase bootstrap > "$SB/ag-codex.txt" 2>&1; rc=$?
@@ -1090,7 +1090,7 @@ hasnt "sam Codex: wywołania bez instalatora Claude Code" "$(calls)" "claude.ai/
 hasnt "sam Codex: wywołania bez claude auth login" "$(calls)" "claude auth login"
 has "sam Codex: aplikacja otwarta" "$(calls)" "CHANGE open $SB/root/Applications/moduleONE.app"
 hasnt "sam Codex: koniec bez „turned them off”" "$A" "Skipped, because you turned them off"
-has "sam Codex: koniec mówi, co wymaga Claude Code" "$A" "After that, Set Up offers more. Glauka and advisors need Claude Code; every step can be skipped."
+has "sam Codex: koniec mówi, co dalej" "$A" "click “Connect Claude Code and Codex”"
 jrun ag-codex-zgody2 0 consent list --json
 has "sam Codex: t.claude niezapisana przez instalator" "$(grep '"id":"t.claude"' "$OUT")" '"source":""'
 jrun ag-codex-po 0 check --json --phase bootstrap
@@ -1109,7 +1109,7 @@ P=$(plan_ids "$OUT")
 hasnt "oba: plan bez kroku claude" " $P" " claude "
 hasnt "oba: plan bez claude-login" "$P" "claude-login"
 eq "oba: claude = ok" "$(step_state "$OUT" claude)" "ok"
-has "oba: wiersz logowania mówi, co go potrzebuje" "$(grep '"id":"claude-login"' "$OUT")" "Not signed in. Glauka, notes and advisors need it: run claude and sign in."
+has "oba: wiersz logowania mówi, co go potrzebuje" "$(grep '"id":"claude-login"' "$OUT")" "Not signed in. modularOS works with Codex alone; to use Claude Code too, run claude and sign in."
 out=$(eng run --dry-run < /dev/null 2>&1)
 hasnt "oba na sucho: bez zdania o braku Claude Code" "$out" "Not part of this setup: Claude Code."
 hasnt "oba na sucho: logowanie nie na liście pominiętych" "$out" "(skipped:"
@@ -1140,14 +1140,14 @@ has "stary Claude przy Codexie: prawdziwy stan i dopisek" "$(grep '"ev":"step","
 hasnt "stary Claude przy Codexie: nie „Not needed”" "$(grep '"ev":"step","id":"claude"' "$OUT")" "Not needed"
 P=$(plan_ids "$OUT")
 hasnt "stary Claude przy Codexie: plan bez kroku claude" " $P" " claude "
-has "stary Claude przy Codexie: logowanie mówi, co go potrzebuje" "$(grep '"id":"claude-login"' "$OUT")" "Not signed in. Glauka, notes and advisors need it: run claude and sign in."
+has "stary Claude przy Codexie: logowanie mówi, co go potrzebuje" "$(grep '"id":"claude-login"' "$OUT")" "Not signed in. modularOS works with Codex alone; to use Claude Code too, run claude and sign in."
 hasnt "stary Claude przy Codexie: logowanie nie „Not needed”" "$(grep '"id":"claude-login"' "$OUT")" "Not needed"
 jrun ag-stary-only 0 plan --json --phase bootstrap --only claude
 has "stary Claude przy Codexie: --only claude pokazuje polecenie aktualizacji" "$(plan_ids "$OUT")" "claude"
 out=$(eng run --dry-run < /dev/null 2>&1); rc=$?
 eq "stary Claude przy Codexie na sucho: kod 0" "$rc" "0"
 has "stary Claude przy Codexie na sucho: wiersz z prawdziwym stanem" "$out" "Version 2.0.1 is too old; 2.1.303 or newer is needed. Optional: Codex is on this Mac."
-has "stary Claude przy Codexie na sucho: zdanie o opcjonalnej aktualizacji" "$out" "Not part of this setup: updating Claude Code. Glauka, notes and advisors need it. You can do it later in modularOS: menu bar › Set Up…"
+has "stary Claude przy Codexie na sucho: zdanie o opcjonalnej aktualizacji" "$out" "Not part of this setup: updating Claude Code. modularOS works with the Codex on this Mac."
 hasnt "stary Claude przy Codexie na sucho: nie na liście pominiętych" "$out" "(skipped:"
 hasnt "stary Claude przy Codexie na sucho: bez zdania o braku Claude Code" "$out" "Not part of this setup: Claude Code."
 printf '\n' | eng run --phase bootstrap > "$SB/ag-stary.txt" 2>&1; rc=$?
@@ -1227,7 +1227,7 @@ has "check: zdanie w wierszu, wykonawca human" "$(cat "$OUT")" '"detail":"Instal
 jrun sdk-plan 0 plan --json --only clt
 hasnt "plan: bez instalacji Command Line Tools" "$(cat "$OUT")" '"ev":"cmd"'
 jrun sdk-fix 10 fix clt --json
-has "fix clt: podpowiedź z drogą wyjścia" "$(cat "$OUT")" '"ev":"wait","id":"clt","for":"click","hint":"'"$SDK_DROGA"', then press Fix again."'
+has "fix clt: podpowiedź z drogą wyjścia" "$(cat "$OUT")" '"ev":"wait","id":"clt","for":"click","hint":"'"$SDK_DROGA"', then try again."'
 jrun sdk-app 12 fix app --json
 eq "fix app przy złym SDK: zablokowany, zero zmian" "$(changes)" "0"
 # SDK 26.x jest: krok ok, plan bez zatrzymania (budowa sama je wybierze)
@@ -1245,7 +1245,7 @@ eq "CLT 26: clt ok" "$(step_state "$OUT" clt)" "ok"
 sb_new sdk-swieze; sb_all_consents; sb_sdk 27.2; rm -rf "$SB/root/$CLTD/usr"
 XENV=(MO_SETUP_ASSUME_TTY=1 MO_REPO=demo/modularos)
 jrun sdk-swieze 10 fix clt --json
-has "po instalacji CLT 27: podpowiedź z drogą wyjścia" "$(cat "$OUT")" '"ev":"wait","id":"clt","for":"click","hint":"'"$SDK_DROGA"', then press Fix again."'
+has "po instalacji CLT 27: podpowiedź z drogą wyjścia" "$(cat "$OUT")" '"ev":"wait","id":"clt","for":"click","hint":"'"$SDK_DROGA"', then try again."'
 hasnt "po instalacji CLT 27: nie „check still says”" "$(cat "$OUT")" '"reason":"verify"'
 # zbuduj.sh kończy kodem 4 (SDK) w kroku app → czekanie na człowieka z tą samą drogą wyjścia
 sb_new sdk-zbuduj4; sb_until app; sb_all_consents; st zbuduj_sdk; XENV=(MO_SETUP_ASSUME_TTY=1 MO_REPO=demo/modularos)
@@ -1253,7 +1253,7 @@ jrun sdk-zbuduj4 10 fix app --json
 has "zbuduj.sh kod 4: wait z drogą wyjścia" "$(cat "$OUT")" '"ev":"wait","id":"app","for":"click","hint":"'"$SDK_DROGA"', then try again."'
 out=$(printf '\n' | eng run 2>&1); rc=$?
 eq "zbuduj.sh kod 4 w run: kod 10" "$rc" "10"
-has "zbuduj.sh kod 4 w run: droga wyjścia w Terminalu" "$out" "$SDK_DROGA, then try again."
+has "zbuduj.sh kod 4 w run: droga wyjścia w Terminalu" "$out" "$SDK_DROGA, then press Enter here."
 
 # ─────────────────────────────────────────────────────────
 t_begin "Gotowa aplikacja z obrazu .dmg (MO_SETUP_MODE=app)"

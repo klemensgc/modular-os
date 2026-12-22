@@ -9,7 +9,6 @@ import Testing
 struct NotchServiceRowTests {
   private func state(reachable: Bool) -> SettingsState {
     var s = SettingsState()
-    s.classic = true
     s.customize = CustomizePaneState(available: reachable, setting: .agents, sides: .default, projects: [], followed: 0)
     s.notifications = NotificationsPaneState(rules: nil, reachable: reachable)
     return s

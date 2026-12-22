@@ -43,21 +43,4 @@ import Testing
     if let l { #expect(l.windowX(notchMidX: shell.midX) + l.listX + l.listWidth / 2 == shell.midX) }
     #expect(L.make(shell: shell, cardScene: false, expandedWidth: nil, visible: screen) == nil)
   }
-
-  @Test func dimmedRowKeepsContrast() {
-    let r = GlaukaContrast.ratio(GlaukaContrast.dimmedText, on: GlaukaContrast.cardBackground,
-                                 alpha: GlaukaContrast.dimmedRowOpacity)
-    #expect(r >= GlaukaContrast.minimum, "kontrast \(r)")
-    // dawne krycie 0,55 nie spełniało progu
-    #expect(GlaukaContrast.ratio(GlaukaContrast.dimmedText, on: 0x000000, alpha: 0.55) < 4.5)
-    #expect(abs(GlaukaContrast.ratio(0xFFFFFF, on: 0x000000) - 21) < 0.01)
-  }
-
-  @Test func motionSlidesFromUnderTheFigure() {
-    #expect(GlaukaExtensionMotion.offset(progress: 0, reduceMotion: false) == 12)
-    #expect(GlaukaExtensionMotion.offset(progress: 1, reduceMotion: false) == 0)
-    #expect(GlaukaExtensionMotion.offset(progress: 0, reduceMotion: true) == 0, "Reduce Motion: samo przenikanie")
-    #expect(GlaukaExtensionMotion.opacity(progress: 0) == 0 && GlaukaExtensionMotion.opacity(progress: 2) == 1)
-    #expect(GlaukaExtensionMotion.seconds == 0.18)
-  }
 }

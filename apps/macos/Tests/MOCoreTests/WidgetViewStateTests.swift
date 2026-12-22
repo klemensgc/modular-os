@@ -57,15 +57,15 @@ private func flow(_ m: WidgetModel, fresh: Bool = false) -> AlarmFlow {
     #expect(h.name == "Accessibility tests" && h.status == "Editing dock-page.ts" && !h.label)
     #expect(h.mark == .progress(done: 3, total: 5) && h.fraction == 0.6 && h.hue == .cu && h.corner == "12 MIN")
     #expect(b.divider && b.waiting?.name == "Quarterly deck" && b.waiting?.text == "asks about slide 7")
-    #expect(b.glauka?.text == "Accessibility tests running, 3 of 5." && b.trailing == WidgetTrailing(mic: true))
-    #expect(s.bodyHeight == CGFloat(199 - 32))                                 // Notch-najechanie: skorupa 199 pt
+    #expect(b.glauka?.text == "Accessibility tests running, 3 of 5." && b.trailing.isEmpty)
+    #expect(s.bodyHeight == CGFloat(195 - 32))                                 // Notch-najechanie: skorupa 199 pt
   }
 
   @Test func przypietyPinezkaIOpenBoard() {
     let m = WidgetModel(snapshot: scene())
     let s = WidgetViewState.make(model: m, reason: .pinned, flow: flow(m), link: .up)
-    #expect(s.pinned && s.body?.trailing == WidgetTrailing(openBoard: true, mic: true))
-    #expect(s.bodyHeight == CGFloat(199 - 32))                                 // Notch-przypiety
+    #expect(s.pinned && s.body?.trailing == WidgetTrailing(openBoard: true))
+    #expect(s.bodyHeight == CGFloat(195 - 32))                                 // Notch-przypiety
   }
 
   @Test func bezObserwowanegoBezTarczyIPustegoMiejsca() throws {
@@ -76,7 +76,7 @@ private func flow(_ m: WidgetModel, fresh: Bool = false) -> AlarmFlow {
     let b = try #require(s.body)
     #expect(b.head == nil && !b.divider && b.question == nil)
     #expect(b.glauka?.text == "Quarterly deck needs you.")                     // krótko, z nazwą (WIDGET2)
-    #expect(s.bodyHeight == CGFloat(126 - 32))                                 // Notch-bez-obserwowanego
+    #expect(s.bodyHeight == CGFloat(122 - 32))                                 // Notch-bez-obserwowanego
     #expect(s.left.isEmpty && s.right == [.dot(.amber), .dot(.cu), .dot(.cu), .dot(.cu), .dot(.green)])
   }
 
@@ -116,7 +116,7 @@ private func flow(_ m: WidgetModel, fresh: Bool = false) -> AlarmFlow {
     let b = try #require(s.body)
     #expect(b.head?.mark == .exclamation && b.head?.hue == .red && b.head?.status == "Failed" && b.question == nil)
     #expect(b.glauka?.face == .failure && b.trailing.showLog?.agentId == "acc" && b.trailing.showLog?.alarmKey == "acc@900")
-    #expect(!b.trailing.mic && !b.trailing.speaker)
+    #expect(!b.trailing.speaker)
     #expect(s.left.first == .alarm(key: "acc@900", hue: .red, sending: false))
     #expect(s.bodyHeight == CGFloat(142 - 32))                                 // Notch-porazka
   }
@@ -196,8 +196,6 @@ private func flow(_ m: WidgetModel, fresh: Bool = false) -> AlarmFlow {
 
   @Test func wysokoscBezTarczyIBezGlauki() {
     #expect(WidgetLayout.bodyHeight(WidgetBody(kind: .overview)) == 0)
-    let onlyMic = WidgetBody(kind: .overview, trailing: WidgetTrailing(mic: true))
-    #expect(WidgetLayout.bodyHeight(onlyMic) == CGFloat(6 + 32 + 16))
   }
 }
 
@@ -232,7 +230,7 @@ private let ekran14 = NotchScreenInfo(
     let h = WidgetViewState.make(model: m, reason: .hover, flow: flow(m), link: .up)
     let b = try #require(h.body)
     #expect(b.tabs.map(\.name) == ["Main", "Docs", "Deck"] && b.tabs.last?.dimmed == true)
-    #expect(h.bodyHeight == CGFloat(199 - 32) + WidgetLayout.tabsRow + WidgetLayout.gap)
+    #expect(h.bodyHeight == CGFloat(195 - 32) + WidgetLayout.tabsRow + WidgetLayout.gap)
   }
 
   @Test func kolorTabuWgStanu() {

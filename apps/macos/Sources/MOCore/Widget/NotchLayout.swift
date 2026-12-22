@@ -216,20 +216,16 @@ public struct NotchLayout: Equatable, Sendable, Codable {
 /// Zapis w ustawieniach aplikacji (`UserDefaults`); `storage` nil = tylko w pamięci (testy kontrolera). Wątek główny.
 public final class NotchLayoutStore {
   public static let layoutKey = "notch.layout"
-  public static let onboardedKey = "notch.customize.onboarded"
   public static let shared = NotchLayoutStore(storage: .standard)
 
   private let storage: UserDefaults?
   private var observers: [UUID: () -> Void] = [:]
 
   public private(set) var value: NotchLayout
-  /// Onboarding 4 kroków skończony („Done” w kroku 4).
-  public private(set) var onboarded: Bool
 
   public init(storage: UserDefaults?) {
     self.storage = storage
     value = NotchLayout.decode(storage?.string(forKey: Self.layoutKey))
-    onboarded = storage?.bool(forKey: Self.onboardedKey) ?? false
   }
 
   /// Zmiana stanu (wcięcie przelicza się od razu).
@@ -259,13 +255,6 @@ public final class NotchLayoutStore {
     set(v)
   }
 
-  /// „Reset”: domyślne (nie rusza „Visible in the notch” ani znacznika onboardingu).
+  /// „Reset”: domyślne (nie rusza „Visible in the notch”).
   public func reset() { set(.default) }
-
-  public func setOnboarded(_ on: Bool = true) {
-    guard on != onboarded else { return }
-    onboarded = on
-    storage?.set(on, forKey: Self.onboardedKey)
-    for o in observers.values { o() }
-  }
 }

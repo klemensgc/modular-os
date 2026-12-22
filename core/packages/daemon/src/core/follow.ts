@@ -218,7 +218,7 @@ export function activeFollow(entries: readonly FollowEntry[], liveAgent: (sid: s
   return out;
 }
 
-/** Postęp pozycji przy wcięciu: workflow → fazy („2/4”), lista zadań → pozycje („3/5”). */
+/** Postęp pozycji przy wcięciu: workflow → skończeni z uruchomionych agentów („5/11”, jak w Claude Code; WP-3.0-OBSERWACJA), lista zadań → pozycje („3/5”). */
 export interface FollowProgress { kind: "workflow" | "tasks"; id?: string; label: string | null; fraction: number }
 export interface FollowItem {
   key: string;
@@ -260,11 +260,7 @@ export function workflowProgress(order: readonly DockAgent[]): FollowProgress | 
   for (const a of order) {
     const run = (a.workflows ?? []).find((r) => r && r.state === "running");
     if (!run) continue;
-    const phases = Array.isArray(run.phases) ? run.phases : [];
-    let idx = phases.findIndex((p) => p.running > 0);
-    if (idx < 0) idx = phases.findIndex((p) => p.total === 0 || p.done < p.total);
-    const phase = phases.length ? (idx < 0 ? phases.length : idx + 1) : 0;
-    return { kind: "workflow", id: run.id, label: phases.length ? `${phase}/${phases.length}` : null,
+    return { kind: "workflow", id: run.id, label: run.total > 0 ? `${run.done}/${run.total}` : null,
       fraction: run.total > 0 ? round3(run.done / run.total) : 0 };
   }
   return null;

@@ -33,7 +33,7 @@ import Testing
     #expect(!controller.contains("a.answerVoice = { [weak self] id, _ in"), "id pytania z przycisku nie może przepadać")
     #expect(controller.contains("self.onAnswerMic?(id, rid)"))
     #expect(wiring.contains("WidgetVoice.shared.micClicked(answerTo: id, requestId: rid)"))
-    #expect(voice.contains("func micClicked(answerTo agentId: String?, requestId: String? = nil)"))
+    #expect(voice.contains("func micClicked(answerTo agentId: String, requestId: String? = nil)"))
     #expect(voice.contains("onAnswerText?(t, answerRequestId, text)"), "cel z początku nagrania, z id pytania")
     #expect(wiring.contains("WidgetController.shared.answerText(id, requestId: rid, text)"))
 
@@ -45,7 +45,7 @@ import Testing
   /// Cel ustawiany tylko w spoczynku: klik w trakcie nagrania kończy je, a cel (agent i pytanie) zostaje ten z początku.
   @Test func targetIsSetOnlyWhenTheMicIsIdle() throws {
     let voice = try source("Widget/WidgetVoice.swift")
-    let click = try #require(body(voice, from: "func micClicked(answerTo agentId: String?"))
+    let click = try #require(body(voice, from: "func micClicked(answerTo agentId: String"))
     #expect(click.contains("if mic.state == .idle { answerTarget = agentId; answerRequestId = requestId }"))
   }
 

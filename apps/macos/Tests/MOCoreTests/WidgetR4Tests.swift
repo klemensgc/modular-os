@@ -44,10 +44,11 @@ struct R4EndMarkTests {
                       seenAt: seen ? 2 : nil)
   }
 
-  /// Ukończony: „3/3” zielony; porażka: domknięte fazy „2/3” czerwony; bez faz — agenci; bez obu sam glif.
+  /// Ukończony: agenci „9/9” zielony; porażka: „6/9” czerwony; bez agentów domknięte fazy; bez obu sam glif.
   @Test func liczbaZnaku() {
-    #expect(end("a").bandLabel == "3/3" && end("a").hue == .green)
-    #expect(end("b", failed: true, phases: (2, 3)).bandLabel == "2/3" && end("b", failed: true).hue == .red)
+    #expect(end("a").bandLabel == "9/9" && end("a").hue == .green)
+    #expect(end("b", failed: true, phases: (2, 3), agents: (6, 9)).bandLabel == "6/9" && end("b", failed: true).hue == .red)
+    #expect(end("e", phases: (2, 3), agents: (0, 0)).countText == "2/3 phases")
     #expect(end("c", phases: (0, 0), agents: (5, 5)).bandLabel == "5/5")
     #expect(end("d", phases: (0, 0), agents: (0, 0)).bandLabel == nil)
   }
@@ -73,16 +74,16 @@ struct R4EndMarkTests {
     var m = WidgetModel.empty
     m.workflowEnds = [end("new", seen: true), end("old", seen: true)]
     let r = WidgetFollowWing.compose(model: m, follow: WidgetFollowState(), sleeping: nil)
-    #expect(r.items == [.endMark(id: "new", hue: .green, label: "3/3", seen: true)])
-    m.workflowEnds = [end("bad", failed: true, seen: true, phases: (2, 3))]
+    #expect(r.items == [.endMark(id: "new", hue: .green, label: "9/9", seen: true)])
+    m.workflowEnds = [end("bad", failed: true, seen: true, agents: (6, 9))]
     let f = WidgetFollowWing.compose(model: m, follow: WidgetFollowState(), sleeping: nil)
-    #expect(f.items == [.endMark(id: "bad", hue: .red, label: "2/3", seen: true)])
+    #expect(f.items == [.endMark(id: "bad", hue: .red, label: "6/9", seen: true)])
   }
 
   /// Etykieta pod pasem słowami.
   @Test func etykietaSlowami() {
-    #expect(WidgetWingLabel.end(end("a")) == "Workflow finished · Deck")
-    #expect(WidgetWingLabel.end(end("b", failed: true, phases: (2, 3))) == "Workflow failed · Deck")
+    #expect(WidgetWingLabel.end(end("a")) == "Workflow finished · Deck · 9/9 agents")
+    #expect(WidgetWingLabel.end(end("b", failed: true, agents: (6, 9))) == "Workflow failed · Deck · 6/9 agents")
     #expect(WidgetWingLabel.end(end("c", phases: (0, 0), agents: (0, 0), name: "")) == "Workflow finished")
     #expect(WidgetWingHover.target(.endMark(id: "a", hue: .green, label: "3/3", seen: true)) == .end("a"))
   }
@@ -217,7 +218,7 @@ struct R4LineTests {
     let l = Dictionary(uniqueKeysWithValues: build(model(rows)).lines.map { ($0.id, $0) })
     #expect(l["b"]?.sentence == "Running tests" && l["b"]?.tall == false)
     #expect(l["j"]?.sentence == "Compares invoice totals")
-    #expect(l["w"]?.progress?.label == "2/3" && l["w"]?.tall == false)
+    #expect(l["w"]?.progress?.label == "2/6" && l["w"]?.tall == false)
     for x in l.values { #expect(!x.sentence.contains("(") && !x.sentence.contains("https")) }
   }
 
@@ -353,7 +354,7 @@ struct R4GlaukaButtonTests {
     var r3 = WidgetR3Context.twoMacs
     r3.listening = ""
     let b = build(model([agent("a", name: "Deck", "working")]), r3: r3)
-    #expect(b.mode == .auto && b.auto?.sentence == "Listening…" && b.auto?.name == "Glauka" && b.height == 42)
+    #expect(b.mode == .auto && b.auto?.sentence == "Listening…" && b.auto?.name == "Superagent" && b.height == 42)
     r3.listening = "please check the deck and tell me which slides still need the new pricing numbers"
     let s = try? #require(build(model([]), r3: r3).auto?.sentence)
     #expect(s?.hasPrefix("Listening: …") == true && s?.hasSuffix("numbers") == true)

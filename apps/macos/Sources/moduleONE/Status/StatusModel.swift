@@ -1,160 +1,24 @@
-// Model ekranu „Stan” (D3 v2 §6.1, K0-08a, K0-16, K0-31; WP2-16 — pierwszy pisarz, kolejka pliku 16 → 21a → DT-14
-// → WP-ONBOARDING2). WP-ONBOARDING2 §4.1 (okno „modularOS Health”): nad dotychczasowymi wierszami (teraz „Details for
-// support”) sekcja „Is it working” (`HealthSummary.rows`, MOCore) z werdyktem i „Your setup” (`HealthSetup.lines`);
-// wejście z tych samych źródeł + `GET /api/settings` (reguły powiadomień, Glauka) i migawki menu paska
-// (`StatusMenu.agents`: moi agenci, taby, dzwonki). Naprawy `copyClaudeInstall` (schowek) i `enableWidget`.
-// DT-14 (K0-86): moduł opcjonalny — bez urządzenia na USB jeden wiersz „wyłączony” (INFO) zamiast wierszy dotyku,
-// transportu, obrazu i sterownika; Monitorowanie wejścia bez modułu = INFO. Wiersz wersji: klucze `status.version*`.
-// WP2-21a: wiersz „Aktualizacje” z `AppUpdater` (bramka startu: Sparkle, Team ID, klucz G1, kanał; potem ostatnie
-// sprawdzenie, kanał domyślny/beta, dostępna wersja, czekanie na bezczynność) — odświeżany przy każdej zmianie stanu
-// aktualizatora, poziom z `UpdateTracker.level` (MOCore).
-// WP2-wpiecie-3 (K0-32c, K0-40i): teksty wiersza „Aktualizacje” przez `L10n` (`updates.status.*`) i „Zainstaluj
-// teraz” (`StatusFix.installUpdate` → `AppUpdater.resumePendingInstall`, ta sama ścieżka co pozycja menu statusu);
-// wiersz dotyku z wynikiem otwarcia (`TouchOpenResult`: brak zgody = `kIOReturnNotPermitted` → FAIL i Monitorowanie
-// wejścia); w wierszu demona restarty od startu aplikacji i ostatni znany kod wyjścia (`AppDelegate.supervisorHistory`);
-// wiersz „Projekty” z `GET /api/projects` (dziś 404 → „—” po WP1-D7; tylko liczba); etykiety sond doctor po polsku
-// (`StatusTexts.doctorLabel`, klucze `doctor.*` — identyfikator wiersza zostaje techniczny).
-// WP2-26: wiersz „Model mowy” (`voice.model`, D1 v2 §8.2, §11: `model-missing` na tablicy odsyła tutaj) — stan zasobu
-// `DictationTranscriber` dla języka tablicy, pobieranie z procentem i „Pobierz model mowy” (`VoiceAssets.install`);
-// poziom z `StatusRules.speechModel` (MOCore), przebudowa przy każdej zmianie pobierania (`VoiceAssets.onChange`).
-// Zbiera wiersze `{id, grupa, etykieta, poziom, szczegół, naprawa?}` (`StatusRow`, MOCore) z usług aplikacji
-// i z demona: nadzorca (`AppDelegate.supervisor`, tylko odczyt), `GET /api/health` (+ `?probe=1` z `X-MC-Dock: 1`
-// = sondy `dockd doctor` 1:1, `?probe=1&deep=1` tylko przyciskiem), `GET /api/capabilities`,
-// `GET /api/agents?monitor=1` (bez dotykania widza), `GET /api/config`; `HooksMonitor` (WP2-06), `DisplayCoordinator`
-// i `ViewerLease.imageProof` (WP2-08/11/20, „obraz niepotwierdzony”), `UsbDisplayDriver`, `Permissions` (WP2-10/24),
-// `BoardBridge.trustedDaemon` (WP2-24), `BUILDINFO.json` (`BuildInfo`, K0-08/08a). Reguły poziomów są w MOCore
-// (`StatusRules`, `DaemonBundleMatch`, `APIProbe.doctorLines`), teksty tutaj przez `L10n`.
-//
-// Odświeżanie: przy otwarciu i co 5 s, gdy okno widoczne; sondy doctor przy otwarciu, „Odśwież” i co 30 s; głęboka
-// tylko przyciskiem. Wiersz „Rutyny” bez sekcji `routines` w `/api/health` (demon bez W12 = WP1-E11) = „—”.
-// Karta „Zaktualizuj hooki” (K0-16, D3 §4.8): podgląd `hooks install --dry-run` (diff, `summary`) → zapis
-// `update(expect:)` z wartością `expect` podglądu (K0-15a); `changed-since-preview` → jeden ponowny podgląd.
-// Imię właściciela z `/api/config` służy wyłącznie redakcji raportu — Stan pokazuje tylko „ustawione / brak”.
-// Wszystko na wątku głównym (odpowiedzi HTTP przerzucane na główną kolejkę). Bez treści w logu.
+// Wiersze raportu diagnostycznego („Copy diagnostics” w oknie „Report a problem”): stan aplikacji, usługi, hooków, Claude
+// Code, zgód, modułu i ustawień w chwili zapytania. Bez własnego okna: raport czyta je raz, na kliknięcie
+// (`ReportExporter`). Reguły poziomów są w MOCore (`StatusRules`, `DaemonBundleMatch`, `APIProbe.doctorLines`), teksty
+// tutaj przez `L10n`. Imię właściciela z `/api/config` służy wyłącznie redakcji raportu. Wątek główny; bez treści w logu.
 import AppKit
 import MOCore
-import Observation
-import ServiceManagement
 
-/// Karta „Zaktualizuj hooki” / „Zainstaluj hooki”.
-struct HooksCard: Equatable {
-  enum Mode: Equatable { case update, install }
-  enum Phase: Equatable {
-    case idle
-    case previewing
-    /// Podgląd gotowy: zdanie, diff (monospace) i wartość do `--expect`.
-    case preview(summary: String, diff: String, expect: String)
-    case writing
-    case done(String)
-    case failed(String)
-  }
-  var mode: Mode
-  var phase: Phase = .idle
-}
-
-@Observable
 final class StatusModel {
   static let shared = StatusModel()
 
-  /// Źródła spoza modelu: zgoda Mikrofon, odczyt z usługi i zegar (testy podmieniają je atrapami).
-  struct Sources {
-    /// Gotowość mikrofonu z tego samego źródła co dyktowanie i `VoiceInfo` (zgoda + obecność wejścia audio).
-    var mic: () -> MicAccess = { Permissions.shared.micAccess() }
-    var get: (_ port: Int, _ path: String, _ headers: [String: String], _ timeoutMs: Int,
-              _ done: @escaping (LocalHTTPResult) -> Void) -> Void = { port, path, headers, timeoutMs, done in
-      LocalHTTP.shared.get(port: port, path: path, headers: headers, timeoutMs: timeoutMs, completion: done)
-    }
-    var now: () -> Date = { Date() }
-  }
-  static var sources = Sources()
-
   private(set) var rows: [StatusRow] = []
-  /// „Is it working” (WP-ONBOARDING2 §4.1).
-  private(set) var healthRows: [StatusRow] = []
-  private(set) var verdict = HealthSummary.verdict([])
-  /// „Your setup”.
-  private(set) var setup: [HealthSetupLine] = []
-  private(set) var refreshing = false
-  private(set) var deepRunning = false
-  private(set) var updatedAt: Date?
-  /// Koniec ostatniej sondy (`?probe=1`): godzina „Checked” przy werdykcie.
-  private(set) var checkedAt: Date?
-  private(set) var hooksCard: HooksCard?
-
-  /// Jednorazowe akcje po najbliższym zakończonym odświeżeniu (np. „Copy report” z Set Up › This Mac).
-  @ObservationIgnored private var afterRefresh: [() -> Void] = []
-  @ObservationIgnored private var health: APIHealth?
-  @ObservationIgnored private var healthReachable = false
-  @ObservationIgnored private var probe: APIProbe?
-  @ObservationIgnored private var probeError: String?
-  @ObservationIgnored private var caps: APICapabilities?
-  @ObservationIgnored private var agents: APIAgents?
-  @ObservationIgnored private var config: DaemonConfigView?
-  @ObservationIgnored private var projects: ProjectCount?
-  @ObservationIgnored private var rules: NotificationRules?
-  @ObservationIgnored private var glaukaOn: Bool?
-  @ObservationIgnored private var menuToken: UUID?
-  @ObservationIgnored private var setupToken: UUID?
-  @ObservationIgnored private var buildInfo: BuildInfoLoad = .missing
-  @ObservationIgnored private var timer: Timer?
-  @ObservationIgnored private var ticks = 0
-  @ObservationIgnored private var tickets = HealthRefreshTickets()
-  @ObservationIgnored private var probeRunning = false
-  /// Pliki stanu usługi, do których zmiany nie trafiają (`stores` z `/api/health`).
-  @ObservationIgnored private var unsaved: [String] = []
-  @ObservationIgnored private var hooksToken: UUID?
-  @ObservationIgnored private var displayToken: UUID?
-  @ObservationIgnored private var updatesToken: UUID?
-  @ObservationIgnored private var rePreviewed = false
-  /// Okno widoczne (StatusWindow) — odświeżanie co 5 s tylko wtedy.
-  @ObservationIgnored var isVisible: () -> Bool = { false }
-
+  private var health: APIHealth?
+  private var healthReachable = false
+  private var probe: APIProbe?
+  private var probeError: String?
+  private var caps: APICapabilities?
+  private var agents: APIAgents?
+  private var config: DaemonConfigView?
+  private var projects: ProjectCount?
+  private var buildInfo: BuildInfoLoad = .missing
   private init() {}
-
-  // MARK: cykl życia okna
-
-  /// Otwarcie okna: pełne odświeżenie z sondami, zegar 5 s, obserwatorzy hooków i koordynatora.
-  func start() {
-    buildInfo = BuildInfoLoad.load(resourcesDirectory: Bundle.main.resourceURL)
-    if hooksToken == nil { hooksToken = HooksMonitor.shared.observe { [weak self] _ in self?.rebuild() } }
-    if displayToken == nil { displayToken = DisplayCoordinator.shared.observe { [weak self] _ in self?.rebuild() } }
-    if updatesToken == nil { updatesToken = AppUpdater.shared.observe { [weak self] _ in self?.rebuild() } }
-    if menuToken == nil { menuToken = StatusMenu.shared.observe { [weak self] in self?.rebuild() } }
-    // Wiersz „This Mac” (WP-ENABLER etap 2, D-3): werdykt listy kontrolnej; świeży `check`, gdy stary.
-    if setupToken == nil { setupToken = SetupController.shared.observe { [weak self] in self?.rebuild() } }
-    SetupController.shared.refreshForHealth()
-    VoiceAssets.shared.onChange = { [weak self] in self?.rebuild() }
-    refresh(probe: true)
-    timer?.invalidate()
-    let t = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.tick() }
-    RunLoop.main.add(t, forMode: .common)
-    timer = t
-  }
-
-  /// Zamknięcie okna: bez zegara i obserwatorów (dane zostają do następnego otwarcia).
-  func stop() {
-    timer?.invalidate()
-    timer = nil
-    tickets.invalidate()
-    probeRunning = false
-    if let t = hooksToken { HooksMonitor.shared.removeObserver(t) }
-    if let t = displayToken { DisplayCoordinator.shared.removeObserver(t) }
-    if let t = updatesToken { AppUpdater.shared.removeObserver(t) }
-    if let t = menuToken { StatusMenu.shared.removeObserver(t) }
-    menuToken = nil
-    if let t = setupToken { SetupController.shared.removeObserver(t) }
-    setupToken = nil
-    hooksToken = nil
-    displayToken = nil
-    updatesToken = nil
-    VoiceAssets.shared.onChange = nil
-  }
-
-  private func tick() {
-    guard isVisible() else { return }
-    ticks += 1
-    refresh(probe: ticks % 6 == 0)
-  }
 
   // MARK: odczyt z demona
 
@@ -163,52 +27,43 @@ final class StatusModel {
 
   static var supervisor: DaemonSupervisor? { (NSApp.delegate as? AppDelegate)?.supervisor }
 
-  /// `probe`: także `?probe=1` (sondy doctor). Wyniki w jednym przebiegu — wiersze raz, po wszystkich odpowiedziach.
-  /// Lekki odczyt w trakcie sondy nie odrzuca jej wyniku (osobne numery przebiegów, `HealthRefreshTickets`).
-  func refresh(probe withProbe: Bool) {
-    refreshing = true
-    if withProbe { probeRunning = true }
-    let ticket = tickets.begin(probe: withProbe)
+  /// Świeży odczyt z sondami usługi; `done` po przebudowie wierszy.
+  func refresh(_ done: @escaping () -> Void) {
+    buildInfo = BuildInfoLoad.load(resourcesDirectory: Bundle.main.resourceURL)
     let port = self.port
     let group = DispatchGroup()
     var h: (APIHealth?, Bool) = (nil, false)
-    var unsavedNow: [String] = []
     var p: (APIProbe?, String?)?
     var c: APICapabilities?
     var a: APIAgents?
     var cfg: DaemonConfigView?
     var prj: ProjectCount = .unavailable
-    var st: Data?
     let lock = NSLock()
     func get(_ path: String, guarded: Bool = false, timeoutMs: Int = 2000, _ done: @escaping (Data?) -> Void) {
       group.enter()
-      StatusModel.sources.get(port, path, guarded ? ["X-MC-Dock": "1"] : [:], timeoutMs) { r in
+      LocalHTTP.shared.get(port: port, path: path, headers: guarded ? ["X-MC-Dock": "1"] : [:], timeoutMs: timeoutMs) { r in
         if case let .response(200, body) = r, body.count <= LocalHTTP.maxBody { done(body) } else { done(nil) }
         group.leave()
       }
     }
     get("/api/health") { d in
       let v = d.flatMap { try? APIHealth.decode($0) }
-      let u = HealthStores.unsaved(fromHealth: d)
-      lock.lock(); h = (v, d != nil); unsavedNow = u; lock.unlock()
+      lock.lock(); h = (v, d != nil); lock.unlock()
     }
-    if withProbe {
-      get("/api/health?probe=1", guarded: true, timeoutMs: 15_000) { d in
-        lock.lock(); defer { lock.unlock() }
-        guard let d else { p = (nil, "no-response"); return }
-        do { p = (try APIHealth.decode(d).probe, nil) } catch {
-          p = (nil, "\(error)")
-          Telemetry.noteError(site: .statusProbe, class: Telemetry.errorClass(error))
-        }
+    get("/api/health?probe=1", guarded: true, timeoutMs: 15_000) { d in
+      lock.lock(); defer { lock.unlock() }
+      guard let d else { p = (nil, "no-response"); return }
+      do { p = (try APIHealth.decode(d).probe, nil) } catch {
+        p = (nil, "\(error)")
+        Telemetry.noteError(site: .statusProbe, class: Telemetry.errorClass(error))
       }
     }
     get("/api/capabilities") { d in let v = d.flatMap { try? APICapabilities.decode($0) }; lock.lock(); c = v; lock.unlock() }
     get("/api/agents?monitor=1") { d in let v = d.flatMap { try? APIAgents.decode($0) }; lock.lock(); a = v; lock.unlock() }
     get("/api/config", guarded: true) { d in let v = d.flatMap { try? DaemonConfigView.decode($0) }; lock.lock(); cfg = v; lock.unlock() }
-    get("/api/settings") { d in lock.lock(); st = d; lock.unlock() }
     // Projekty (tylko liczba, D3 §6.2): trasa D1 §7.3 przychodzi z WP1-D7 — do tego czasu 404 → „—” z powodem.
     group.enter()
-    StatusModel.sources.get(port, "/api/projects", [:], 2000) { r in
+    LocalHTTP.shared.get(port: port, path: "/api/projects", timeoutMs: 2000) { r in
       var v = ProjectCount.unavailable
       if case let .response(status, body) = r { v = ProjectCount.from(status: status, body: body.count <= LocalHTTP.maxBody ? body : nil) }
       lock.lock(); prj = v; lock.unlock()
@@ -216,64 +71,17 @@ final class StatusModel {
     }
     group.notify(queue: .main) { [weak self] in
       guard let self else { return }
-      let readOK = self.tickets.readCurrent(ticket), probeOK = self.tickets.probeCurrent(ticket)
-      guard readOK || probeOK else { return }
-      lock.lock(); let hh = h, pp = p, cc = c, aa = a, ff = cfg, pc = prj, ss = st, uu = unsavedNow; lock.unlock()
-      if readOK {
-        if let ss {
-          self.rules = NotificationRules.decode(ss)
-          self.glaukaOn = SettingsPatch.glauka(fromSettings: ss)
-        }
-        self.health = hh.0
-        self.healthReachable = hh.1
-        self.unsaved = uu
-        self.caps = cc
-        self.agents = aa
-        if let ff { self.config = ff }
-        self.projects = pc
-        self.updatedAt = StatusModel.sources.now()
-      }
-      if probeOK, let pp {
-        self.probe = pp.0
-        self.probeError = pp.1
-        self.probeRunning = false
-        self.checkedAt = StatusModel.sources.now()
-      }
-      self.refreshing = self.probeRunning
+      lock.lock(); defer { lock.unlock() }
+      self.health = h.0
+      self.healthReachable = h.1
+      self.probe = p?.0
+      self.probeError = p?.1
+      self.caps = c
+      self.agents = a
+      if let cfg { self.config = cfg }
+      self.projects = prj
       self.rebuild()
-      let pending = self.afterRefresh
-      self.afterRefresh = []
-      pending.forEach { $0() }
-    }
-  }
-
-  /// Uruchamia `action` po najbliższym zakończonym odświeżeniu (świeże wiersze w raporcie).
-  func whenRefreshed(_ action: @escaping () -> Void) {
-    afterRefresh.append(action)
-  }
-
-  /// „Głęboka diagnoza” (`?probe=1&deep=1`: `claude -p --model haiku` i sonda Automatyzacji — koszt na przycisku).
-  func deepProbe() {
-    guard !deepRunning else { return }
-    deepRunning = true
-    log("stan: głęboka diagnoza (probe=1&deep=1)")
-    LocalHTTP.shared.get(port: port, path: "/api/health?probe=1&deep=1", headers: ["X-MC-Dock": "1"], timeoutMs: 60_000) { [weak self] r in
-      var probe: APIProbe?
-      var err: String? = "no-response"
-      if case let .response(200, body) = r, body.count <= LocalHTTP.maxBody {
-        do { probe = try APIHealth.decode(body).probe; err = nil } catch {
-          err = "\(error)"
-          Telemetry.noteError(site: .statusProbe, class: Telemetry.errorClass(error))
-        }
-      }
-      DispatchQueue.main.async {
-        guard let self else { return }
-        self.deepRunning = false
-        if let probe { self.probe = probe }
-        self.probeError = err
-        log("stan: głęboka diagnoza — \(err ?? "ok")")
-        self.rebuild()
-      }
+      done()
     }
   }
 
@@ -284,109 +92,6 @@ final class StatusModel {
 
   /// Liczba projektów do raportu (`DiagnosticReport.projectCount`); nil = nieznana (dziś: trasa po WP1-D7).
   var projectCount: Int? { projects?.count }
-
-  // MARK: akcje
-
-  /// Czy akcja z wiersza jest dostępna w tej kopii (np. bez nadzorcy nie ma „Uruchom ponownie”).
-  func canPerform(_ fix: StatusFix) -> Bool {
-    switch fix {
-    case .retryDaemon: return AppActions.shared.retryDaemon != nil
-    case .updateHooks, .installHooks, .recheckHooks: return HooksMonitor.shared.cli != nil
-    case .installDriver: return AppActions.shared.repairDriver != nil
-    case .installUpdate: return AppUpdater.shared.pendingInstallVersion != nil
-    case .downloadSpeechModel: return VoiceAssets.supported
-    case .copyClaudeInstall, .enableWidget: return true
-    case .openSetup: return AppActions.shared.openSetup != nil
-    case .retryDirect, .retryTransport, .confirmImage, .calibrate, .openPrivacySettings, .openLoginItems, .openInputMonitoring:
-      return true
-    }
-  }
-
-  func perform(_ fix: StatusFix, row id: String) {
-    log("stan: akcja \(fix.rawValue)")
-    switch fix {
-    case .retryDaemon: AppActions.shared.retryDaemon?()
-    case .updateHooks: openHooksCard(.update)
-    case .installHooks: openHooksCard(.install)
-    case .recheckHooks: HooksMonitor.shared.recheck()
-    case .confirmImage: ViewerLease.shared.confirmImageSeen()
-    case .retryTransport: _ = DisplayCoordinator.shared.retry()
-    case .retryDirect: DisplayCoordinator.shared.retryDirect()
-    case .installDriver: AppActions.shared.repairDriver?()
-    case .calibrate: ModuleBoardController.shared.enterCalibration()
-    case .openPrivacySettings:
-      if id == "health.terminal" { Permissions.shared.openSettings(.automation) }
-      else if id == "health.voice" { Permissions.shared.openSettings(.microphone) }
-      else if let p = Permission(rawValue: String(id.dropFirst("perm.".count))) { Permissions.shared.openSettings(p) }
-    case .openLoginItems: SMAppService.openSystemSettingsLoginItems()
-    case .openInputMonitoring: Permissions.shared.openSettings(.inputMonitoring)
-    // Ta sama ścieżka co pozycja menu statusu „Zainstaluj aktualizację X.Y.Z…” (bezczynność → instalacja, praca
-    // w toku → pytanie `UpdatePrompt`).
-    case .installUpdate: AppUpdater.shared.resumePendingInstall()
-    case .downloadSpeechModel: VoiceAssets.shared.install(VoiceLocale(language: BoardWebConfig.language))
-    case .copyClaudeInstall:
-      NSPasteboard.general.clearContents()
-      NSPasteboard.general.setString(OnboardingFlow.claudeInstallHint, forType: .string)
-    case .enableWidget: WidgetSettingsStore.app.update { $0.widgetEnabled = true }
-    case .openSetup: AppActions.shared.openSetup?(.mac)
-    }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.refresh(probe: false) }
-  }
-
-  // MARK: karta hooków
-
-  func openHooksCard(_ mode: HooksCard.Mode) {
-    hooksCard = HooksCard(mode: mode)
-    rePreviewed = false
-    previewHooks()
-  }
-
-  func closeHooksCard() { hooksCard = nil }
-
-  func previewHooks() {
-    guard hooksCard != nil else { return }
-    hooksCard?.phase = .previewing
-    HooksMonitor.shared.preview { [weak self] r in
-      guard let self, self.hooksCard != nil else { return }
-      switch r {
-      case let .success(out):
-        let d = out.document
-        if d.result == .preview, let expect = d.expect {
-          let diff = d.files.compactMap(\.diff).joined(separator: "\n")
-          self.hooksCard?.phase = .preview(summary: d.summary, diff: diff, expect: expect)
-        } else if d.result == .unchanged {
-          self.hooksCard?.phase = .done(d.summary)
-        } else {
-          self.hooksCard?.phase = .failed(d.error?.message ?? d.summary)
-        }
-      case let .failure(f):
-        self.hooksCard?.phase = .failed(f.isContract ? StatusTexts.hooksContract : String(format: L10n.t("status.hooks.cliFailed", "The hooks command didn't work (%@)."), f.logDescription))
-      }
-    }
-  }
-
-  /// Zapis z `--expect` podglądu (K0-15a); `changed-since-preview` → jeden automatyczny ponowny podgląd (D3 §4.8).
-  func writeHooks() {
-    guard case let .preview(_, _, expect)? = hooksCard?.phase else { return }
-    hooksCard?.phase = .writing
-    HooksMonitor.shared.update(expect: expect) { [weak self] r in
-      guard let self, self.hooksCard != nil else { return }
-      switch r {
-      case let .success(out):
-        let d = out.document
-        if d.result == .installed || d.result == .unchanged {
-          self.hooksCard?.phase = .done(d.summary)
-        } else if d.error?.kind == "changed-since-preview", !self.rePreviewed {
-          self.rePreviewed = true
-          self.previewHooks()
-        } else {
-          self.hooksCard?.phase = .failed(d.error?.message ?? d.summary)
-        }
-      case let .failure(f):
-        self.hooksCard?.phase = .failed(f.isContract ? StatusTexts.hooksContract : String(format: L10n.t("status.hooks.cliFailed", "The hooks command didn't work (%@)."), f.logDescription))
-      }
-    }
-  }
 
   // MARK: wiersze
 
@@ -401,84 +106,7 @@ final class StatusModel {
     out += settingsRows()
     out.append(speechModelRow())
     out += routineRows()
-    if out != rows { rows = out }
-    let h = HealthSummary.rows(healthInput())
-    if h != healthRows { healthRows = h }
-    let v = HealthSummary.verdict(h)
-    if v != verdict { verdict = v }
-    let s = HealthSetup.lines(setupInput())
-    if s != setup { setup = s }
-  }
-
-  // MARK: Health Check (WP-ONBOARDING2 §4.1)
-
-  /// Wejście „Is it working” z tych samych źródeł co wiersze szczegółów.
-  func healthInput() -> HealthInput {
-    let sup = StatusModel.supervisor
-    let hooks = HooksMonitor.shared.snapshot
-    let claude: HealthClaude
-    if let c = hooks.document?.claude ?? health?.claude {
-      if c.path == nil { claude = .missing }
-      else if c.minOk == false { claude = .tooOld(version: c.version ?? "?") }
-      else { claude = .installed(version: c.version ?? "?") }
-    } else {
-      claude = caps?.tasks?.reason == "no-claude" ? .missing : .checking
-    }
-    // Wcięcie z ekranu, nie z geometrii widgetu: w trakcie onboardingu widget nie wystartował, a MacBook wcięcie ma.
-    // Pas zastępczy bez wcięcia = `.noNotch`: widget działa u góry na środku, wiersz to tylko informacja.
-    let notch = WidgetController.shared.geometry.map { !$0.isVirtual } ?? OnboardingController.builtInNotch()
-    let widget: HealthWidget = !WidgetSettingsStore.app.value.widgetEnabled ? .off : notch ? .on : .noNotch
-    let launched = AppModeWiring.shared.launched
-    let device: DisplayIndicator? = launched.runsDevice
-      ? (ModuleDevice.usbPresence == .absent ? .absent : DisplayCoordinator.shared.indicator(imageProof: ViewerLease.shared.imageProof))
-      : nil
-    let menu = StatusMenu.shared.agents
-    return HealthInput(service: HealthService.from(sup?.state, reachable: healthReachable), claude: claude,
-                       hooks: hooks.phase == .done ? hooks.verdict?.state : nil,
-                       hooksLastEvent: health?.hooks?.lastAt.map(StatusModel.shortClock),
-                       automation: StatusModel.healthPermission(Permissions.shared.status(.automation)),
-                       pluginTabs: menu.flatMap { $0.pluginConnected ? $0.tabs.count : nil }, widget: widget,
-                       microphone: HealthPermission.from(mic: StatusModel.sources.mic()),
-                       cloudVoice: WidgetSettingsStore.app.value.cloudVoice, device: device,
-                       thisMac: SetupController.shared.healthLine, unsaved: unsaved)
-  }
-
-  private func setupInput() -> HealthSetupInput {
-    let w = WidgetSettingsStore.app.value
-    let mode = AppModeWiring.shared
-    let menu = StatusMenu.shared.agents
-    let info = Bundle.main.infoDictionary ?? [:]
-    var version = ""
-    if let v = info["CFBundleShortVersionString"] as? String {
-      version = (info["CFBundleVersion"] as? String).map { "\(v) (\($0))" } ?? v
-    }
-    let u = AppUpdater.shared
-    let name = (config?.ownerName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    // Migawka agentów liczy się tylko przy działającej usłudze (inaczej „Unknown until the service runs”).
-    let known = menu != nil && HealthService.from(StatusModel.supervisor?.state, reachable: healthReachable) == .running
-    return HealthSetupInput(mode: mode.current, restartNeeded: mode.restartNeeded, soundsOn: w.soundsOn, rules: rules,
-                            bells: menu?.bells ?? 0, focusNames: menu?.focusNames ?? [], mine: menu?.mine ?? 0,
-                            others: menu?.others ?? 0, agentsKnown: known, glauka: glaukaOn ?? true,
-                            readAloud: w.readAloud, cloudVoice: w.cloudVoice, nameSet: !name.isEmpty, name: name,
-                            language: config?.language ?? L10n.language,
-                            loginItem: Permissions.shared.status(.loginItem) == .allowed, version: version,
-                            updaterStarted: u.started,
-                            updatesText: u.started ? StatusTexts.updates(u.rowState, signature: u.signature, beta: u.betaChannel) : "")
-  }
-
-  static func healthPermission(_ s: PermissionStatus) -> HealthPermission {
-    switch s {
-    case .allowed: return .allowed
-    case .denied, .restricted: return .denied
-    default: return .notAsked
-    }
-  }
-
-  /// „11:42” (godzina lokalna z ms od epoki).
-  static func shortClock(_ ms: Double) -> String {
-    let f = DateFormatter()
-    f.dateFormat = "HH:mm"
-    return f.string(from: Date(timeIntervalSince1970: ms / 1000))
+    rows = out
   }
 
   private func row(_ id: String, _ g: StatusGroup, _ label: String, _ level: StatusLevel, _ detail: String,
@@ -603,7 +231,7 @@ final class StatusModel {
         detail = String(format: L10n.t("status.claude.available", "board tasks work · Claude Code %@"), t.claudeVersion ?? "?")
       } else {
         switch t.reason {
-        case "no-claude"?: level = .info; detail = L10n.t("status.claude.noClaude", "Not on this Mac. Your Superagent, the owl and the advisors need it; agent cards can use Codex.")
+        case "no-claude"?: level = .info; detail = L10n.t("status.claude.noClaude", "Not on this Mac. Your superagent needs Claude Code or Codex.")
         case "not-logged-in"?: level = .warn; detail = L10n.t("status.claude.notLoggedIn", "Claude Code isn't signed in — run claude in Terminal and sign in")
         case "cli-protocol"?: level = .warn; detail = L10n.t("status.claude.protocol", "this Claude Code version isn't supported yet")
         default: level = .info; detail = String(format: L10n.t("status.claude.unavailable", "tasks unavailable (%@)"), t.reason ?? "?")

@@ -25,8 +25,6 @@ import Foundation
 /// Co kliknięto na karcie.
 public enum AppAskChoice: Equatable, Sendable {
   case button
-  /// Drugi przycisk karty aplikacji (np. „Set up with Claude”).
-  case second
   case notNow
 }
 
@@ -117,7 +115,6 @@ public struct AppAskQueue: Equatable, Sendable {
   /// lista). „Not now” działa od pokazania karty.
   public mutating func tap(_ id: String, _ c: AppAskChoice, nowMs: Int) -> [AppAskResolved] {
     guard let cur = current, cur.ask.id == id, nowMs < cur.deadlineMs else { return [] }
-    if c == .second, cur.ask.second == nil { return [] }
     if c != .notNow, !armed(nowMs: nowMs) { return [] }
     let answer: AppAskAnswer = c == .notNow ? .notNow : .clicked
     if c == .notNow { coolDown[cur.ask.sid8] = nowMs + Self.coolDownMs }
@@ -226,7 +223,6 @@ public struct AppAskFace: Equatable, Sendable {
   public var card: String
   public var button: String
   /// Drugi przycisk (tylko karta aplikacji; nil = jeden przycisk).
-  public var second: String? = nil
   public var notNow: String
   /// Nazwa folderu po oczyszczeniu (nil = bez wiersza); na karcie zawsze za etykietą `folderLabel`.
   public var folder: String?
@@ -249,12 +245,12 @@ public struct AppAskFace: Equatable, Sendable {
   /// Teksty karty w kolejności rysowania.
   public var texts: [String] {
     [name, Self.stateWord, sentence, card] + (folderRow.map { [$0] } ?? []) + (waiting.map { [$0] } ?? [])
-      + [notNow] + (second.map { [$0] } ?? []) + [button, expires]
+      + [notNow] + [button, expires]
   }
 
   /// Klucz treści dla przerwy przed przyciskiem (bez odliczania i uzbrojenia).
   public var contentKey: String {
-    [id, name, agentId ?? "", sentence, card, button, second ?? "", folder ?? ""].joined(separator: "\u{1F}")
+    [id, name, agentId ?? "", sentence, card, button, folder ?? ""].joined(separator: "\u{1F}")
   }
 
   /// Karta i przycisk muszą być dosłownie z listy operacji (jedna operacja `exposes` na kartę). Karta aplikacji: każdy
@@ -264,18 +260,7 @@ public struct AppAskFace: Equatable, Sendable {
     if a.folderPick {
       return a == AppAsk(addFolderId: a.id, from: AppOpsCaller(sid8: a.sid8, agent: a.caller, folder: ""))
     }
-    // Dalsza karta `multiplayer.join`: teksty dokładnie takie, jak składa je aplikacja z linku i ze swoich zdań.
-    if let j = a.join {
-      let from = AppOpsCaller(sid8: a.sid8, agent: a.caller, folder: "")
-      switch j {
-      case let .connect(name, host, turnsOn):
-        return a == AppAsk(joinConnectId: a.id, from: from, name: name, host: host, turnsOn: turnsOn, seconds: a.seconds)
-      case let .retry(reason):
-        return MultiplayerInviteModel.Copy.terminalRetryReasons.contains(reason)
-          && a == AppAsk(joinRetryId: a.id, from: from, reason: reason, seconds: a.seconds)
-      }
-    }
-    guard a.second == nil, !a.card.isEmpty, !a.button.isEmpty else { return false }
+    guard !a.card.isEmpty, !a.button.isEmpty else { return false }
     return AgentOpKey.allCases.contains { k in
       let s = AgentOperations.spec(k)
       return s.card == a.card && s.button == a.button
@@ -298,11 +283,11 @@ public struct AppAskFace: Equatable, Sendable {
                           armed: Bool) -> AppAskFace {
     let left = max(0, e.deadlineMs - nowMs)
     return AppAskFace(id: e.ask.id, name: row?.name ?? standaloneName, hue: row?.hue ?? .amber, agentId: row?.agentId,
-                      sentence: e.ask.offer != nil || e.ask.folderPick || e.ask.join != nil ? e.ask.sentence : AgentCopy.caller(e.ask.caller),
+                      sentence: e.ask.offer != nil || e.ask.folderPick ? e.ask.sentence : AgentCopy.caller(e.ask.caller),
                       card: e.ask.card,
-                      button: e.ask.button, second: e.ask.offer?.second, notNow: AgentCopy.notNow,
+                      button: e.ask.button, notNow: AgentCopy.notNow,
                       folder: folder(e.ask.folder),
-                      expires: "expires \(MultiplayerQuestionPane.clock(Double(left)))",
+                      expires: "expires \(OwnFormat.clock(Double(left)))",
                       expiresAmber: (Double(left) / 1000).rounded(.up) <= Double(AppAskLimits.amberSeconds),
                       armed: armed)
   }

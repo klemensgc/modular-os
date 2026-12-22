@@ -1,25 +1,12 @@
-/** Etap 4: the Claude Code skill `/ask` that `dockd ask-link install` writes to `<claudeDir>/skills/ask/SKILL.md`, and
- *  the `PreSkillShellCommand` hook entry it adds to `<claudeDir>/settings.json`.
- *
- *  The skill's first step is a shell command injected before the text reaches the model (`` !`…` ``): it runs once
- *  per `/ask`, never with the person's text in it (the service has the text from `UserPromptSubmit`), and always
- *  exits 0 with one line. `allowed-tools` lists the commands that send nothing (`--typed`, `--wait`, `--wait --long`,
- *  `--check`, `people`); the agent's own question (`modularos ask PERSON` with stdin) is not on it, so Claude Code shows
- *  the person its window before every one. WP-SUPERAGENT-CC §4.1 (2.10): no `disable-model-invocation` (the model may
- *  start `/ask` itself); a question approved in that window leaves at once (`ask-approved.ts`), any other waits for
- *  "Send" in modularOS People.
- *
- *  Etap 6: `CODEX_SKILL_TEXT` is the same command for Codex (`$ask NAME question`), written only when Codex's folder
- *  exists.
+/** The texts of the `/ask` command modularOS installed before 3.0: the Claude Code and Codex skills and the
+ *  `PreSkillShellCommand` hook. Nothing writes them any more; they only tell our files apart from others when they are
+ *  taken away (`link.ts`, scripts/odinstaluj.sh). The bytes must not change.
  *
  *  Each `SKILL_TEXT*` array (and `CODEX_SKILL_TEXT`) stays in its own `export const … = [` … `].join("\n");` block, elements in double quotes:
  *  scripts/odinstaluj.sh reads the same lines (uninstall without the service). */
 
 /** The marker line of our skill file. */
 export const SKILL_MARKER = "<!-- modularOS /ask: installed by modularOS (Uninstall /ask in modularOS People removes it) -->";
-
-/** The command the skill injects (the hook checks that this is the command it vouches for). */
-export const TYPED_COMMAND = "~/.local/bin/modularos ask --typed";
 
 export const SKILL_TEXT = [
   "---",
@@ -150,19 +137,9 @@ export function isKnownCodexSkill(bytes: Uint8Array): boolean {
   return [CODEX_SKILL_TEXT, ...CODEX_SKILL_PREVIOUS].some((t) => b.equals(Buffer.from(t, "utf8")));
 }
 
-/** The hook's event and its header (the dock-server route checks both headers). */
+/** The hook's event and its header. */
 export const HOOK_EVENT = "PreSkillShellCommand";
-export const ASK_HEADER = "X-MC-Ask";
-export const HOOK_PATH = "/ask/typed";
-/** The first Claude Code with `PreSkillShellCommand` (an older one shows a warning for an unknown hook event). */
-export const MIN_CLAUDE_ASK_HOOK = "2.1.332";
-
-export function hookGroup(port: number): Record<string, unknown> {
-  return {
-    matcher: "Bash",
-    hooks: [{ type: "http", url: `http://127.0.0.1:${port}${HOOK_PATH}`, headers: { "X-MC-Dock": "1", [ASK_HEADER]: "1" }, timeout: 5 }],
-  };
-}
+const ASK_HEADER = "X-MC-Ask";
 
 const URL_RE = /^http:\/\/127\.0\.0\.1:\d+\/ask\/typed$/;
 

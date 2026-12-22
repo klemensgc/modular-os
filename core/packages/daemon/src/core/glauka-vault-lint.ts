@@ -77,4 +77,3 @@ export function lintFile(rel: string, text: string): LintIssue[] {
   return out;
 }
 
-export function lintAll(files: { rel: string; text: string }[]): LintIssue[] { return files.flatMap((f) => lintFile(f.rel, f.text)); }

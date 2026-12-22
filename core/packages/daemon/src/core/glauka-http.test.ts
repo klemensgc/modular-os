@@ -12,7 +12,6 @@ import { startDockServer, type DockAgent, type DockServerHooks, type GlaukaJourn
 import { PeerGuard } from "./peer-guard";
 import { buildDockAgent } from "./dock-model";
 import { Journal } from "./journal";
-import { JournalReader } from "./journal-backfill";
 import type { HookPrompt } from "./hook-intake";
 
 async function setup(guard: PeerGuard = PeerGuard.fixed("human")) {
@@ -22,14 +21,13 @@ async function setup(guard: PeerGuard = PeerGuard.fixed("human")) {
   const dir = join(mkdtempSync(join(tmpdir(), "mo-glauka-http-")), "journal");
   const journal = new Journal({ dir, timer: false });
   await journal.init();
-  const reader = new JournalReader(journal, null);
   let journalOn = true;
   const prompts: HookPrompt[] = [];
   const routinePrompts: HookPrompt[] = [];
   const inputs: unknown[] = [];
   const commander = new Commander({ bin: null, listAgents: () => [row], deliver: async () => ({ ok: true, message: "synthetic" }),
     planner: async (input) => { inputs.push(input); return { reply: "Planer odpowiada.", deliveries: [] }; },
-    glauka: { readDay: (d) => reader.readDay(d), journalOn: () => journalOn } });
+    glauka: { journalOn: () => journalOn } });
   const glaukaJournal: GlaukaJournalHooks = {
     onPrompt: (p) => prompts.push(p), onRows: () => undefined, onAnswer: () => undefined,
     settings: () => ({ journal: journalOn }), setSettings: async (p) => { if (p.journal !== undefined) journalOn = p.journal; return { journal: journalOn }; },

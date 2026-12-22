@@ -28,7 +28,6 @@ public enum AboutAction: Equatable, Sendable {
   case openReport
   /// „Show first-launch again” (okno klasyczne): okno „Get started” z pokazem od planszy 1 i listą ze stanem tego Maca.
   /// Niczego nie kasuje ani nie zatrzymuje.
-  case showFirstLaunch
   case close
 }
 
@@ -111,7 +110,7 @@ public enum AboutPane {
   public static func rows(_ i: AboutPaneInput) -> [AboutRow] {
     var r: [AboutRow] = []
     if let u = i.update {
-      r.append(.updates)
+      if showsUpdates(u, i) { r.append(.updates) }
       if i.autoInstall != nil { r.append(.autoInstall) }
       if u.showsToggle { r += [.background, .previous] }
     } else if i.autoInstall != nil {
@@ -119,6 +118,9 @@ public enum AboutPane {
     }
     return r + [.reports, .installId, .report]
   }
+
+  /// Kopia z .dmg aktualizuje się sama, więc wiersz drogi ze źródeł nic by jej nie mówił.
+  static func showsUpdates(_ u: AboutUpdatePane, _ i: AboutPaneInput) -> Bool { u.showsToggle || i.autoInstall == nil }
 
   /// Wiersz z fokusem: podany, jeśli jest widoczny; inaczej pierwszy.
   public static func focus(_ i: AboutPaneInput) -> AboutRow {
@@ -162,8 +164,11 @@ public enum AboutPane {
     let build = reason == .buildSendsNothing
     var groups: [[AboutLine]] = []
     if let u = i.update {
-      var g = [AboutLine(row: .updates, label: "updates", value: lowerFirst(u.title), valueTone: .tx2, dimmed: false,
-                         focused: focus == .updates)]
+      var g: [AboutLine] = []
+      if showsUpdates(u, i) {
+        g.append(AboutLine(row: .updates, label: "updates", value: lowerFirst(u.title), valueTone: .tx2, dimmed: false,
+                           focused: focus == .updates))
+      }
       if let on = i.autoInstall { g.append(autoInstallLine(on, focus)) }
       if u.showsToggle {
         g.append(AboutLine(row: .background, label: lowerFirst(BackgroundUpdateCopy.toggleTitle), value: u.toggleOn ? "on" : "off",
@@ -351,7 +356,7 @@ extension AboutPane {
       var control: AboutClassicControl
       switch r {
       case .updates: control = .value(i.update?.title ?? upperFirst(line.value))
-      case .installId: control = .value(line.value == "none" ? "None" : line.value)
+      case .installId: control = line.value == "none" ? .value("None") : .none   // pełny identyfikator stoi w pomocy
       case .report: control = .none
       default: control = line.value.isEmpty ? .none : .value(upperFirst(line.value))
       }
@@ -369,10 +374,6 @@ extension AboutPane {
       out.append(AboutClassicRow(id: r.rawValue, row: r, title: upperFirst(line.label), help: m.help, control: control,
                                  buttons: buttons, dimmed: line.dimmed))
     }
-    // Pierwsze uruchomienie jeszcze raz: tylko okno klasyczne (kolumna nie ma tego wiersza).
-    out.append(AboutClassicRow(id: "firstLaunch", row: nil, title: HowItWorksCopy.aboutTitle,
-                               help: [AboutHelpLine(HowItWorksCopy.aboutHelp)], control: .none,
-                               buttons: [AboutClassicButton(HowItWorksCopy.aboutButton, .showFirstLaunch)], dimmed: false))
     return AboutClassicModel(rows: out)
   }
 }

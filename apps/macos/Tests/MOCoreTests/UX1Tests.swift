@@ -72,13 +72,12 @@ private func agent(_ id: String, _ group: String, name: String? = nil) -> Widget
   /// WP-ONBOARDING2 D5 (zmienia UX1 P2 w części „podmenu w pasku”): tryb zmienia się w Settings › moduleONE, w menu
   /// zostaje tylko „Restart to Apply Mode”; wiersz modułu wyłącznie w trybie urządzenia.
   @Test func menuPaskaBezWierszaModuluPozaTrybemUrzadzenia() {
-    func uklad(device: Bool, sounds: Bool = false, restart: Bool = false) -> [StatusMenuEntry] {
+    func uklad(device: Bool, restart: Bool = false) -> [StatusMenuEntry] {
       StatusMenuLayout.entries(StatusMenuInput(agents: MenuAgents(mine: 2), runsDevice: device, module: .noDriver,
-                                               soundsOn: sounds, restartNeeded: restart))
+                                               restartNeeded: restart))
     }
     let notch = uklad(device: false)
-    #expect(notch == [.header("2 agents · all quiet"), .separator, .customizeNotch, .separator, .notchAgents(.both), .notchOrder(.newest), .separator, .settings, .setUp, .showGuide,
-                      .quit])
+    #expect(notch == [.header("2 agents · all quiet"), .separator, .customizeNotch, .separator, .notchAgents(.both), .notchOrder(.newest), .separator, .settings, .separator, .quit])
     #expect(!notch.contains { if case .module = $0 { return true } else { return false } }, "bez błędu sterownika")
     #expect(uklad(device: true).contains(.module(.noDriver)))
     #expect(uklad(device: false, restart: true).contains(.restartForMode))
@@ -86,12 +85,9 @@ private func agent(_ id: String, _ group: String, name: String? = nil) -> Widget
 
   // MARK: P3 — dźwięk
 
-  @Test func dzwiekDomyslnieWylaczonyIJednoKlikniecieWMenu() throws {
+  @Test func dzwiekDomyslnieWylaczony() throws {
     #expect(WidgetSettings.defaults.soundsOn == false)
     #expect(WidgetSettings.decode(nil).soundsOn == false)
-    #expect(StatusMenuLayout.soundsTitle(on: true) == "Sounds: On")         // WP-ONBOARDING2 §3.3: stan, klik przełącza
-    #expect(StatusMenuLayout.soundsTitle(on: false) == "Sounds: Off")
-    #expect(StatusMenuEntry.sounds(on: false).isAction)
     let body = try #require(JSONSerialization.jsonObject(with: SettingsPatch.sounds(false)) as? [String: Any])
     #expect(body.count == 1 && body["alarmSound"] as? Bool == false)
   }

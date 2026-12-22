@@ -395,7 +395,6 @@ final class VaultFakeHTTP: RemoteHTTPClient {
   }
 
   @Test func copyNeverHoldsNamesForModel() {
-    #expect(!VaultCopy.modelLine.contains("GITHUB"))
     #expect(VaultCopy.menuItem(active: 0) == "Secrets…" && VaultCopy.menuItem(active: 2) == "Secrets — 2 active")
     #expect(VaultCopy.duration(900) == "15 min" && VaultCopy.duration(28_800) == "8 h")
   }

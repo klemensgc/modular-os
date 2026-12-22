@@ -71,8 +71,6 @@ final class VaultWiring {
   }
 
   var activeCount: Int { running ? controller.activeCount : 0 }
-  /// Sejf włączony w swoich ustawieniach; bez działającego sejfu false bez tworzenia kontrolera (zero odczytów pęku).
-  var settingsEnabled: Bool { running ? controller.settings.enabled : false }
 
   /// Spięcie z nadzorcą (AppDelegate, PO `RemoteWiring.attach` — łańcuch `onChildStarted` zachowuje poprzedni).
   func attach(_ sup: DaemonSupervisor) {

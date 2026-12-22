@@ -127,6 +127,8 @@ public enum CustomizeNotchLayout {
   public static let panelWidth: CGFloat = 420
   /// Nagłówek panelu: tytuł i „×”.
   public static let header: CGFloat = 30
+  /// Pytania ze stopką: pięć po 86 pt, pytanie 6 ze wskazówką o zmianie nazwy (86 + 16), stopka.
+  public static let questions: CGFloat = 594
   /// Linia „N need you — Done to see them” nad stopką.
   public static let waitingLine: CGFloat = 22
   /// Odstęp panelu od skorupy wcięcia.
@@ -137,16 +139,15 @@ public enum CustomizeNotchLayout {
   public static let sampleCaption: CGFloat = 22
   /// Pytania: przyciski odpowiedzi, pigułka, stopka.
   public static let option: CGFloat = 25
-  public static let menuOption: CGFloat = 22
   public static let menuRow: CGFloat = 28
   public static let footer: CGFloat = 28
   /// Sekcja „Visible in the notch”: tytuł, przyciski i (przy wyłączonym dodatku Other Macs) zdanie.
   public static func visibleSection(note: Bool) -> CGFloat { 7 + 17 + 7 + option + (note ? 22 : 0) + 9 }
 
-  /// Rozmiar panelu: nagłówek, pytania ze stopką (tryb), sekcja „Visible in the notch” (0 = bez niej) i linia
+  /// Rozmiar panelu: nagłówek, pytania ze stopką, sekcja „Visible in the notch” (0 = bez niej) i linia
   /// czekających (gdy prawdziwy agent czeka na człowieka).
-  public static func panelSize(mode: CustomizeMode, visible: CGFloat, waiting: Bool) -> CGSize {
-    CGSize(width: panelWidth, height: header + CGFloat(mode.bodyHeight) + visible + (waiting ? waitingLine : 0))
+  public static func panelSize(visible: CGFloat, waiting: Bool) -> CGSize {
+    CGSize(width: panelWidth, height: header + questions + visible + (waiting ? waitingLine : 0))
   }
 
   /// Strona panelu względem wcięcia.

@@ -58,6 +58,18 @@ public struct NotchScreenInfo: Equatable, Sendable {
 public struct NotchMetrics: Equatable, Sendable {
   /// Ogranicz widget na wysokości menu do obrysu fizycznego wcięcia.
   public var fitToNotch = false
+  /// „Black notch” (2.14.3): na ekranie bez fizycznego wcięcia pas zastępczy dostaje czarne „wcięcie” szerokości
+  /// `blackNotchWidth` na środku górnej krawędzi; bez tego „wcięcie” zastępcze ma szerokość 0. Fizycznego wcięcia nie
+  /// dotyczy.
+  public var blackNotch = false
+  /// Szerokość czarnego pola: wcięcie MacBooka Pro 14″/16″ w skalowaniu domyślnym (1512 i 1728 pt szerokości ekranu)
+  /// ma ok. 185 pt. Zmierzone 17.12 na 16″ w trybie „więcej miejsca” (2056×1329): pasy `auxiliaryTop*Area` 0…918
+  /// i 1138…2056, czyli 220×38 pt, co w skalowaniu domyślnym daje 220 × 1728 / 2056 ≈ 185 pt. Bierzemy 186 pt
+  /// (parzyste): pole wyśrodkowane na ekranie o parzystej szerokości ma krawędzie w całych punktach, więc na monitorze
+  /// 1× nie rozmywa się na pół piksela, a okno panelu nie przesuwa skorupy o 0,5 pt przy zaokrągleniu początku okna.
+  /// Wysokość pola = pasek menu ekranu (jak `virtual`): na MacBooku wcięcie ma wysokość paska, a wyższe pole
+  /// zasłoniłoby paski tytułu okien pod paskiem menu.
+  public var blackNotchWidth: CGFloat = 186
   /// Najmniejsza szerokość rozwiniętej skorupy: 360 pt, jak powierzchnie. Szerszy pas zostaje szeroki: rozwinięta
   /// skorupa ma te same krawędzie boczne co pas w spoczynku, także w widoku wszystkich agentów i przy rozłożonej karcie.
   public var expandedWidth: CGFloat = 360
@@ -104,10 +116,17 @@ public struct NotchGeometry: Equatable, Sendable {
   public let notch: CGRect
   public let metrics: NotchMetrics
   /// Pas zastępczy na ekranie bez wcięcia: „wcięcie” o szerokości 0 na środku górnej krawędzi, wysokość
-  /// = pasek menu. Skrzydła stykają się na środku (odstęp `2 × notchGap`), reszta geometrii bez zmian.
+  /// = pasek menu. Skrzydła stykają się na środku (odstęp `2 × notchGap`), reszta geometrii bez zmian. Z „Black notch”
+  /// (`metrics.blackNotch`) „wcięcie” zastępcze ma szerokość `metrics.blackNotchWidth`: skorupa zawsze je przykrywa,
+  /// więc w spoczynku widać czarne pole (bez treści skrzydeł dokładnie pole, `bareBlackNotch`), a skrzydła stoją po
+  /// jego bokach jak przy fizycznym wcięciu.
   public let isVirtual: Bool
 
-  /// Bez kamery zostaje dotychczasowy pas zastępczy, żeby nadal można było trafić w widget.
+  /// Czarne pole na ekranie bez wcięcia (`metrics.blackNotch` na pasie zastępczym).
+  public var showsBlackNotch: Bool { isVirtual && notch.width > 0 }
+
+  /// Bez kamery zostaje dotychczasowy pas zastępczy, żeby nadal można było trafić w widget. Czarne pole też nie
+  /// podlega „Fit to notch”: przełącznika nie ma na ekranie bez wcięcia, więc ukryte ustawienie niczego nie zmienia.
   public var fitsNotch: Bool { metrics.fitToNotch && !isVirtual }
 
   /// Wysokość pasa widgetu = wysokość wcięcia (`safeAreaInsets.top`), nie stała z makiety.
@@ -134,13 +153,17 @@ public struct NotchGeometry: Equatable, Sendable {
 
   /// Pas zastępczy u góry na środku ekranu bez wcięcia: widget działa tak samo, tylko nie chowa się
   /// obok wcięcia. Wysokość = pasek menu ekranu (między 18 a 1/4 wysokości ekranu), inaczej `fallbackBandHeight`.
+  /// Szerokość „wcięcia” = 0, z „Black notch” `metrics.blackNotchWidth` (najwyżej 1/4 szerokości ekranu), wyśrodkowane.
   /// nil tylko dla ekranu o zerowym rozmiarze.
   public static func virtual(screen: NotchScreenInfo, metrics: NotchMetrics = NotchMetrics()) -> NotchGeometry? {
     let f = screen.frame
     guard f.width > 0, f.height > 0 else { return nil }
     let mb = screen.menuBarHeight
     let h = (mb >= 18 && mb < f.height / 4) ? mb : fallbackBandHeight
-    return NotchGeometry(screen: screen, notch: CGRect(x: f.midX, y: f.maxY - h, width: 0, height: h), metrics: metrics)
+    let w = metrics.blackNotch ? max(0, min(metrics.blackNotchWidth, (f.width / 4).rounded(.down))) : 0
+    // Krawędzie pola w całych punktach (ekran o nieparzystej szerokości: pół punktu w lewo od środka).
+    let x = w > 0 ? (f.midX - w / 2).rounded(.down) : f.midX
+    return NotchGeometry(screen: screen, notch: CGRect(x: x, y: f.maxY - h, width: w, height: h), metrics: metrics)
   }
 
   /// Dolna krawędź paska czasem leży o punkt niżej niż krawędź kamery. Przy ukrytym menu
@@ -185,9 +208,15 @@ public struct NotchGeometry: Equatable, Sendable {
   /// Szerokość skrzydła po dolnym limicie (`wingMinWidth`).
   public func wingWidth(_ wing: CGFloat) -> CGFloat { max(metrics.wingMinWidth, wing) }
 
+  /// Czarne pole w spoczynku bez treści skrzydeł: skorupa = samo pole (186 pt, wielkość wcięcia MacBooka), bez odstępów
+  /// i boków pasa. Boki dochodzą dopiero z treścią skrzydła (kropki agentów), jak przy fizycznym wcięciu.
+  public func bareBlackNotch(left: CGFloat, right: CGFloat) -> Bool {
+    showsBlackNotch && wingWidth(left) <= 0 && wingWidth(right) <= 0
+  }
+
   /// Szerokość skorupy w spoczynku: wcięcie + po każdej stronie (odstęp + skrzydło + bok pasa).
   public func restingWidth(left: CGFloat, right: CGFloat) -> CGFloat {
-    if fitsNotch { return notch.width }
+    if fitsNotch || bareBlackNotch(left: left, right: right) { return notch.width }
     return notch.width + 2 * (metrics.notchGap + metrics.bandPadding) + wingWidth(left) + wingWidth(right)
   }
 
@@ -232,7 +261,7 @@ public struct NotchGeometry: Equatable, Sendable {
   /// Skorupa w spoczynku (sam pas, przyklejony do górnej krawędzi), NIESYMETRYCZNA: każde skrzydło od swojej strony
   /// wcięcia. Przesunięta tylko wtedy, gdy wyszłaby poza ekran.
   public func restingShell(left: CGFloat, right: CGFloat) -> CGRect {
-    if fitsNotch { return notch }
+    if fitsNotch || bareBlackNotch(left: left, right: right) { return notch }
     let minX = notch.minX - (metrics.notchGap + wingWidth(left) + metrics.bandPadding)
     return place(minX: minX, width: restingWidth(left: left, right: right), height: bandHeight)
   }

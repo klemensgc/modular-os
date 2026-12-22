@@ -11,7 +11,7 @@ import { CLIENT_TIMEOUT_MS, OWN_PEER_TIMEOUT_MS, PEER_WAIT_MARGIN_MS, PEER_WAIT_
 import { connectFailure, mayHaveReached, PeerClient, type ConnectTarget } from "./peer-client";
 import { KeySigner } from "./signer";
 import { listenLocal, startRig } from "./testing/harness";
-import { pairNodes } from "./testing/flow-rig";
+import { giveOwn, ownPrompt, pairNodes } from "./testing/flow-rig";
 import { localApi, startPeopleRig } from "./testing/people";
 
 function repoRoot(): string | null {
@@ -35,13 +35,14 @@ test("every local route that waits on the other Mac: the app waits longer than t
   const repo = repoRoot();
   if (!repo) return t.skip("no MC_DAEMON_ROOT (run through npm run test)");
   const app = appLimits(readFileSync(join(repo, "apps/macos/Sources/MOCore/Multiplayer/MultiplayerClient.swift"), "utf8"));
-  for (const r of app.routes) assert.ok(r in PEER_WAIT_ROUTES, `the app gives ${r} the longer limit, but the service does not list it`);
+  const GONE = new Set(["POST peers/join"]); // 3.0: the app's list may still name it
+  for (const r of app.routes) assert.ok(r in PEER_WAIT_ROUTES || GONE.has(r), `the app gives ${r} the longer limit, but the service does not list it`);
   for (const [route, wait] of Object.entries(PEER_WAIT_ROUTES)) {
     const client = app.routes.includes(route) ? app.long : app.short;
     assert.ok(wait + PEER_WAIT_MARGIN_MS <= client, `${route}: the service may wait ${wait} ms on the other Mac, the app gives up after ${client} ms`);
   }
   // A pairing message keeps the service's whole limit: a slow Mac still gets the invite at the first try.
-  assert.equal(PEER_WAIT_ROUTES["POST peers/join"], CLIENT_TIMEOUT_MS);
+  assert.equal(PEER_WAIT_ROUTES["POST peers/accept"], CLIENT_TIMEOUT_MS);
 });
 
 test("the listed routes exist in the registry, and the own routes reach the other Mac with the short limit", async () => {
@@ -110,12 +111,12 @@ test("sender queue: the last failed try names the cause (502 and a refused conne
   try {
     const { a, b } = rig.nodes;
     await pairNodes(rig, a, b);
-    const peerId = a.core.trust.byLogin(b.login)!.peerId;
+    await giveOwn(rig, b, a);
     const client = a.core.client as unknown as { d: { connect?: (addr: string) => ConnectTarget; timeoutMs?: number } };
     const viaServe = client.d.connect!;
-    const t = a.core.enqueueOutbound({ peerId, kind: "ask-person", quote: "Are you there?", attachment: null, returnTo: null });
+    const t = ownPrompt(rig, a, b, "dddddddd-4444-4444-8444-444444444444", "Are you there?");
     const read = () => a.core.store.getOutbound(t.id)!;
-    const again = async () => { rig.clock.advance(6 * 60_000); await a.core.tick(); };
+    const again = async () => { rig.clock.advance(3 * 60_000); await a.core.tick(); };
 
     // B's service does not listen: the stand-in for `tailscale serve` answers 502 (the Mac is awake, the app is closed).
     await b.core.acceptFrame({ t: "multiplayer.state", v: 1, n: 2, enabled: false, selfAddress: b.address, displayName: "B" });
@@ -142,6 +143,6 @@ test("sender queue: the last failed try names the cause (502 and a refused conne
     delete client.d.timeoutMs;
     await b.core.acceptFrame({ t: "multiplayer.state", v: 1, n: 3, enabled: true, selfAddress: b.address, displayName: "B", selfLogin: b.login });
     await again();
-    assert.deepEqual([read().state, read().lastTry ?? null], ["delivered", null]);
+    assert.deepEqual([read().state, read().lastTry ?? null], ["allowed", null]);
   } finally { await rig.close(); }
 });

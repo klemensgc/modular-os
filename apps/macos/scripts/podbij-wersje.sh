@@ -11,7 +11,8 @@
 #   apps/macos/scripts/podbij-wersje.sh --porownaj <a> <b>          wypisuje -1, 0 albo 1 (porządek wersji)
 #
 # Pliki wersji: apps/macos/VERSION, apps/macos/BUILDNUMBER, core/packages/plugin/{manifest.json,package.json,
-# versions.json} (nowy wpis z minAppVersion z manifest.json) i wpis "packages/plugin" w core/package-lock.json.
+# versions.json} (nowy wpis z minAppVersion z manifest.json), wpis "packages/plugin" w core/package-lock.json
+# i engine/package.json (silnik wychodzi w tym samym wydaniu).
 # Porządek wersji: X.Y.Z numerycznie, przy równych X.Y.Z wersja z -beta.N jest niższa od wersji bez przyrostka,
 # bety między sobą po N (1.1.0-beta.7 < 1.1.0 < 2.6.1 < 2.6.2). Podbicie z bety jak `npm version`: --patch z
 # X.Y.Z-beta.N daje X.Y.Z. Edycje zachowują formatowanie plików (tylko pole wersji, bez przepisywania JSON-a).
@@ -26,6 +27,7 @@ P_MANIFEST=core/packages/plugin/manifest.json
 P_PACKAGE=core/packages/plugin/package.json
 P_VERSIONS=core/packages/plugin/versions.json
 P_LOCK=core/package-lock.json
+P_ENGINE=engine/package.json
 POLECENIE="apps/macos/scripts/podbij-wersje.sh"
 
 zle_wejscie() { blad "$1"; exit 2; }
@@ -63,7 +65,7 @@ nastepna_wersja() {
 }
 
 # Pole wersji z plików JSON wtyczki i z lockfile'a (python3: jest na macOS i na maszynach CI).
-wersje_wtyczki() {  # wypisuje: manifest package versions-ma-VERSION lock
+wersje_wtyczki() {  # wypisuje: manifest package versions-ma-VERSION lock silnik
   python3 - "$KORZEN" "$1" <<'PY'
 import json, sys, pathlib
 k, v = pathlib.Path(sys.argv[1]), sys.argv[2]
@@ -74,7 +76,8 @@ m = czytaj("core/packages/plugin/manifest.json") or {}
 p = czytaj("core/packages/plugin/package.json") or {}
 w = czytaj("core/packages/plugin/versions.json") or {}
 l = (czytaj("core/package-lock.json") or {}).get("packages", {}).get("packages/plugin", {})
-print(m.get("version", "-"), p.get("version", "-"), "yes" if v in w else "no", l.get("version", "-"))
+e = czytaj("engine/package.json") or {}
+print(m.get("version", "-"), p.get("version", "-"), "yes" if v in w else "no", l.get("version", "-"), e.get("version", "-"))
 PY
 }
 
@@ -94,6 +97,7 @@ podmien("core/packages/plugin/manifest.json", r'^(\s*"version":\s*")[^"]*(")', r
 podmien("core/packages/plugin/package.json", r'^(\s*"version":\s*")[^"]*(")', rf'\g<1>{v}\g<2>')
 podmien("core/package-lock.json", r'("packages/plugin":\s*\{\s*"name":\s*"[^"]*",\s*"version":\s*")[^"]*(")',
         rf'\g<1>{v}\g<2>')
+podmien("engine/package.json", r'^(\s*"version":\s*")[^"]*(")', rf'\g<1>{v}\g<2>')
 f = k / "core/packages/plugin/versions.json"
 t = f.read_text(encoding="utf-8")
 if v not in json.loads(t):
@@ -109,14 +113,15 @@ PY
   printf '%s\n' "$2" > "$KORZEN/$P_BUILD"
 }
 
-# Wtyczka = VERSION (manifest, package, versions, lockfile). Wypisuje zdanie o pierwszej niezgodności.
+# Wtyczka i silnik = VERSION (manifest, package, versions, lockfile, engine/package.json). Wypisuje zdanie o pierwszej niezgodności.
 sprawdz_wtyczke_rowna() {  # <VERSION>
-  local v=$1 m p w l
-  read -r m p w l <<<"$(wersje_wtyczki "$v")"
+  local v=$1 m p w l e
+  read -r m p w l e <<<"$(wersje_wtyczki "$v")"
   [ "$m" = "$v" ] || { blad "the plugin $P_MANIFEST has $m, but $P_VERSION is $v: run $POLECENIE so all version files agree."; return 1; }
   [ "$p" = "$v" ] || { blad "the plugin $P_PACKAGE has $p, but $P_VERSION is $v: run $POLECENIE so all version files agree."; return 1; }
   [ "$w" = yes ] || { blad "$P_VERSIONS has no entry for $v: run $POLECENIE so all version files agree."; return 1; }
   [ "$l" = "$v" ] || { blad "$P_LOCK has the plugin at $l, but $P_VERSION is $v: run $POLECENIE so all version files agree."; return 1; }
+  [ "$e" = "$v" ] || { blad "the engine $P_ENGINE has $e, but $P_VERSION is $v: run $POLECENIE so all version files agree."; return 1; }
 }
 
 czytaj_plik() {  # <ścieżka względna> → treść jednowierszowa
@@ -153,7 +158,7 @@ if [ "$TRYB" = sprawdz ]; then
     blad "This pull request does not raise $P_BUILD ($b, $BAZA has $bb): run $POLECENIE and commit the changed files."; exit 1
   fi
   sprawdz_wtyczke_rowna "$v" || exit 1
-  ok "version $bv → $v, build $bb → $b, plugin = $v"
+  ok "version $bv → $v, build $bb → $b, plugin and engine = $v"
   exit 0
 fi
 
@@ -173,4 +178,4 @@ nb=$((10#$b + 1))
 zapisz "$nowa" "$nb" || exit 1
 sprawdz_wtyczke_rowna "$nowa" || exit 1
 ok "version $v → $nowa, build $b → $nb"
-echo "  changed: $P_VERSION $P_BUILD $P_MANIFEST $P_PACKAGE $P_VERSIONS $P_LOCK"
+echo "  changed: $P_VERSION $P_BUILD $P_MANIFEST $P_PACKAGE $P_VERSIONS $P_LOCK $P_ENGINE"

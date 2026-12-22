@@ -19,9 +19,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CodexStream, codexEnv } from "../multiplayer/codex-exec";
-import { CODEX_LINE_MAX, CODEX_OUTPUT_MAX, CODEX_STOP_GRACE_MS, CODEX_STOP_VERIFY_MS } from "../multiplayer/constants";
-import { stopTree, type PsRun } from "../multiplayer/proc-tree";
+import { CODEX_LINE_MAX, CODEX_OUTPUT_MAX, CODEX_STOP_GRACE_MS, CODEX_STOP_VERIFY_MS, CodexStream, codexEnv } from "./codex-stream";
+import { stopTree, type PsRun } from "./proc-tree";
 
 /** Codex features turned off in every engine call (each is a tool, a side channel or a background job). */
 export const CODEX_ENGINE_OFF: readonly string[] = Object.freeze([
@@ -47,7 +46,7 @@ export function codexEngineArgs(o: { work: string; schemaFile: string; system: s
   ];
 }
 
-/** The environment of a call: the Multiplayer task list (`codexEnv`) plus `CODEX_HOME`, where Codex keeps its login. */
+/** The environment of a call: the short list (`codexEnv`) plus `CODEX_HOME`, where Codex keeps its login. */
 export function codexEngineEnv(src: NodeJS.ProcessEnv, bin: string): Record<string, string> {
   const env = codexEnv(src, bin);
   if (typeof src.CODEX_HOME === "string" && src.CODEX_HOME.startsWith("/")) env.CODEX_HOME = src.CODEX_HOME;

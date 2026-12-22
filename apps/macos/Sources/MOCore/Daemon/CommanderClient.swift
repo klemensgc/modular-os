@@ -1,30 +1,11 @@
-// Klient komendanta w aplikacji (WP-DESKTOP DT-9; K0-58, K0-62, K0-84): te same trasy demona co strona
-// tablicy, wołane natywnie z procesu aplikacji — `/api/commander/send`, `/api/close`,
-// `/api/close/undo`, `/api/spawn` (zawsze `confirm:true`, wołane dopiero po kliknięciu „Start”), `/api/alarm/ack`,
-// `/api/watch`. Nagłówki jak `VoiceBridge`/`DyktowanieLogika`: `X-MC-Dock: 1` + `Content-Type: application/json`,
-// bez `Origin` (peer guard demona rozpoznaje proces aplikacji jako człowieka; agent-caller = 403, bez ponawiania).
-// Kształty odpowiedzi z `core/packages/daemon/src/core/{commander.ts,dock-server.ts,spawn.ts}` i `fixtures/api-spawn.json`
-// (DT-zwiad §3.2–3.3). Błędy demona po polsku nie trafiają do interfejsu: klient zamienia kod HTTP
-// i krótki kod `error` na `CommanderFailure`, a teksty (EN) daje `BubbleModel`. Dekodery na `JSONFields` (konwencja
-// MOCore), nieznane pola pomijane. Limit wiadomości z `/api/capabilities` → `commander.maxMessageChars` (domyślnie 4000).
-// Klient nigdy nie ponawia żądań sam. Bez AppKit; transport wstrzykiwany (atrapa w testach).
-// WP-SUPERAGENT-CC §16.3: aplikacja nie woła już planu z personą Glauki (usługa odpowiada 410); sowa, mikrofon widżetu, Look, doradcy i „+” z celem „Superagent” piszą do sesji dnia (`SuperagentSessionClient`).
+// Start agenta z „+” (`POST /api/spawn`, zawsze `confirm:true`, wołane dopiero po kliknięciu „Start”) i wspólny `POST`
+// aplikacji do usługi. Nagłówki `X-MC-Dock: 1` + `Content-Type: application/json`, bez `Origin` (usługa rozpoznaje proces
+// aplikacji jako człowieka; agent-caller = 403). Błędy usługi po polsku nie trafiają do interfejsu: klient zamienia kod
+// HTTP i krótki kod `error` na `CommanderFailure`, a zdania daje `SpawnFailureText`. Klient nigdy nie ponawia żądań sam.
+// Bez AppKit; transport wstrzykiwany (atrapa w testach).
 import Foundation
 
 // MARK: - modele
-
-/// Wysyłka tekstu do agenta (karta „Send” — nic nie wychodzi bez kliknięcia, K0-58).
-public struct CommanderDelivery: Equatable, Sendable {
-  public let agentId: String
-  public let agentName: String
-  public let prompt: String
-
-  public init(agentId: String, agentName: String, prompt: String) {
-    self.agentId = agentId
-    self.agentName = agentName
-    self.prompt = prompt
-  }
-}
 
 /// Propozycja nowego agenta (K0-62): tylko po kliknięciu „Start”. Tryb uprawnień nigdy nie idzie od aplikacji.
 public struct CommanderSpawn: Equatable, Sendable {
@@ -53,45 +34,6 @@ public struct CommanderSpawn: Equatable, Sendable {
   }
 }
 
-/// Uchwyt cofnięcia zamknięcia (`FocusClosing`): `at` = chwila SIGTERM w zegarze demona.
-public struct CloseHandle: Equatable, Sendable {
-  public let closeId: String
-  public let ids: [String]
-  public let at: Double
-
-  public init(closeId: String, ids: [String], at: Double) {
-    self.closeId = closeId
-    self.ids = ids
-    self.at = at
-  }
-}
-
-/// Wynik wysyłki do jednego agenta (`message` demona po polsku — tylko do logu klasy, nie do interfejsu).
-public struct CommanderSendResult: Equatable, Sendable {
-  public let agentId: String
-  public let agentName: String
-  public let ok: Bool
-
-  public init(agentId: String, agentName: String, ok: Bool) {
-    self.agentId = agentId
-    self.agentName = agentName
-    self.ok = ok
-  }
-}
-
-public struct CommanderSendReply: Equatable, Sendable {
-  public let ok: Bool
-  public let results: [CommanderSendResult]
-
-  public init(ok: Bool, results: [CommanderSendResult]) {
-    self.ok = ok
-    self.results = results
-  }
-}
-
-/// `POST /api/close` → `{ok, closeId, ids, at}`.
-public typealias CloseReply = CloseHandle
-
 /// `POST /api/spawn` → `{ok, spawnId, provider, sessionId, target, id, project:{id,label}}`.
 public struct SpawnReply: Equatable, Sendable {
   public let spawnId: String
@@ -111,24 +53,18 @@ public struct SpawnReply: Equatable, Sendable {
   }
 }
 
-/// Błąd trasy komendanta. Klient nie ponawia żadnego z nich.
+/// Błąd startu agenta. Klient nie ponawia żadnego z nich.
 public enum CommanderFailure: Error, Equatable, Sendable {
   /// 403 z JSON `{error:"agent-caller"|"peer-unknown"}`: peer guard nie uznał procesu za człowieka (np. aplikacja
   /// uruchomiona z powłoki agenta). Bez ponawiania.
   case noPermission(String)
   /// 403 zwykłym tekstem: brak `X-MC-Dock`/zły `Content-Type`/obcy `Origin` — kontrakt aplikacji zepsuty.
   case forbidden
-  /// 409 przy planie: Glauka przygotowuje już inną odpowiedź.
-  case busy
-  /// 409 przy wysyłce: plan wygasł albo został już wysłany.
-  case expired
-  /// 409 innych tras z kodem (`limit`, `provider-unavailable`, `no-host`, `needs-confirm`…).
+  /// 409 z kodem (`limit`, `provider-unavailable`, `no-host`, `needs-confirm`…).
   case conflict(String?)
-  /// 410 `too-late`: okno „Undo” minęło.
-  case tooLate
   /// 429 `rate-limit` (spawn 3/min, 20/h).
   case rateLimited(retryAfterMs: Int?)
-  /// 501/503: komendant albo trasa niedostępne (np. brak modelu, demon bez rundy).
+  /// 501/503: trasa niedostępna.
   case unavailable
   /// 503 z przyczyną `no-claude`: na tym Macu nie ma Claude Code, nic nie wyszło.
   case needsClaude
@@ -138,30 +74,11 @@ public enum CommanderFailure: Error, Equatable, Sendable {
   case notFound(String?)
   /// 502 albo odpowiedź nie do odczytania.
   case badResponse
-  /// Wiadomość dłuższa niż `maxMessageChars` (sprawdzone przed wysłaniem).
-  case tooLong(max: Int)
-  /// Pusta wiadomość albo komenda `/`, `!` na początku (reguła `validCommanderPrompt`).
-  case invalidMessage
   /// Demon nie odpowiada (brak połączenia).
   case unreachable
-  /// Usługa nie odpowiedziała w limicie trasy (`CommanderRoute.timeoutMs`).
+  /// Usługa nie odpowiedziała w limicie trasy .
   case timeout
-  /// 504 `model-timeout`: usługa przerwała wywołanie modelu po `seconds` s (nic nie wyszło).
-  case modelTimeout(seconds: Int)
   case status(Int)
-}
-
-/// Trasa (do klasyfikacji 409 i limitu czasu).
-public enum CommanderRoute: String, Sendable, CaseIterable {
-  case send = "/api/commander/send"
-  case close = "/api/close"
-  case undo = "/api/close/undo"
-  case spawn = "/api/spawn"
-  case ack = "/api/alarm/ack"
-  case watch = "/api/watch"
-
-  /// Krótkie operacje demona (plan Glauki — `/api/commander/plan` — aplikacja już nie woła, WP-SUPERAGENT-CC §16.3).
-  public var timeoutMs: Int { 10_000 }
 }
 
 // MARK: - transport
@@ -169,25 +86,6 @@ public enum CommanderRoute: String, Sendable, CaseIterable {
 /// `POST` do demona na 127.0.0.1 z nagłówkami aplikacji. Wynik raz, na dowolnej kolejce.
 public protocol DaemonPoster: Sendable {
   func postJSON(path: String, body: Data, timeoutMs: Int, completion: @escaping @Sendable (LocalHTTPResult) -> Void)
-  /// Jak `postJSON`, ale z uchwytem przerwania (zerwanie połączenia). Domyślnie bez uchwytu.
-  func postJSONCancellable(path: String, body: Data, timeoutMs: Int,
-                           completion: @escaping @Sendable (LocalHTTPResult) -> Void) -> DaemonRequestCancel
-}
-
-/// Uchwyt przerwania żądania do usługi; `cancel()` drugi raz nic nie robi.
-public struct DaemonRequestCancel: Sendable {
-  private let run: @Sendable () -> Void
-  public init(_ run: @escaping @Sendable () -> Void) { self.run = run }
-  public static let none = DaemonRequestCancel {}
-  public func cancel() { run() }
-}
-
-extension DaemonPoster {
-  public func postJSONCancellable(path: String, body: Data, timeoutMs: Int,
-                                  completion: @escaping @Sendable (LocalHTTPResult) -> Void) -> DaemonRequestCancel {
-    postJSON(path: path, body: body, timeoutMs: timeoutMs, completion: completion)
-    return .none
-  }
 }
 
 /// `DaemonPoster` przez `LocalHTTP` (`X-MC-Dock: 1`, JSON, bez `Origin`).
@@ -206,59 +104,15 @@ public struct LocalDaemonPoster: DaemonPoster {
                  timeoutMs: timeoutMs, completion: completion)
   }
 
-  public func postJSONCancellable(path: String, body: Data, timeoutMs: Int,
-                                  completion: @escaping @Sendable (LocalHTTPResult) -> Void) -> DaemonRequestCancel {
-    let task = http.request(method: "POST", port: port, path: path, headers: LocalDaemonPoster.headers, body: body,
-                            timeoutMs: timeoutMs, completion: completion)
-    return DaemonRequestCancel { task?.cancel() }
-  }
 }
 
 // MARK: - klient
 
-public final class CommanderClient: @unchecked Sendable {
-  /// `COMMANDER_MAX_MESSAGE` z `@mc/shared` (demon starszy niż pole `maxMessageChars`).
-  public static let defaultMaxMessageChars = 4000
-
+public struct CommanderClient: Sendable {
+  public static let spawnPath = "/api/spawn"
   public let poster: DaemonPoster
-  private let lock = NSLock()
-  private var _maxMessageChars = CommanderClient.defaultMaxMessageChars
 
-  public init(poster: DaemonPoster) {
-    self.poster = poster
-  }
-
-  /// Limit długości wiadomości (z `commander.maxMessageChars`); wartości spoza 1…100 000 pomijane.
-  public var maxMessageChars: Int {
-    get { lock.lock(); defer { lock.unlock() }; return _maxMessageChars }
-    set {
-      guard (1...100_000).contains(newValue) else { return }
-      lock.lock(); _maxMessageChars = newValue; lock.unlock()
-    }
-  }
-
-  /// Limit z odpowiedzi `GET /api/capabilities` (albo trasy agentów, która też niesie `commander`); nil = brak pola.
-  public static func maxMessageChars(fromCapabilities data: Data) -> Int? {
-    guard let root = try? DaemonJSON.rootObject(data), let c = root["commander"] as? [String: Any],
-          let n = jsonInt(c["maxMessageChars"]), n > 0 else { return nil }
-    return n
-  }
-
-  /// Wiadomość po regułach demona (`validCommanderPrompt`): przycięta, `\r\n` → `\n`, niepusta, ≤ limit, bez
-  /// znaków sterujących (poza `\t`, `\n`), bez `/` ani `!` na początku.
-  public func normalize(_ raw: String) -> Result<String, CommanderFailure> {
-    let text = raw.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    if text.isEmpty || text.hasPrefix("/") || text.hasPrefix("!") { return .failure(.invalidMessage) }
-    if text.unicodeScalars.contains(where: { ($0.value < 0x20 && $0 != "\t" && $0 != "\n") || $0.value == 0x7f }) {
-      return .failure(.invalidMessage)
-    }
-    // Demon liczy `length` napisu JS, czyli jednostki UTF-16.
-    if text.utf16.count > maxMessageChars { return .failure(.tooLong(max: maxMessageChars)) }
-    return .success(text)
-  }
-
-  // MARK: trasy
+  public init(poster: DaemonPoster) { self.poster = poster }
 
   /// Pierwszy prompt nowego agenta po regułach usługi (`normalizeSpawnPrompt`): nowe linie → spacja, przycięty,
   /// niepusty, ≤ 2000 punktów kodowych, bez znaków sterujących i znaków kierunku, nie od „-”. nil = usługa by go odrzuciła.
@@ -274,44 +128,12 @@ public final class CommanderClient: @unchecked Sendable {
     return v
   }
 
-  /// Wysyłka planu (po kliknięciu „Send”); plan zużywany od razu, drugi raz → `expired`.
-  /// `agentId`: tylko ten szkic planu; reszta zostaje w planie do osobnej wysyłki.
-  public func send(planId: String, agentId: String? = nil,
-                   completion: @escaping @Sendable (Result<CommanderSendReply, CommanderFailure>) -> Void) {
-    var body: [String: Any] = ["planId": planId]
-    if let a = agentId { body["agentId"] = a }
-    call(.send, body, decode: CommanderClient.decodeSendReply, completion: completion)
-  }
-
-  /// Zamknięcie sesji z 5-sekundowym „Undo” (`confirm` — pracujący agent, tylko z karty).
-  public func close(ids: [String], confirm: Bool = false,
-                    completion: @escaping @Sendable (Result<CloseReply, CommanderFailure>) -> Void) {
-    var body: [String: Any] = ["ids": ids]
-    if confirm { body["confirm"] = true }
-    call(.close, body, decode: { try CommanderClient.decodeClose(JSONFields($0, path: "")) }, completion: completion)
-  }
-
-  /// „Undo” zamknięcia: 200 → cofnięte, 410 → `tooLate`.
-  public func undo(closeId: String, completion: @escaping @Sendable (Result<Void, CommanderFailure>) -> Void) {
-    call(.undo, ["closeId": closeId], decode: { _ in () }, completion: completion)
-  }
-
   /// Nowy agent po jawnym „Start” (K0-62): zawsze `confirm:true`, `target:"auto"`.
   public func spawn(_ s: CommanderSpawn, completion: @escaping @Sendable (Result<SpawnReply, CommanderFailure>) -> Void) {
-    call(.spawn, Self.spawnBody(s), decode: CommanderClient.decodeSpawn, completion: completion)
-  }
-
-  /// To samo co `spawn`, a do tego: czy porażka to rozpoznana odmowa sterowania Terminalem (`automationDenied`).
-  public func spawn(_ s: CommanderSpawn,
-                    detailed completion: @escaping @Sendable (Result<SpawnReply, CommanderFailure>, Bool) -> Void) {
     guard let data = try? JSONSerialization.data(withJSONObject: Self.spawnBody(s), options: [.sortedKeys]) else {
-      completion(.failure(.badRequest(nil)), false)
-      return
+      return completion(.failure(.badRequest(nil)))
     }
-    poster.postJSON(path: CommanderRoute.spawn.rawValue, body: data, timeoutMs: CommanderRoute.spawn.timeoutMs) { result in
-      completion(CommanderClient.interpret(result, route: .spawn, decode: CommanderClient.decodeSpawn),
-                 CommanderClient.automationDenied(result))
-    }
+    poster.postJSON(path: Self.spawnPath, body: data, timeoutMs: 10_000) { completion(Self.interpret($0)) }
   }
 
   static func spawnBody(_ s: CommanderSpawn) -> [String: Any] {
@@ -322,62 +144,21 @@ public final class CommanderClient: @unchecked Sendable {
     return body
   }
 
-  /// Start agenta odmówiony przez macOS: 502 `host-error`, bo Terminal nie dał się sterować (Prywatność i ochrona ›
-  /// Automatyzacja). Usługa mówi to przyczyną `tcc` (pole `reason` albo końcówka komunikatu „(tcc).”); inne 502, inne
-  /// kody i odpowiedzi nie do odczytania to nie ta odmowa.
-  public static func automationDenied(_ r: LocalHTTPResult) -> Bool {
-    guard case let .response(status, body) = r, status == 502,
-          let o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
-          o["error"] as? String == "host-error" else { return false }
-    if o["reason"] as? String == "tcc" { return true }
-    return (o["message"] as? String)?.hasSuffix("(tcc).") == true
-  }
-
-  /// Potwierdzenie alarmu (idempotentne w demonie: nieznane id też 200).
-  public func ackAlarm(id: String, completion: @escaping @Sendable (Result<Void, CommanderFailure>) -> Void) {
-    call(.ack, ["id": id], decode: { _ in () }, completion: completion)
-  }
-
-  /// Obserwacja agenta (limit 5 → `conflict("limit")`); wynik = lista obserwowanych.
-  public func watch(id: String, on: Bool, completion: @escaping @Sendable (Result<[String], CommanderFailure>) -> Void) {
-    call(.watch, ["id": id, "on": on], decode: { try JSONFields($0, path: "").optStrings("watched") ?? [] },
-         completion: completion)
-  }
-
-  // MARK: wspólne
-
-  private func call<T>(_ route: CommanderRoute, _ body: [String: Any], decode: @escaping ([String: Any]) throws -> T,
-                       completion: @escaping @Sendable (Result<T, CommanderFailure>) -> Void) {
-    guard let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) else {
-      completion(.failure(.badRequest(nil)))
-      return
-    }
-    poster.postJSON(path: route.rawValue, body: data, timeoutMs: route.timeoutMs) { result in
-      completion(CommanderClient.interpret(result, route: route, decode: decode))
-    }
-  }
-
-  /// Wynik HTTP → model albo błąd (bez ponawiania).
-  static func interpret<T>(_ r: LocalHTTPResult, route: CommanderRoute,
-                           decode: ([String: Any]) throws -> T) -> Result<T, CommanderFailure> {
+  /// Wynik HTTP → odpowiedź albo błąd (bez ponawiania).
+  static func interpret(_ r: LocalHTTPResult) -> Result<SpawnReply, CommanderFailure> {
     switch r {
     case let .failed(timeout):
       return .failure(timeout ? .timeout : .unreachable)
     case let .response(status, body):
       let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
-      if status == 200 {
-        // `send` odpowiada 200 z `ok:false`, gdy choć jedna wysyłka padła (wyniki per agent są w `results`).
-        guard let o = json, route == .send || jsonBool(o["ok"]) != false, let v = try? decode(o) else {
-          return .failure(.badResponse)
-        }
-        return .success(v)
-      }
-      return .failure(failure(status: status, json: json, route: route))
+      guard status == 200 else { return .failure(failure(status: status, json: json)) }
+      guard let o = json, jsonBool(o["ok"]) != false, let v = try? decodeSpawn(o) else { return .failure(.badResponse) }
+      return .success(v)
     }
   }
 
   /// Kod HTTP i krótki kod `error` → `CommanderFailure`. Długie komunikaty demona (po polsku) nie są kodami.
-  static func failure(status: Int, json: [String: Any]?, route: CommanderRoute) -> CommanderFailure {
+  static func failure(status: Int, json: [String: Any]?) -> CommanderFailure {
     let raw = json?["error"] as? String
     let code = raw.flatMap { s -> String? in
       s.count <= 40 && !s.isEmpty && s.unicodeScalars.allSatisfy({ ("a"..."z").contains($0) || $0 == "-" }) ? s : nil
@@ -391,38 +172,16 @@ public final class CommanderClient: @unchecked Sendable {
     case 404:
       return .notFound(code)
     case 409:
-      switch route {
-      case .send: return .expired
-      default: return .conflict(code)
-      }
-    case 410:
-      return .tooLate
+      return .conflict(code)
     case 429:
       return .rateLimited(retryAfterMs: jsonInt(json?["retryAfterMs"]))
     case 501, 503:
       return code == NeedsClaude.errorCode || json?["reason"] as? String == NeedsClaude.errorCode ? .needsClaude : .unavailable
     case 502:
       return .badResponse
-    case 504 where json?["reason"] as? String == "model-timeout":
-      return .modelTimeout(seconds: jsonInt(json?["limitS"]).flatMap { (1...600).contains($0) ? $0 : nil } ?? 45)
     default:
       return .status(status)
     }
-  }
-
-  // MARK: dekodery
-
-  static func decodeClose(_ c: JSONFields) throws -> CloseHandle {
-    CloseHandle(closeId: try c.string("closeId"), ids: try c.optStrings("ids") ?? [], at: try c.optDouble("at") ?? 0)
-  }
-
-  static func decodeSendReply(_ o: [String: Any]) throws -> CommanderSendReply {
-    let r = JSONFields(o, path: "")
-    let results = try r.objects("results").map {
-      CommanderSendResult(agentId: try $0.string("agentId"), agentName: try $0.optString("agentName") ?? "",
-                          ok: try $0.optBool("ok") ?? false)
-    }
-    return CommanderSendReply(ok: try r.optBool("ok") ?? false, results: results)
   }
 
   static func decodeSpawn(_ o: [String: Any]) throws -> SpawnReply {

@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { DOCK_PAGE_HTML } from "./dock-page";
+import type { SubagentRun } from "./subagents";
 import type { WorkflowRun } from "./workflows";
 import { askKey, BridgeError, ControlBridge, type DockRequest, type SettledListener } from "./control-bridge";
 import { CommanderError, defaultCommanderCapabilities, retiredPlanField, type Commander, type CommanderAction } from "./commander";
@@ -26,7 +27,6 @@ import { GUARDED_ROUTES, MULTIPLAYER_ROUTE_PREFIX, PeerGuard, PROJECT_GUARDED_RO
 import { ProjectError } from "./agent-projects";
 import { AGENT_ROUTE_PREFIX, handleAgentRoute, type AgentRoutesDeps } from "./agent-routes";
 import { AGENT_TURNS, ownPackage, promptFromSessionHook, ServiceTree, type AgentTurns } from "./agent-verdict";
-import { TypedAsks } from "../multiplayer/ask-typed";
 import { AGENT_SWITCH } from "../remote/supervisor-frames";
 import type { AppHost } from "../hosts";
 import {
@@ -60,13 +60,10 @@ export type DockDetailKind =
 export type DockFocusResult = "focused" | "opened" | "elsewhere" | "gone";
 
 export interface DockAgent {
-  /** `monitor=1`: sesja wywołała trasę `/api/agent/*` (polecenie `modularos`). */
+  /** `monitor=1`: sesja wywołała trasę `/api/agent/*` (polecenie `modularos-app`). */
   usedModularos?: boolean;
   /** `monitor=1`: liczba zakończonych tur sesji (Stop) widzianych przez tę usługę. */
   turnsDone?: number;
-  /** Multiplayer (experimental): this session works on another person's approved request; its questions and
-   *  permission requests carry the request id and the sender's name. */
-  mpOrigin?: { mpTaskId: string; fromDisplayName: string };
   /** Multiplayer stage 1c: this session works on a prompt from another Mac of the owner ("controlled by <name>"). */
   mpControl?: { byName: string; taskId: string; since: number };
   /** Dostawca sesji, niezależnie od hosta terminala. */
@@ -103,6 +100,8 @@ export interface DockAgent {
   inPlugin: boolean;
   active: boolean;
   workflows: WorkflowRun[];
+  /** Agents the session launched with the Agent tool, outside workflows (Claude Code only; no field = none). */
+  subagents?: SubagentRun[];
   /** Where the session lives, for context switching: "Obsidian · terminal 3/8", "Terminal · ttys004", "background". */
   where: string;
   /** Supervisor verdict kind (judge.ts), null while not judged. */
@@ -519,15 +518,6 @@ export type DockRoutines = RoutineIntakeHooks & Partial<DockRoutineOps> & { impo
 
 export interface DockServerHooks {
   listAgents(): DockAgent[];
-  /** WP-SUPERAGENT-CC §10.1 (P3 implements, this file dispatches): `GET|POST /api/superagent/session`, only for a sure
-   *  person of this Mac (not remote). Absent = 501 `superagent-session-unavailable`. */
-  superagentSession?: (req: { method: "GET" | "POST"; body: unknown; peer: PeerInfo | null }) => Promise<{ status: number; body: unknown }>;
-  /** WP-SUPERAGENT-CC §10.3: the field `superagentSession` of `GET /api/agents` (the shape of `GET
-   *  /api/superagent/session` without `ok`; null = no session today). Absent = no field (an older service). */
-  superagentSnapshot?: () => Record<string, unknown> | null;
-  /** WP-SUPERAGENT-CC §24: sid sesji dnia Superagenta (null = dziś jej nie było). Jej zgody trzymają kartę pod wcięciem
-   *  bez dowodu okna (`HookIntakeOptions.windowKnown`). Brak = żadna sesja. */
-  superagentSid?: () => string | null;
   /** „Hide” przy wcięciu: wyciszenie sesji ukrytego agenta (`POST /api/agents/mute`; DockCore: `r3.mutes`). */
   r3?: { readonly mutes: SessionMutes };
   /** Hide this row until its group changes. False when the row is unknown. */
@@ -557,7 +547,7 @@ export interface DockServerHooks {
   commander?(): Commander | null;
   /** ms since the owner's last keyboard/mouse input on this Mac (null when unknown). */
   ownerIdleMs?(): number | null;
-  // ── Polecenie `modularos` (kontrakt N17 §5, agent-routes.ts). Brak = `no-app` i brak sesji. ──
+  // ── Polecenie `modularos-app` (kontrakt N17 §5, agent-routes.ts). Brak = `no-app` i brak sesji. ──
   /** Sesje żywego procesu agenta o tym pidzie (hooki, feed `claude agents`, terminal, Codex, argv); pusta = żadna. */
   agentSessionsForPid?(pid: number): string[];
   /** Nazwa folderu sesji (sama nazwa, bez ścieżki); "" = nieznana. */
@@ -725,26 +715,9 @@ const MAX_BODY = 512 * 1024;
 /** Limit ciała tras /hook/* (PostToolUse niesie całe tool_response). */
 const HOOK_MAX_BODY = 4 * 1024 * 1024;
 const HOOK_ROUTES = new Set(["/hook/observe", "/hook/observe-lite", "/hook/decide"]);
-/** WP-SUPERAGENT-CC §10.1: the session route of the Superagent (P3 answers through `superagentSession`). */
-export const SUPERAGENT_SESSION_ROUTE = "/api/superagent/session";
-/** WP-SUPERAGENT-CC §4.5: `UserPromptSubmit` of the profile `superagent` (http). */
-export const SUPERAGENT_PROMPT_HOOK = "/hook/superagent-prompt";
-/** WP-SUPERAGENT-CC §16.2 → §21 (2.11.0): the old `Stop` hook of the profile `superagent` (Prepare, removed). A day
- *  session opened by 2.10.x still calls it until its day ends: the route answers `{}` and reads nothing. */
-export const SUPERAGENT_STOP_HOOK = "/hook/superagent-stop";
-/** Etap 4: the `PreSkillShellCommand` hook that `modularos /ask` installs (never a hook of the hooks installer). */
-export const ASK_TYPED_ROUTE = "/ask/typed";
-
-/** UserPromptSubmit from a hook body: session, prompt id and text; null = another event. */
-function promptOf(body: string): { sid: string; promptId: string | null; prompt: string } | null {
-  if (!body.includes("UserPromptSubmit")) return null;
-  try {
-    const o = JSON.parse(body) as Record<string, unknown> | null;
-    if (!o || typeof o !== "object" || o.hook_event_name !== "UserPromptSubmit" || typeof o.session_id !== "string" || typeof o.prompt !== "string") return null;
-    return { sid: o.session_id, promptId: typeof o.prompt_id === "string" ? o.prompt_id : null, prompt: o.prompt };
-  } catch { return null; }
-}
-
+/** Hooki profilu sesji dnia Superagenta (do 2.14.x). Sesja otwarta przed aktualizacją woła je, dopóki nie zostanie
+ *  zamknięta: trasa odpowiada `{}` i niczego nie czyta, żeby stara sesja nie widziała błędu hooka. */
+const OLD_SESSION_HOOKS: ReadonlySet<string> = new Set(["/hook/superagent-prompt", "/hook/superagent-stop"]);
 /** Sesja UserPromptSubmit z ciała hooka, gdy ma znacznik obcej tury; null = inne zdarzenie albo sesja bez znacznika. */
 function markedPromptSid(body: string, turns: Pick<AgentTurns, "isForeign">): string | null {
   if (!body.includes("UserPromptSubmit")) return null;
@@ -818,21 +791,13 @@ export interface DockServerOptions {
   remote?: { sync(nonce: string): { payload: string; mac: string } | null; capabilities(): object };
   /** Multiplayer (experimental, daemon only): local routes `/api/multiplayer/*`; absent or feature off = 404. */
   multiplayer?: { handle(req: IncomingMessage, res: ServerResponse, url: URL, identify: (req: IncomingMessage) => Promise<PeerInfo>): Promise<void>;
-    /** Origin of a question/permission of a session that works on a Multiplayer request (data for the widget). */
-    originOf?(sid: string | null | undefined): { mpTaskId: string; fromDisplayName: string } | null;
     /** Stage 1c: the session works on a prompt from another Mac of the owner (trail on every row, not only questions). */
-    controlOf?(sid: string | null | undefined): { byName: string; taskId: string; since: number } | null;
-    /** Etap 2: the agent that answers other people (Superagent): one row per approved request (name, stage, since;
-     *  never text). null = no flow. */
-    runs?(): { taskId: string; name: string; state: string; since: number }[] | null };
+    controlOf?(sid: string | null | undefined): { byName: string; taskId: string; since: number } | null };
   /** Sejf haseł (kontrakt sejfu §10): podany = testy; brak = własny, nadzorowany tylko w demonie z `MC_DOCK_SUPERVISOR=stdin`. */
   secrets?: InstalledSecrets;
   /** Trasy `/api/agent/*` (testy podmieniają zależności werdyktu i kanału aplikacji). Brak = prawdziwe: identyfikacja
    *  peer guard, tabela procesów, drzewo procesów usługi, przełącznik z ramki `agent.state`, host o pid nadzorcy. */
   agent?: Partial<AgentRoutesDeps> & { turns?: AgentTurns };
-  /** Zapisane pidy procesów uruchomionych przez usługę (zadania Codexa z Multiplayera): korzenie drzewa usługi dla R4,
-   *  także gdy próbkowanie co 2 s nie zdążyło zobaczyć potomka zadania. */
-  agentServiceRoots?: () => number[];
   /** Telemetria (tylko demon): trasy `/api/telemetry/*` i `/api/feedback*` (brak = 404) i wspólny punkt błędów tras. `routeError`
    *  dostaje ścieżkę, status i błąd; do zdarzenia przechodzi wyłącznie identyfikator trasy z listy, status i klasa. */
   telemetry?: {
@@ -910,11 +875,6 @@ export function startDockServer(port: number, hooks: DockServerHooks, options: D
     const turns = options.agent?.turns ?? AGENT_TURNS;
     const intake = new HookIntake(bridge, hooks.sessions ?? null, Date.now,
       { turns, viewerActive: () => { viewer.prune(); return viewer.active(); }, windowEvidenceMs: options.windowEvidenceMs, codexHoldMs: options.codexHoldMs,
-        // WP-SUPERAGENT-CC §4.2: the Multiplayer bridge watches Bash requests for questions to other people.
-        askApprovals: () => options.agent?.askBridge?.() ?? null,
-        // §24: okno zgody sesji dnia Superagenta zawsze stoi w Terminalu — karta czeka bez dowodu okna.
-        windowKnown: (sid) => { const sa = hooks.superagentSid?.() ?? null; return !!sa && typeof sid === "string" && sid.toLowerCase() === sa.toLowerCase(); },
-        ...(options.agent?.log ? { log: options.agent.log } : {}),
         codexGraceMs: options.codexGraceMs,
         // Zgoda Codexa: wystarczy podłączona aplikacja (widget czyta listę co 1–2 s), bez rozłożonej karty — karta
         // pojawia się dopiero, gdy usługa trzyma decyzję. Widz nie zmienia przy tym banerów ani decyzji Claude Code.
@@ -936,8 +896,7 @@ export function startDockServer(port: number, hooks: DockServerHooks, options: D
     const supervised = options.mode === "daemon" && process.env.MC_DOCK_SUPERVISOR === "stdin";
     const secrets = options.secrets ?? installSecrets({ supervised, ...(supervised ? { stdin: process.stdin } : {}), identify: (req) => guard.identify(req),
       procs: () => hooks.procTable ?? (ownTable ??= new ProcTable()), ...(options.peerLog ? { log: options.peerLog } : {}) });
-    const tree = options.agent?.tree ?? new ServiceTree({ selfPid: process.pid,
-      roots: () => { try { return options.agentServiceRoots?.() ?? []; } catch { return []; } } });
+    const tree = options.agent?.tree ?? new ServiceTree({ selfPid: process.pid });
     if (!options.agent?.tree && options.mode === "daemon") (tree as ServiceTree).start();
     let pkg: Promise<string | null> | null = null;
     const agent: AgentRoutesDeps = {
@@ -952,8 +911,6 @@ export function startDockServer(port: number, hooks: DockServerHooks, options: D
       folderOf: (sid) => hooks.agentFolderOf?.(sid) ?? "",
       version: () => appVersion(process.env.MC_APP_VERSION),
       ...(options.peerLog ? { log: options.peerLog } : {}),
-      // Etap 4: typed `/ask` texts and consents of this service process.
-      typed: new TypedAsks(Date.now, process.env.HOME ?? null),
       ...(options.agent ?? {}),
     };
     const ctx: DockContext = { options, bridge, viewer, serverInstanceId: randomUUID(), startedAt: Date.now(), leaseMs: viewerTimeoutMs, intake, guard, secrets, agent };
@@ -1018,10 +975,6 @@ function agentsBody(hooks: DockServerHooks, ctx: DockContext, monitorOnly: boole
       const asked = rowTerminalQuestion(bridge.terminalAsk(a.sessionId));
       if (asked) out.terminalQuestion = asked;
     }
-    if (question || permission) {
-      const origin = ctx.options.multiplayer?.originOf?.(a.sessionId);
-      if (origin) out.mpOrigin = origin;
-    }
     const control = a.sessionId ? ctx.options.multiplayer?.controlOf?.(a.sessionId) : null;
     if (control) out.mpControl = control;
     if (monitorOnly && a.sessionId) {
@@ -1070,25 +1023,7 @@ function agentsBody(hooks: DockServerHooks, ctx: DockContext, monitorOnly: boole
     // WP-FOLLOW-CUSTOMIZE §3: kropki ze stacku (taby, projekty albo agenci) z „resztą”.
     ...(followed?.groups ? { groups: followed.groups } : {}),
     ...(followed?.filter ? { filter: followed.filter } : {}),
-    // Widoczny szkic Glauki (identyfikator i wersja): karta na Macu widzi Send, Discard i nowy szkic z telefonu.
-    // Etap 2 (Multiplayer): rows of the agent that answers other people; absent = an older service or no flow.
-    ...mpRunsField(ctx),
-    // WP-SUPERAGENT-CC §10.3: the Superagent's session of the day (P3's hook); absent = no hook.
-    ...superagentSessionField(hooks),
     monitorOnly, serverInstanceId: ctx.serverInstanceId };
-}
-
-/** `mpRuns` w GET /api/agents: wiersze agenta odpowiadającego innym (imię, etap, od kiedy; etap 6: `review` i `now` — ostatni krok; bez treści). */
-function mpRunsField(ctx: DockContext): { mpRuns?: { taskId: string; name: string; state: string; since: number; peerId?: string; now?: string }[] } {
-  let runs: { taskId: string; name: string; state: string; since: number; peerId?: string; now?: string }[] | null | undefined;
-  try { runs = ctx.options.multiplayer?.runs?.(); } catch { runs = null; }
-  return runs ? { mpRuns: runs } : {};
-}
-
-/** `superagentSession` w GET /api/agents (§10.3): migawka z haka P3; błąd haka = null. */
-function superagentSessionField(hooks: DockServerHooks): { superagentSession?: Record<string, unknown> | null } {
-  if (!hooks.superagentSnapshot) return {};
-  try { return { superagentSession: hooks.superagentSnapshot() ?? null }; } catch { return { superagentSession: null }; }
 }
 
 
@@ -1167,7 +1102,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
   }
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
   if (SECRETS_ROUTE_SET.has(url.pathname)) return secretsRoute(req, res, url, ctx.secrets.route);
-  // Polecenie `modularos` (kontrakt N17 §5): werdykt na każdej trasie, także odczytu; wykonawcą jest aplikacja.
+  // Polecenie `modularos-app` (kontrakt N17 §5): werdykt na każdej trasie, także odczytu; wykonawcą jest aplikacja.
   if (url.pathname.startsWith(AGENT_ROUTE_PREFIX)) { await handleAgentRoute(req, res, url, ctx.agent); return; }
   if (url.pathname.startsWith(MULTIPLAYER_ROUTE_PREFIX)) {
     const mp = ctx.options.multiplayer;
@@ -1228,8 +1163,6 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
       ...(hooks.projectList ? { projects: { available: true } } : {}),
       ...(hooks.spawnCaps ? { spawn: safeSpawnCaps(hooks) } : {}),
       ...(hooks.interruptAgent ? { interrupt: true } : {}),
-      // Onboarding 2 (plan §1): trasa POST /api/onboarding; brak pola = aplikacja mówi o niezgodnej usłudze.
-      ...(hooks.commander?.()?.onboardingAvailable?.() ? { onboarding: 1 } : {}),
       // Karta agenta (`POST /api/glauka/card`); brak pola = aplikacja nie pokazuje „What Glauka knows”.
       ...(hooks.agentCard ? { agentCard: 1 } : {}),
       // WP-REMOTE: stan furtki zdalnego dostępu ({available, enabled, gate, port}); tylko demon.
@@ -1326,52 +1259,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
     if (!check.allow) return sendJson(res, 403, { ok: false, error: check.error });
     return sendJson(res, 200, await hooks.getConfig());
   }
-  if (url.pathname === SUPERAGENT_SESSION_ROUTE && (req.method === "GET" || req.method === "POST")) {
-    // WP-SUPERAGENT-CC §10.1: dispatch only; P3 answers. Guard: X-MC-Dock, JSON (POST), a sure person here, not remote.
-    // §16.3: the board page's owl writes here too, so its own origin passes (any other origin was refused above, before routing).
-    if (!hooks.superagentSession) return sendJson(res, 501, { ok: false, error: "superagent-session-unavailable" });
-    if ((origin !== undefined && origin !== `http://${host}`) || req.headers["x-mc-dock"] !== "1"
-      || (req.method === "POST" && !/^application\/json(?:\s*;|$)/i.test(String(req.headers["content-type"] ?? "")))) {
-      return sendJson(res, 403, { ok: false, error: "peer-unknown" });
-    }
-    const peerP = ctx.guard.identify(req);
-    peerP.catch(() => undefined);
-    let body: unknown = null;
-    if (req.method === "POST") {
-      const raw = await readBody(req, MAX_BODY);
-      try { body = JSON.parse(raw); } catch { return sendJson(res, 400, { ok: false, error: "bad-request", field: "body" }); }
-      if (!body || typeof body !== "object" || Array.isArray(body)) return sendJson(res, 400, { ok: false, error: "bad-request", field: "body" });
-    }
-    const peer = await peerP.catch((): PeerInfo | null => null);
-    if (req.socket.destroyed) return;
-    if (!peer || peer.kind !== "human" || peer.remote) return sendJson(res, 403, { ok: false, error: "peer-unknown" });
-    const r = await hooks.superagentSession({ method: req.method, body, peer });
-    return sendJson(res, r.status, r.body);
-  }
-  if (req.method === "POST" && url.pathname === SUPERAGENT_PROMPT_HOOK) {
-    // WP-SUPERAGENT-CC §4.5 (S1 pkt 7 fallback, both mechanisms): `UserPromptSubmit` (http hook of the profile
-    // `superagent`, P3). A sent question of this session whose answer came and was not handed back yet gets one fixed
-    // line in `additionalContext` (a safe name and a code, never the answer). Anything else answers `{}`.
-    if (origin !== undefined || req.headers["x-mc-dock"] !== "1"
-      || !/^application\/json(?:\s*;|$)/i.test(String(req.headers["content-type"] ?? ""))) {
-      send(res, 403, "text/plain; charset=utf-8", "Forbidden");
-      return;
-    }
-    const raw = await readHookBody(req, HOOK_MAX_BODY);
-    let o: Record<string, unknown> | null = null;
-    try { o = raw === null ? null : JSON.parse(raw) as Record<string, unknown>; } catch { o = null; }
-    let line: string | null = null;
-    if (o && typeof o === "object" && o.hook_event_name === "UserPromptSubmit" && typeof o.session_id === "string") {
-      const b = (() => { try { return ctx.agent.askBridge?.() ?? null; } catch { return null; } })();
-      line = b?.promptNote ? await b.promptNote(o.session_id).catch(() => null) : null;
-    }
-    sendJson(res, 200, line ? { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: line } } : {});
-    return;
-  }
-  if (req.method === "POST" && url.pathname === SUPERAGENT_STOP_HOOK) {
-    // WP-SUPERAGENT-CC §21 (2.11.0): Prepare is gone. A day session opened by 2.10.x still has this `Stop` hook in its
-    // profile until its day ends; the same guard as `/hook/superagent-prompt`, the body is drained and never read,
-    // always `200 {}` (never `decision`), so the old session sees no hook error.
+  if (req.method === "POST" && OLD_SESSION_HOOKS.has(url.pathname)) {
     if (origin !== undefined || req.headers["x-mc-dock"] !== "1"
       || !/^application\/json(?:\s*;|$)/i.test(String(req.headers["content-type"] ?? ""))) {
       send(res, 403, "text/plain; charset=utf-8", "Forbidden");
@@ -1385,31 +1273,6 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
     // Bez efektów ubocznych (nie dotyka lease). Rekord sesji nie niesie treści — idzie cały.
     const state = hooks.sessions?.state;
     sendJson(res, 200, { rev: state?.rev ?? 0, sessions: state ? Object.values(state.sessions) : [] });
-    return;
-  }
-  if (req.method === "POST" && url.pathname === ASK_TYPED_ROUTE) {
-    // Etap 4: `PreSkillShellCommand` from Claude Code (http hook). Answers `{}` to every request: it never blocks a
-    // command, it only records the service's consent for one `/ask` the person typed (`TypedAsks.grant`).
-    if (origin !== undefined || req.headers["x-mc-dock"] !== "1" || req.headers["x-mc-ask"] !== "1"
-      || !/^application\/json(?:\s*;|$)/i.test(String(req.headers["content-type"] ?? ""))) {
-      send(res, 403, "text/plain; charset=utf-8", "Forbidden");
-      return;
-    }
-    const body = await readHookBody(req, 64 * 1024);
-    const typed = ctx.agent.typed;
-    let o: Record<string, unknown> | null = null;
-    try { o = body === null ? null : JSON.parse(body) as Record<string, unknown>; } catch { o = null; }
-    if (typed && o && typeof o === "object" && o.hook_event_name === "PreSkillShellCommand" && typeof o.session_id === "string" && o.command_name === "ask") {
-      const sid = o.session_id;
-      const peer = await ctx.agent.identify(req).catch((): PeerInfo => ({ pid: null, kind: "unknown", reason: "lsof-error" }));
-      const own = await promptFromSessionHook(peer, sid, ctx.agent);
-      const vouched = own && !ctx.agent.turns.isForeign(sid) && ctx.agent.inputBusy?.(sid) !== true;
-      const input = o.tool_input && typeof o.tool_input === "object" ? o.tool_input as Record<string, unknown> : {};
-      const why = typed.grant({ sid, promptId: typeof o.prompt_id === "string" ? o.prompt_id : null, toolName: o.tool_name, command: input.command,
-        invokedBy: o.invoked_by, commandName: o.command_name, commandSource: o.command_source }, vouched);
-      ctx.agent.log?.("agent.ask.typed", { consent: why === null, why: why ?? "granted" });
-    }
-    sendJson(res, 200, {});
     return;
   }
   if (req.method === "POST" && HOOK_ROUTES.has(url.pathname)) {
@@ -1433,21 +1296,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
       // Poręczenie idzie razem z tym zdarzeniem do hook-intake (nie przez chwilę zdarzenia).
       const sid = url.pathname === "/hook/observe" ? markedPromptSid(body, ctx.agent.turns) : null;
       let vouchSid: string | null = null;
-      // Etap 4: a prompt that starts with `/ask` is kept (with whether the service vouches for it) for the skill's
-      // command; any other prompt of the session drops what was kept.
-      const typed = url.pathname === "/hook/observe" && ctx.agent.typed ? promptOf(body) : null;
-      const isAsk = !!typed && TypedAsks.args(typed.prompt) !== null;
-      let peer: PeerInfo | null = null;
-      if (sid || isAsk) peer = await ctx.agent.identify(req).catch((): PeerInfo => ({ pid: null, kind: "unknown", reason: "lsof-error" }));
-      const fromHook = peer && (sid || isAsk) ? await promptFromSessionHook(peer, (sid ?? typed!.sid), ctx.agent) : false;
-      if (sid && fromHook) vouchSid = sid;
-      if (typed) {
-        let ok = false;
-        if (isAsk) {
-          const own = typed.sid === (sid ?? typed.sid) ? fromHook : peer ? await promptFromSessionHook(peer, typed.sid, ctx.agent) : false;
-          ok = own && !ctx.agent.turns.promptFromOutside(typed.sid, receivedAt) && ctx.agent.inputBusy?.(typed.sid) !== true;
-        }
-        try { ctx.agent.typed!.noteSubmit(typed.sid, typed.promptId, typed.prompt, ok); } catch { /* /ask is an extra */ }
+      if (sid) {
+        const peer = await ctx.agent.identify(req).catch((): PeerInfo => ({ pid: null, kind: "unknown", reason: "lsof-error" }));
+        if (await promptFromSessionHook(peer, sid, ctx.agent)) vouchSid = sid;
       }
       // Odpowiedź przed jakąkolwiek pracą: zawieszony listener kosztowałby agenta pełny timeout.
       sendJson(res, 200, {});
@@ -1486,7 +1337,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
       return false;
     };
     if (["/api/commander/plan", "/api/commander/send", "/api/commander/transcribe"].includes(url.pathname)) {
-      // WP-SUPERAGENT-CC §16.3: rozmowa z personą i „+” z kontekstem przeszły do sesji dnia Superagenta (bez modelu, bez straży).
+      // Rozmowę z personą prowadzi dziś superagent silnika, nie usługa: odmowa bez modelu i bez straży.
       const retired = url.pathname === "/api/commander/plan" ? retiredPlanField(o) : null;
       if (retired) return sendJson(res, 410, { ok: false, error: "retired", field: retired });
       const commander = hooks.commander?.();
@@ -1521,25 +1372,6 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
       if (!(await guard("/api/commander/send", "commander"))) return;
       return sendJson(res, 200, await commander.send(o, { peer }));
     }
-    if (url.pathname === "/api/glauka/advisors") {
-      // Agent Gallery 1B (kontrakt §2): doradcy — logika w glauka-routes.ts (przez Commander); tylko pewny człowiek.
-      // §16.3: `/advisors/context` i `/advisor/ask` = 404 (doradca idzie do sesji dnia: `POST /api/superagent/session`).
-      const commander = hooks.commander?.();
-      if (!commander?.glaukaFiles()) return sendJson(res, 501, { ok: false, error: "glauka-gallery-unavailable" });
-      if (!(await guard(url.pathname as GuardedRoute, null))) return;
-      if ((peer as PeerInfo | null)?.kind !== "human") return sendJson(res, 403, { ok: false, error: "peer-unknown" });
-      const r = await commander.glaukaGallery(url.pathname, o);
-      return sendJson(res, r.status, r.body);
-    }
-    if (url.pathname === "/api/glauka/prompts" || url.pathname === "/api/glauka/recent" || url.pathname === "/api/glauka/vault" || url.pathname === "/api/glauka/work") {
-      // Agent Gallery 2B (kontrakt §3–§4): zbiór promptów, Recent, vault — logika w glauka-routes.ts (przez Commander); tylko pewny człowiek.
-      const commander = hooks.commander?.();
-      if (!commander?.glaukaFiles()) return sendJson(res, 501, { ok: false, error: "glauka-prompts-unavailable" });
-      if (!(await guard(url.pathname as GuardedRoute, null))) return;
-      if ((peer as PeerInfo | null)?.kind !== "human") return sendJson(res, 403, { ok: false, error: "peer-unknown" });
-      const r = await commander.glaukaPrompts(url.pathname, o);
-      return sendJson(res, r.status, r.body);
-    }
     if (url.pathname === "/api/glauka/models") {
       // Model i wysiłek Glauki: zmiana podnosi koszt na koncie człowieka, więc tylko pewny człowiek (odczyt też).
       if (!hooks.glaukaModels) return sendJson(res, 501, { ok: false, error: "models-unavailable" });
@@ -1556,15 +1388,6 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
       const op = o.op === undefined ? "get" : o.op;
       if ((op !== "get" && op !== "refresh") || typeof o.id !== "string" || o.id.length > 200) return sendJson(res, 400, { ok: false, error: "bad-request" });
       const r = await hooks.agentCard(o.id, op);
-      return sendJson(res, r.status, r.body);
-    }
-    if (url.pathname === "/api/onboarding") {
-      // Onboarding 2 (plan §1): krok Learn okna Set Up — logika w onboarding-learn.ts (przez Commander); tylko pewny człowiek.
-      const commander = hooks.commander?.();
-      if (!commander?.onboardingAvailable?.()) return sendJson(res, 501, { ok: false, error: "onboarding-unavailable" });
-      if (!(await guard("/api/onboarding", null))) return;
-      if ((peer as PeerInfo | null)?.kind !== "human") return sendJson(res, 403, { ok: false, error: "peer-unknown" });
-      const r = await commander.onboardingRoute(o);
       return sendJson(res, r.status, r.body);
     }
     if (url.pathname === "/api/hooks/request") {
@@ -1781,7 +1604,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
       }
     }
     if (url.pathname === "/api/settings") {
-      // Agent zmienia aplikację wyłącznie poleceniem `modularos` (wykonawcą jest aplikacja): wołający z agentem w łańcuchu
+      // Agent zmienia aplikację wyłącznie poleceniem `modularos-app` (wykonawcą jest aplikacja): wołający z agentem w łańcuchu
       // dostaje 403 przy każdym kluczu. Nieustalony wołający jak dotąd (odmowa tylko przy włączeniu kanału Terminal.app
       // i wyłączeniu dziennika Glauki).
       if (peerP) {

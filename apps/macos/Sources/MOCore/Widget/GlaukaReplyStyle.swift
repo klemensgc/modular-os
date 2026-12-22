@@ -44,7 +44,6 @@ public enum GlaukaReplyStyle {
   /// Podświetlenie zmian w prompcie i zdania Glauki po uwadze.
   public static let highlightAlpha: Double = 0.28
   public static let highlightMs: Double = 6_000
-  public static let highlightFadeMs: Double = 800
 
   public static func contrast(_ a: GlaukaRGB, _ b: GlaukaRGB) -> Double {
     let (l1, l2) = (max(a.luminance, b.luminance), min(a.luminance, b.luminance))
@@ -60,7 +59,7 @@ public enum GlaukaReplyStyle {
     Pair(role: "reply body", fg: tx, bg: bubble, minimum: 7),
     Pair(role: "points, questions, echo", fg: tx2, bg: bubble, minimum: 7),
     Pair(role: "status, time, hints", fg: dim, bg: bubble, minimum: 4.5),
-    Pair(role: "Glauka sentence in card", fg: tx, bg: window, minimum: 7),
+    Pair(role: "owl sentence in card", fg: tx, bg: window, minimum: 7),
     Pair(role: "changed prompt text", fg: tx, bg: GlaukaRGB(hex: 0xFFFFFF).over(promptBg, alpha: highlightAlpha), minimum: 7),
   ]
 

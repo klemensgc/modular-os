@@ -6,44 +6,20 @@
       "id": "mpt_000000000000000000000001",
       "peerId": "peer_0000000000000001",
       "from": {
-        "displayName": "Sam",
-        "login": "sam@example.test",
+        "displayName": "Laptop",
+        "login": "owner@example.test",
         "verified": true,
         "keyWords": "lynx · berry · 14"
       },
-      "kind": "ask-person",
-      "scope": [
-        "You reply yourself.",
-        "The reply leaves only when you send it."
-      ],
-      "liveView": {
-        "offered": true,
-        "text": "Sam will watch your agent work on this, live."
-      },
+      "kind": "own-prompt",
       "live": "off",
-      "quote": "When is the demo?",
-      "attachment": {
-        "name": "notes.md",
-        "mediaType": "text/markdown",
-        "bytes": 5,
-        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
-        "preview": "notes",
-        "previewTruncated": false,
-        "masked": 0
-      },
-      "plan": "Runs on your Claude plan",
-      "remainingMs": 600000,
+      "quote": "Run the unit tests.",
       "state": "received",
       "reason": "declined",
-      "contentHash": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
       "agentSid": "00000000-0000-4000-8000-000000000001",
       "wait": {
         "reason": "draft",
         "since": 1800000000000
-      },
-      "chain": {
-        "depth": 1,
-        "parentFrom": "Nora"
       },
       "answer": {
         "text": "Friday at 10.",
@@ -51,88 +27,24 @@
         "masked": 0,
         "viaAgent": false
       },
-      "seenAt": 1800000000000,
       "deliveredAt": 1800000000000,
-      "answerReadAt": 1800000000000,
-      "withheld": "key-changed",
       "declineText": "Busy until Friday.",
       "decidedAt": 1800000000000,
-      "executor": {
-        "kind": "codex-task",
-        "project": "northwind",
-        "mode": "read-only",
-        "session": "api"
-      },
-      "superagent": {
-        "available": true,
-        "why": "no-claude",
-        "scope": [
-          "Reads your project folders and up to 30 days of Claude Code and Codex sessions after you allowed Learn.",
-          "Only reads: no commands, no changes, no files with keys.",
-          "You read the answer before it goes to Sam."
-        ],
-        "contentHash": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-        "alwaysAllow": false,
-        "auto": false,
-        "holdAnswers": true,
-        "stage": "review",
-        "since": 1800000000000,
-        "steps": 4,
-        "answer": {
-          "text": "Wczoraj: lista cen sklepu i poprawki w api.",
-          "knows": true,
-          "source": {
-            "kind": "past-session",
-            "label": "api · 13.12"
-          }
-        }
-      },
-      "source": {
-        "kind": "past-session",
-        "project": "northwind",
-        "session": "fix login",
-        "at": 1800000000000
-      },
       "stop": "confirmed",
       "note": "update"
     }
   },
   "nullable": [
     "card.from.keyWords",
-    "card.liveView",
-    "card.attachment",
-    "card.plan",
     "card.reason",
     "card.agentSid",
-    "card.chain",
     "card.answer",
-    "card.seenAt",
-    "card.answerReadAt",
-    "card.withheld",
     "card.declineText",
     "card.decidedAt",
-    "card.executor",
-    "card.executor.project",
-    "card.executor.mode",
-    "card.executor.session",
     "card.stop",
-    "card.wait",
-    "card.superagent",
-    "card.superagent.why",
-    "card.superagent.scope",
-    "card.superagent.contentHash",
-    "card.superagent.auto",
-    "card.superagent.stage",
-    "card.superagent.since",
-    "card.superagent.answer",
-    "card.superagent.answer.source",
-    "card.source",
-    "card.source.project",
-    "card.source.session",
-    "card.source.at"
+    "card.wait"
   ],
   "optional": [
-    "card.note",
-    "card.superagent.holdAnswers"
+    "card.note"
   ]
 }

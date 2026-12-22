@@ -150,73 +150,20 @@ private func plan(_ mac: Mac, _ probe: SourceInstallProbe, codex: Bool = false) 
       (true, .missing, .sourceBuild), (true, .unreadable("not-json"), .sourceBuild),
     ]
     for (app, bi, want) in cases { #expect(InstallMode.detect(isAppBundle: app, buildInfo: bi) == want) }
-    #expect(InstallMode.readyApp.engineMode == "app" && InstallMode.sourceBuild.engineMode == nil)
-    #expect(SetupEngineLocator.environment(from: ["HOME": "/h", "MO_SETUP_MODE": "app"])["MO_SETUP_MODE"] == nil)
-    #expect(SetupEngineLocator.environment(from: ["HOME": "/h"], mode: .readyApp)["MO_SETUP_MODE"] == "app")
     #expect(!GitUpdateGate.enabled(sparkleStarted: false, scriptPresent: true, buildCommit: String(tree.prefix(12)),
                                    inApplications: true, installMode: .readyApp))
     #expect(GitUpdateGate.enabled(sparkleStarted: false, scriptPresent: true, buildCommit: "1a2b3c4d5e6f", inApplications: true))
   }
 
+  /// Zainstalowana aplikacja startuje usługę od razu; wyjątek to inna instalacja na tym Macu, dopóki człowiek nie wybierze.
   @Test func decyzjaStartu() {
     let kol = SourceInstallCollision.present([.hooksPointElsewhere("/x/node")])
-    let cases: [(InstallMode, Bool, SourceInstallCollision, SourceInstallChoice?, ReadyAppStart)] = [
-      (.sourceBuild, false, kol, nil, .normal),
-      (.readyApp, false, .none, nil, .waitForSetUp),
-      (.readyApp, true, .none, nil, .normal),
-      (.readyApp, false, kol, nil, .chooseFirst),
-      (.readyApp, true, kol, nil, .chooseFirst),
-      (.readyApp, false, kol, .keepSource, .keepSource),
-      (.readyApp, true, kol, .useThisApp, .normal),
-      (.readyApp, false, kol, .useThisApp, .waitForSetUp),
+    let cases: [(InstallMode, SourceInstallCollision, SourceInstallChoice?, ReadyAppStart)] = [
+      (.sourceBuild, kol, nil, .normal), (.readyApp, .none, nil, .normal), (.readyApp, kol, nil, .chooseFirst),
+      (.readyApp, kol, .useThisApp, .normal),
     ]
-    for (m, acc, c, ch, want) in cases {
-      #expect(ReadyAppStart.decide(mode: m, accepted: acc, collision: c, choice: ch) == want)
-    }
-    #expect(!ReadyAppStart.waitForSetUp.startsService && !ReadyAppStart.chooseFirst.startsService)
-    #expect(ReadyAppStart.chooseFirst.quitsWithWindow && ReadyAppStart.keepSource.quitsWithWindow)
-    #expect(!ReadyAppStart.waitForSetUp.quitsWithWindow)
-  }
-
-  @Test func startUslugiZeZrodlaGestu() {
-    // Gestem zgody jest wyłącznie „Start modularOS” w oknie „Get started” albo „Start” (albo „Fix everything”)
-    // w oknie Set Up — ta sama droga; menu paska, Settings i menu główne przed gestem otwierają „Get started” zamiast
-    // uruchamiać usługę (i nigdy samo okno Set Up).
-    let cases: [(ReadyAppStart, ServiceStartSource, ServiceStartAction)] = [
-      (.normal, .setUpWindow, .start), (.normal, .elsewhere, .start), (.normal, .getStartedWindow, .start),
-      (.waitForSetUp, .setUpWindow, .allowByGesture), (.waitForSetUp, .getStartedWindow, .allowByGesture),
-      (.waitForSetUp, .elsewhere, .openGetStarted),
-      (.chooseFirst, .setUpWindow, .ignore), (.chooseFirst, .elsewhere, .ignore), (.chooseFirst, .getStartedWindow, .ignore),
-      (.keepSource, .setUpWindow, .ignore), (.keepSource, .elsewhere, .ignore), (.keepSource, .getStartedWindow, .ignore),
-    ]
-    for (st, src, want) in cases { #expect(st.onStartRequest(from: src) == want, "\(st) × \(src)") }
-    // Przed gestem sam Enter nie uruchamia usługi: główny przycisk okna Set Up nie jest domyślny.
-    #expect(!ReadyAppStart.waitForSetUp.mainButtonTakesEnter)
-    #expect(ReadyAppStart.normal.mainButtonTakesEnter && ReadyAppStart.chooseFirst.mainButtonTakesEnter)
-  }
-
-  @Test func poOdinstalowaniuStartCzekaNaGest() throws {
-    // Klucze, które scripts/odinstaluj.sh usuwa z ustawień gotowej aplikacji (`$DEFAULTS delete <domena> <klucz>`).
-    let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("scripts/odinstaluj.sh")
-    let text = try String(contentsOf: script, encoding: .utf8)
-    let keys = text.split(separator: "\n").compactMap { line -> String? in
-      guard line.contains("\"$DEFAULTS\" delete"), let k = line.split(separator: " ").last(where: { $0.hasPrefix("readyApp.") })
-      else { return nil }
-      return String(k.prefix { !$0.isWhitespace && $0 != ";" && $0 != "\"" })
-    }
-    let kol = SourceInstallCollision.present([.hooksPointElsewhere("/x/node")])
-    for (c, want) in [(SourceInstallCollision.none, ReadyAppStart.waitForSetUp), (kol, .chooseFirst)] {
-      let s = Pamiec()
-      ReadyAppGate.markAccepted(storage: s)
-      SourceInstallChoice.save(.useThisApp, storage: s)
-      for k in keys { s.removeObject(forKey: k) }
-      // ponowna instalacja z obrazu: bez gestu usługa nie startuje, przy instalacji ze źródeł najpierw wybór
-      let d = ReadyAppStart.decide(mode: .readyApp, accepted: ReadyAppGate.accepted(storage: s), collision: c,
-                                   choice: SourceInstallChoice.load(storage: s))
-      #expect(d == want && !d.startsService, "\(c): \(d), klucze ze skryptu: \(keys)")
-    }
+    for (m, c, ch, want) in cases { #expect(ReadyAppStart.decide(mode: m, collision: c, choice: ch) == want) }
+    #expect(ReadyAppStart.normal.startsService && !ReadyAppStart.chooseFirst.startsService)
   }
 
   // MARK: launcher

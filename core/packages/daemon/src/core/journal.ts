@@ -196,7 +196,7 @@ const README = `# Work journal
 
 modularOS keeps a short log of your work with coding agents here: the prompts you typed, one sentence per finished turn,
 what came out (files, commits, pull requests, artifacts), questions the agents asked and workflow results.
-Glauka reads it to answer "what did we do today?".
+Your agents can read it to answer "what did we do today?".
 
 - Local text files only. Nothing in this folder leaves your Mac and nothing is synced.
 - Secrets that look like keys or passwords are masked before anything is written.

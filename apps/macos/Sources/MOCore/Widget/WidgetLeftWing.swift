@@ -66,7 +66,7 @@ public enum WidgetLeftWing {
   public static func compose(model m: WidgetModel, pinnedItems: [WidgetBandItem], focus: WidgetFocusModeState?,
                              pulse: WidgetWingPulse = WidgetWingPulse(), petActive: Bool = false,
                              hidden: WidgetHiddenWorkflows = WidgetHiddenWorkflows()) -> WidgetLeftWingResult {
-    let ends = hidden.visible(m.workflowEnds ?? [])
+    let ends = hidden.visible(WidgetWorkflowEnds.current(m))
     let unseen = ends.filter { !$0.seen }
     let seen = ends.filter(\.seen)
 

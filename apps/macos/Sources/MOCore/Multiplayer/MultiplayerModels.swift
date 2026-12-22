@@ -15,22 +15,16 @@ public struct MultiplayerStatus: Decodable, Equatable, Sendable {
   public var words: String?
   public var ownControl: Bool
   public var selfLogin: String?
-  /// Jedyny wyłącznik próśb i zaproszeń od osób.
+  /// Czy nowe Maki mogą prosić o parę.
   public var acceptRequests: Bool
-  /// Etap 2, opcjonalne: agent, który odpowiada innym — ile osób ma „Always allow”, ile ma „Send without asking”
-  /// (`unreviewed`, WP-MP6; nil = starsza usługa) i ile odpowiedzi wyszło w ostatnich 24 godzinach. nil = starsza usługa.
-  public var agent: AgentCounts? = nil
-  public struct AgentCounts: Decodable, Equatable, Sendable {
-    public var alwaysAllow: Int
-    public var unreviewed: Int?
-    public var answersDay: Int
-    public init(alwaysAllow: Int, unreviewed: Int? = 0, answersDay: Int) {
-      self.alwaysAllow = alwaysAllow; self.unreviewed = unreviewed; self.answersDay = answersDay
-    }
-  }
+  /// Usługa wycofała pary z ludźmi z wersji 2 (w 3.0 pytania idą przez superagenta).
+  public var peopleRetired: Bool
+  /// Po tej zmianie nie została żadna para: wejście stoi zamknięte i aplikacja zdejmuje wpis `tailscale serve`.
+  public var entranceHeld: Bool
 
   public init(enabled: Bool, listening: Bool, gate: String, selfAddress: String? = nil, keyId: String? = nil,
-              words: String? = nil, ownControl: Bool = false, selfLogin: String? = nil, acceptRequests: Bool = true) {
+              words: String? = nil, ownControl: Bool = false, selfLogin: String? = nil, acceptRequests: Bool = true, peopleRetired: Bool = false,
+              entranceHeld: Bool = false) {
     self.enabled = enabled
     self.listening = listening
     self.gate = gate
@@ -40,6 +34,8 @@ public struct MultiplayerStatus: Decodable, Equatable, Sendable {
     self.ownControl = ownControl
     self.selfLogin = selfLogin
     self.acceptRequests = acceptRequests
+    self.peopleRetired = peopleRetired
+    self.entranceHeld = entranceHeld
   }
 }
 
@@ -67,10 +63,6 @@ public struct MultiplayerPeer: Decodable, Equatable, Sendable, Identifiable {
   /// Para sparowana wcześniej, która znów czeka na porównanie kodu: `update` = Mac z rolą z wersji sprzed pieczęci pary
   /// (jej adres nie był zapieczętowany), `check` = para na dysku nie zgadza się ze swoją pieczęcią (np. zmieniony adres).
   public var untrustedBy: String?
-  /// Para zaczęta linkiem z zaproszeniem (tylko do wyświetlenia; nigdy sam link ani jego sekret).
-  public var viaLink: Bool?
-  /// Dołączenie linkiem, ale tamten Mac odpowiedział innym kluczem niż w linku: para czeka na porównanie kodu.
-  public var linkKeyMismatch: Bool?
   /// Etap 1 (wszystkie opcjonalne, starsza usługa ich nie podaje): numer protokołu drugiej strony (nil = jeszcze nie
   /// powiedziała), która strona musi się zaktualizować (`they` | `you`; zasada żyje w usłudze, nie w porównaniu wersji),
   /// tamten Mac usunął parę (`gone`, podpisane pożegnanie), naprawa w toku (`auto` = ten Mac prosi sam,
@@ -80,20 +72,8 @@ public struct MultiplayerPeer: Decodable, Equatable, Sendable, Identifiable {
   public var gone: Bool?
   public var repair: String?
   public var canReconnect: Bool?
-  /// Etap 5 (opcjonalne): zaproszenie z listy Maców tej samej sieci (`viaTailnet`) i zaproszenie, na które tamten Mac
-  /// odpowiedział „key changed” (ten Mac postawiony od nowa): czeka, aż tamta osoba zaufa nowemu kluczowi (`trustWait`).
-  public var viaTailnet: Bool?
+  /// Zaproszenie, na które tamten Mac odpowiedział „key changed” (ten Mac postawiony od nowa).
   public var trustWait: Bool?
-  /// Etap 2, opcjonalne: „Always allow” (pytania tej osoby idą do agenta, który odpowiada), „Hold answers for review”
-  /// i odpowiedzi agenta dla niej bez kliknięcia w ostatnich 24 godzinach.
-  public var alwaysAllow: Bool?
-  public var holdAnswers: Bool?
-  public var agentAnswers24h: Int?
-  /// WP-SUPERAGENT-CC §5.2, §10.4: agent drugiej strony odpowiada na pytania (`protocol >= 3`); false = starsza wersja
-  /// (pytanie Superagenta idzie jako zwykła wiadomość z prośbą o aktualizację); nil = protokół nieznany albo starsza
-  /// usługa tutaj.
-  public var agentAnswers: Bool?
-
   public var id: String { peerId }
 
   /// Linia wyjaśnienia przy `compare code` pary sparowanej wcześniej (nil = zwykłe pierwsze porównanie).
@@ -119,10 +99,9 @@ public struct MultiplayerPeer: Decodable, Equatable, Sendable, Identifiable {
   public init(peerId: String, login: String? = nil, displayName: String, address: String, state: String,
               keyId: String? = nil, words: String? = nil, candidateKeyId: String? = nil, candidateWords: String? = nil,
               role: String = "person", sameLogin: Bool = true, notice: String? = nil, version: String? = nil,
-              pausedBy: String? = nil, untrustedBy: String? = nil, viaLink: Bool? = nil, linkKeyMismatch: Bool? = nil,
+              pausedBy: String? = nil, untrustedBy: String? = nil,
               protocol proto: Int? = nil, needsUpdate: String? = nil, gone: Bool? = nil, repair: String? = nil,
-              canReconnect: Bool? = nil, agentAnswers: Bool? = nil) {
-    self.agentAnswers = agentAnswers
+              canReconnect: Bool? = nil) {
     self.peerId = peerId
     self.login = login
     self.displayName = displayName
@@ -138,8 +117,6 @@ public struct MultiplayerPeer: Decodable, Equatable, Sendable, Identifiable {
     self.version = version
     self.pausedBy = pausedBy
     self.untrustedBy = untrustedBy
-    self.viaLink = viaLink
-    self.linkKeyMismatch = linkKeyMismatch
     self.protocol = proto
     self.needsUpdate = needsUpdate
     self.gone = gone
@@ -170,6 +147,7 @@ public enum MultiplayerDecode {
     var ownControl: Bool
     var selfLogin: String?
     var acceptRequests: Bool
+    var peopleRetired: Bool?, entranceHeld: Bool?
   }
   private struct PeersBody: Decodable { var ok: Bool; var peers: [MultiplayerPeer] }
   private struct OwnBody: Decodable { var ok: Bool; var macs: [MultiplayerOwnMac] }
@@ -179,7 +157,8 @@ public enum MultiplayerDecode {
     let b = try JSONDecoder().decode(StatusBody.self, from: d)
     return MultiplayerStatus(enabled: b.enabled, listening: b.listening, gate: b.gate, selfAddress: b.selfAddress,
                              keyId: b.keyId, words: b.words, ownControl: b.ownControl, selfLogin: b.selfLogin,
-                             acceptRequests: b.acceptRequests)
+                             acceptRequests: b.acceptRequests, peopleRetired: b.peopleRetired ?? false,
+                             entranceHeld: b.entranceHeld ?? false)
   }
 
   public static func peers(_ d: Data) throws -> [MultiplayerPeer] { try JSONDecoder().decode(PeersBody.self, from: d).peers }
@@ -190,34 +169,7 @@ public enum MultiplayerDecode {
   public static func errorCode(_ d: Data) -> String? { (try? JSONDecoder().decode(ErrorBody.self, from: d))?.error }
 }
 
-// MARK: etap 1: dlaczego wiadomość czeka i naprawa pary jednym kliknięciem
-
-/// Naprawa pary jednym kliknięciem: Reconnect w miejscu (`POST peers/reconnect`), prośba o aktualizację do drugiej
-/// osoby (zwykłe pytanie `ask-person` ze stałym zdaniem i `note: "update"`) albo własna aktualizacja (droga aktualizacji
-/// aplikacji). Bez kodów i bez okna potwierdzenia.
-public enum MPPairFix: Equatable, Sendable {
-  case reconnect(String)
-  case askUpdate(String)
-  case update
-
-  /// Słowo na przycisku.
-  public func button(name: String) -> String {
-    switch self {
-    case .reconnect: return "Reconnect"
-    case .askUpdate: return name.isEmpty ? "Ask to update" : MultiplayerPane.fit("Ask \(name) to update", "Ask to update", max: 28)
-    case .update: return "Update modularOS"
-    }
-  }
-
-  /// Akcja panelu (nil = poza panelem: droga aktualizacji aplikacji).
-  public var action: MPAction? {
-    switch self {
-    case let .reconnect(id): return .reconnect(id)
-    case let .askUpdate(id): return .askUpdate(id)
-    case .update: return nil
-    }
-  }
-}
+// MARK: dlaczego wiadomość do Maca czeka
 
 /// Dlaczego moja wiadomość czeka, z tego, co usługa wie (`wait {why, reason}` wiersza i stan pary z `GET peers`).
 /// Cztery przyczyny z MULTIPLAYER-OD-NOWA §3: Mac uśpiony albo poza siecią (`offline`), aplikacja albo wejście zamknięte
@@ -261,16 +213,6 @@ public enum MPWaitCause: Equatable, Sendable {
     }
   }
 
-  /// Przycisk przy przyczynie (nil = czeka samo). Reconnect tylko przy `canReconnect` z usługi.
-  public func fix(_ peerId: String, peer: MultiplayerPeer?) -> MPPairFix? {
-    switch self {
-    case .gone, .repair: return peer?.reconnectable == true ? .reconnect(peerId) : nil
-    case .updateThem: return .askUpdate(peerId)
-    case .updateYou: return .update
-    case .offline, .closed, .reconnecting, .confirming: return nil
-    }
-  }
-
   /// Zdanie w rozmowie pod moją wiadomością (jedno; mówi też, że wiadomość czeka). Zbyt długie imię = zdanie bez imienia.
   public func sentence(_ name: String) -> String {
     let n = { (named: String, plain: String) in name.isEmpty ? plain : MultiplayerPane.fit(named, plain, max: 60) }
@@ -296,27 +238,6 @@ public enum MPWaitCause: Equatable, Sendable {
     }
   }
 
-  /// Dwie linie pod wierszem pytania w Settings (kolumna, najwyżej 44 znaki): przyczyna i że wiadomość czeka.
-  public func lines(_ name: String) -> [String] {
-    let n = { (named: String, plain: String) in name.isEmpty ? plain : MultiplayerPane.fit(named, plain, max: 44) }
-    switch self {
-    case .offline: return [n("\(name)’s Mac is asleep or offline", "their Mac is asleep or offline"), "it sends when it’s back, within 24 h"]
-    case .closed: return [n("modularOS isn’t open on \(name)’s Mac", "modularOS isn’t open on their Mac"), "it sends when it opens, within 24 h"]
-    case .reconnecting: return [n("reconnecting with \(name)…", "reconnecting…"), "it sends once the pair works again"]
-    case .confirming: return [n("waiting for \(name) to confirm the connection", "waiting for them to confirm the connection"),
-                              "it sends once they do"]
-    case .gone: return [n("\(name) disconnected", "they disconnected"), "it waits for Reconnect"]
-    case .repair: return ["this connection needs a repair", "it waits for Reconnect"]
-    case .updateThem: return [n("\(name) needs to update modularOS", "they need to update modularOS"), "it sends once they update"]
-    case .updateYou: return [n("update modularOS to keep talking to \(name)", "update modularOS to keep talking"), "it sends once you update"]
-    }
-  }
-}
-
-/// Prośba o aktualizację: stałe zdanie (MULTIPLAYER-OD-NOWA §8, reguła 4). Starsze wydanie pokaże je jak każde pytanie.
-public enum MPUpdateRequest {
-  public static let text = "Could you update modularOS? Mine is newer and some things between us won’t work until you do. modularos.ai"
-  public static let note = "update"
 }
 
 extension MultiplayerClient {
@@ -326,28 +247,6 @@ extension MultiplayerClient {
     call("POST", "peers/reconnect", ["peerId": peerId], done)
   }
 
-  /// Podgląd prośby o aktualizację: zwykłe pytanie do osoby ze stałym zdaniem i znacznikiem `note: "update"` (usługa
-  /// zdejmuje go dla starszego wydania).
-  public func previewUpdateRequest(to peerId: String, _ done: @escaping (MultiplayerCallResult) -> Void) {
-    call("POST", "outbox/preview", ["to": peerId, "kind": MPAskKind.person.wire, "quote": MPUpdateRequest.text,
-                                    "note": MPUpdateRequest.note], done)
-  }
-}
-
-extension MultiplayerClient {
-  /// Prośba o aktualizację jednym gestem: podgląd stałego zdania, potem wysyłka dokładnie tego podglądu. Zdanie nie ma
-  /// czego maskować; gdy usługa jednak coś zamaskuje albo zablokuje, nic nie wychodzi (409 `preview-changed`).
-  public func askUpdate(peerId: String, _ done: @escaping (MultiplayerCallResult) -> Void) {
-    previewUpdateRequest(to: peerId) { [weak self] r in
-      guard let self else { return }
-      guard case let .ok(d) = r else { done(r); return }
-      guard let p = MultiplayerQuestionPreview.decode(d), !p.blocked, p.hits == 0, let token = p.token else {
-        done(.refused(status: 409, code: "preview-changed"))
-        return
-      }
-      self.sendQuestion(previewToken: token, confirm: nil) { r2, _ in done(r2) }
-    }
-  }
 }
 
 public enum MPPairFixCopy {
@@ -363,8 +262,17 @@ public enum MPPairFixCopy {
     default: return n("\(name)’s Mac wasn’t reached. It tries again.", "Their Mac wasn’t reached. It tries again.")
     }
   }
+}
 
-  public static func askedUpdate(_ name: String) -> String {
-    MultiplayerPane.fit("Asked \(name) to update.", "Asked them to update.", max: 44)
+/// Wynik `peers/invite` i `peers/accept`, który panel czyta (`delivered`, `hint`, `peer.peerId`).
+public struct MultiplayerPairOutcome: Decodable, Equatable, Sendable {
+  public struct Peer: Decodable, Equatable, Sendable {
+    public var peerId: String; public var state: String?
   }
+  public var peer: Peer?
+  public var delivered: Bool?
+  /// `clock-skew` (tamten Mac odrzucił tylko nasz czas) albo `unreachable`; brak = doręczone.
+  public var hint: String?
+
+  public static func decode(_ d: Data) -> MultiplayerPairOutcome? { try? JSONDecoder().decode(Self.self, from: d) }
 }

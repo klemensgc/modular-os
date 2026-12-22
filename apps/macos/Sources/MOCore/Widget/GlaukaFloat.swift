@@ -241,8 +241,6 @@ public enum GlaukaFloatMenuItem: Equatable, Sendable {
   case talk
   /// „Look at my screen” (WP-SUPERAGENT-CC §16.2): jedno z dwóch wejść Look (drugie: oko w kapsule), bez skrótu.
   case look
-  /// Okno „Glauka's desk” (F4-APP).
-  case openDesk
   case muteVoice(on: Bool)
   case hide
 
@@ -250,9 +248,8 @@ public enum GlaukaFloatMenuItem: Equatable, Sendable {
     switch self {
     case .talk: return "Talk"
     case .look: return GlaukaFloatMenuItem.lookTitle
-    case .openDesk: return "Agent Gallery…"
     case .muteVoice: return "Mute voice"
-    case .hide: return "Hide Glauka"
+    case .hide: return "Hide the owl"
     }
   }
 
@@ -260,19 +257,17 @@ public enum GlaukaFloatMenuItem: Equatable, Sendable {
 
   public var enabled: Bool { true }
 
-  /// Bez Claude Code Talk i Look są wyszarzone; Agent Gallery, wyciszenie i chowanie działają jak zawsze.
+  /// Bez Claude Code Talk i Look są wyszarzone; wyciszenie i chowanie działają jak zawsze.
   public func enabled(needsClaude: Bool) -> Bool {
     guard needsClaude else { return enabled }
     switch self {
     case .talk, .look: return false
-    case .openDesk, .muteVoice, .hide: return true
+    case .muteVoice, .hide: return true
     }
   }
 }
 
 public enum GlaukaFloatFlags {
-  /// „Ask an advisor ›” w menu prawego kliku (WP-SUPERAGENT-CC §16.2): podmenu włączonych doradców.
-  public static let askAdvisorTitle = "Ask an advisor"
   /// Powrót z pasa na ostatnie miejsce (s).
   public static let returnDuration = 0.35
 
@@ -284,7 +279,7 @@ public enum GlaukaFloatFlags {
 
   /// Menu prawego kliku; „Look at my screen” po Talk (§16.2: pozycja zawsze, gdy `look`; bez skrótu w tytule).
   public static func menu(muted: Bool, look: Bool = true) -> [GlaukaFloatMenuItem] {
-    (look ? [.talk, .look] : [.talk]) + [.openDesk, .muteVoice(on: muted), .hide]
+    (look ? [.talk, .look] : [.talk]) + [.muteVoice(on: muted), .hide]
   }
 
   /// Kapsuła wyboru ołówek | fala przy otwartej rozmowie: znika, gdy dymek odpowiedzi jest na ekranie — kolejne
@@ -293,17 +288,6 @@ public enum GlaukaFloatFlags {
 }
 
 // MARK: - linia podpowiedzi pod polem (makieta 02)
-
-public enum GlaukaFloatHint {
-  /// Słuchanie z kliknięcia albo pisanie po skasowanym nagraniu; nil = bez linii.
-  public static func line(_ c: GlaukaConversation) -> String? {
-    switch c.phase {
-    case .recording where !c.autoTake: return "↵ send · esc cancel · type to write instead"
-    case .typing where c.micOffByTyping: return "Mic is off while you type"
-    default: return nil
-    }
-  }
-}
 
 // MARK: - pole „mów albo pisz”: tekst i ton w nagraniu (makieta 02, szlif Z11c)
 

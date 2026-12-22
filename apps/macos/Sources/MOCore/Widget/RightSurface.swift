@@ -55,28 +55,18 @@ public enum RightSurfacePlacement {
   /// Margines od krawędzi ekranu: ten sam co skorupy.
   public static var screenMargin: CGFloat { NotchMetrics().screenMargin }
 
-  /// Rozmiar powierzchni: zwykła karta (360 × ≤320) albo duży panel People (560 × 300…520, etap 3).
-  public enum Size: Equatable, Sendable {
-    case standard, people
-
-    var width: CGFloat { self == .people ? SurfaceTokens.peopleWidth : SurfaceTokens.width }
-    var minWidth: CGFloat { self == .people ? SurfaceTokens.peopleMinWidth : SurfaceTokens.minWidth }
-    var minHeight: CGFloat { self == .people ? SurfaceTokens.peopleMinHeight : 0 }
-    var maxHeight: CGFloat { self == .people ? SurfaceTokens.peopleMaxHeight : SurfaceTokens.maxHeight }
-  }
-
-  /// Prostokąt czarnej powierzchni (układ AppKit) dla treści o wysokości `height` (najwyżej `maxHeight` rozmiaru).
+  /// Prostokąt czarnej powierzchni (układ AppKit) dla treści o wysokości `height` (najwyżej `maxHeight`).
   /// `below` = powierzchnia stoi pod skorupą, bo obok niej nie mieści się `minWidth`.
-  public static func frame(_ a: RightSurfaceAnchor, height: CGFloat, size: Size = .standard) -> (rect: CGRect, below: Bool) {
-    let h = min(max(size.minHeight, height), size.maxHeight)
+  public static func frame(_ a: RightSurfaceAnchor, height: CGFloat) -> (rect: CGRect, below: Bool) {
+    let h = min(max(0, height), SurfaceTokens.maxHeight)
     let x = a.shellRight + SurfaceTokens.shellGap
     let room = a.screen.maxX - screenMargin - x
-    if room >= size.minWidth {
+    if room >= SurfaceTokens.minWidth {
       let top = a.bandBottom - SurfaceTokens.bandGap
-      return (CGRect(x: x, y: top - h, width: min(size.width, room), height: h), false)
+      return (CGRect(x: x, y: top - h, width: min(SurfaceTokens.width, room), height: h), false)
     }
     // Pod skorupą, przy prawej krawędzi ekranu: ta sama strona, nigdy na skorupie.
-    let w = min(size.width, max(0, a.screen.width - 2 * screenMargin))
+    let w = min(SurfaceTokens.width, max(0, a.screen.width - 2 * screenMargin))
     let top = a.shellFloor - SurfaceTokens.shellGap
     return (CGRect(x: a.screen.maxX - screenMargin - w, y: top - h, width: w, height: h), true)
   }
@@ -90,32 +80,12 @@ public enum RightSurfacePlacement {
   }
 
   /// Okno dla treści o wysokości zależnej od szerokości (lista albo podgląd pracy): to samo miejsce i te same warunki.
-  public static func window(height: (CGFloat) -> CGFloat, multiplayer: Bool, anchor: RightSurfaceAnchor?, size: Size = .standard)
+  public static func window(height: (CGFloat) -> CGFloat, multiplayer: Bool, anchor: RightSurfaceAnchor?)
     -> (rect: CGRect, width: CGFloat)?
   {
     guard multiplayer, let a = anchor else { return nil }
-    let width = frame(a, height: 0, size: size).rect.width
-    return (frame(a, height: height(width), size: size).rect, width)
-  }
-
-  /// People i pełna karta pytania z menu lub powiadomienia mogą stać same. Pozostałe powierzchnie wymagają
-  /// skorupy widgetu. Współrzędne ekranu są globalne, a widoczny prostokąt pomija Dock i pasek menu.
-  public static func standaloneWindow(for shown: RightShown, height: (CGFloat) -> CGFloat, multiplayer: Bool,
-                                      visibleFrame: CGRect?) -> (rect: CGRect, width: CGFloat)? {
-    guard multiplayer, let screen = visibleFrame else { return nil }
-    let size: Size
-    switch shown {
-    case .people: size = .people
-    case .other(.question): size = .standard
-    default: return nil
-    }
-    let width = min(size.width, screen.width - 2 * screenMargin)
-    guard width >= size.minWidth else { return nil }
-    let h = min(size.maxHeight, max(size.minHeight, height(width)))
-    guard h > 0, h <= screen.height - 2 * screenMargin else { return nil }
-    let r = CGRect(x: screen.maxX - screenMargin - width, y: screen.maxY - screenMargin - h,
-                   width: width, height: h)
-    return (r, width)
+    let width = frame(a, height: 0).rect.width
+    return (frame(a, height: height(width)).rect, width)
   }
 }
 
@@ -613,8 +583,8 @@ public struct RightSurface: Equatable, Sendable {
   /// Zdanie pomocy przy odmowie tamtego Maca (`own-off`): co zrobić na tamtym Macu. Droga w Ustawieniach z
   /// `AgentCopy.settingsPath`, nazwa części jak na ekranie Multiplayera.
   public static func ownOffHelp(_ mac: String) -> String {
-    "On \(mac), open modularOS › \(AgentCopy.settingsPath(.plugins, .multiplayer)), then under "
-      + "\(MultiplayerSettingsClassic.Copy.myMacs) allow prompts from this Mac."
+    "On \(mac), open modularOS › \(AgentCopy.settingsPath(.plugins, .otherMacs)), then "
+      + "allow prompts from this Mac."
   }
 
   /// To samo zdanie zawinięte po słowach do szerokości powierzchni (od kolumny znaku), bez cięcia w środku.
@@ -1031,22 +1001,5 @@ public enum RightDraft {
     default:
       return .pass
     }
-  }
-}
-
-// MARK: - People po prawej
-
-/// Co stoi po prawej pod wcięciem: powierzchnia People albo jedna z rzeczy `RightContent`. Jedna rzecz naraz: otwarcie
-/// People zamyka listę, podgląd, kartę sterowania i kartę pytania, a otwarcie każdej z nich zamyka People.
-public enum RightShown: Equatable, Sendable {
-  case people
-  case other(RightContent)
-
-  public static func pick(people: Bool, other: RightContent) -> RightShown { people ? .people : .other(other) }
-
-  /// Treść spoza People (`.none`, gdy stoi People).
-  public var content: RightContent {
-    if case let .other(c) = self { return c }
-    return .none
   }
 }

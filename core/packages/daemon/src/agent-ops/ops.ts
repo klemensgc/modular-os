@@ -1,4 +1,4 @@
-// Lista operacji polecenia `modularos` (core/packages/shared/agent/operations.json): wczytanie, reguły listy
+// Lista operacji polecenia `modularos-app` (core/packages/shared/agent/operations.json): wczytanie, reguły listy
 // (każda ma test w ops.test.ts) i sprawdzenie paczki zmian od wołającego (`parseAgentChange`). Te same reguły
 // sprawdza generator typu Swift (scripts/gen-agent-ops-swift.mjs bundluje ten plik), więc lista z błędem nie daje
 // ani usługi, ani aplikacji. Usługa niczego nie zmienia sama: wynik `parseAgentChange` idzie do aplikacji, która

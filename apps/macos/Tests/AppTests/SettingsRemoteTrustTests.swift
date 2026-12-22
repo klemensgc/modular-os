@@ -28,7 +28,6 @@ private func setUp(tailnetOnly: Bool = true, locked: Bool = true, row: String) -
   a.remote.unlock = { calls.unlocks += 1 }
   var s = SettingsState()
   s.section = .remote
-  s.screen = .section
   s.remote = RemotePaneInput(vault: .record(record(tailnetOnly: tailnetOnly, locked: locked)), now: 0)
   s.rowId = row
   return (s, a, calls)

@@ -346,27 +346,8 @@ test("wpis z telefonu, od drugiej osoby i z innego Maca robi turę obcą; zwykł
   h.svc.detach();
 });
 
-test("U-N8 (WP-SUPERAGENT-CC §16.2): wpis sesji dnia z `foreign` (telefon, Look, doradca) robi turę obcą i R5 odmawia; bez `foreign` (sowa, Prepare) nie", async () => {
-  for (const foreign of [true, false]) {
-    const turns = new AgentTurns(() => 0);
-    const h = await inputHarness(turns);
-    h.store.dispatch({ kind: "session.start", sid: T1, agent: "claude", at: h.clock.now - 4000, cwd: "/p", source: "startup", permissionMode: "default" } as never);
-    const r = await h.svc.send({ target: `c:${T1}`, text: "[from the phone] what is Docs doing?", mode: "line", caller: "superagent", peer: null, ...(foreign ? { foreign: true as const } : {}) });
-    assert.equal(r.outcome, "sent", `${foreign}: ${r.reason}`);
-    assert.equal(turns.isForeign(T1), foreign, `foreign=${foreign}`);
-    // UserPromptSubmit samego wpisu i Stop nie zdejmują znacznika.
-    h.store.dispatch({ kind: "prompt", sid: T1, agent: "claude", at: h.clock.now + 100 });
-    h.store.dispatch({ kind: "stop", sid: T1, agent: "claude", at: h.clock.now + 5000 });
-    assert.equal(turns.isForeign(T1), foreign, `foreign=${foreign} po Stop`);
-    h.svc.detach();
-  }
-  // `modularos set …` w tej turze: odmowa R5.
-  const w = await world();
-  w.turns.markInput(SID, 1_000);
-  assert.equal(await w.verdict(202, "change"), "foreign-turn");
-  // Start albo wznowienie z linią w argv: znacznik po pierwszym `prompt` (SuperagentSession.onEvent → markInput z chwilą
-  // promptu), w obu kolejnościach obsługi zdarzenia przez AgentTurns i sesję dnia.
-  for (const order of ["turns-first", "session-first"] as const) {
+test("znacznik obcej tury: ten sam `prompt` w obu kolejnościach obsługi, lokalny prompt zdejmuje", () => {
+  for (const order of ["turns-first", "mark-first"] as const) {
     const t = new AgentTurns(() => 0);
     const ev = { kind: "prompt", sid: SID, agent: "claude", at: 7_000 };
     if (order === "turns-first") { t.onEvent(ev); t.markInput(SID, ev.at); } else { t.markInput(SID, ev.at); t.onEvent(ev); }
@@ -761,114 +742,6 @@ test("podrobiony i prawdziwy UserPromptSubmit w tej samej milisekundzie: tylko p
   assert.equal(turns.toolRunning(SID), false, "koniec narzędzia z tej samej milisekundy");
   await prompt(200);
   assert.equal(turns.isForeign(SID), false, "prawdziwy po narzędziu z tej samej milisekundy");
-});
-
-// ── R4: zapisane pidy zadań Codexa jako korzenie drzewa usługi ──────────────────────────────────────────
-
-test("osierocony potomek zadania Codexa, którego próbkowanie nie widziało: rozpoznany po pidzie zadania z magazynu Multiplayera", async (t) => {
-  const { spawn } = await import("node:child_process");
-  const { MultiplayerFlow } = await import("../multiplayer/flow");
-  const { startDockServer } = await import("./dock-server");
-  const { PeerGuard } = await import("./peer-guard");
-  // Prawdziwe procesy: lider zadania zakłada własną grupę, zostawia potomka w tle i kończy się, zanim usługa go zobaczy.
-  const leader = spawn("/bin/sh", ["-c", "sleep 30 >/dev/null 2>&1 & echo $!"], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
-  let out = "";
-  leader.stdout!.on("data", (c: Buffer) => { out += c.toString(); });
-  await new Promise<void>((resolve) => leader.once("close", () => resolve()));
-  const lead = leader.pid!, orphan = Number(out.trim());
-  assert.ok(Number.isSafeInteger(orphan) && orphan > 1, "pid potomka");
-  t.after(() => { try { process.kill(orphan, "SIGKILL"); } catch { /* już nie żyje */ } });
-  const tasks = [{ id: "t1", state: "working", codex: { pid: lead, started: "", bin: "codex" } },
-    { id: "t2", state: "answered", codex: { pid: 999_999, started: "", bin: "codex", ended: true } }];
-  const flow = new MultiplayerFlow({ events: {}, store: { listInbound: () => tasks } } as never, {} as never);
-  assert.deepEqual(flow.codexTaskPids(), [lead], "tylko proces, o którym nie wiadomo, że się skończył");
-  const serve = async (roots: boolean) => {
-    const server = await startDockServer(0, {
-      listAgents: () => [], focusAgent: () => "gone", master: () => ({ judge: false, nudges: false }),
-      setMaster: async () => ({ judge: false, nudges: false }), nudgeAction: () => false, sessions: new SessionStore(),
-    }, {
-      peerGuard: PeerGuard.fixed("human"),
-      ...(roots ? { agentServiceRoots: () => flow.codexTaskPids() } : {}),
-      agent: {
-        identify: async () => ({ pid: orphan, kind: "human", chain: [orphan, 1] }), procs: () => undefined,
-        ownPackage: async () => PKG, sessionForPid: () => null, switchOn: () => true, app: () => null,
-        // Tylko R4: polecenie, tty i nieustalony łańcuch sprawdzają inne reguły.
-        disabledRules: new Set(["R2", "R3"]),
-      },
-    });
-    t.after(() => server.close());
-    const r = await fetch(`http://127.0.0.1:${server.port}/api/agent/state`, { headers: { "X-MC-Dock": "1" } });
-    return { status: r.status, error: ((await r.json()) as { error?: string }).error };
-  };
-  assert.deepEqual(await serve(true), { status: 403, error: "service-spawned" }, "korzeń z magazynu zadań");
-  assert.deepEqual(await serve(false), { status: 503, error: "no-app" }, "bez korzenia usługa go nie zna");
-});
-
-test("korzenie drzewa usługi: tylko zadania trwające tego procesu; pid zakończonego zadania po ponownym użyciu nie daje service-spawned", async () => {
-  const { MultiplayerFlow } = await import("../multiplayer/flow");
-  const clock = { now: 1_800_000_000_000 };
-  const tasks: Record<string, unknown>[] = [];
-  const flow = new MultiplayerFlow({ events: {}, store: { listInbound: () => tasks } } as never, {} as never, { now: () => clock.now });
-  const at = clock.now + 1_000;
-  const codex = (pid: number, ended?: boolean) => ({ pid, started: "", bin: "codex", ...(ended === undefined ? {} : { ended }) });
-  tasks.push(
-    { id: "w", state: "working", workingAt: at, codex: codex(301) },
-    { id: "a", state: "allowed", workingAt: null, codex: codex(302) },
-    // Zakończone, nieudane i odpowiedziane bez zapisanego końca procesu (np. odczytane po restarcie).
-    { id: "f", state: "failed", workingAt: at, codex: codex(303) },
-    { id: "d", state: "answered", workingAt: at, codex: codex(304) },
-    { id: "c", state: "canceled", workingAt: at, codex: codex(305) },
-    // Trwające według zapisu, ale z poprzedniego procesu usługi; i trwające z zapisanym końcem procesu.
-    { id: "o", state: "working", workingAt: clock.now - 60_000, codex: codex(306) },
-    { id: "e", state: "working", workingAt: at, codex: codex(307, true) },
-  );
-  assert.deepEqual(flow.codexTaskPids(), [301, 302]);
-  // Pid 303 (zadanie failed) dostał teraz zwykły proces człowieka w Terminalu: nie jest procesem usługi.
-  const rows: [number, number, number][] = [[1, 0, 1], [100, 1, 100], [303, 100, 303], [301, SELF, 301], [SELF, 1, 800]];
-  const tree = new ServiceTree({ selfPid: SELF, ps: psRows(rows), roots: () => flow.codexTaskPids() });
-  assert.equal(await tree.spawned(303, [303, 100, 1]), false, "pid ponownie użyty");
-  assert.equal(await tree.spawned(301, [301, SELF, 1]), true);
-  // Bez zapisanego czasu startu `ps` nie potwierdzi procesu zadania sprzed restartu: dalej tylko 301 i 302.
-  await flow.proofsSettled();
-  assert.deepEqual(flow.codexTaskPids(), [301, 302]);
-});
-
-test("korzenie po restarcie usługi: żywy proces zadania sprzed restartu zostaje korzeniem, pid ponownie użyty nie", async (t) => {
-  const { spawn } = await import("node:child_process");
-  const { MultiplayerFlow } = await import("../multiplayer/flow");
-  const live = () => {
-    const c = spawn("/bin/sleep", ["30"], { stdio: "ignore" });
-    t.after(() => { try { c.kill("SIGKILL"); } catch { /* już nie żyje */ } });
-    return c.pid!;
-  };
-  const [same, reused, unconfirmed, failed] = [live(), live(), live(), live()];
-  const STARTED = "Thu Nov 20 10:00:00 2026";
-  // `ps -o lstart=,command=` widzi każdy z tych pidów jako proces Codexa uruchomiony w chwili STARTED.
-  const ps = async () => `${STARTED} /usr/local/bin/codex exec --json --sandbox workspace-write\n`;
-  const clock = { now: 1_800_000_000_000 };
-  const before = clock.now - 60_000;
-  const codex = (pid: number, started: string, ended?: boolean) => ({ pid, started, bin: "codex", ...(ended === undefined ? {} : { ended }) });
-  const tasks = [
-    // Trwające według zapisu, z poprzedniego procesu usługi; proces wciąż ten sam.
-    { id: "r", state: "working", workingAt: before, codex: codex(same, STARTED) },
-    // Trwające sprzed restartu, ale pid dostał inny proces (inny czas startu).
-    { id: "u", state: "working", workingAt: before, codex: codex(reused, "Wed Nov 19 09:00:00 2026") },
-    // Zatrzymanie po restarcie niepotwierdzone (`ended: false`), proces ten sam: nadal korzeń.
-    { id: "n", state: "failed", workingAt: before, codex: codex(unconfirmed, STARTED, false) },
-    // Nieudane bez zapisanego końca: nie jest korzeniem, nawet gdy `ps` widzi ten sam proces.
-    { id: "f", state: "failed", workingAt: before, codex: codex(failed, STARTED) },
-  ];
-  const flow = new MultiplayerFlow({ events: {}, store: { listInbound: () => tasks } } as never, {} as never, { now: () => clock.now, ps });
-  clock.now += 1_000;
-  assert.deepEqual(flow.codexTaskPids(), [], "przed odpowiedzią `ps` nic sprzed restartu nie jest korzeniem");
-  await flow.proofsSettled();
-  assert.deepEqual(flow.codexTaskPids(), [same, unconfirmed]);
-  const rows: [number, number, number][] = [[1, 0, 1], [same, 1, same], [reused, 1, reused], [unconfirmed, 1, unconfirmed], [failed, 1, failed],
-    [7001, same, same], [7002, reused, reused], [7003, failed, failed], [SELF, 1, 800]];
-  const tree = new ServiceTree({ selfPid: SELF, ps: psRows(rows), roots: () => flow.codexTaskPids() });
-  assert.equal(await tree.spawned(7001, [7001, same, 1]), true, "potomek osieroconego zadania");
-  assert.equal(await tree.spawned(7002, [7002, reused, 1]), false, "pid ponownie użyty");
-  assert.equal(await tree.spawned(7003, [7003, failed, 1]), false, "zadanie nieudane");
 });
 
 // ── Poręczenie promptu: tylko launcher hooków tego pakietu wprost pod agentem ───────────────────────────────

@@ -35,7 +35,7 @@ function literal(src: string, name: string): string {
 }
 /** CSS dodany przez tor G: efekty dużej sowy i plakietka medalionu. */
 function glaukaCss(): string {
-  const a = HTML.indexOf("/* the director's effects (K0-66)"), b = HTML.indexOf("#pet-bdg.on{", a);
+  const a = HTML.indexOf("/* the director's effects (K0-66)"), b = HTML.indexOf("#pet-fx i{", a);
   const c = HTML.indexOf("/* the medallion's own badge (K0-66)"), d = HTML.indexOf("#med .pbd.on{", c);
   assert.ok(a > 0 && b > a && c > 0 && d > c, "bloki CSS NOC-G ze znacznikami");
   return HTML.slice(a, HTML.indexOf("}", b) + 1) + "\n" + HTML.slice(c, HTML.indexOf("}", d) + 1);
@@ -50,10 +50,10 @@ test("NOC-G: strona bez backticku i bez dolara z klamrą (String.raw), skrypt si
 test("NOC-G: petEvent jest funkcją w zasięgu skryptu strony i zna wszystkie rodzaje zdarzeń", () => {
   const src = mainScript(), blk = petBlock();
   assert.ok(src.includes("  function petEvent("), "function petEvent( w zasięgu skryptu (dwie spacje wcięcia)");
-  for (const k of ["needs-new", "done-verified", "plan-error", "plan-sent", "spawned", "interrupted", "alarm-ack", "wake", "touch-owl", "touch-stage", "net-down", "companion-changed"])
+  for (const k of ["needs-new", "done-verified", "spawned", "interrupted", "alarm-ack", "wake", "touch-owl", "touch-stage", "net-down", "companion-changed"])
     assert.ok(blk.includes('"' + k + '"'), "reżyser obsługuje " + k);
   // podpięcia: każde jedną linią w istniejącej funkcji
-  for (const k of ['petEvent("plan-error")', 'petEvent("plan-sent")', 'petEvent("alarm-ack")', 'petEvent("wake")', 'petEvent("needs-new")', 'petEvent("done-verified")',
+  for (const k of ['petEvent("alarm-ack")', 'petEvent("wake")', 'petEvent("needs-new")', 'petEvent("done-verified")',
     'petEvent("net-down")', 'petEvent("companion-changed")', 'petEvent("touch-owl")', 'petEvent("touch-stage"'])
     assert.ok(src.includes(k), "podpięcie " + k);
   assert.equal(src.includes("petOnce("), false, "stary jednorazowy wiersz zastąpiony reżyserem");
@@ -216,9 +216,9 @@ test("Glauka przy karcie: karta New agent — Glauka przyjmuje pierwszą wiadomo
   assert.ok(src.includes('closest("#ask .amic, #spw .amic")'), "nagranie przykładowe demo także z karty New agent");
 });
 
-test("WP-SUPERAGENT-CC §16.3: bez ekranu rozmowy sowa myśli (wiersz 7) do odpowiedzi sesji dnia; jedna duża sowa", () => {
+test("jedna duża sowa; słucha i myśli tylko razem z dyktowaniem na karcie", () => {
   const src = mainScript();
   assert.equal(HTML.split('id="pet-c"').length - 1, 1, "jedno płótno dużej sowy");
   assert.ok(!HTML.includes('id="cv"') && !HTML.includes("#pet.cv"), "bez ekranu rozmowy");
-  assert.ok(src.includes('petHold(state === "rec" ? 6 : state === "busy" ? 7 : owlWait ? 7 : null)'), "słucha 6, myśli 7 do odpowiedzi");
+  assert.ok(src.includes('petHold(state === "rec" ? 6 : state === "busy" ? 7 : null)'), "słucha 6, myśli 7");
 });

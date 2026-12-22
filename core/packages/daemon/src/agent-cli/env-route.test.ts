@@ -1,4 +1,4 @@
-// Środowisko pracy, Multiplayer i superagent przez polecenie: `modularos list this-mac`, `get mac.* multiplayer.*`,
+// Środowisko pracy, Multiplayer i superagent przez polecenie: `modularos-app list general`, `get mac.* multiplayer.*`,
 // `status` z problemami, dawny `set plus.add-context` (2.11.0: nieznany klucz), `show tailscale`, `show add-folder` → atrapa odnajdywania (lock
 // w katalogu tymczasowym, `/api/health`) → prawdziwy serwer tablicy z trasami `/api/agent/*` i werdyktem → atrapa
 // aplikacji, która odpowiada na ramki `app.*`. Atrapa podaje w odpowiedziach nazwy, ścieżki i wersje: wyjście polecenia
@@ -33,8 +33,8 @@ const PS = [
   "  100     1 ??       S    10:00 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
   "  101   100 ttys001  Ss   10:00 -zsh",
   `  200   101 ttys001  S+   09:00 claude --session-id ${SID}`,
-  "  201   200 ttys001  S    00:01 /bin/zsh -c modularos",
-  `  ${AGENT_CLIENT}   201 ttys001  S    00:01 ${NODE} ${CLI} list this-mac`,
+  "  201   200 ttys001  S    00:01 /bin/zsh -c modularos-app",
+  `  ${AGENT_CLIENT}   201 ttys001  S    00:01 ${NODE} ${CLI} list general`,
   `  ${SELF}     1 ??       S    10:00 ${NODE} ${PKG}/Contents/Resources/daemon/dockd.cjs`,
 ].join("\n");
 const ROWS = [[1, 0, 1], [100, 1, 100], [101, 100, 101], [200, 101, 101], [201, 200, 201], [AGENT_CLIENT, 201, 201], [SELF, 1, 800]];
@@ -81,7 +81,7 @@ class EnvApp implements AppHost {
     const results = a.changes.map((c) => {
       const before = this.values[c.key];
       this.values[c.key] = c.value;
-      return { key: c.key, result: "applied" as const, ...(before !== c.value ? { undo: `modularos set ${c.key}=${before}` } : {}) };
+      return { key: c.key, result: "applied" as const, ...(before !== c.value ? { undo: `modularos-app set ${c.key}=${before}` } : {}) };
     });
     return reply({ result: "applied", results });
   }
@@ -159,18 +159,18 @@ function noNames(r: { out: string; err: string }, what: string): void {
   for (const n of NAMES) assert.ok(!r.out.includes(n) && !r.err.includes(n), `${what}: "${n}" w wyjściu`);
 }
 
-test("list this-mac: zamknięta lista programów i liczby sesji; nazwy, ścieżki i wersje z aplikacji nie wychodzą", async (t) => {
+test("list general: zamknięta lista programów i liczby sesji; nazwy, ścieżki i wersje z aplikacji nie wychodzą", async (t) => {
   const r = await rig(t);
-  const list = await r.cmd("list", "this-mac");
+  const list = await r.cmd("list", "general");
   assert.equal(list.code, 0, list.err);
-  assert.equal(list.out, [
+  assert.equal(list.out.split("\n").filter((l) => l.startsWith("mac.")).join("\n"), [
     "mac.claude-code: installed", "mac.codex: not installed", "mac.obsidian: installed", "mac.obsidian-plugin: connected",
     "mac.terminal-control: not asked", "mac.terminal: installed", "mac.iterm: unknown", "mac.warp: not installed",
     "mac.ghostty: not installed", "mac.vscode: installed", "mac.cursor: unknown", "mac.claude-app: installed",
     "mac.codex-app: not installed", "mac.sessions.terminal: 2", "mac.sessions.obsidian: 1", "mac.sessions.claude-app: unknown",
     "mac.sessions.codex-app: 0", "mac.sessions.other: unknown",
-  ].join("\n") + "\n");
-  noNames(list, "list this-mac");
+  ].join("\n"));
+  noNames(list, "list general");
   const get = await r.cmd("get", "multiplayer.tailscale", "multiplayer.listening", "plus.add-folder");
   assert.deepEqual([get.code, get.out], [0, "multiplayer.tailscale: connected\nchecked: a moment ago\nmultiplayer.listening: unknown\nplus.add-folder: unknown\n"]);
   noNames(get, "get");
@@ -187,7 +187,7 @@ test("status wylicza prawdziwe problemy: hooki, widget i przełącznik", async (
   const bad = await r.cmd("status");
   assert.equal(bad.code, 0);
   assert.match(bad.out, /^modularOS 1\.1\.0-beta\.4 \(build 14\)\nagents may change: off\n/);
-  assert.match(bad.out, /problem: hooks\nfix: ask the person to open modularOS and choose Connect\.\n/);
+  assert.match(bad.out, /problem: hooks\nfix: the person connects them in Settings… > Agents > "Hooks"\.\n/);
   assert.match(bad.out, /problem: notch-widget\n/);
   assert.match(bad.out, /problem: switch\n/);
   noNames(bad, "status");
@@ -207,18 +207,18 @@ test("superagent: dawne set plus.add-context = nieznany klucz bez połączenia (
   for (const argv of [["show", "add-folder", "/Users/x/acme-secret-project"], ["show", "add-folder", "~/Desktop", "--path"]]) {
     const x = await r.cmd(...argv);
     assert.equal(x.code, 2, argv.join(" "));
-    assert.equal(x.err, "modularos: the person picks the folder in the macOS window, so show add-folder takes no path.\nnext: run modularos show add-folder.\n");
+    assert.equal(x.err, "modularos-app: the person picks the folder in the macOS window, so show add-folder takes no path.\nnext: run modularos-app show add-folder.\n");
     noNames(x, argv.join(" "));
   }
   assert.equal(r.app.calls.length, n, "złe użycie nie dociera do aplikacji");
   const pick = await r.cmd("show", "add-folder");
   assert.deepEqual([pick.code, pick.out], [0, "shown: add-folder\n"]);
-  assert.match(pick.err, /^next: the person clicks Choose folder… at the top of the screen and picks a folder in the macOS window\. .*modularos get plus\.add-folder\.\n$/);
+  assert.match(pick.err, /^next: the person clicks Choose folder… at the top of the screen and picks a folder in the macOS window\. .*modularos-app get plus\.add-folder\.\n$/);
   const show = r.app.calls.filter((c) => c.op === "app.show").map((c) => c.args as Record<string, unknown>);
   assert.deepEqual(show.map((a) => Object.keys(a).sort()), [["from", "screen"]]);
   const ts = await r.cmd("show", "tailscale");
   assert.deepEqual([ts.code, ts.out], [0, "shown: tailscale\n"]);
-  assert.match(ts.err, /^next: the person installs Tailscale and signs in\. .*modularos get multiplayer\.tailscale\.\n$/);
+  assert.match(ts.err, /^next: the person installs Tailscale and signs in\. .*modularos-app get multiplayer\.tailscale\.\n$/);
   for (const x of [on, pick, ts]) noNames(x, "wyjście");
 });
 
@@ -233,28 +233,26 @@ test("zgodność: stara aplikacja — nowe klucze i ekrany to old-app, reszta dz
   const only = await r.cmd("get", "mac.claude-code");
   assert.equal(only.code, 6);
   assert.match(only.err, /too old/);
-  assert.equal((await r.cmd("do", "ask.uninstall")).code, 6);
   assert.equal((await r.cmd("show", "tailscale")).code, 6);
-  // „How modularOS works” doszło po aplikacji z budowy 15: jej odmowa to wersja aplikacji, nie błąd.
-  assert.ok(LATE_SCREENS.has("tour"), "ekran tour na liście późnych ekranów");
-  assert.equal((await r.cmd("show", "tour")).code, 6);
+  // „Other Macs” zastąpiło w 3.0 ekran Multiplayera: odmowa starszej aplikacji to jej wersja, nie błąd.
+  assert.equal((await r.cmd("show", "other-macs")).code, 6);
   assert.equal((await r.cmd("set", "notch.sound=off")).code, 0);
   // Dosłowne klucze par Multiplayera jadą osobną ramką (aplikacja sprzed nich odrzuciłaby cały odczyt).
-  for (const k of ["multiplayer.macs.paired", "multiplayer.people.paused", "multiplayer.tailscale", "multiplayer.listening",
-    "mac.claude-code", "plus.add-context", "ask.command", "ask.install"]) assert.ok(isLateKey(k), k);
+  for (const k of ["multiplayer.macs.paired", "multiplayer.macs.paused", "multiplayer.tailscale", "multiplayer.listening",
+    "mac.claude-code", "plus.add-context"]) assert.ok(isLateKey(k), k);
   for (const k of ["multiplayer.on", "multiplayer.reach", "multiplayer.confirm", "notch.sound"]) assert.ok(!isLateKey(k), k);
 
   // Usługa sprzed nowszych kluczy: lista bez nich.
   const oldList: AgentOpsList = {
     ...OPS,
-    pages: OPS.pages.filter((p) => p.id !== "this-mac" && p.id !== "plus"),
+    pages: OPS.pages.filter((p) => p.id !== "plus"),
     screens: OPS.screens.filter((s) => !LATE_SCREENS.has(s.id)),
     operations: OPS.operations.filter((o) => !isLateKey(o.key)),
   };
   const s = await rig(t, { list: oldList });
   assert.equal((await s.cmd("status")).code, 0);
   const key = await s.cmd("get", "mac.claude-code");
-  assert.deepEqual([key.code, key.err], [2, "modularos: modularOS does not know that key.\nnext: run modularos list to see the keys.\n"]);
+  assert.deepEqual([key.code, key.err], [2, "modularos-app: modularOS does not know that key.\nnext: run modularos-app list to see the keys.\n"]);
   assert.equal((await s.cmd("show", "tailscale")).code, 2);
   assert.equal((await s.cmd("get", "notch.sound")).out, "notch.sound: on\n");
 });
@@ -267,7 +265,7 @@ test("get multiplayer.tailscale: wynik z wcześniejszego sprawdzenia ma linię c
   const late = await r.cmd("get", "multiplayer.tailscale");
   assert.equal(late.code, 0);
   assert.equal(late.out, "multiplayer.tailscale: connected\nchecked: earlier, so it may have changed since\n", "bez nowej wartości klucza");
-  assert.equal(late.err, "next: wait a few seconds, then run modularos get multiplayer.tailscale again.\n");
+  assert.equal(late.err, "next: wait a few seconds, then run modularos-app get multiplayer.tailscale again.\n");
   r.app.tailscaleDelay = 0;
   assert.equal((await r.cmd("show", "tailscale")).code, 0);
   const after = await r.cmd("get", "multiplayer.tailscale");

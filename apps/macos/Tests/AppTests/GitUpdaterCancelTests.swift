@@ -19,6 +19,7 @@ private func tmpDir() -> String {
   var pendingEnv: (([String: String]) -> Void)?
   var spawns: [[String]] = []
   var quits = 0
+  var windows = 0
   let saved = GitUpdater.sources
   var state: String { (dir as NSString).appendingPathComponent("state") }
 
@@ -28,7 +29,7 @@ private func tmpDir() -> String {
     var s = GitUpdater.Sources()
     s.paths = (home: dir, state: state, sandbox: true)
     s.script = script
-    s.showWindow = { _ in }
+    s.showWindow = { [unowned self] _ in self.windows += 1 }
     s.prepareEnv = { [unowned self] done in self.pendingEnv = done }
     s.spawn = { [unowned self] argv, _ in self.spawns.append(argv); return (pid_t(Int32.max), 0) }
     s.quit = { [unowned self] in self.quits += 1 }
@@ -93,6 +94,28 @@ private func tmpDir() -> String {
     u.readTail()
     #expect(h.quits == 0)
     #expect(!u.quittingForUpdate)
+  }
+
+  /// Aktualizacja w tle nie otwiera okna sama (3.0): gotowa wersja i zmieniona wtyczka Obsidiana czekają na klik.
+  @Test func oknoAktualizacjiDopieroPoKliknieciu() throws {
+    let h = Harness(); defer { h.finish() }
+    defer { UserDefaults.standard.removeObject(forKey: UpdatedLine.pendingKey) }
+    GitUpdater.sources.enabled = { true }
+    GitUpdater.sources.impact = { $0(RestartImpact(working: 0, waiting: 0, tasks: 0)) }
+    try FileManager.default.createDirectory(atPath: h.state, withIntermediateDirectories: true)
+    try Data(#"{"status":"ok","to":"c4f81d6","pluginChanged":true,"vault":"/Users/a/vault"}"#.utf8)
+      .write(to: URL(fileURLWithPath: GitUpdatePaths.outcome(h.state)))
+    let u = GitUpdater()
+    #expect(!u.readyToRestart)
+    u.showOutcomeIfAny()
+    u.backgroundState = .ready(target: "c4f81d6", changes: 2, preparedAt: Date())
+    #expect(u.readyToRestart && u.pluginWaiting && h.windows == 0)
+    u.showPluginOffer()
+    #expect(h.windows == 1 && !u.pluginWaiting)
+    guard case .done(_, plugin: .offered) = u.currentScreen else { Issue.record("inny ekran"); return }
+    u.showRestartPrompt()
+    #expect(h.windows == 2)
+    guard case .restart = u.currentScreen else { Issue.record("inny ekran"); return }
   }
 
   /// Kontrola atrapy: bez Cancel „@@ zamknij” zamyka aplikację (licznik), więc zero w teście wyżej coś znaczy.

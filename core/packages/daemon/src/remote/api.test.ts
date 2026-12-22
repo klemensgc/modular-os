@@ -13,7 +13,6 @@ import type { RemoteCoreApi } from "../dock-core";
 import type { InputReason, InputResult, InputStatus } from "../input-service";
 import { installRemoteApi } from "./api";
 import { installPush } from "./push-planner";
-import type { PeopleAsk } from "./people";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { RemoteAuthority } from "./authority";
@@ -66,14 +65,13 @@ interface Rig {
   dev: string;
   port: number;
   gate: RemoteGate;
-  people: PeopleAsk[];
   authority: RemoteAuthority;
   state: ReturnType<typeof makeState>;
   login(): Promise<(kind: string, body?: unknown) => Promise<Res>>;
   raw(over: Record<string, unknown>, kind: string, body: unknown): Promise<Res>;
 }
 
-async function rig(t: { after(fn: () => unknown): void }, people: PeopleAsk[] = []): Promise<Rig> {
+async function rig(t: { after(fn: () => unknown): void }): Promise<Rig> {
   const rows: DockAgent[] = [idleRow()];
   const hooks: DockServerHooks = { listAgents: () => rows.map((r) => ({ ...r })), focusAgent: () => "gone", master: () => ({ judge: false, nudges: false }),
     setMaster: async () => ({ judge: false, nudges: false }), nudgeAction: () => false, sessions: new SessionStore() };
@@ -120,7 +118,7 @@ async function rig(t: { after(fn: () => unknown): void }, people: PeopleAsk[] = 
   const authority = new RemoteAuthority();
   const gate = new RemoteGate({ authority, port, failDelayMs: 0 });
   const audit: any[] = fake.audit;
-  const api = installRemoteApi({ gate, authority, core: () => core, people: () => people, feedTickMs: 20, audit: { write: (rec: unknown) => audit.push(rec) } as never });
+  const api = installRemoteApi({ gate, authority, core: () => core, feedTickMs: 20, audit: { write: (rec: unknown) => audit.push(rec) } as never });
   t.after(async () => { api.close(); await gate.close(); });
   const mac = await makeDeviceKeys();
   authority.hello(Buffer.alloc(32, 9));
@@ -141,7 +139,7 @@ async function rig(t: { after(fn: () => unknown): void }, people: PeopleAsk[] = 
     headers: { "Content-Type": "application/json", "X-MC-Dock": "1" }, body: JSON.stringify(body) }).then((r) => r.json() as Promise<any>);
   const hookBody = (tool_input: Record<string, unknown>, tool_name: string, sid = SID) => ({ session_id: sid, hook_event_name: "PermissionRequest",
     cwd: "/work/Docs", permission_mode: "default", tool_name, tool_input, transcript_path: "/t.jsonl", tool_use_id: `toolu_${Math.random().toString(36).slice(2, 10)}` });
-  return { server, rows, fake, decide, hookBody, env, dev, port, gate, people, authority, state,
+  return { server, rows, fake, decide, hookBody, env, dev, port, gate, authority, state,
     raw: async (over: Record<string, unknown>, kind: string, body: unknown) => call(port, "POST", "/r/api/call", { Origin: origin, "Content-Type": "application/json" },
       JSON.stringify(await envelope(keys, { dev, sess: login.json.session.token, seq: ++seq, ts: Date.now(), kind, body, ...over }))),
     login: async () => {
@@ -535,38 +533,20 @@ test("etap I: wiersz w tle (kind background, widoczny tylko gdy czeka) nie ma Cl
   assert.deepEqual(closeFlags(a, { tidied: new Set(), closing: new Set() }), { canClose: false, canHide: false, tidied: false });
 });
 
-// ── Prośby od osób (Multiplayer): telefon wie, że ktoś czeka, i niczego nie rozstrzyga ──
+// ── Telefon i Multiplayer ──
 
 const NORA = "peer_00000000000000a1";
 
-test("state.get: prośba od osoby → `people` (imię, rodzaj, termin) bez treści; nowa prośba kończy długie odpytanie; po rozstrzygnięciu pole znika", async (t) => {
+test("Z-31: żaden rodzaj koperty telefonu nie sięga Multiplayera; strona i furtka nie mają drogi do innego Maca", async (t) => {
   const r = await rig(t);
-  const s0 = (await r.env("state.get", {})).json.body.state;
-  assert.equal("people" in s0, false, "nic nie czeka: brak pola");
-  const waiting = r.env("state.get", { since: s0.rev, waitMs: 20_000 });
-  await sleep(60);
-  const now = Date.now();
-  r.people.push({ peerId: NORA, name: `Nora${String.fromCharCode(0x202e)}`, kind: "agent", deliveredAt: now - 2000, expiresAt: now + 9 * 60_000, seen: false },
-    { peerId: NORA, name: "Nora", kind: "question", deliveredAt: now - 1000, expiresAt: now + 9 * 60_000, seen: false },
-    { peerId: "peer_00000000000000b2", name: "Sam", kind: "question", deliveredAt: now, expiresAt: now - 1, seen: false });
-  const w = (await waiting).json.body.state;
-  assert.notEqual(w.rev, s0.rev);
-  assert.deepEqual(w.people, [{ peerId: NORA, name: "Nora", kind: "agent", expiresAt: now + 9 * 60_000 }], "jedna pozycja na osobę, najstarsza rzecz; przeterminowane pominięte");
-  assert.deepEqual(Object.keys(w.people[0]).sort(), ["expiresAt", "kind", "name", "peerId"], "tylko te pola: bez treści, loginu i projektu");
-  r.people.splice(0);
-  const s2 = (await r.env("state.get", { since: w.rev, waitMs: 2000 })).json.body.state;
-  assert.equal(s2?.people, undefined, "rozstrzygnięta: pole znika");
-});
-
-test("Z-31: żaden rodzaj koperty telefonu nie sięga Multiplayera; strona i furtka nie mają drogi do zgody ani odpowiedzi osobie", async (t) => {
-  const r = await rig(t, [{ peerId: NORA, name: "Nora", kind: "agent", deliveredAt: Date.now(), expiresAt: Date.now() + 600_000, seen: false }]);
-  const push = installPush({ gate: r.gate, authority: r.authority, view: () => null, idleMs: () => null, tickMs: 60_000, people: () => r.people });
+  assert.equal("people" in (await r.env("state.get", {})).json.body.state, false);
+  const push = installPush({ gate: r.gate, authority: r.authority, view: () => null, idleMs: () => null, tickMs: 60_000 });
   t.after(() => push.close());
   assert.deepEqual(r.gate.kindNames, ["agent.get", "answer", "brief.get", "close", "close.done", "close.undo", "device.me",
-    "glauka.ask", "hide", "history.get", "interrupt", "passkey.register.begin",
+    "hide", "history.get", "interrupt", "passkey.register.begin",
     "passkey.register.finish", "permission", "pet.get", "prompt", "push.subscribe", "push.test", "push.unsubscribe", "queue.cancel", "session.signout", "state.get",
     "transcript.get", "transcript.item", "transcript.tool", "unhide"], "nowy rodzaj koperty = przegląd zaufania (czy nie sięga Multiplayera)");
-  for (const kind of ["inbox.allow", "inbox.decline", "inbox.answer", "outbox.send", "people.answer", "allow", "decline"]) {
+  for (const kind of ["inbox.allow", "inbox.decline", "inbox.answer", "outbox.send", "people.answer", "glauka.ask", "allow", "decline"]) {
     assert.deepEqual(err(await r.env(kind, { id: "x", contentHash: "0".repeat(64) })), [404, "unknown-kind"], kind);
   }
   // `answer` i `permission` przyjmują tylko wiersze agentów tej tablicy, nigdy parę.

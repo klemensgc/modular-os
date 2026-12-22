@@ -19,13 +19,13 @@ labels: bug
 
 - macOS version:
 - Mac model (with or without a notch, external display or not):
-- modularOS version (the "Version …" line in the menu bar icon menu):
-- Installed through the Obsidian plugin (BRAT), from the .dmg in Releases, with the one-line `curl` command, with
-  `git clone` and `start.sh`, or by hand:
+- modularOS version (`modularos doctor`, or Settings › About):
+- What you use: the commands (`/ask`, `/superagent`), the app, the Obsidian plugin:
+- How you installed it (pasted text, .dmg, Obsidian, from source):
 - Agents connected (Claude Code, Codex):
 - Terminal app:
 
-**Report (optional)**
+**Details (optional)**
 
-Set Up › This Mac › Copy report. Read it before you paste it, and remove anything you don't
-want to share. Please don't paste session files, prompts, tokens or keys.
+What `modularos doctor` says, or, in the app, Report a problem… › Copy details for support. Read it before you paste it,
+and remove anything you don't want to share. Please don't paste session files, prompts, tokens or keys.

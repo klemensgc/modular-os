@@ -10,7 +10,7 @@
  *  gotowym tekście wpisu = wpis z samych faktów; projekt prywatny = wpis z samych faktów. Pliki 0600, katalogi 0700,
  *  `.gitignore` i `.metadata_never_index` w `work/`. Retencja 180 dni, sufit 50 MB (najstarsze odpadają pierwsze).
  *
- *  Jedna instancja na katalog (`workArchiveFor`): pisze ją usługa przy zamknięciu sesji, usuwa galeria; zapisy idą po
+ *  Jedna instancja na katalog (`workArchiveFor`): pisze ją usługa przy zamknięciu sesji; zapisy idą po
  *  kolei. Błędy na zewnątrz to klasy (`WorkError`), nigdy treść ani ścieżka.
  *
  *  `work/` jest widoczne i edytowalne w Obsidianie, więc leżą tam też pliki człowieka. Archiwum usuwa wyłącznie to, co
@@ -27,7 +27,6 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { randomBytes } from "node:crypto";
 import { cleanField, emptyCard, factsOnly, isCardId, type AgentCard } from "./agent-card";
 import { strongSecretKinds } from "./journal-mask";
-import { slugify } from "./glauka-vault-model";
 import { frontmatter, lintFile } from "./glauka-vault-lint";
 
 export const WORK_ENTRY_MAX = 4 * 1024;
@@ -43,6 +42,11 @@ export const WORK_MAX_BYTES = 50 * 1024 * 1024;
 export const WORK_LIST_MAX = 300;
 /** Sesja krótsza niż tyle tur, bez plików i commitów, nie dostaje wpisu. */
 export const WORK_MIN_TURNS = 2;
+
+/** Nazwa folderu i pliku z tytułu: małe litery bez znaków diakrytycznych, myślniki, najwyżej 60 znaków. */
+function slugify(s: string): string {
+  return s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/ł/g, "l").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "item";
+}
 
 export type WorkOutcome = "done" | "partial" | "stopped" | "unknown";
 export type WorkFacts = "secret" | "private" | null;
@@ -170,7 +174,7 @@ export function renderEntry(input: WorkInput, facts: WorkFacts, topicLink: strin
     ...card.sources.map((s) => `- transcript bytes ${s.from}–${s.to}`),
   ];
   const body = facts
-    ? [facts === "private" ? "Private project. Glauka kept the facts only." : "This session contained a secret. Glauka kept the facts only.", "",
+    ? [facts === "private" ? "Private project. modularOS kept the facts only." : "This session contained a secret. modularOS kept the facts only.", "",
        "## Sources", "", ...(sources.length ? sources : ["- none"]), ""]
     : ["## Goal", "", plain(card.goal, 160) || "Not recorded.", "", "## Done", "",
        ...(card.done.length ? card.done.map((d) => `- ${plain(d, 120)}`) : ["- nothing recorded"]), "",
@@ -506,23 +510,6 @@ export class WorkArchive {
       }
       throw new WorkError(400, "bad-scope");
     });
-  }
-
-  /** Cała historia pracy (z „Delete vault”, gdy człowiek przełączył `work history`). */
-  removeAll(): Promise<{ deleted: number }> {
-    return this.queue(async () => {
-      const all = await this.entries();
-      const n = all.length;
-      await this.dropEntries(all, true);
-      this.o.log?.("glauka.work.delete", { scope: "all", n });
-      return { deleted: n };
-    });
-  }
-
-  /** Liczby do pytania „Delete vault”: te same wpisy, które `removeAll` usunie. */
-  async counts(): Promise<{ entries: number; bytes: number }> {
-    const all = await this.entries();
-    return { entries: all.length, bytes: all.reduce((s, e) => s + e.bytes, 0) };
   }
 
   /** Karta zasiana z wpisu (wznowienie sesji): pola modelu z wpisu, bez kursora (następne czytanie od ogona). */

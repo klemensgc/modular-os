@@ -230,20 +230,15 @@ public protocol SpeechSwitching: AnyObject {
 public final class WidgetSettingsApplier {
   public weak var widget: WidgetSwitching?
   public weak var speech: SpeechSwitching?
-  /// Widget wolno pokazać (onboarding zakończony, jest ekran z wcięciem — decyduje wołający).
-  public var widgetAllowed: Bool {
-    didSet { if oldValue != widgetAllowed, let last { applyWidget(last.widgetEnabled && widgetAllowed) } }
-  }
   private var last: WidgetSettings?
   private var widgetOn: Bool?
   /// Ostatnio zastosowany stan widgetu (nil = jeszcze nic): tryb dopasowania wcięcia, który sam uruchomił widget,
   /// po „Done” zatrzymuje go tylko wtedy, gdy ustawienia go nie chcą.
   public var widgetIsOn: Bool? { widgetOn }
 
-  public init(widget: WidgetSwitching?, speech: SpeechSwitching?, widgetAllowed: Bool = true) {
+  public init(widget: WidgetSwitching?, speech: SpeechSwitching?) {
     self.widget = widget
     self.speech = speech
-    self.widgetAllowed = widgetAllowed
   }
 
   public func apply(_ s: WidgetSettings) {
@@ -251,7 +246,7 @@ public final class WidgetSettingsApplier {
     if first || last?.readAloud != s.readAloud { speech?.enabled = s.readAloud }
     if first || last?.readRemarks != s.readRemarks { speech?.readRemarks = s.readRemarks }
     last = s
-    applyWidget(s.widgetEnabled && widgetAllowed)
+    applyWidget(s.widgetEnabled)
   }
 
   private func applyWidget(_ on: Bool) {

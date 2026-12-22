@@ -39,8 +39,8 @@ private func card(_ id: String = task1, state: String = "working", peer: String 
                   quote: String = "Pull main and restart the queue worker. Tell me when it is back up.",
                   decidedAt: Double? = nil) -> MultiplayerInboxCard {
   MultiplayerInboxCard(id: id, peerId: peer, from: .init(displayName: "laptop", login: "nora@example.test", verified: true),
-                       kind: "own-prompt", scope: [], quote: quote, remainingMs: 0, state: state,
-                       contentHash: String(repeating: "a", count: 64), deliveredAt: now - 140_000, decidedAt: decidedAt)
+                       kind: "own-prompt", quote: quote, state: state,
+                       deliveredAt: now - 140_000, decidedAt: decidedAt)
 }
 
 private func trail(_ task: String = task1, agent: String = "a1", name: String = "Deploy", asks: Bool = false) -> OwnTrail {

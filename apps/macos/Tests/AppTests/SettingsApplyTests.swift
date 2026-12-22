@@ -69,7 +69,7 @@ private func controller() -> (SettingsController, FakeService) {
                 "setByGesture", "GlaukaDeskPrefs.shared.neverSendImages =", "Permissions.shared.setLoginItem",
                 "VoiceAssets.shared.install", "StatusMenu.shared.unfollowAll", "StatusMenu.shared.setFocus",
                 "client?.resetInstallId", "GlaukaJournalSetting.body(", "CustomizePane.dotsPatch(", "Patch(ms)", "Patch(on)",
-                "autoApproveReadsBody(", "\"/api/glauka/models\", body"] {
+                "\"/api/glauka/models\", body"] {
       #expect(!window.contains(own), "okno ma własny zapis: \(own)")
     }
   }
@@ -96,18 +96,16 @@ private func controller() -> (SettingsController, FakeService) {
     let row = SettingsRows.plugins(s, c.actions).items.first { $0.id == "plugin:voice" }
     #expect(row?.on == true)
 
-    // Usługa: komentarze Glauki, dziennik, przypięte kropki, zgoda na odczyty.
+    // Usługa: komentarze Glauki, dziennik, przypięte kropki.
     svc.answer = { path in
       switch path {
       case "/api/settings": return Data(#"{"glauka":true,"dotsSource":"projects"}"#.utf8)
-      case "/api/config": return Data(#"{"agents":{"autoApproveReads":true},"language":"pl","owner":{"name":"Nora"}}"#.utf8)
+      case "/api/config": return Data(#"{"language":"pl","owner":{"name":"Nora"}}"#.utf8)
       default: return Data("{}".utf8)
       }
     }
     c.apply.setGlauka(true)
     #expect(c.state.glauka == true)
-    c.apply.setAutoApproveReads(true)
-    #expect(c.state.autoApproveReads)
     c.apply.setDots(.projects)
     #expect(c.state.customize.setting == .projects)
     c.apply.setOwnerName("Nora")

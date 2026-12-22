@@ -1,9 +1,5 @@
-// WP-SUPERAGENT-CC §16.2 (A-T3, A-N2): Look idzie do sesji dnia Superagenta i rusza wyłącznie kliknięciem.
-//   · prośba `from:"look"`: zrzut z obrazem (`shot`, `noImage:false`) albo sam tekst po masce (`lookText`,
-//     `noImage:true`); pytanie z pola tylko, gdy jest; bez pól innych rodzajów;
-//   · żaden skrót nie prowadzi do zrzutu: uchwyt Look w kontrolerze nie woła `lookPressed`, `GlaukaLook.capture`
-//     tylko w `lookPressed`, a `lookPressed` tylko z akcji menu/oka (`actions.look`);
-//   · oko w kapsule bez fokusu (Enter/spacja w polu go nie wciskają).
+// Look idzie do superagenta i rusza wyłącznie kliknięciem: tekst wiadomości (obraz osobno albo sam tekst z ekranu po
+// masce), jedno miejsce zrzutu, żadnego skrótu, oko w kapsule bez fokusu (Enter i spacja w polu go nie wciskają).
 import Foundation
 import Testing
 @testable import MOCore
@@ -11,27 +7,18 @@ import Testing
 
 @Suite("Look · sesja dnia")
 struct LookSesjaAppTests {
-  private func body(_ r: SuperagentSessionRequest) throws -> NSDictionary {
-    let d = try #require(SuperagentSessionClient.body(r))
-    return try #require(try JSONSerialization.jsonObject(with: d) as? NSDictionary)
-  }
-
-  @Test func prosbaLookZObrazemAlboSamymTekstem() throws {
-    let img = GlaukaLookPayload(shot: "20301101-120000-aaaaaa", text: "Quarterly plan", frontApp: "com.apple.Safari",
-                                noImage: false)
-    #expect(try body(GlaukaPetController.lookRequest(message: "", look: img))
-      == ["from": "look", "shot": "20301101-120000-aaaaaa", "noImage": false] as NSDictionary)
-    #expect(try body(GlaukaPetController.lookRequest(message: "  what is wrong here? ", look: img))
-      == ["from": "look", "shot": "20301101-120000-aaaaaa", "noImage": false, "text": "what is wrong here?"] as NSDictionary)
-    // „Send text only” / „Never send images”: bez obrazu, tekst ze zrzutu (już po masce w aplikacji).
+  @Test func tekstLookZObrazemAlboBez() throws {
+    let img = GlaukaLookPayload(shot: "20301101-120000-aaaaaa", text: "Quarterly plan", frontApp: "com.apple.Safari", noImage: false)
+    #expect(SuperagentSay.lookText(img) == "Look at my screen.", "obraz mówi sam")
     let text = try #require(GlaukaLookPayload.make(shot: "20301101-120000-aaaaaa", text: "token ghp_" + String(repeating: "Ab1", count: 12),
                                                    frontApp: nil, noImage: false, choice: .textOnly))
-    let b = try body(GlaukaPetController.lookRequest(message: "", look: text))
-    #expect(b["from"] as? String == "look" && b["shot"] == nil && b["noImage"] as? Bool == true)
-    #expect((b["lookText"] as? String)?.contains("ghp_") == false)
-    // Pusty zrzut bez obrazu: nic do wysłania — klient nie buduje ciała (zdanie zamiast żądania).
-    let empty = GlaukaLookPayload(shot: nil, text: "", frontApp: nil, noImage: true)
-    #expect(SuperagentSessionClient.body(GlaukaPetController.lookRequest(message: "", look: empty)) == nil)
+    let only = SuperagentSay.lookText(text)
+    #expect(only.hasPrefix("Look at my screen. Only its text, no picture:\n\ntoken") && !only.contains("ghp_"))
+    let long = GlaukaLookPayload(shot: nil, text: String(repeating: "🦉a", count: 4_000), frontApp: nil, noImage: true)
+    let cut = SuperagentSay.lookText(long)
+    #expect((3_998...4_000).contains(cut.utf16.count) && (cut.hasSuffix("a") || cut.hasSuffix("🦉")), "bez połówki znaku")
+    let plain = GlaukaLookPayload(shot: nil, text: String(repeating: "a", count: 9_000), frontApp: nil, noImage: true)
+    #expect(SuperagentSay.lookText(plain).utf16.count == SuperagentSay.maxText)
   }
 
   @Test func lookTylkoZKlikniecia() throws {
@@ -43,7 +30,7 @@ struct LookSesjaAppTests {
     }
     let c = try flat("Widget/GlaukaPetController.swift")
     #expect(!c.contains("hotkeys.onPressed = { [weak self] in self?.lookPressed"), "skrót nie prowadzi do Look")
-    #expect(!c.contains("lookKeys") && !c.contains("lookId"), "Look nie ma skrótu (§16.2)")
+    #expect(!c.contains("lookKeys") && !c.contains("lookId"), "Look nie ma skrótu")
     #expect(c.components(separatedBy: "GlaukaLook.capture(").count == 2, "jedno miejsce zrzutu")
     #expect(c.components(separatedBy: "lookPressed(source:").count == 4, "definicja + menu sowy + oko w kapsule")
     #expect(c.contains("look: { [weak self] in self?.lookPressed(source: \"menu\") }"))

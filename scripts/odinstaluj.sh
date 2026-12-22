@@ -16,20 +16,21 @@
 #      confirm. It removes only the modularOS entries from ~/.claude/settings.json (and from ~/.codex/, if there).
 #      Entries it cannot remove (another Claude Code settings file, a Codex file that is a link or damaged) are
 #      listed with their file; the app moves only after you confirm that they stay.
-#      Then the modularos command (~/.local/bin/modularos) and the note for Claude (skills/modularos in the Claude
-#      Code settings folder) that Connect added (dockd agent-link uninstall: only files modularOS wrote, before the
-#      daemon state moves). With --bez-hookow the script removes those two by itself, only if they carry the
+#      Then the modularos-app command (~/.local/bin/modularos-app; before 3.0 it was called modularos) and the note for
+#      Claude (skills/modularos in the Claude Code settings folder) that Connect added (dockd agent-link uninstall:
+#      only files the app wrote, before the daemon state moves). The modularos command of the engine is never touched. With --bez-hookow the script removes them by itself, only if they carry the
 #      modularOS mark and you did not change them (a file you changed stays, with its path on screen).
 #   3. The app → ~/modularOS-kopie/moduleONE-uninstalled-<date>.app. The app's "set up for agents" mark is cleared,
-#      so agents cannot change modularOS again until you choose Set up... in Settings > Agents.
+#      so agents cannot change modularOS again until you click Connect in Settings > Agents.
 #   4. With --wszystko: ~/.modular-context/dock/ → ~/modularOS-kopie/dock-<date>/.
 #   5. Always (also without --wszystko): the report files in ~/.modular-context/telemetry/ are deleted (the queue of
 #      reports not sent yet, the random installation ID, the reports on/off setting).
 # Not touched (the script prints this list at the end, with the commands to clean up by hand):
-#   - the keychain: the signing identity, the Multiplayer key, the phone access record, API keys, secrets and the
+#   - the keychain: the signing identity, the Other Macs key, the phone access record, API keys, secrets and the
 #     reports switch;
-#   - Tailscale: "tailscale serve" on :8443 (Multiplayer) and :443 (phone) keeps running until you turn it off;
-#   - Multiplayer pairs: this Mac stays on the list of every Mac it was paired with;
+#   - Tailscale: "tailscale serve" on :8443 (Other Macs) and :443 (phone) keeps running until you turn it off;
+#   - pairs of your own Macs: this Mac stays on the list of every Mac it was paired with;
+#   - the superagent and /ask (the engine): "modularos uninstall" in Terminal removes them;
 #   - the Obsidian plugin (scripts/zainstaluj-wtyczke.sh --przywroc "<vault>"), logs in ~/Library/Logs/modular-context/.
 #
 # The app downloaded ready to use (.dmg) next to modularOS built from source on the same Mac: the script removes only
@@ -39,11 +40,10 @@
 #     backup in ~/Library/Application Support/moduleONE/source-switch/ (refused if those files changed since).
 #   - The report files, the Sparkle cache and ~/.modular-context/dock/ (also with --wszystko) are shared with the
 #     source build, so they stay.
-#   - The service consent and the source build choice in the app's settings are cleared: installed again, the app
-#     asks in Set Up before it starts its service.
+#   - The choice between the downloaded app and the source build is cleared: installed again, the app asks again.
 #
 # Exit codes: 0 done, 1 stopped (the app stays where it is), 2 wrong option, 3 the app is running, 5 the app was moved,
-# but the service consent or the agents setting could not be cleared (the command to clear it by hand is printed).
+# but the source build choice or the agents setting could not be cleared (the command to clear it by hand is printed).
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 source "$ROOT/scripts/lib-zbuduj.sh"
@@ -180,13 +180,15 @@ zostaja_pytanie() {
   fi
   ZOSTALY=1
 }
-# Polecenie `modularos` i notka dla Claude (Connect). Katalog konfiguracji Claude Code jak u usługi: CLAUDE_CONFIG_DIR,
+# Polecenie `modularos-app` (przed 3.0 `modularos`) i notka dla Claude (Connect). Pod nazwą `modularos` leży od 3.0
+# polecenie silnika: bez naszego znacznika w drugiej linii skrypt go nie rusza. Katalog konfiguracji Claude Code jak u usługi: CLAUDE_CONFIG_DIR,
 # inaczej ~/.claude.
 CLAUDE_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
-POLECENIE="$HOME/.local/bin/modularos"
+POLECENIE="$HOME/.local/bin/modularos-app"
+POLECENIE_STARE="$HOME/.local/bin/modularos"
 NOTKA="$CLAUDE_DIR/skills/modularos/SKILL.md"
 recznie_polecenie() {   # $1 = ścieżki (z dokumentu usługi albo domyślne)
-  uwaga "The modularos command and the note for Claude stay. Delete them by hand: $1"
+  uwaga "The modularos-app command and the note for Claude stay. Delete them by hand: $1"
 }
 # Bez usługi (--bez-hookow): tylko pliki ze znacznikiem modularOS, jak `agent-link uninstall`. Zwykły plik (nie
 # dowiązanie): skrypt ze znacznikiem w drugiej linii; notka z `name: modularos` w nagłówku i komentarzem znacznika.
@@ -226,7 +228,9 @@ bez_zmian_osoby() {   # $1 = command | note, $2 = plik: 0 = treść od modularOS
   if [ -n "$suma" ]; then [ "$(shasum -a 256 "$2" | awk '{print $1}')" = "$suma" ]; return; fi
   if [ "$1" = command ]; then
     [ -f "$SZABLON_POLECENIA" ] || return 1
-    cmp -s "$SZABLON_POLECENIA" <(awk '!d && /^first=".*"$/ { print "first=\"@@MODULAROS_APP@@\""; d = 1; next } { print }' "$2")
+    # Skrypt sprzed 3.0 różnił się tylko nazwą polecenia, więc nazwa nie rozstrzyga (jak matchesCommandTemplate).
+    cmp -s <(sed 's/modularos-app/modularos/g' "$SZABLON_POLECENIA") \
+      <(awk '!d && /^first=".*"$/ { print "first=\"@@MODULAROS_APP@@\""; d = 1; next } { gsub(/modularos-app/, "modularos"); print }' "$2")
   else
     local nazwa
     for nazwa in $(szablony_notki_nazwy); do
@@ -241,10 +245,12 @@ zmieniony_zostaje() {   # $1 = plik (w zdaniu od ~, bez pełnego katalogu domowe
   uwaga "$p was changed by hand after modularOS added it, so it stays. Delete it by hand if you do not need it."
 }
 zdejmij_polecenie_po_znaczniku() {
-  local zdjete=0
-  if [ -f "$POLECENIE" ] && [ ! -L "$POLECENIE" ] && [ "$(sed -n '1p' "$POLECENIE" | cut -c1-2)" = "#!" ] && [ "$(sed -n '2p' "$POLECENIE")" = "# modularOS command for agents" ]; then
-    if bez_zmian_osoby command "$POLECENIE"; then rm -f -- "$POLECENIE" && zdjete=1; else zmieniony_zostaje "$POLECENIE"; fi
-  fi
+  local zdjete=0 p
+  for p in "$POLECENIE" "$POLECENIE_STARE"; do
+    if [ -f "$p" ] && [ ! -L "$p" ] && [ "$(sed -n '1p' "$p" | cut -c1-2)" = "#!" ] && [ "$(sed -n '2p' "$p")" = "# modularOS command for agents" ]; then
+      if bez_zmian_osoby command "$p"; then rm -f -- "$p" && zdjete=1; else zmieniony_zostaje "$p"; fi
+    fi
+  done
   if [ -f "$NOTKA" ] && [ ! -L "$NOTKA" ] && [ ! -L "$(dirname "$NOTKA")" ] && [ "$(sed -n '1p' "$NOTKA")" = "---" ] \
      && awk 'NR > 1 && /^---$/ { exit } NR > 1 && $0 == "name: modularos" { f = 1 } END { exit !f }' "$NOTKA" \
      && grep -qx '<!-- installed by modularOS Connect -->' "$NOTKA"; then
@@ -255,7 +261,7 @@ zdejmij_polecenie_po_znaczniku() {
       zmieniony_zostaje "$NOTKA"
     fi
   fi
-  if [ $zdjete = 1 ]; then ok "the modularos command and the note for Claude are gone"; fi
+  if [ $zdjete = 1 ]; then ok "the modularos-app command and the note for Claude are gone"; fi
   return 0
 }
 # Z usługą: `agent-link uninstall --json`; „are gone” tylko przy `uninstalled` bez ostrzeżeń `edited`. Plik zmieniony
@@ -286,9 +292,9 @@ zdejmij_polecenie_usluga() {
   wynik=$(head -n 1 <<< "$wynik")
   case "${wynik%%	*}" in
     uninstalled)
-      if [ -z "$zostaly" ]; then ok "the modularos command and the note for Claude are gone"
+      if [ -z "$zostaly" ]; then ok "the modularos-app command and the note for Claude are gone"
       else
-        case " $znikly " in *" command "*) ok "the modularos command is gone" ;; esac
+        case " $znikly " in *" command "*) ok "the modularos-app command is gone" ;; esac
         case " $znikly " in *" note "*) ok "the note for Claude is gone" ;; esac
       fi ;;
     nothing-to-remove) ;;
@@ -440,7 +446,7 @@ if [ $HOOKI = 1 ]; then
     else
       uwaga "The hooks stay. Without the app they point to a missing program, so Claude Code may report a hook error. Remove the modularOS entries (\"dock-hook\") from ~/.claude/settings.json (hooks section) and ~/.codex/hooks.json by hand, or run this script again before moving the app back."
     fi
-    # Polecenie `modularos` w ~/.local/bin i notka dla Claude (Connect): przed przeniesieniem aplikacji i katalogu
+    # Polecenie `modularos-app` w ~/.local/bin i notka dla Claude (Connect): przed przeniesieniem aplikacji i katalogu
     # usługi, bo usługa zdejmuje tylko pliki ze swojego stanu w tym katalogu (bez stanu: pliki ze znacznikiem).
     zdejmij_polecenie_usluga
     zdejmij_ask_usluga
@@ -471,7 +477,7 @@ ok "app moved to $KOPIE/${NAZWA_APP%.app}-uninstalled-$DATA.app"
 KLUCZE_APLIKACJI="agents.installedByGesture"
 [ $GOTOWA = 1 ] && KLUCZE_APLIKACJI="readyApp.setupAccepted readyApp.sourceChoice $KLUCZE_APLIKACJI"
 ZGODA_KLUCZE=""
-# Każdy klucz w osobnej linii `"$DEFAULTS" delete … <klucz>`: test aplikacji (ReadyAppFirstRunTests) czyta stąd klucze.
+# setupAccepted: klucz sprzed 3.0, dziś nikt go nie czyta.
 if [ $GOTOWA = 1 ]; then
   "$DEFAULTS" delete com.receptionos.moduleone readyApp.setupAccepted >/dev/null 2>&1 || true
   "$DEFAULTS" delete com.receptionos.moduleone readyApp.sourceChoice >/dev/null 2>&1 || true
@@ -481,12 +487,12 @@ for k in $KLUCZE_APLIKACJI; do
   "$DEFAULTS" read com.receptionos.moduleone "$k" >/dev/null 2>&1 && ZGODA_KLUCZE="$ZGODA_KLUCZE $k"
 done
 if [ -z "$ZGODA_KLUCZE" ]; then
-  [ $GOTOWA = 1 ] && ok "the service consent and the source build choice were cleared: if you install the app again, Set Up asks again"
+  [ $GOTOWA = 1 ] && ok "the choice about the source build was cleared"
 else
   ZGODA_ZOSTALA=1
   case "$ZGODA_KLUCZE" in
-    *readyApp.*) uwaga "could not clear the service consent in the app's settings: installed again, the app would start its service without asking in Set Up." ;;
-    *) uwaga "could not clear the agents setting in the app's settings: installed again, agents could change modularOS without Set up... in Settings > Agents." ;;
+    *readyApp.*) uwaga "could not clear the choice about the source build in the app's settings." ;;
+    *) uwaga "could not clear the agents setting in the app's settings: installed again, agents could change modularOS without Connect in Settings > Agents." ;;
   esac
   uwaga "Clear it by hand in Terminal, then check that it is gone (\"does not exist\"):"
   for k in $ZGODA_KLUCZE; do echo "       defaults delete com.receptionos.moduleone $k"; done
@@ -535,17 +541,17 @@ TS="tailscale"; [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ] && !
   && TS="/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 echo ""
 echo "Not touched by this script (remove by hand only if you are not coming back):"
-echo "  1. Multiplayer pairs. Every Mac you paired with still lists this one. On each of them: Settings > Multiplayer,"
-echo "     select this Mac, \"remove\". This Mac's own Multiplayer key stays in the keychain (point 3), its list of"
+echo "  1. Your other Macs. Each Mac you paired with still lists this one. On each of them: Settings > Plugins >"
+echo "     Other Macs, click this Mac, \"Remove\". This Mac's own key stays in the keychain (point 3), its list of"
 echo "     pairs in ~/.modular-context/dock/multiplayer/ (moved out with --wszystko)."
-echo "  2. Tailscale serve. If you turned on Multiplayer or the phone page, Tailscale keeps forwarding to a port"
+echo "  2. Tailscale serve. If you turned on Other Macs or the phone page, Tailscale keeps forwarding to a port"
 echo "     nothing listens on. See what is there first, then turn off only the modularOS entries:"
 echo "       $TS serve status"
-echo "       $TS serve --https=8443 off     # Multiplayer"
+echo "       $TS serve --https=8443 off     # Other Macs"
 echo "       $TS serve --https=443 off      # phone page (skip it if you use :443 for something else)"
 echo "  3. Keychain entries (Keychain Access, search \"modularOS\", or in Terminal; each command removes one"
 echo "     entry, repeat it until it says the item could not be found):"
-echo "       security delete-generic-password -s com.receptionos.moduleone.multiplayer   # Multiplayer key"
+echo "       security delete-generic-password -s com.receptionos.moduleone.multiplayer   # Other Macs key"
 echo "       security delete-generic-password -s com.receptionos.moduleone.remote        # phone access"
 echo "       security delete-generic-password -s com.receptionos.modularos.keys          # API keys (ElevenLabs, OpenAI)"
 echo "       security delete-generic-password -s com.receptionos.moduleone.secrets       # secrets"
@@ -560,6 +566,10 @@ else
 fi
 echo "     Keep the identity if you may install again: a new one makes macOS ask for its permissions again."
 echo "  4. The Obsidian plugin (scripts/zainstaluj-wtyczke.sh --przywroc \"<vault>\") and logs in ~/Library/Logs/modular-context/."
+[ ! -d "$HOME/.local/share/modularos-engine" ] || {
+  echo "  5. Your superagent, /ask and /send-file still work without the app. To remove them too, in Terminal:"
+  echo "       modularos uninstall"
+}
 if [ $ZOSTALY = 1 ]; then
   echo ""
   uwaga "Not fully uninstalled: modularOS hook entries stay in:"
@@ -568,7 +578,7 @@ fi
 if [ $ZGODA_ZOSTALA = 1 ]; then
   echo ""
   case "$ZGODA_KLUCZE" in
-    *readyApp.*) uwaga "Not fully uninstalled: the service consent is still in the app's settings (commands above, after the app was moved)." ;;
+    *readyApp.*) uwaga "Not fully uninstalled: the choice about the source build is still in the app's settings (commands above, after the app was moved)." ;;
     *) uwaga "Not fully uninstalled: the agents setting is still in the app's settings (commands above, after the app was moved)." ;;
   esac
   exit 5

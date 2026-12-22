@@ -9,7 +9,6 @@ import { envNameFor, parseRef, readEnvTemplate, RefError, refsInEnv } from "./re
 import { b64u, newKeyPair, openSeal, SealError } from "./seal";
 import { patternsFor } from "./mask";
 import { runChild } from "./run";
-import { runMcp } from "./mcp";
 
 class Exit extends Error {
   constructor(readonly code: number, readonly text: string | null) { super(text ?? ""); }
@@ -247,8 +246,6 @@ async function cmdInfo(client: Client, p: Parsed): Promise<number> {
 }
 
 export async function main(argv: string[]): Promise<number> {
-  // `mo mcp`: the Multiplayer tools for agents as a stdio MCP server (see mcp.ts); no secrets are involved.
-  if (argv[0] === "mcp" && argv.length === 1) return runMcp(process.stdin, process.stdout, new Client(servicePort()), VERSION);
   let p: Parsed;
   try { p = parseArgs(argv); } catch (error) {
     if (error instanceof UsageError) { say(`mo: ${error.message}. See: mo help`); return EXIT.usage; }

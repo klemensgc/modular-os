@@ -1,8 +1,7 @@
-// Polecenie `modularos` (dist/modularos.cjs, bundel MODULAROS_BUILD z esbuild.config.mjs). Odczyt: `guide`, `status`,
+// Polecenie `modularos-app` (dist/modularos.cjs, bundel MODULAROS_BUILD z esbuild.config.mjs). Odczyt: `guide`, `status`,
 // `list [PAGE]`, `get KEY…`, `log`; zmiana: `set KEY=VALUE…`, `do ACTION`, `show SCREEN`; zgłoszenie do twórców:
-// `report [--kind KIND] [TEXT]` (tekst jako jeden argument albo na stdin; wyjście nigdy go nie powtarza); znacznik kroku
-// przewodnika: `mark STEP` (zamknięta lista, bez tekstu); start agenta w innym projekcie (WP-SUPERAGENT-CC §21, tylko
-// sesja dnia Superagenta): `start PROJECT [--engine claude|codex]` z pierwszą wiadomością na stdin. Rozmawia wyłącznie
+// `report [--kind KIND] [TEXT]` (tekst jako jeden argument albo na stdin; wyjście nigdy go nie powtarza); start agenta
+// w innym projekcie (tylko otwarta rozmowa superagenta): `start PROJECT [--engine claude|codex]` z pierwszą wiadomością na stdin. Rozmawia wyłącznie
 // z trasami `/api/agent/*` usługi na 127.0.0.1; każdą zmianę wykonuje aplikacja. `guide` jest statyczne: bez
 // odczytu locka i bez połączenia. Złe użycie sprawdza `parseAgentChange` przed jakimkolwiek połączeniem.
 // Polecenie nie ufa usłudze: każdą wartość z odpowiedzi sprawdza i maskuje po swojej stronie według listy operacji
@@ -12,7 +11,7 @@
 import { findOp, MAX_PAIRS, needsAsk, OPS, parseAgentChange, parsePairs, valueAllowed } from "../agent-ops/ops";
 import { cleanChecked, listedOperations, renderApplied, renderGet, renderGuide, renderList, renderLog, renderStatus } from "../agent-ops/render";
 import {
-  AGENT_EXIT, AGENT_REFUSALS, AGENT_ROUTES, exitForRefusal, GUIDE_STEPS, knownCause, REPORT_CODE_PATTERN, REPORT_KINDS, REPORT_TEXT_MAX,
+  AGENT_EXIT, AGENT_REFUSALS, AGENT_ROUTES, exitForRefusal, knownCause, REPORT_CODE_PATTERN, REPORT_KINDS, REPORT_TEXT_MAX,
   START_ENGINES, START_PROJECT_MAX,
   type AgentChangePair, type AgentChangeResult, type AgentLogEntry, type AgentOp, type AgentOpsList, type AgentRefusal,
   type AgentStateResponse,
@@ -21,8 +20,7 @@ import {
 import FACTS from "../../../shared/agent/facts.md";
 import { send, ServiceDown, type Reply } from "./client";
 import { discover } from "./discover";
-import { askRefusal, cmdAsk, cmdPeople, type AskIo } from "./ask";
-import { AFTER_APPLIED, AFTER_DONE, AFTER_SHOWN, AFTER_WAITING, M, PROBLEM_OTHER, PROBLEMS, said, type Say } from "./messages";
+import { AFTER_APPLIED, AFTER_SHOWN, AFTER_WAITING, M, PROBLEM_OTHER, PROBLEMS, said, type Say } from "./messages";
 
 /** Limit zmiany: pytanie aplikacji trwa 120 s, kanał do aplikacji 135 s, polecenie czeka 140 s. */
 export const CHANGE_TIMEOUT_MS = 140_000;
@@ -49,10 +47,6 @@ export interface Io {
   mask?: boolean;
   /** Tekst zgłoszenia ze stdin (domyślnie `process.stdin`, gdy nie jest terminalem). */
   stdin?: () => Promise<string>;
-  /** Etap 4, `ask --wait`: Ctrl+C / zamknięcie terminala (brak = bez sygnałów), czas i limit oczekiwania (testy). */
-  onSignal?: (fn: () => void) => () => void;
-  now?: () => number;
-  askWaitMs?: number;
 }
 
 /** Limit `report`: składanie, zgoda aplikacji i jedna próba wysyłki. */
@@ -155,10 +149,10 @@ export function cleanLog(list: AgentOpsList, raw: unknown): AgentLogEntry[] {
   });
 }
 
-const UNDO_PREFIX = "modularos set ";
+const UNDO_PREFIX = "modularos-app set ";
 
 /** Poprzednia wartość z pola `undo` jednego wyniku. Aplikacja i usługa niosą pełne polecenie
- *  `modularos set <klucz>=<wartość>` dla klucza tego wyniku; sama wartość też jest przyjmowana. Inny klucz, drugi
+ *  `modularos-app set <klucz>=<wartość>` dla klucza tego wyniku; sama wartość też jest przyjmowana. Inny klucz, drugi
  *  argument albo cokolwiek dopisane do polecenia = brak wartości (a więc brak linii `undo:`). */
 export function undoValue(key: string, undo: string): string {
   if (!undo.startsWith(UNDO_PREFIX)) return undo;
@@ -371,8 +365,6 @@ async function cmdDo(io: Io, args: string[]): Promise<number> {
   const r = changeResult(b);
   if (r !== "applied") return resultExit(r, b, op);
   io.out(`applied: ${op.key}\n`);
-  const after = AFTER_DONE[op.key];
-  if (after) io.err(`next: ${after}\n`);
   return AGENT_EXIT.done;
 }
 
@@ -383,11 +375,8 @@ async function cmdShow(io: Io, args: string[]): Promise<number> {
   const screen = OPS.screens.find((s) => s.id === args[0]);
   if (!screen) return stop(AGENT_EXIT.usage, M.unknownScreen(args[0]));
   const b = await call(io, "POST", AGENT_ROUTES.show, { screen: screen.id }, io.readTimeoutMs ?? READ_TIMEOUT_MS, {
-    // `cooling-down` przy `show`: limit usługi (znacznik `limit`) albo okno otwarte przed chwilą (aplikacja, ekran dawnych
-    // promptów). Żadne z nich nie jest kliknięciem „Not now”.
-    refusal: (r, body) => r !== "cooling-down" ? null
-      : body.limit === "per-minute" ? M.showPerMinute()
-      : screen.id === "past-prompts" ? M.pastPromptsOpenedRecently() : null,
+    // `cooling-down` ze znacznikiem `limit` to limit usługi, nie kliknięcie „Not now”.
+    refusal: (r, body) => r === "cooling-down" && body.limit === "per-minute" ? M.showPerMinute() : null,
   });
   switch (b.result) {
     case "shown": {
@@ -396,10 +385,7 @@ async function cmdShow(io: Io, args: string[]): Promise<number> {
       if (after) io.err(`next: ${after}\n`);
       return AGENT_EXIT.done;
     }
-    // Ekran dawnych promptów odmawia bez powodu wyłącznie po „Not now” człowieka (limit 10 minut niesie `cooling-down`):
-    // to decyzja człowieka (kod 5), nie błąd.
-    case "declined":
-      return screen.id === "past-prompts" ? stop(AGENT_EXIT.declined, M.pastPromptsNotNow()) : stop(AGENT_EXIT.refused, M.showDeclined());
+    case "declined": return stop(AGENT_EXIT.refused, M.showDeclined());
     case "failed": return stop(AGENT_EXIT.other, M.failed());
     default: return stop(AGENT_EXIT.other, M.unexpected());
   }
@@ -428,16 +414,6 @@ async function cmdReport(io: Io, args: string[]): Promise<number> {
   if ((b.result !== "sent" && b.result !== "queued") || !code) return stop(AGENT_EXIT.other, M.reportNotSent());
   io.out(`${b.result === "sent" ? "sent" : "saved"}: ${code}\nmasked: ${masked}\n`);
   io.err(`next: tell the person the report number ${code}${b.result === "queued" ? "; it goes out when this Mac is online" : ""}.\n`);
-  return AGENT_EXIT.done;
-}
-
-/** `mark STEP`: znacznik kroku przewodnika z zamkniętej listy (nieznany krok = złe użycie, bez połączenia). */
-async function cmdMark(io: Io, args: string[]): Promise<number> {
-  if (args.length !== 1) return stop(AGENT_EXIT.usage, M.usage());
-  if (!(GUIDE_STEPS as readonly string[]).includes(args[0])) return stop(AGENT_EXIT.usage, M.unknownStep(args[0]));
-  const b = await call(io, "POST", AGENT_ROUTES.mark, { step: args[0] }, io.readTimeoutMs ?? READ_TIMEOUT_MS);
-  if (b.result !== "marked") return stop(AGENT_EXIT.other, M.unexpected());
-  io.out(`marked: ${args[0]}\n`);
   return AGENT_EXIT.done;
 }
 
@@ -474,21 +450,6 @@ async function cmdStart(io: Io, args: string[]): Promise<number> {
   return AGENT_EXIT.done;
 }
 
-/** Etap 4: `people` i `ask` (ask.ts) z rozmową z usługą tego pliku. */
-function askIo(io: Io): AskIo {
-  return {
-    out: io.out, err: io.err, stdin: io.stdin ?? readProcessStdin,
-    call: (method, path, body, timeoutMs) => call(io, method, path, body, timeoutMs, {
-      refusal: (r) => r === "unknown-caller" || r === "no-session" ? askRefusal(r) : null,
-      onTimeout: () => stop(AGENT_EXIT.noAnswer, { sentence: "modularOS did not answer in time.", next: method === "POST"
-        ? "check People before resending. To resume, run modularos ask --wait."
-        : "retry the same command." }),
-    }),
-    stop, ...(io.now ? { now: io.now } : {}), ...(io.onSignal ? { onSignal: io.onSignal } : {}),
-    ...(io.askWaitMs !== undefined ? { waitTotalMs: io.askWaitMs } : {}),
-  };
-}
-
 export async function run(argv: string[], io: Io): Promise<number> {
   const [cmd, ...args] = argv;
   try {
@@ -507,10 +468,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       case "do": return await cmdDo(io, args);
       case "show": return await cmdShow(io, args);
       case "report": return await cmdReport(io, args);
-      case "mark": return await cmdMark(io, args);
       case "start": return await cmdStart(io, args);
-      case "people": return await cmdPeople(askIo(io), args);
-      case "ask": return await cmdAsk(askIo(io), args);
       case undefined: return stop(AGENT_EXIT.usage, M.usage());
       default: return stop(AGENT_EXIT.usage, M.unknownCommand(cmd));
     }
@@ -525,15 +483,5 @@ export async function run(argv: string[], io: Io): Promise<number> {
 if (require.main === module && !/\.test\.cjs$/.test(__filename)) {
   void run(process.argv.slice(2), {
     out: (s) => process.stdout.write(s), err: (s) => process.stderr.write(s), env: process.env,
-    // `ask --wait`: Ctrl+C, zamknięcie terminala albo koniec narzędzia Bash przerywają czekanie (bez tego proces ginie).
-    onSignal: (fn) => {
-      const h = () => fn();
-      for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(s, h);
-      return () => { for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.off(s, h); };
-    },
-  }).then((code) => {
-    process.exitCode = code;
-    // Po przerwaniu długie czekanie usługi jeszcze trwa: koniec po wypisaniu wyjścia, bez czekania na nie.
-    if (code === 130) process.stdout.write("", () => process.exit(code));
-  });
+  }).then((code) => { process.exitCode = code; });
 }

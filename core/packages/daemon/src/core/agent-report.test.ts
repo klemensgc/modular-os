@@ -1,7 +1,7 @@
-/** `modularos report` i `modularos mark` na prawdziwym serwerze tablicy (agent-routes.ts) z prawdziwą usługą telemetrii
+/** `modularos-app report` na prawdziwym serwerze tablicy (agent-routes.ts) z prawdziwą usługą telemetrii
  *  (service.ts, kolejka, nadawca) i atrapą odbiorcy na 127.0.0.1. Każda linia ochrony ma przypadek, który pada po jej
  *  wyłączeniu: (a) tylko sesja agenta na tym Macu, (b) przełącznik „Let agents change modularOS”, (c) raporty użycia
- *  włączone przez człowieka, (d) limit 3 na godzinę i 10 na dobę także po restarcie usługi, (e) tekst przez czyściciel
+ *  włączone przez człowieka, (d) limit na godzinę i na dobę (`AGENT_REPORTS_PER_HOUR`, `AGENT_REPORTS_PER_DAY`) także po restarcie usługi, (e) tekst przez czyściciel
  *  z poszerzonym słownikiem, (f) aplikacja dostaje ramkę ze śladem, zanim cokolwiek wyjdzie, i może odmówić.
  *  Zdarzenia o przebiegu niosą wyłącznie wartości z list schematu i nie wychodzą przy wyłączonych raportach. */
 import test from "node:test";
@@ -23,6 +23,7 @@ import { SCHEMA } from "../telemetry/schema";
 import type { FetchFn } from "../telemetry/sender";
 import { FakeCollector } from "../telemetry/testing/fake-collector";
 import { AGENT_REPORTS_FILE } from "../telemetry/agent-report";
+import { AGENT_REPORTS_PER_DAY, AGENT_REPORTS_PER_HOUR } from "../agent-ops/wire";
 
 const PKG = "/Applications/modularOS.app";
 const NODE = `${PKG}/Contents/Helpers/node`;
@@ -34,7 +35,7 @@ const PS = [
   "  100     1 ??       S    10:00 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
   "  101   100 ttys001  Ss   10:00 -zsh",
   `  200   101 ttys001  S+   09:00 claude --session-id ${SID}`,
-  "  201   200 ttys001  S    00:01 /bin/zsh -c modularos",
+  "  201   200 ttys001  S    00:01 /bin/zsh -c modularos-app",
   `  202   201 ttys001  S    00:01 ${NODE} ${CLI} report`,
   "  203   201 ttys001  S    00:01 curl -s -X POST http://127.0.0.1:47960/api/agent/report",
   `  110   101 ttys001  S    00:01 ${NODE} ${CLI} report`,
@@ -135,7 +136,7 @@ async function rig(t: Ctx, o: { reports?: boolean; dir?: string; noReportsDeps?:
       version: () => ({ version: "1.1.0-beta.4", build: "15" }), app: () => app, switchOn: () => on.switch,
       ...(o.noReportsDeps ? {} : { reports: {
         prepare: (i) => svc.agentReportPrepare(i), commit: (x) => svc.agentReportCommit(x),
-        flow: (e, p) => svc.emitFlow(e, p), modes: svc.guideModes,
+        flow: (e, p) => svc.emitFlow(e, p),
       } }),
     },
   });
@@ -216,10 +217,8 @@ test("(a) tylko sesja agenta na tym Macu: zdalny klient, nieustalony, curl, zada
   for (const [client, error, setup] of cases) {
     r.on.client = client;
     setup?.();
-    for (const [path, body] of [["/api/agent/report", { kind: "problem", text: "x y z" }], ["/api/agent/mark", { step: "scan-asked" }]] as const) {
-      const res = await r.post(path, body);
-      assert.equal(res.body.error, error, `${client} ${path}`);
-    }
+    const res = await r.post("/api/agent/report", { kind: "problem", text: "x y z" });
+    assert.equal(res.body.error, error, String(client));
   }
   assert.equal(r.app.calls.length, 0, "aplikacja nie dostała żadnej ramki");
   assert.equal((await flushed(r)).length, 0, "nic nie wyszło");
@@ -241,8 +240,6 @@ test("(c) raporty użycia wyłączone przez człowieka: odmowa, człowiek wysył
   assert.equal(res.body.error, "reports-off");
   assert.match(res.body.next, /Report a problem…/);
   assert.equal(r.app.calls.length, 0);
-  const mark = await r.post("/api/agent/mark", { step: "scan-asked" });
-  assert.equal(mark.status, 200);
   assert.equal((await flushed(r)).length, 0, "przy wyłączonych raportach nic nie wychodzi");
   // Bez telemetrii w usłudze (budowa bez trasy zgłoszeń): odmowa „ta budowa nic nie wysyła”, nie „wyłączone”.
   const r2 = await rig(t, { noReportsDeps: true });
@@ -266,34 +263,35 @@ test("(c2) informacja jeszcze nie stanęła na ekranie albo aplikacja nie przys�
   assert.equal((await off.post("/api/agent/report", { kind: "problem", text: "x y z" })).body.error, "reports-off");
 });
 
-test("(d) limit: 3 na godzinę i 10 na dobę, także po restarcie usługi", async (t) => {
+test("(d) limit: AGENT_REPORTS_PER_HOUR na godzinę i AGENT_REPORTS_PER_DAY na dobę, także po restarcie usługi", async (t) => {
   const r = await rig(t);
-  for (let i = 0; i < 3; i++) assert.equal((await r.post("/api/agent/report", { kind: "idea", text: `idea ${i}` })).status, 200);
-  const fourth = await r.post("/api/agent/report", { kind: "idea", text: "idea 4" });
-  assert.equal(fourth.body.error, "report-limit");
+  for (let i = 0; i < AGENT_REPORTS_PER_HOUR; i++) assert.equal((await r.post("/api/agent/report", { kind: "idea", text: `idea ${i}` })).status, 200);
+  const over = await r.post("/api/agent/report", { kind: "idea", text: "idea over" });
+  assert.equal(over.body.error, "report-limit");
   // Restart: nowa usługa na tym samym katalogu pamięta limit.
   const again = await rig(t, { dir: r.dir });
   again.now.t = r.now.t;
-  assert.equal((await again.post("/api/agent/report", { kind: "idea", text: "idea 5" })).body.error, "report-limit");
-  // Doba: po godzinie znów wolno, aż do 10 w 24 h.
-  let sent = 3;
-  for (let h = 1; sent < 10; h++) {
+  assert.equal((await again.post("/api/agent/report", { kind: "idea", text: "idea after restart" })).body.error, "report-limit");
+  // Doba: po godzinie znów wolno, aż do AGENT_REPORTS_PER_DAY w 24 h.
+  let sent = AGENT_REPORTS_PER_HOUR;
+  for (let h = 1; sent < AGENT_REPORTS_PER_DAY; h++) {
     again.now.t = r.now.t + h * 61 * 60 * 1000;
-    for (let i = 0; i < 3 && sent < 10; i++, sent++) assert.equal((await again.post("/api/agent/report", { kind: "idea", text: `idea ${sent}` })).status, 200);
+    for (let i = 0; i < AGENT_REPORTS_PER_HOUR && sent < AGENT_REPORTS_PER_DAY; i++, sent++) assert.equal((await again.post("/api/agent/report", { kind: "idea", text: `idea ${sent}` })).status, 200);
   }
   again.now.t += 61 * 60 * 1000;
   assert.equal((await again.post("/api/agent/report", { kind: "idea", text: "one more" })).body.error, "report-limit");
 });
 
-test("(d) limit przy równoległych wywołaniach: z pięciu naraz przechodzą najwyżej trzy", async (t) => {
+test("(d) limit przy równoległych wywołaniach: z AGENT_REPORTS_PER_HOUR + 2 naraz przechodzi najwyżej limit", async (t) => {
   const r = await rig(t);
-  // Aplikacja odpowiada z opóźnieniem: wszystkie pięć sprawdza limit, zanim pierwsze go zapisze.
+  // Aplikacja odpowiada z opóźnieniem: wszystkie wywołania sprawdzają limit, zanim pierwsze go zapisze.
   r.app.delayMs = 150;
-  const all = await Promise.all([0, 1, 2, 3, 4].map((i) => r.post("/api/agent/report", { kind: "idea", text: `idea ${i}` })));
+  const n = AGENT_REPORTS_PER_HOUR + 2;
+  const all = await Promise.all(Array.from({ length: n }, (_, i) => r.post("/api/agent/report", { kind: "idea", text: `idea ${i}` })));
   const ok = all.filter((x) => x.status === 200 && (x.body.result === "sent" || x.body.result === "queued"));
-  assert.equal(ok.length, 3, JSON.stringify(all.map((x) => x.body.error ?? x.body.result)));
+  assert.equal(ok.length, AGENT_REPORTS_PER_HOUR, JSON.stringify(all.map((x) => x.body.error ?? x.body.result)));
   assert.equal(all.filter((x) => x.body.error === "report-limit").length, 2);
-  assert.equal((await flushed(r)).filter((e) => e.event === "feedback_submitted").length, 3);
+  assert.equal((await flushed(r)).filter((e) => e.event === "feedback_submitted").length, AGENT_REPORTS_PER_HOUR);
 });
 
 test("(d) limit przy błędzie zapisu pliku zgłoszeń: liczy się w pamięci usługi", async (t) => {
@@ -303,8 +301,8 @@ test("(d) limit przy błędzie zapisu pliku zgłoszeń: liczy się w pamięci us
   mkdirSync(book, { recursive: true });
   writeFileSync(join(book, "x"), "x");
   const r = await rig(t, { dir });
-  for (let i = 0; i < 3; i++) assert.equal((await r.post("/api/agent/report", { kind: "idea", text: `idea ${i}` })).status, 200);
-  assert.equal((await r.post("/api/agent/report", { kind: "idea", text: "idea 4" })).body.error, "report-limit");
+  for (let i = 0; i < AGENT_REPORTS_PER_HOUR; i++) assert.equal((await r.post("/api/agent/report", { kind: "idea", text: `idea ${i}` })).status, 200);
+  assert.equal((await r.post("/api/agent/report", { kind: "idea", text: "idea over" })).body.error, "report-limit");
 });
 
 test("(f) aplikacja odmawia (jej przełącznik albo raporty): nic nie wychodzi i limit się nie zmienia", async (t) => {
@@ -329,30 +327,17 @@ test("report: rodzaj spoza listy, pusty tekst, tekst ponad 2000 znaków, obce po
   assert.equal(r.app.calls.length, 0);
 });
 
-test("mark: krok z listy daje guide_step_marked z wartościami z list schematu; nieznany krok = bad-value", async (t) => {
+test("zdarzenie operacji: klucz z listy, wynik, powód, kto wołał; bez wartości", async (t) => {
   const r = await rig(t);
-  assert.equal((await r.post("/api/agent/mark", { step: "first-setup-started" })).body.result, "marked");
-  assert.equal((await r.post("/api/agent/mark", { step: "scan-yes" })).body.result, "marked");
-  assert.equal((await r.post("/api/agent/mark", { step: "ZNACZNIK" })).body.error, "bad-value");
-  assert.equal((await r.post("/api/agent/mark", { step: "scan-yes", note: "x" })).body.error, "bad-value");
-  const evs = (await flushed(r)).filter((e) => e.event === "guide_step_marked");
-  assert.deepEqual(evs.map((e) => [e.properties.step, e.properties.caller, e.properties.guide_mode]),
-    [["first-setup-started", "guide", "setup"], ["scan-yes", "guide", "setup"]]);
-  assert.ok(!JSON.stringify(evs).includes("ZNACZNIK"));
-});
-
-test("zdarzenie operacji: klucz z listy, wynik, powód, kto wołał i tryb przewodnika; bez wartości", async (t) => {
-  const r = await rig(t);
-  await r.post("/api/agent/mark", { step: "menu-started" });
   assert.equal((await r.post("/api/agent/change", { changes: [{ key: "notch.sound", value: "off" }] })).body.result, "applied");
   assert.equal((await r.post("/api/agent/change", { changes: [{ key: "nie.ma", value: "ZNACZNIK" }] })).body.error, "bad-key");
   r.on.switch = false;
   assert.equal((await r.post("/api/agent/show", { screen: "notch" })).body.error, "switch-off");
   const ops = (await flushed(r)).filter((e) => e.event === "agent_op_finished").map((e) => e.properties);
-  assert.deepEqual(ops.map((p) => [p.op, p.result, p.reason, p.caller, p.guide_mode]), [
-    ["notch.sound", "applied", "none", "guide", "menu"],
-    ["other", "refused", "bad-key", "guide", "menu"],
-    ["show.notch", "refused", "switch-off", "guide", "menu"],
+  assert.deepEqual(ops.map((p) => [p.op, p.result, p.reason, p.caller]), [
+    ["notch.sound", "applied", "none", "guide"],
+    ["other", "refused", "bad-key", "guide"],
+    ["show.notch", "refused", "switch-off", "guide"],
   ]);
   assert.ok(!JSON.stringify(ops).includes("ZNACZNIK") && !JSON.stringify(ops).includes("\"off\""));
 });

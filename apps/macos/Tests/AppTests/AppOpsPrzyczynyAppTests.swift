@@ -133,7 +133,7 @@ private final class Rig {
   }()
   lazy var ex: AppOpsExecutor = {
     let e = AppOpsExecutor(backend: backend, switchOn: { true }, presenter: { [unowned self] in ask }, trail: { _ in },
-                           changes: log, show: AppShow(opener: Opener(), storage: flags, hubFlags: Flags(), now: { Date() }),
+                           changes: log, show: AppShow(opener: Opener(), storage: flags, now: { Date() }),
                            now: { Date(timeIntervalSince1970: 1_800_000_000) })
     e.scheduleDeadline = { _, _ in }
     return e
@@ -184,17 +184,12 @@ private let notCovered: [AgentOpKey: String] = [
   .sessionPinned: "list at the notch, covered by SesjaStanAppTests",
   .sessionHidden: "list at the notch, covered by SesjaStanAppTests",
   .agentsMayChange: "app-wide switch shared by every test",
-  .modelsConversationModel: "own route /api/glauka/models; write and read decode the same answer",
-  .modelsConversationEffort: "own route /api/glauka/models; write and read decode the same answer",
   .modelsReadingModel: "own route /api/glauka/models; write and read decode the same answer",
   .modelsReadingEffort: "own route /api/glauka/models; write and read decode the same answer",
   .notchSound: "writes the app-wide store through AppModeWiring",
   .generalMode: "writes the app-wide store through AppModeWiring",
   .glaukaNeverSendImages: "app-wide preference shared by every test",
-  .voiceReadAloud: "reading the voice page reads the key status from the keychain",
-  .voiceRemarks: "reading the voice page reads the key status from the keychain",
   .voiceVoice: "reading the voice page reads the key status from the keychain",
-  .voiceKeySuperagent: "reading the voice page reads the key status from the keychain",
   .voiceKeepListening: "reading the voice page reads the key status from the keychain",
   .voiceJournal: "reading the voice page reads the key status from the keychain",
   .remoteAccess: "phone access lives in the keychain",
@@ -209,9 +204,6 @@ private let notCovered: [AgentOpKey: String] = [
   .ownerName: "config route; read and write use DaemonConfigView",
   .updateBackground: "app-wide updater",
   .reports: "report switch lives in the keychain",
-  .sourcesGmail: "setup engine process",
-  .sourcesCalendar: "setup engine process",
-  .sourcesWhatsapp: "setup engine process",
 ]
 
 /// Wartość różna od bieżącej, dozwolona przez listę.
@@ -267,7 +259,7 @@ private func otherValue(_ spec: AgentOpSpec, current: String?) -> String? {
   /// `applied`. Bez czekania na skutek odczyt po zmianie widział „off” i cofał włączenie.
   @MainActor @Test func multiplayerOnZOpoznieniemApplied() async throws {
     let r = try Rig()
-    r.apply.setPlugin(.multiplayer, true)
+    r.apply.setPlugin(.otherMacs, true)
     await r.helloMultiplayer()
     let out = await r.do(.multiplayerOn, "on")
     #expect(out?["result"] as? String == "applied", "\(out ?? [:])")
@@ -280,7 +272,7 @@ private func otherValue(_ spec: AgentOpSpec, current: String?) -> String? {
   /// `enabled:false` (przełącznik zostaje włączony i dokończy się po odpowiedzi człowieka).
   @MainActor @Test func multiplayerOnPekCzekaBezWylaczenia() async throws {
     let r = try Rig()
-    r.apply.setPlugin(.multiplayer, true)
+    r.apply.setPlugin(.otherMacs, true)
     r.backend.multiplayerLimit = 0.3
     await r.helloMultiplayer()
     r.keychain.holdBackground()
@@ -296,7 +288,7 @@ private func otherValue(_ spec: AgentOpSpec, current: String?) -> String? {
   /// Dodatek wyłączony: bez karty, przyczyna `plugin-off`.
   @MainActor @Test func dodatekWylaczonyToPluginOff() async throws {
     let r = try Rig()
-    r.apply.setPlugin(.multiplayer, false)
+    r.apply.setPlugin(.otherMacs, false)
     let out = await r.do(.multiplayerOn, "on")
     #expect(out?["result"] as? String == "failed")
     #expect(out?["cause"] as? String == AppOpsCause.pluginOff.rawValue)

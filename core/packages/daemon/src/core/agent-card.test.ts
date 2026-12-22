@@ -226,7 +226,7 @@ test("ten sam stan w trakcie czytania: jedno wywołanie modelu i jedno miejsce w
   const e = env(t);
   e.out(full);
   writeFileSync(e.file, user("Split the sign-up form") + agent("Working.", 1));
-  const files = new GlaukaFiles({ dir: join(e.dir, "autopilot"), rules: () => "rules" });
+  const files = new GlaukaFiles({ dir: join(e.dir, "autopilot") });
   const calls: JudgeCalls = { reserve: (r) => files.reserveCall(r) };
   const judge = new AgentJudge(BIN, join(e.dir, "cache.json"), 60, 2, { cards: e.cards, calls, transcriptFile: () => e.file, isPrivate: () => false });
   try {
@@ -261,7 +261,7 @@ test("wiele sesji czyta naraz przez prawdziwy licznik: samoczynne czytanie staje
   e.out(full);
   writeFileSync(e.file, user("Split the sign-up form") + agent("Working.", 1));
   const now = Date.UTC(2030, 0, 15, 14, 10);
-  const files = new GlaukaFiles({ dir: join(e.dir, "autopilot"), rules: () => "rules", now: () => now });
+  const files = new GlaukaFiles({ dir: join(e.dir, "autopilot"), now: () => now });
   const calls: JudgeCalls = { reserve: (r) => files.reserveCall(r) };
   const clock: JudgeClock = { now: () => now, setTimeout: () => 0, clearTimeout: () => undefined };
   const judge = new AgentJudge(BIN, join(e.dir, "cache.json"), 60, 2, { cards: e.cards, calls, clock, transcriptFile: () => e.file, isPrivate: () => false });

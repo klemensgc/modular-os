@@ -27,7 +27,7 @@ function rig() {
   } });
   const commander = new Commander({ bin: null, voice, listAgents: () => [row], deliver: async () => ({ ok: false, message: "never" }),
     planner: async () => { await planGate; return { reply: "Invoices is idle.", deliveries: [] }; },
-    glauka: { readDay: async () => ({ entries: [], state: "empty" }), journalOn: () => true, journalDir: join(root, "journal") } });
+    glauka: { journalOn: () => true, journalDir: join(root, "journal") } });
   const hooks: DockServerHooks = { listAgents: () => [row], focusAgent: () => "gone", master: () => ({ judge: false, nudges: false }),
     setMaster: async () => ({ judge: false, nudges: false }), nudgeAction: () => false, commander: () => commander };
   return { root, commander, hooks, voice, openPlan, openVoice };

@@ -7,7 +7,7 @@ import SwiftUI
 /// Pudełko z poleceniem albo szczegółami. `copy` = przycisk „Copy” (nil: bez przycisku).
 struct ClassicCommandBox: View {
   let text: String
-  var copyLabel = SetupCopy.Classic.copy
+  var copyLabel = "Copy"
   var copy: ((String) -> Void)?
 
   var body: some View {
@@ -34,8 +34,8 @@ struct ClassicCommandBox: View {
 /// Zwinięte szczegóły: „Show details” rozwija pudełko z tekstem (i „Copy”), „Hide details” zwija.
 struct ClassicDetails: View {
   let text: String
-  var showLabel = SetupCopy.Classic.showDetails
-  var hideLabel = SetupCopy.Classic.hideDetails
+  var showLabel = "Show details"
+  var hideLabel = "Hide details"
   var copy: ((String) -> Void)?
   /// Rozwinięte od razu (uprząż kadrów).
   var initiallyOpen = false
@@ -54,8 +54,8 @@ struct ClassicDetails: View {
 /// Sam przełącznik „Show details” / „Hide details” (cichy tekst ze strzałką).
 struct ClassicDetailsToggle: View {
   let open: Bool
-  var showLabel = SetupCopy.Classic.showDetails
-  var hideLabel = SetupCopy.Classic.hideDetails
+  var showLabel = "Show details"
+  var hideLabel = "Hide details"
   let toggle: () -> Void
 
   var body: some View {

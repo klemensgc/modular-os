@@ -39,10 +39,8 @@
 #     --sparkle-feed <url>       SUFeedURL wpisywany w Info.plist bundla zamiast K0-10 z szablonu (tylko https://)
 # Etapy (D4 §5.2): 1 wejścia · 2 vendor · 3 czystość (devid) · 4 demon · 5 swift build · 6 składanie · 7 kontrole ·
 # 8 podpis · 9 weryfikacja · 9b Sparkle w bundlu (WP3-06) · 10 testy dymne S1–S4 · 11 testy demona · 12 DMG · 13 koniec.
-# Instalator „Set Up This Mac” (WP-ENABLER etap 2, K-1): Contents/Resources/enabler/{bin/modularos-setup, vault/ bez
-# test/, plugin/ z czterema plikami wtyczki}. Źródło: MO_ENABLER_DIR (domyślnie <korzeń monorepo>/enabler) i zbudowana
-# wtyczka z <core>/packages/plugin (wersja manifest.json = najnowsza w versions.json = VERSION aplikacji, jedna wersja
-# K-A). Brak silnika albo inna wersja wtyczki = odmowa w etapie 1.
+# Wtyczka Obsidiana: Contents/Resources/enabler/plugin/ z czterema plikami z <core>/packages/plugin (wersja manifest.json =
+# najnowsza w versions.json = VERSION aplikacji, jedna wersja K-A). Inna wersja wtyczki = odmowa w etapie 1.
 # Aktualizator „Update modularOS…”: Contents/Resources/update/aktualizuj.sh (755) ze
 # scripts/aktualizuj.sh w korzeniu monorepo (MO_AKTUALIZATOR = inny plik). Brak skryptu = odmowa w etapie 1.
 # Kompiluje wyłącznie `swift build` (K0-06). Offline poza devid (znaczniki czasu Apple); vendor/ spoza tego drzewa:
@@ -239,11 +237,9 @@ sprawdz_uklad() {  # <app>
       Resources/config|Resources/config/ekranik-kalibracja.json|Resources/ThirdParty) ;;
       Resources/ThirdParty/*/*) blad "Contents/$wpis: ThirdParty/ must not have subfolders"; zle=1 ;;
       Resources/ThirdParty/*) ;;
-      Resources/enabler|Resources/enabler/*) ;;            # szczegóły: sprawdz_uklad_enablera (K-1)
+      Resources/enabler|Resources/enabler/*) ;;            # sama wtyczka; szczegóły: sprawdz_uklad_enablera
       Resources/update|Resources/update/aktualizuj.sh) ;;   # aktualizator jednym przyciskiem (AKTUALIZACJE)
-      Resources/Advisors|Resources/Advisors/*) ;;          # wyglądy doradców galerii; szczegóły: sprawdz_uklad_doradcow
       Resources/Pets|Resources/Pets/*) ;;                  # wbudowane postacie (Glauka); szczegóły: sprawdz_uklad_postaci
-      Resources/Skills|Resources/Skills/*) ;;              # skill modularos-notes (Learn w Terminalu); szczegóły: sprawdz_uklad_skilli
       *) blad "Contents/$wpis: not on the list of allowed entries"; zle=1 ;;
     esac
   done < <(cd "$a/Contents" && find . -mindepth 1 | sed 's#^\./##' | LC_ALL=C sort)
@@ -260,9 +256,7 @@ sprawdz_uklad() {  # <app>
     done
   fi
   sprawdz_uklad_enablera "$a/Contents" || zle=1
-  sprawdz_uklad_doradcow "$a/Contents" || zle=1
   sprawdz_uklad_postaci "$a/Contents" || zle=1
-  sprawdz_uklad_skilli "$a/Contents" || zle=1
   if [ "$TRYB" != adhoc ]; then
     for f in Resources/daemon/dock-hook.cjs Resources/AppIcon.icns; do
       [ -e "$a/Contents/$f" ] || { blad "missing Contents/$f (required except in adhoc)"; zle=1; }
@@ -402,9 +396,6 @@ done
 for f in "$EKRANIK_ROOT/Resources/pl.lproj"/* "$EKRANIK_ROOT/Resources/en.lproj"/*; do
   case "$f" in *.strings) plutil -lint -s "$f" >/dev/null || koniec "broken file: $f" ;; *) koniec "Resources/$(basename "$(dirname "$f")"): $(basename "$f") is not a .strings file" ;; esac
 done
-ENABLER=$(katalog_enablera); case "$ENABLER" in /*) ;; *) ENABLER="$PWD/$ENABLER" ;; esac
-sprawdz_zrodlo_enablera "$ENABLER" || koniec "the \"Set Up This Mac\" installer: no source in $ENABLER"
-ok "installer: $ENABLER/bin/modularos-setup + vault/ ($ENABLER_SKRYPTY_VAULTA)"
 AKTUALIZATOR=${MO_AKTUALIZATOR:-$EKRANIK_ROOT/../../scripts/aktualizuj.sh}
 [ -f "$AKTUALIZATOR" ] && bash -n "$AKTUALIZATOR" \
   || koniec "the updater $AKTUALIZATOR is missing or broken (without it \"Update modularOS…\" does not work; MO_AKTUALIZATOR=<file>)"
@@ -598,16 +589,6 @@ else
   koniec "no $DIST/modularos.cjs: the package must carry the modularos command (npm --prefix \"$CORE\" run build:daemon)"
 fi
 ok "Contents/Resources/daemon/: $(cd "$R/daemon" && ls | tr '\n' ' ')(from $DIST)"
-# Learn how you work: the modularos-notes skill (copied by the app into the notes folder on "Open in Terminal").
-if [ -d "$EKRANIK_ROOT/Resources/Skills" ]; then
-  /usr/bin/ditto "$EKRANIK_ROOT/Resources/Skills" "$R/Skills" || koniec "could not copy Resources/Skills"
-  ok "Contents/Resources/Skills/: $(cd "$R/Skills" && ls | tr '\n' ' ')"
-fi
-# Agent Gallery: built-in advisor looks (archetypes) go to Contents/Resources/Advisors/<ref>/.
-if [ -d "$EKRANIK_ROOT/Resources/Advisors" ]; then
-  /usr/bin/ditto "$EKRANIK_ROOT/Resources/Advisors" "$R/Advisors" || koniec "could not copy Resources/Advisors"
-  ok "Contents/Resources/Advisors/: $(cd "$R/Advisors" && ls | tr '\n' ' ')"
-fi
 # Built-in pets (Glauka): the service serves them when the user's pets folder lacks them.
 if [ -d "$EKRANIK_ROOT/Resources/Pets" ]; then
   /usr/bin/ditto "$EKRANIK_ROOT/Resources/Pets" "$R/Pets" || koniec "could not copy Resources/Pets"
@@ -643,11 +624,11 @@ fi
 ok "resources: StatusIcon.pdf, pl.lproj/$([ -f "$KAL" ] && echo ', config/ekranik-kalibracja.json' || true)"
 skladaj_thirdparty "$R/ThirdParty" "$CORE" "$TRYB" || koniec "ThirdParty/: fix provenance.json in core or vendor/"
 ok "Contents/Resources/ThirdParty/: $(cd "$R/ThirdParty" && ls | tr '\n' ' ')"
-skladaj_enabler "$R" "$ENABLER" "$PLUGIN_DIR" || koniec "could not assemble Contents/Resources/enabler/"
+skladaj_enabler "$R" "$PLUGIN_DIR" || koniec "could not assemble Contents/Resources/enabler/plugin/"
 if [ $WYDANIE = 1 ]; then
   sprawdz_wtyczke_wydania "$R/enabler/plugin" || koniec "Contents/Resources/enabler/plugin/main.js is not the release build"
 fi
-ok "Contents/Resources/enabler/: bin/modularos-setup (755), vault/ without test/, plugin/ ($WTYCZKA_PLIKI)"
+ok "Contents/Resources/enabler/plugin/ ($WTYCZKA_PLIKI)"
 rm -rf "$R/update"; mkdir -p "$R/update"
 install -m 755 "$AKTUALIZATOR" "$R/update/aktualizuj.sh" || koniec "could not copy the updater to Contents/Resources/update/"
 ok "Contents/Resources/update/aktualizuj.sh (755)"

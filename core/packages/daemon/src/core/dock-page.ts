@@ -19,8 +19,8 @@ import animHalo from "./board/anim-halo.js.txt";
  *  decision cards and the network card; the Agents tab or a tap on the band brings the home screen back, and the board folds back
  *  home after a minute without a touch; a supervisor countdown or the "back online" card brings the list up once, since only the
  *  list carries them) / Supervisor (chat with the supervisor via /api/commander, or — with a pet chosen under
- *  Settings › Interface — the pet large and centred over a write pill, one speech bubble per exchange) / settings. The Master tab is the
- *  pet medallion raised in the middle of the bar (#med: a tap opens the tab, a hold talks to the pet or the supervisor at once).
+ *  Settings › Interface — the pet alone, large and centred) / settings. The Master tab is the
+ *  pet medallion raised in the middle of the bar (#med: a tap opens the tab, a hold talks to the supervisor at once).
  *  A decision (question, permission, plan) opens the moment it arrives as a full card over everything (#ask), with the whole text,
  *  Dictate for a typed answer and a queue for the ones behind it; an answer or the cross leaves the board where it was (the next
  *  waiting card follows after the toast), the waiting agent's lane on the home screen and the clamped text of its card in the list
@@ -405,7 +405,7 @@ html[data-theme="light"] .r.g-closed{background:rgba(255,255,255,.28);border-col
 
 /* the medallion (#med, the Master tab): 116 px, centre (360,654), raised over the bar's line on the ridge. It shows the pet (heads only, framed
    on the head of each cell, with a choreography of its own — K0-66, the pet's director) or, with the supervisor, the signet's arcs — the same circle either way.
-   A tap opens the tab; a hold (220 ms, the charge ring closes in) talks to it at once and the release sends: the 30 px mic badge on the rim says
+   A tap opens the tab; with the supervisor a hold (220 ms, the charge ring closes in) talks at once and the release sends: the 30 px mic badge on the rim says
    so, and a short tip above it ("Hold to talk") comes on the first run and then once a day. Settings › Master tab › Talk: Hold | Tap.
    .rec = the medallion grows (1.08), soft rings breathe with the voice (the level from the page's recorder, simulated under the host), the
    badge turns into a small timer; .busy = a thin spinning arc while the words are recognised; .sent = a ring folds into the centre;
@@ -417,7 +417,6 @@ html[data-theme="light"] .r.g-closed{background:rgba(255,255,255,.28);border-col
 #med .face canvas{position:absolute;inset:0;width:100%;height:100%;display:none;opacity:.88;transition:opacity .2s,transform .12s ease-out}
 /* the medallion's own badge (K0-66): a check (green) on a verified finish, "!" (red) on a planner error; top right of the circle, 680 ms */
 #med .pbd{position:absolute;left:84px;top:-4px;width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--green);color:var(--bg);font:700 18px/1 var(--sans);opacity:0;transform:scale(.6);transition:opacity .16s,transform .16s;pointer-events:none}
-#med .pbd.err{background:var(--red)}
 #med .pbd.on{opacity:1;transform:none}
 #med .face svg{width:54px;height:54px;margin-top:6px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round}
 #med.pet .face canvas{display:block}
@@ -430,6 +429,7 @@ html[data-theme="light"] .r.g-closed{background:rgba(255,255,255,.28);border-col
 #med.press .mw{transform:scale(.96)}
 #med .mic{position:absolute;left:104px;top:92px;width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--micfg);background:var(--accf);box-shadow:0 0 0 3px var(--stage),inset 0 1px 0 rgba(255,255,255,.42);transition:opacity .18s,transform .18s}
 #med .mic svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+#med.mute .mic{display:none}   /* the pet interface: nobody to talk to */
 #med.dim .mic{color:var(--dim);background:var(--swoff)}
 #med .tm{position:absolute;left:104px;top:92px;height:30px;padding:0 11px 0 10px;border-radius:15px;display:flex;align-items:center;gap:7px;background:var(--accf);color:var(--micfg);box-shadow:0 0 0 3px var(--stage);font:600 15px/1 var(--mono);letter-spacing:.04em;font-variant-numeric:tabular-nums;white-space:nowrap;opacity:0;transform:scale(.8);transform-origin:15px 50%;transition:opacity .18s,transform .18s}
 #med .tm::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--micfg);animation:pulse 1.2s ease-in-out infinite}
@@ -478,7 +478,7 @@ html[data-theme="light"] .r.g-closed{background:rgba(255,255,255,.28);border-col
 @media (prefers-reduced-motion:reduce){.tab,.tile,.tile::before,.tile::after,.tile svg,#med .mw,#med .rim,#med .mic,#med .tm,#med .tip,#bar{transition:none}.tile .dot.on,#med .tm::before{animation:none}#med.charge .chg{animation:none;opacity:1}#med.rec .rp{animation:none;opacity:.35;transform:scale(1.18)}#med.busy .spn{animation:none;border-color:var(--cu2);opacity:.45}#med.sent .snt,#med.sent .face{animation:none}#med.err .erg{animation:none;opacity:1}}
 
 /* master tab — chat with the supervisor: messages above a 64 px input bar (52 px controls, 6 px margins) that sits on the medallion's ridge (y 524..588).
-   The bubble rules are scoped to .mbs: the chat log and the pet's speech bubble (#pet-bub) share them */
+   The bubble rules are scoped to .mbs, the chat log */
 #chat{position:absolute;left:0;top:0;bottom:108px;width:720px;overflow:auto;touch-action:pan-y;padding:14px 16px 12px 16px;display:flex;flex-direction:column;gap:10px;scrollbar-width:none}
 #chat::-webkit-scrollbar{display:none}
 .mbs .mb{flex:none;max-width:608px;min-height:68px;padding:14px 18px;border-radius:16px;background:var(--glass);border:1px solid var(--glassbd);box-shadow:var(--glassin);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);align-self:flex-start;display:flex;flex-direction:column;gap:6px;justify-content:center;min-width:0}
@@ -789,86 +789,17 @@ html[data-theme="light"] .r.g-closed{background:rgba(255,255,255,.28);border-col
 @media (prefers-reduced-motion:reduce){#wm{transition:none}}
 
 /* pet interface (companion = pet) — the whole master view: the owl large and centred (1.5x the 192x208 cell, the backing store at
-   devicePixelRatio), a compact frosted pill under it (pencil = write, waveform = dictate) and nothing else; its animation row is the
-   only ambient signal. The current exchange lives in one speech bubble (#pet-bub): in .talk the owl steps down to 1x on the left and
-   the bubble takes the right; in .write the pill morphs into a slim field and the bubble hides until the field closes */
-#pet{position:absolute;inset:0;display:none;z-index:2;--pillbg:rgba(255,236,224,.9);--pillfg:#2a2420;--pillbd:rgba(255,255,255,.42);--pilldv:rgba(0,0,0,.14);--pillph:rgba(42,36,32,.42)}
-html[data-theme="light"] #pet{--pillbg:rgba(255,255,255,.94);--pillfg:#211e17;--pillbd:rgba(0,0,0,.14);--pilldv:rgba(0,0,0,.12);--pillph:rgba(33,30,23,.4)}
+   devicePixelRatio) and nothing else; its animation row is the only ambient signal. There is no conversation here: the owl shows how the
+   agents are doing, the superagent talks in its own window */
+#pet{position:absolute;inset:0;display:none;z-index:2}
 #master.pet #pet{display:block}
 #master.pet #chat,#master.pet #mrow{display:none}
-#pet-c{position:absolute;left:216px;top:30px;width:288px;height:312px;transform-origin:50% 100%;transition:left .3s cubic-bezier(.2,.7,.2,1),top .3s cubic-bezier(.2,.7,.2,1),width .3s cubic-bezier(.2,.7,.2,1),height .3s cubic-bezier(.2,.7,.2,1),transform .2s cubic-bezier(.2,.7,.2,1)}
+#pet-c{position:absolute;left:216px;top:82px;width:288px;height:312px;transform-origin:50% 100%;transition:transform .2s cubic-bezier(.2,.7,.2,1)}
 /* the director's effects (K0-66), one run per event, never a loop: amber sparks round the owl on a verified finish (6-8 full dots, three
-   180 ms stages) and a "!" badge on a planner error (in 160 ms, out after 520 ms); positioned by the script from the canvas */
+   180 ms stages); positioned by the script from the canvas */
 #pet-fx{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;z-index:1}
 #pet-fx i{position:absolute;left:-5px;top:-5px;border-radius:50%;background:var(--amber);opacity:0;transition:transform .18s cubic-bezier(.2,.7,.2,1),opacity .18s}
-#pet-bdg{position:absolute;left:0;top:0;width:32px;height:32px;margin:-16px 0 0 -16px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--red);color:var(--bg);font:700 21px/1 var(--sans);opacity:0;transform:scale(.6);transition:opacity .16s,transform .16s;pointer-events:none;z-index:1}
-#pet-bdg.on{opacity:1;transform:none}
-#pet.talk #pet-c{left:36px;top:104px;width:192px;height:208px}
-/* the pill: 116x80, fully rounded (once two icon halves split by a hairline, 232 px; the mic half is the medallion now); cream glass with ink icons on dark, white glass with ink on light */
-#pill{position:absolute;left:302px;top:362px;width:116px;height:80px;border-radius:40px;overflow:hidden;color:var(--pillfg);background:var(--pillbg);border:1px solid var(--pillbd);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);transition:left .3s cubic-bezier(.2,.7,.2,1),top .3s cubic-bezier(.2,.7,.2,1),width .26s cubic-bezier(.2,.7,.2,1),height .26s cubic-bezier(.2,.7,.2,1),border-radius .26s}
-#pet.talk #pill{left:74px;top:336px}
-/* the waveform half went to the medallion (one mic on the screen): the pill keeps Write; the owl (rows 6/7) and the medallion show a take */
-#pill .dvl,#pill .pb.mic{display:none}
-#pill .pbs{position:absolute;inset:0;display:flex;align-items:center;transition:opacity .18s}
-#pill.dim .pbs{opacity:.45}
-#pill .pb{flex:1 1 0;height:100%;display:flex;align-items:center;justify-content:center;transition:color .2s,background .2s}
-#pill .pb svg{width:30px;height:30px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-#pill .pb.mic svg{stroke-width:2.4}
-#pill .pb.press{background:rgba(0,0,0,.06)}
-#pill .dvl{flex:none;width:1px;height:36px;background:var(--pilldv)}
-/* dictation on the pill: .rec = the waveform in the accent, its bars breathing; .busy = the waveform in the accent, pulsing slowly while whisper works */
-#pill .mic svg line{transform-box:fill-box;transform-origin:center;transition:transform .2s}
-#pill.rec .mic,#pill.busy .mic{color:var(--accf)}
-#pill.rec .mic svg line{animation:wv .9s ease-in-out infinite}
-#pill.rec .mic svg line:nth-child(2){animation-delay:.12s}#pill.rec .mic svg line:nth-child(3){animation-delay:.24s}#pill.rec .mic svg line:nth-child(4){animation-delay:.36s}#pill.rec .mic svg line:nth-child(5){animation-delay:.48s}
-#pill.busy .mic svg{animation:pulse 1.4s ease-in-out infinite}
-@keyframes wv{0%,100%{transform:scaleY(.5)}50%{transform:scaleY(1.2)}}
-/* write: the pill becomes a 600x54 field with a send arrow and a close cross (44 px buttons on a 64 px pitch, each with a 64x64 touch area);
-   the icons fade out, the field fades in; the owl returns to the centre */
-#pill .pw{position:absolute;inset:0;display:flex;align-items:center;gap:20px;padding:0 5px 0 22px;opacity:0;pointer-events:none;transition:opacity .18s}
-#pet.write #pet-c{left:216px;top:30px;width:288px;height:312px}
-#pet.write #pill{left:60px;top:397px;width:600px;height:54px;border-radius:27px}
-#pet.write #pill .pbs{opacity:0;pointer-events:none}
-#pet.write #pill .pw{opacity:1;pointer-events:auto}
-#pw-in{flex:1 1 auto;min-width:0;height:52px;padding:0;border:0;background:transparent;outline:none;color:var(--pillfg);font:400 18px/24px var(--sans);-webkit-user-select:text;user-select:text;cursor:none;-webkit-appearance:none;appearance:none}
-#pw-in::placeholder{color:var(--pillph)}
-#pill .pwb{flex:none;position:relative;width:44px;height:44px;border-radius:22px;display:flex;align-items:center;justify-content:center;color:var(--pillfg)}
-#pill .pwb::before{content:"";position:absolute;inset:-10px}
-#pill .pwb svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
-#pill .pwb.snd{background:var(--accf);color:var(--onacc);transition:opacity .15s}
-#pill .pwb.snd.dis{opacity:.3}
-#pill .pwb.press{filter:brightness(1.12)}
-/* a 15 px mono caption under the pill only while dictating ("Listening · 0:04", "Transcribing") */
-#pet-cap{position:absolute;left:0;top:476px;width:720px;text-align:center;font:500 15px/16px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--cu2);opacity:0;transition:opacity .15s,left .3s,top .3s,width .3s;pointer-events:none}
-#pet-cap.on{opacity:1}
-#pet.talk #pet-cap{left:16px;top:428px;width:232px}
-#pet.write #pet-cap{opacity:0}
-#pet:not(.talk) #pet-cap{visibility:hidden}   /* under the centred pill it would sit on the medallion's ridge: the medallion shows the take (timer, spinner) */
-/* the speech bubble: the owner's line small and dim, then the pet's reply or plan with its controls (the chat's bubble markup, flattened
-   into this one card), a tail towards the owl, a close cross in the corner; it fades out 20 s after the plan was sent or cancelled */
-#pet-bub{position:absolute;left:268px;right:16px;top:20px;border-radius:18px;background:var(--glass);border:1px solid var(--glassbd);box-shadow:var(--glassin);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);isolation:isolate;visibility:hidden;opacity:0;transition:opacity .45s,visibility 0s .45s}
-#pet-bub.on{visibility:visible;opacity:1;transition:opacity .22s}
-#pet-bub::before{content:"";position:absolute;left:-8px;top:94px;width:15px;height:15px;z-index:-1;background:var(--glass);border-left:1px solid var(--glassbd);border-bottom:1px solid var(--glassbd);transform:rotate(45deg);clip-path:polygon(0 0,0 100%,100% 100%)}
-#pet.write #pet-bub{opacity:0;visibility:hidden;transition:opacity .18s,visibility 0s .18s}
-#pet-bub .bi{max-height:436px;overflow:auto;touch-action:pan-y;scrollbar-width:none;padding:16px 20px 0 20px;display:flex;flex-direction:column;gap:8px;border-radius:18px}
-#pet-bub .bi::-webkit-scrollbar{display:none}
-#pet-bub .bi > :last-child{margin-bottom:18px}
-#pet-bub .mb.foot{margin-bottom:0}
-#pet-bub .bx{position:absolute;right:4px;top:4px;width:44px;height:44px;border-radius:22px;display:flex;align-items:center;justify-content:center;color:var(--dim);z-index:1}
-#pet-bub .bx::before{content:"";position:absolute;inset:-12px}
-#pet-bub .bx svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round}
-#pet-bub .bx.press{color:var(--tx)}
-#pet-bub .you{font:400 16px/20px var(--sans);color:var(--dim);padding-right:36px;overflow-wrap:anywhere}
-#pet-bub .err{font:400 18px/24px var(--sans);color:var(--tx2);padding-right:36px;overflow-wrap:anywhere}
-#pet-bub .mb{background:transparent;border:0;box-shadow:none;padding:0;max-width:none;min-height:0;-webkit-backdrop-filter:none;backdrop-filter:none;align-self:stretch}
-#pet-bub .mb.plan > .ml{display:none}
-#pet-bub .mb.busy .mt{font-size:18px;line-height:24px;padding-right:36px}
-/* the plan in the bubble is denser than in the chat (prompts 18 px, two lines) and its Send / Cancel row (.mb.foot) sticks to the bubble's foot while the rest scrolls:
-   the row carries the bubble's bottom padding itself */
-#pet-bub .mb .rt{padding-right:24px}
-#pet-bub .dv .dvp{font-size:18px;line-height:23px;-webkit-line-clamp:2}
-#pet-bub .mbr{position:sticky;bottom:0;margin:4px -20px 0 -20px;padding:10px 20px 18px 20px;background:linear-gradient(var(--glass),var(--glass)),var(--stage)}   /* the bubble's own glass over the stage, so the row never shows as a darker band */
-@media (prefers-reduced-motion:reduce){#pet-c,#pill,#pet-cap,#pet-bub{transition:none}#pill.rec .mic svg line,#pill.busy .mic svg{animation:none}}
+@media (prefers-reduced-motion:reduce){#pet-c{transition:none}}
 /* the medallion while Glauka speaks (.say: slow rings, the mic gives way) and while it listens on after her reply (.fol: a softer pulse, no timer) */
 #med.say .rp{animation:medrp 2.4s cubic-bezier(.2,.6,.3,1) infinite}
 #med.say .rp.b{animation-delay:1.2s}
@@ -1233,14 +1164,14 @@ html[data-theme="light"] #spw .sx{opacity:.7}
    without either the board is the module as it always was — no attribute, none of the rules below */
 /* the Mac window: mouse and keyboard. The pointer shows (over the fields too), text in a card selects with the mouse, the browser pans */
 html[data-surface="window"],html[data-surface="window"] body{cursor:auto;-webkit-user-select:auto;user-select:auto;touch-action:auto}
-html[data-surface="window"] .dc input,html[data-surface="window"] .dc textarea,html[data-surface="window"] #m-in,html[data-surface="window"] #pw-in{cursor:auto}
+html[data-surface="window"] .dc input,html[data-surface="window"] .dc textarea,html[data-surface="window"] #m-in{cursor:auto}
 /* the module: the panel's corners are rounded (E07), so nothing to read or tap sits within --mo-safe of two edges at once (the clock and
    the LIST chip step in from the top-right corner); text is 15 px or more, 16 px on what is tapped (the whole sheet is but
    the corner clock and the toast, 14 px; the braun clock's date follows in ClockFace) */
 html[data-surface="module"]{--mo-safe:24px}
-/* the module has no text fields: the voice is the way in — the medallion. No supervisor field and Send, no pet's Write pill;
+/* the module has no text fields: the voice is the way in — the medallion. No supervisor field and Send;
    the caption row stays for "Listening…". The Mac window keeps them (it has a keyboard) */
-html:not([data-surface="window"]) #m-in,html:not([data-surface="window"]) #m-send,html:not([data-surface="window"]) #pill{display:none}
+html:not([data-surface="window"]) #m-in,html:not([data-surface="window"]) #m-send{display:none}
 html:not([data-surface="window"]) #mrow{border-top-color:transparent;background:transparent;pointer-events:none}
 html[data-surface="module"] #clock{right:var(--mo-safe)}
 html[data-surface="module"] #ovlist{right:calc(var(--mo-safe) + 84px)}
@@ -1263,20 +1194,6 @@ html[data-surface="module"] #ovlist{right:calc(var(--mo-safe) + 84px)}
   <div id="master" class="view">
     <div id="pet">
       <canvas id="pet-c" width="288" height="312" role="img" aria-label=""></canvas>
-      <div id="pill" role="group" aria-label="Talk to the pet">
-        <div class="pbs">
-          <div class="pb" data-pact="write" role="button" aria-label="Write"><svg viewBox="0 0 24 24"><path d="M12 5H7a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/><path d="M17.5 3.5a2.1 2.1 0 0 1 3 3L13 14l-4 1 1-4z"/></svg></div>
-          <i class="dvl"></i>
-          <div class="pb mic" id="p-mic" role="button" aria-label="Dictate"><svg viewBox="0 0 28 28"><line x1="5" y1="11" x2="5" y2="17"/><line x1="9.5" y1="7" x2="9.5" y2="21"/><line x1="14" y1="4" x2="14" y2="24"/><line x1="18.5" y1="8" x2="18.5" y2="20"/><line x1="23" y1="11" x2="23" y2="17"/></svg></div>
-        </div>
-        <div class="pw">
-          <input id="pw-in" type="text" maxlength="4000" placeholder="Tell the pet what to do" autocomplete="off" aria-label="Message">
-          <div class="pwb snd dis" id="pw-snd" data-pact="pw-send" role="button" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></div>
-          <div class="pwb" data-pact="pw-close" role="button" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></div>
-        </div>
-      </div>
-      <div id="pet-cap" aria-live="polite"></div>
-      <div id="pet-bub" class="mbs"><div class="bx" data-pact="dismiss" role="button" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></div><div class="bi" id="pet-bi"></div></div>
     </div>
     <div id="chat" class="mbs"></div>
     <div id="mrow">
@@ -1503,7 +1420,7 @@ ${animHalo}</script>
       "amb.window": "Ambient w tym oknie",
       "med.hint": "Przytrzymaj, by mówić",
       "med.hint.tap": "Stuknij, by mówić",
-      "med.mode.pet": "Mówienie do peta",
+      "med.mode.pet": "Dyktowanie na kartach",
       "med.mode.chat": "Mówienie do Mastera",
       "med.hold": "Przytrzymaj",
       "med.tap": "Stuknij",
@@ -1545,7 +1462,7 @@ ${animHalo}</script>
       "amb.window": "Ambient in this window",
       "med.hint": "Hold to talk",
       "med.hint.tap": "Tap to talk",
-      "med.mode.pet": "Talk to the pet",
+      "med.mode.pet": "Dictate on cards",
       "med.mode.chat": "Talk to Master",
       "med.hold": "Hold",
       "med.tap": "Tap",
@@ -2132,7 +2049,7 @@ ${animHalo}</script>
     askBanRefresh();
     // typed text or the pet's open plan hold the card back only while the owner is at the board: after 30 s without a touch it opens anyway
     // (the text stays in its field, the plan in its bubble; askOpen takes the focus off the hidden field)
-    if ((typing() || petLive()) && Date.now() - lastTouch < ASK_WAIT) return;
+    if (typing() && Date.now() - lastTouch < ASK_WAIT) return;
     while (askQueue.length) {
       var rid = askQueue.shift(), a = askAgentOf(rid);
       if (a && !pending[rid]) { askOpen(a, rid); return; }
@@ -2651,7 +2568,7 @@ ${animHalo}</script>
     applyView();
     Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (t) { t.classList.toggle("on", t.dataset.tab === k); });
     // leaving the Master tab: a recording in progress is stopped and discarded, the pet's write field closes
-    if (k !== "master") { try { $("m-in").blur(); } catch (err) {} if (was === "master") { recDiscard(); writeClose(); } }
+    if (k !== "master") { try { $("m-in").blur(); } catch (err) {} if (was === "master") { recDiscard(); } }
     if (k === "master") { if (was !== "master" && !petActive()) addSummary(); renderChat(true); petCaption(); if (petActive()) petTick(); }
     if (k === "settings") renderSettings();
     clockThumbs();
@@ -2758,7 +2675,6 @@ ${animHalo}</script>
   // "Edit docs/…", "Bash", "AskUserQuestion": a tool name with at most one path-like token is not a sentence
   function toolish(t) { var w = String(t).trim().split(/\s+/); return /^[A-Z][A-Za-z]{2,}$/.test(w[0]) && (w.length === 1 || (w.length === 2 && /[\/\\.:_]/.test(w[1]))); }
   // a reply longer than six lines (190 px at 22/1.4) collapses to four behind Show more; measured once per rendered html, only while visible
-  // (root = the chat log, or the pet's bubble)
   function fitRich(root) {
     Array.prototype.forEach.call((root || chatEl).querySelectorAll(".mb[data-k]"), function (b) {
       if (!b.clientWidth) return;
@@ -2813,8 +2729,7 @@ ${animHalo}</script>
     return "";
   }
   function renderChat(scroll) {
-    // pet mode shows no log at all: only the current exchange in the pet's bubble
-    if (petActive()) { renderPet(); return; }
+    if (petActive()) { micDim(); return; }   // the owl alone, no log
     var all = ring.concat(ephem).sort(function (a, b) { return a.t - b.t; });
     var items = all.map(function (m) { return { key: m.k, h: 0, html: bubbleHtml(m) }; }).filter(function (it) { return !!it.html; });
     var fresh = false;
@@ -2835,13 +2750,11 @@ ${animHalo}</script>
     return st === -2 ? "The supervisor took too long. Nothing was sent." : st < 0 ? "Obsidian is not reachable." : (j && j.error) ? String(j.error) : "The supervisor did not return a usable plan. Nothing was sent.";
   }
   // POST /api/commander/plan {message, mode:"model", agentIds?} — the exact body the S2 page used; the reply becomes a plan bubble
-  // (in the chat ring, or — pet mode — in the pet's one-exchange bubble, never the ring)
   function requestPlan(message, agentIds) {
     if (mbusy) return;
     mbusy = true;
-    var pet = petActive(), busy = { k: "busy:" + Date.now(), t: Date.now(), who: "master", kind: "busy", text: pet ? "Thinking…" : "Drafting prompts…" };
-    if (pet) { petHold(7); petSay(busy); } else { ephem.push(busy); renderChat(true); }
-    var ex = pex;   // the exchange this plan belongs to: if the interface changed meanwhile, the reply goes to the chat ring instead
+    ephem.push({ k: "busy:" + Date.now(), t: Date.now(), who: "master", kind: "busy", text: "Drafting prompts…" });
+    renderChat(true);
     var body = { message: message, mode: "model" };
     if (agentIds && agentIds.length) body.agentIds = agentIds;
     postJ("/api/commander/plan", body, function (st, j) {
@@ -2869,11 +2782,6 @@ ${animHalo}</script>
         msg.spawn = { project: psp.project, label: typeof psp.projectLabel === "string" ? psp.projectLabel : "", prompt: typeof psp.prompt === "string" ? psp.prompt : "", provider: psp.provider === "codex" ? "codex" : "claude" };
         spawnOpen({ project: msg.spawn.project, label: msg.spawn.label, prompt: msg.spawn.prompt, provider: msg.spawn.provider, from: "plan" });
       }
-      if (pet) {
-        petHold(null); pwSendState();
-        if (petActive()) { if (pex === ex) { if (valid) petSay(msg); else petErr(msg.text); } return; }
-        if (ex && ex.you) ringAdd({ k: "o:" + Date.now(), t: Date.now(), who: "owner", kind: "text", text: ex.you });   // switched to chat mid-flight: the whole exchange lands in the ring
-      }
       ringAdd(msg);
       renderChat(true);
     }, 70000);
@@ -2891,7 +2799,7 @@ ${animHalo}</script>
   // POST /api/commander/send {planId}; a subset of deliveries re-plans with agentIds instead (send carries only the plan id)
   function sendPlan(m) {
     if (mbusy || m.state !== "open") return;
-    if (Date.now() >= m.expiresAt) { saveRing(); renderChat(false); note("The plan expired — ask again"); return; }
+    if (Date.now() >= m.expiresAt) { saveRing(); renderChat(false); toast("The plan expired — ask again"); return; }
     var chosen = m.deliveries.filter(function (d, i) { return m.sel[i] !== false; });
     if (!chosen.length) { toast("Pick at least one agent"); return; }
     if (chosen.length < m.deliveries.length) {
@@ -2900,12 +2808,10 @@ ${animHalo}</script>
       return;
     }
     mbusy = true;
-    var pet = petActive(), busy = { k: "busy:" + Date.now(), t: Date.now(), who: "master", kind: "busy", text: "Sending to the terminals…" };
-    if (pet) petSay(busy); else { ephem.push(busy); renderChat(true); }
-    var ex = pex;
+    ephem.push({ k: "busy:" + Date.now(), t: Date.now(), who: "master", kind: "busy", text: "Sending to the terminals…" });
+    renderChat(true);
     postJ("/api/commander/send", { planId: m.planId }, function (st, j) {
       mbusy = false;
-      pwSendState();
       ephem = ephem.filter(function (x) { return x.kind !== "busy"; });
       var res = j && Array.isArray(j.results) ? j.results : null, now = Date.now(), msg;
       if (res) {
@@ -2920,16 +2826,11 @@ ${animHalo}</script>
       } else {
         msg = { k: "e:" + now, t: now, who: "master", kind: "text", tone: "stuck", text: st === -2 ? "No confirmation — check the agents before sending again." : st < 0 ? "Obsidian is not reachable." : (j && j.error) ? String(j.error) : "The send was not confirmed." };
       }
-      // pet mode: the result (or the error) replaces the plan in the bubble and fades out 20 s later (the ring, if the interface changed meanwhile)
-      if (pet && petActive() && pex === ex) { if (msg.kind === "result") { petSay(msg); petFadeLater(); } else petErr(msg.text); }
-      else { ringAdd(msg); renderChat(true); }
+      ringAdd(msg);
+      renderChat(true);
       setTimeout(poll, 150);
     }, 20000);
   }
-  // a plan by key: the chat ring, or the pet's current exchange
-  function planGet(k) { var m = ringGet(k); return m || (pex && pex.msg && pex.msg.k === k ? pex.msg : null); }
-  // a short notice: a toast in chat mode and under an open decision, a quiet line in the pet's bubble
-  function note(t) { if (petActive() && !askCur) petErr(t); else toast(t); }
   function masterAct(el) {
     var act = el.dataset.mact;
     if (act === "say") { if (el.classList.contains("dis")) return; press(el); say(); return; }
@@ -2944,34 +2845,32 @@ ${animHalo}</script>
       el.textContent = on ? "Show less" : "Show more";
       return;
     }
-    var bub = el.closest(".mb[data-pk]"), m = bub ? planGet(bub.dataset.pk) : null;
+    var bub = el.closest(".mb[data-pk]"), m = bub ? ringGet(bub.dataset.pk) : null;
     if (!m || m.kind !== "plan") return;
     if (act === "spawn") { if (m.spawn && pidOk(m.spawn.project)) { press(el); spawnOpen({ project: m.spawn.project, label: m.spawn.label, prompt: m.spawn.prompt, provider: m.spawn.provider, from: "plan" }); } return; }
     if (act === "dv") { if (m.state !== "open" || Date.now() >= m.expiresAt) return; press(el); var i = +el.dataset.i; m.sel[i] = m.sel[i] === false; saveRing(); renderChat(false); return; }
-    if (act === "cancel") { press(el); m.state = "cancelled"; saveRing(); renderChat(false); if (petActive()) petFadeLater(); return; }
+    if (act === "cancel") { press(el); m.state = "cancelled"; saveRing(); renderChat(false); return; }
     if (act === "send") { if (el.classList.contains("dis")) return; press(el); sendPlan(m); }
   }
   // dictation (CONTRACT R6): hold the mic to talk (pointerdown starts MediaRecorder, pointerup stops), a short tap (< 300 ms) toggles recording on/off;
   // stop → POST /api/commander/transcribe {audio, mimeType}. Chat mode: the text is appended to the field and the field focused, nothing is sent by itself.
-  // Pet mode: the pill's waveform is the mic, the owl listens (row 6) and then works (row 7); the transcript becomes the owner's line and goes straight
-  // to the planner — delivery still needs the explicit Send in the plan. Both mics are siblings of the owl, so a tap on them never waves.
-  var rec = null, micDown = null, transcribing = 0, micEl = $("m-mic"), micCap = $("m-cap"), pmicEl = $("p-mic"), medEl = $("med");
+  // Pet mode has no mic of its own: a take there belongs to a card (the decision, the start card) and the owl only listens along (rows 6 and 7).
+  var rec = null, micDown = null, transcribing = 0, micEl = $("m-mic"), micCap = $("m-cap"), medEl = $("med");
   function micCaption(s) {
     var on = !!s, hasText = !!$("m-in").value;
     micCap.textContent = s || ""; micCap.classList.toggle("on", on); micCap.classList.toggle("end", on && hasText);
     $("mrow").classList.toggle("cap", on && !hasText); $("mrow").classList.toggle("capr", on && hasText);
   }
-  // one mic state for the three surfaces: "" | "rec" | "busy" + a caption (inside the chat field, the line under the pill, or the decision card's field).
-  // micFor names the surface that opened the take: "ask" = the decision overlay; otherwise the master tab's current interface (chat or pet)
+  // one mic state for the surfaces: "" | "rec" | "busy" + a caption (inside the chat field or a card).
+  // micFor names the surface that opened the take: "ask" = the decision overlay, "task" = the start card, "chat" = the chat
   var micFor = "chat";
   function micUI(state, caption) {
-    var sp = micFor === "task", ask = micFor === "ask", pet = !ask && !sp && petActive(), chat = !ask && !sp && !pet;
+    var sp = micFor === "task", ask = micFor === "ask", chat = !ask && !sp;
     spawnMic(sp ? state : "", sp ? caption : "");
     micEl.classList.toggle("rec", chat && state === "rec"); micEl.classList.toggle("busy", chat && state === "busy"); micCaption(chat ? caption : "");
-    pillEl.classList.toggle("rec", pet && state === "rec"); pillEl.classList.toggle("busy", pet && state === "busy"); petCap(pet ? caption : "");
     askMicUI(ask ? state : "", ask ? caption : "");
     medState(ask || (sp && perchCan()) ? "" : state);   // Glauka on the start card listens there; the medallion does not do it twice
-    petHold(state === "rec" ? 6 : state === "busy" ? 7 : owlWait ? 7 : null);
+    petHold(state === "rec" ? 6 : state === "busy" ? 7 : null);
     if (!state) medEl.classList.remove("fol");
   }
   function micIdle() { micUI("", ""); }
@@ -3007,18 +2906,21 @@ ${animHalo}</script>
   var medMode = "hold", medHintAt = 0, medHintT = 0, medG = null, medFlashT = {};
   try { medMode = localStorage.getItem(MED_MODE_KEY) === "tap" ? "tap" : "hold"; medHintAt = +localStorage.getItem(MED_HINT_KEY) || 0; } catch (errMM) {}
   var MEDM = { state: "", at: 0, lv: 0, raf: 0, ac: null, an: null, buf: null, halo: medEl.querySelector(".halo"), ring: medEl.querySelector(".lv"), tm: $("med-t") };
-  // the look follows the voice gate (and, with the pet, its planner): .dim greys the badge; the face is the owl once its sheet is in, else the arcs
+  // the look follows the voice gate: .dim greys the badge, .mute hides it (the pet interface without a start card); the face is the owl once its sheet is in, else the arcs
   function medLook() {
     if (!medEl) return;
-    var ds = demoScript(), t = ds ? "" : micWhy(), pet = petActive(), on = MEDM.state === "rec";
-    var l = (pet ? petName(petById(cfg.pet)) : "Supervisor") + " · " + tr(medTapMode() ? "med.hint.tap" : "med.hint");
+    var ds = demoScript(), t = ds ? "" : micWhy(), pet = petActive(), mute = medMute(), on = MEDM.state === "rec";
+    var l = (pet ? petName(petById(cfg.pet)) : "Supervisor") + (mute ? "" : " · " + tr(medTapMode() ? "med.hint.tap" : "med.hint"));
     stage.classList.toggle("demovs", ds);   // the demo's sample take stands in for a missing voice: the mics look live (the card's too, by CSS)
-    medEl.classList.toggle("dim", !(voiceOk() || ds) || (pet && !plannerOk()));
+    medEl.classList.toggle("dim", !(voiceOk() || ds));
+    medEl.classList.toggle("mute", mute);
     medEl.classList.toggle("pet", pet && PET.ok);
     if (medEl.title !== t) medEl.title = t;
     if (medEl.getAttribute("aria-label") !== l) medEl.setAttribute("aria-label", l);
     if (medEl.getAttribute("aria-pressed") !== (on ? "true" : "false")) medEl.setAttribute("aria-pressed", on ? "true" : "false");
   }
+  // nothing to talk to: the pet interface, unless a start card waits for its first message
+  function medMute() { return petActive() && !spawnCur; }
   // a class for one run of its animation (restarted if it is still on)
   function medFlash(cls, ms) {
     clearTimeout(medFlashT[cls]); medEl.classList.remove(cls);
@@ -3026,7 +2928,7 @@ ${animHalo}</script>
     medEl.classList.add(cls);
     medFlashT[cls] = setTimeout(function () { medEl.classList.remove(cls); }, ms);
   }
-  // a take of the chat or the pet failed: a red flash on the medallion for a moment, next to the note
+  // a take of the chat failed: a red flash on the medallion for a moment, next to the note
   function medErr(which) { if (which !== "ask") medFlash("err", 750); }
   // "" | "rec" | "busy" for the master tab's take (micUI): rec grows the medallion and starts the rings and the timer, rec → busy folds a ring in
   function medState(state) {
@@ -3106,7 +3008,7 @@ ${animHalo}</script>
   }
   function medHint() {
     // never during the demo: it is recorded, and the tip would sit on the demo's toasts
-    if (!data || ambient || askCur || rec || dtake || medHintT || stage.classList.contains("demo") || Date.now() - medHintAt < 86400000) return;
+    if (!data || ambient || askCur || petActive() || rec || dtake || medHintT || stage.classList.contains("demo") || Date.now() - medHintAt < 86400000) return;
     medHintAt = Date.now(); lsSet(MED_HINT_KEY, String(medHintAt));
     medTip(true);
   }
@@ -3125,14 +3027,14 @@ ${animHalo}</script>
   }
   // the one way to the app: the "ekranik" handler (spec D3 §3.5); without it (a browser) false, never an exception
   function moPost(m) { try { window.webkit.messageHandlers.ekranik.postMessage(m); return true; } catch (err) { return false; } }
-  // a transcript lands where the owner spoke it: a take from the decision card answers that card only (askRid), a master-tab take follows the
-  // interface as it is now (the pet, or the chat field) — nothing is sent by itself
+  // a transcript lands where the owner spoke it: a take from the decision card answers that card only (askRid), a chat take
+  // goes to the chat field — nothing is sent by itself
   function voiceText(which, askRid, text) {
     if (which === "ask") { askTranscript(text, askRid); return; }
     if (which === "task") { spawnText(text); return; }   // the start card (NOC-B): the app's "task" take
-    if (petActive()) { petAsk(text); return; }
+    if (petActive()) return;   // the interface changed while the take was recognised
     var inp = $("m-in");
-    // the module has no field to read it back in and no Send: the take goes to the supervisor as it is, like the pet's — it
+    // the module has no field to read it back in and no Send: the take goes to the supervisor as it is — it
     // only asks for a plan, and a plan still waits for its own Send
     if (SURFACE !== "window") {
       if (mbusy) { toast("Still on the last message — say it again in a moment"); return; }
@@ -3151,7 +3053,7 @@ ${animHalo}</script>
     if (auto) {
       // a host that refuses it (an old app, the loop's guard) ends it quietly
       if (!moPost({ voice: "start", rid: me.rid, which: me.which, lang: voiceLang(), context: voiceContext([]), auto: true })) { rec = null; return; }
-    } else if (!moPost({ voice: "start", rid: me.rid, which: me.which, lang: voiceLang(), context: voiceContext([]) })) { rec = null; note(tr("voice.err.engine-failed")); return; }
+    } else if (!moPost({ voice: "start", rid: me.rid, which: me.which, lang: voiceLang(), context: voiceContext([]) })) { rec = null; toast(tr("voice.err.engine-failed")); return; }
     var capOf = function () { return me.auto ? "" : "Listening… " + fmtSec(Date.now() - me.startedAt); };
     micUI("rec", capOf());
     me.tick = setInterval(function () { if (rec === me) micUI("rec", capOf()); }, 250);
@@ -3165,7 +3067,7 @@ ${animHalo}</script>
     if (vpend === me) return;
     vpend = me; transcribing++;
     micUI("busy", "Transcribing…");
-    me.timer = setTimeout(function () { if (vpend === me) { voiceCancel(me); note(tr("voice.err.engine-failed")); } }, VOICE_FINISH_MS);
+    me.timer = setTimeout(function () { if (vpend === me) { voiceCancel(me); toast(tr("voice.err.engine-failed")); } }, VOICE_FINISH_MS);
   }
   function voiceEnd(me) {
     clearTimeout(me.timer); clearInterval(me.tick);
@@ -3179,7 +3081,7 @@ ${animHalo}</script>
     try {
       if (!moHost() || !e || typeof e !== "object" || typeof e.rid !== "string") return;
       // K0-29c: the module was unplugged mid-take — the app tells the Mac window with the module's rid (one take per app, so never this page's own)
-      if (e.state === "error" && e.error === "disconnected" && !(rec && rec.rid === e.rid) && !(vpend && vpend.rid === e.rid)) { note(tr("voice.err.disconnected")); return; }
+      if (e.state === "error" && e.error === "disconnected" && !(rec && rec.rid === e.rid) && !(vpend && vpend.rid === e.rid)) { toast(tr("voice.err.disconnected")); return; }
       var me = rec && rec.native && rec.rid === e.rid ? rec : vpend && vpend.rid === e.rid ? vpend : null;
       if (!me) return;   // not this page's take: cancelled, finished, from before a reload, or another view's
       if (e.state === "busy") { if (me === rec) voicePending(me); return; }
@@ -3188,15 +3090,15 @@ ${animHalo}</script>
       if (e.state === "text") {
         var text = typeof e.text === "string" ? e.text.trim() : "";
         voiceEnd(me); micIdle();
-        if (text) voiceText(me.which, me.ask, text); else if (!me.auto) note(tr("voice.err.nothing-heard"));
-        // the app's own limit cut the take: the text is in, the owner learns why it ends there (a toast — note() would replace the pet's plan bubble)
+        if (text) voiceText(me.which, me.ask, text); else if (!me.auto) toast(tr("voice.err.nothing-heard"));
+        // the app's own limit cut the take: the text is in, the owner learns why it ends there
         if (text && e.error === "too-long") toast(voiceErr("too-long"));
         return;
       }
       if (e.state === "error" || e.state === "idle") {
         voiceEnd(me); micIdle();
         // the follow-up take ends quietly: nothing heard, the loop's guard, a refusal — the answer stays on the screen
-        if (e.state === "error" && !me.auto && !Object.prototype.hasOwnProperty.call(VOICE_SILENT, e.error)) { note(voiceErr(e.error)); medErr(me.which); }
+        if (e.state === "error" && !me.auto && !Object.prototype.hasOwnProperty.call(VOICE_SILENT, e.error)) { toast(voiceErr(e.error)); medErr(me.which); }
       }
       // "rec" (the app is recording) and "partial" (the words so far: only the task launcher shows them, WP1-F3) change nothing here
     } catch (err) {}
@@ -3210,9 +3112,9 @@ ${animHalo}</script>
   };
   function recStart() {
     if (rec) return;
-    if (!voiceOk()) { note(voiceWhy()); return; }
+    if (!voiceOk()) { toast(voiceWhy()); return; }
     if (moHost()) { recStartNative(); return; }   // under the app the page never opens a microphone of its own (K0-22a)
-    if (!navigator.mediaDevices || typeof MediaRecorder !== "function") { note("No microphone in this browser"); return; }
+    if (!navigator.mediaDevices || typeof MediaRecorder !== "function") { toast("No microphone in this browser"); return; }
     var me = rec = { recorder: null, stream: null, timer: 0, tick: 0, at: 0, stopWanted: false, discard: false, which: micFor, rid: micFor === "ask" && askCur ? askCur.rid : null };
     micUI("rec", "Listening… 0:00");
     navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
@@ -3230,22 +3132,22 @@ ${animHalo}</script>
         if (rec === me) rec = null;
         var blob = new Blob(chunks, { type: r.mimeType || mime || "audio/webm" });
         if (me.discard) { micIdle(); return; }   // the tab changed mid-take: nothing is transcribed
-        if (!blob.size) { micIdle(); note("Nothing was recorded"); return; }
+        if (!blob.size) { micIdle(); toast("Nothing was recorded"); return; }
         micUI("busy", "Transcribing…");
         var rd = new FileReader();
         rd.onload = function () {
           var s = String(rd.result || ""), c = s.indexOf(",");
-          if (c < 0) { micIdle(); note("Could not read the recording"); return; }
+          if (c < 0) { micIdle(); toast("Could not read the recording"); return; }
           // while the Mac transcribes, a waiting decision card holds back (askPump): the text lands where the owner spoke it, not under a fresh card
           transcribing++;
           postJ("/api/commander/transcribe", { audio: s.slice(c + 1), mimeType: blob.type.split(";")[0] }, function (st, j) {
             transcribing = Math.max(0, transcribing - 1);
-            if (!rec) micIdle(); else { micEl.classList.remove("busy"); pillEl.classList.remove("busy"); if (askMic.state === "busy") askMicUI("", ""); }
+            if (!rec) micIdle(); else { micEl.classList.remove("busy"); if (askMic.state === "busy") askMicUI("", ""); }
             if (st === 200 && j && typeof j.text === "string" && j.text.trim()) voiceText(me.which, me.rid, j.text.trim());
-            else { note(st < 0 ? "Obsidian is not reachable" : "Speech was not recognised"); medErr(me.which); }
+            else { toast(st < 0 ? "Obsidian is not reachable" : "Speech was not recognised"); medErr(me.which); }
           }, 120000);
         };
-        rd.onerror = function () { micIdle(); note("Could not read the recording"); };
+        rd.onerror = function () { micIdle(); toast("Could not read the recording"); };
         rd.readAsDataURL(blob);
       };
       r.start();
@@ -3255,7 +3157,7 @@ ${animHalo}</script>
       clearTimeout(me.timer); clearInterval(me.tick);
       if (me.stream) try { me.stream.getTracks().forEach(function (tr) { tr.stop(); }); } catch (e2) {}
       if (rec === me) { rec = null; micIdle(); }
-      note("Microphone is not available");
+      toast("Microphone is not available");
     });
   }
   function recStop() {
@@ -3268,14 +3170,13 @@ ${animHalo}</script>
   }
   // stop and throw the take away (tab switch, interface change)
   function recDiscard() { if (!rec) return; if (rec.native) { voiceCancel(rec); return; } rec.discard = true; recStop(); }
-  // which = the surface the mic belongs to ("chat" | "pet" | "ask"); a take that another surface opened is left alone
+  // which = the surface the mic belongs to ("chat" | "ask" | "task"); a take that another surface opened is left alone
   function micDownOn(el, e, which) {
     lastTouch = Date.now();
     e.preventDefault();
     try { el.setPointerCapture(e.pointerId); } catch (err) {}
     press(el);
-    if (!voiceOk()) { micDown = null; note(voiceWhy()); return; }
-    if (which === "pet" && !rec && (mbusy || !plannerOk())) { micDown = null; if (!mbusy) petErr(plannerDown()); return; }
+    if (!voiceOk()) { micDown = null; toast(voiceWhy()); return; }
     if (rec && micFor !== which) return;
     micFor = which;
     micDown = { at: Date.now(), was: !!rec };
@@ -3292,20 +3193,18 @@ ${animHalo}</script>
     if (!d) return;
     if (d.was || Date.now() - d.at >= 300) recStop();   // a tap while latched stops; a hold stops on release; a short tap stays latched
   }
-  bindMic(micEl, "chat"); bindMic(pmicEl, "pet");
-  /* the medallion (#med), from anywhere: a tap opens the Master tab (the pet or the supervisor); a hold talks to it at once. On the press
+  bindMic(micEl, "chat");
+  /* the medallion (#med), from anywhere: a tap opens the Master tab (the pet or the chat); a hold talks to the chat at once (the pet has nobody to talk to). On the press
      the board goes to Master (the saver wakes into it) — the transcript follows the master tab's interface (voiceText), and a tab switch after
      the start would discard the take. Hold (the default): after MED_HOLD ms of the press the take starts (the host's __mo.voice / __moVoice, or
      the page's own recorder → whisper without the host, or the demo's sample take), the release stops and sends it, a slide far off the
      medallion or pointercancel throws it away; a press while a take runs (latched by the hardware button) ends it. Tap (Settings › Master tab
      › Talk): the chat mic's latch — a short tap starts and the next one stops, a hold talks until release. Without voice a hold says why */
-  // "task" = the start card's first message (NOC-B; the app knows task | chat | pet | ask)
-  function medWhich() { return spawnCur ? "task" : petActive() ? "pet" : "chat"; }
+  // "task" = the start card's first message (NOC-B; the app knows task | chat | ask)
+  function medWhich() { return spawnCur ? "task" : "chat"; }
   // the medallion's Tap or Hold setting (WP-SUPERAGENT-CC §16.3: the conversation screen and its own tap mode are gone)
   function medTapMode() { return medMode === "tap"; }
   function medTakeStart(which) {
-    if (which === "pet" && (mbusy || !plannerOk())) { if (!mbusy) petErr(plannerDown()); return false; }
-    writeClose();
     if (demoScript()) { demoTakeStart(which); return true; }
     micFor = which;
     recStart();
@@ -3322,11 +3221,11 @@ ${animHalo}</script>
     medTapDown = medMode === "tap";
     // the start card stays where it is: the medallion records its first message (NOC-B)
     if (!spawnCur) { if (ambient) wake("master"); else if (tab !== "master") setTab("master"); }
+    if (medMute() && !rec && !dtake) { medTapDown = false; return; }
     var live = voiceOk() || demoScript();
     if (medTapDown) {
       if (!live) { toast(voiceWhy()); return; }
       if (demoScript()) { if (dtake) { if (dtake.which !== "ask") demoTakeStop(); } else if (!rec && !vpend) medTakeStart(medWhich()); return; }
-      if (!rec) writeClose();
       micDownOn(medEl, e, medWhich());
       return;
     }
@@ -3536,8 +3435,8 @@ ${animHalo}</script>
   // rows the medallion may draw (heads only: idle, failed, running, review and the two gaze rows); never 1, 2, 3, 4 or 6 — their meaning is the body
   var MED_ROWS = [0, 5, 7, 8, 9, 10];
   var PET = { img: null, id: null, ok: false, row: -1, col: 0, timer: 0, once: null, prev: null, hold: null, rows: 9, crop: null, greet: false, ck: "" };
-  var PET_W = 288, PET_H = 312;   // the owl's css box at rest (1.5x the cell); .talk shows the same backing store at 1x
-  var petEl = $("pet"), petCv = $("pet-c"), pillEl = $("pill"), pwIn = $("pw-in"), bubEl = $("pet-bub"), biEl = $("pet-bi"), petCapEl = $("pet-cap");
+  var PET_W = 288, PET_H = 312;   // the owl's css box (1.5x the cell)
+  var petEl = $("pet"), petCv = $("pet-c");
   var PET_REDUCED = false, PET_RMQ = null;
   try { PET_RMQ = window.matchMedia ? matchMedia("(prefers-reduced-motion: reduce)") : null; PET_REDUCED = !!(PET_RMQ && PET_RMQ.matches); } catch (err8) {}
   // test hooks: ?petfast=1 makes the director's gaps (life, glances, the walk's quiet minute) ten times shorter, frame times stay;
@@ -3555,7 +3454,7 @@ ${animHalo}</script>
   /* ---------- the pet's director (K0-66): two surfaces, two clocks, two choreographies ----------
      The big owl (#pet-c, the Master tab) plays whole-body rows; the medallion (#med-pet, the bottom bar) plays heads only, framed on the head of
      each cell, about 1.3x slower, and on the Master tab looks up at the big owl. Each surface has its own base state, a queue of reactions
-     (priority: plan-error 3, done-verified and needs-new 2, the rest 1; a reaction never cuts a higher one), its own life schedule and its own
+     (priority: done-verified and needs-new 2, the rest 1; a reaction never cuts a higher one), its own life schedule and its own
      random generator, so the two never fall into step. Life = discrete moves taken from the atlas (a blink, a look around, a stroll), never a
      breathing loop. petEvent(kind, o) is the one way in for the rest of the page. Reduced motion: frame 0 of the base row, nothing else.
      The medallion's gaze lives in the sky (MED_SKY: up, up-left, up-right — the module stands on the desk below the owner's eyes and the board
@@ -3612,16 +3511,15 @@ ${animHalo}</script>
   // the big owl's stroll: out by dx px (row 1 to the right, row 2 to the left) and back the other way; the canvas slides with the steps (transform only)
   function pfWalk(dx) {
     var out = [], i, ro = dx < 0 ? 2 : 1, rb = dx < 0 ? 1 : 2;
-    if (petEl.classList.contains("talk") || petEl.classList.contains("write")) return [];
     for (i = 0; i < 8; i++) out.push({ r: ro, c: i, ms: 120, xf: "translateX(" + Math.round(dx * (i + 1) / 8) + "px)" });
     for (i = 0; i < 8; i++) out.push({ r: rb, c: i, ms: 120, xf: i === 7 ? "" : "translateX(" + Math.round(dx * (7 - i) / 8) + "px)" });
     return out;
   }
   // the jump of a finished job: squat (scaleY .94), take-off and the top (translateY -14), landing; each stage within 220 ms
-  function pfJump(sparks) {
+  function pfJump() {
     var f = pfRow(4);
     f[0].xf = "scaleY(.94)"; f[1].xf = "translateY(-14px)"; f[2].xf = "translateY(-14px)"; f[3].xf = ""; f[4].xf = "";
-    if (sparks) f[2].fx = "sparks";
+    f[2].fx = "sparks";
     return f;
   }
   function petClip(kind, pri, frames, cap) { return frames && frames.length ? { kind: kind, pri: pri, frames: frames, cap: cap == null ? frames[0].r : cap, i: 0, at: Date.now() } : null; }
@@ -3637,9 +3535,7 @@ ${animHalo}</script>
     var f, d;
     switch (kind) {
       case "needs-new": return petClip(kind, 2, pfRow(3).concat(pfRow(6)), 3);
-      case "done-verified": return petClip(kind, 2, pfJump(true), 4);
-      case "plan-error": f = pfRow(5); f[0].fx = "bang"; return petClip(kind, 3, f, 5);
-      case "plan-sent": return petClip(kind, 1, pfJump(false), 4);
+      case "done-verified": return petClip(kind, 2, pfJump(), 4);
       case "spawned": return petClip(kind, 1, pfRow(3).concat(pfWalk(petPick(PETD.big, [60, -60]))), 3);
       case "interrupted": return petClip(kind, 1, pfRow(6), 6);
       case "alarm-ack": case "wake": case "companion-changed": case "touch-owl": return petClip(kind, 1, pfRow(3), 3);
@@ -3655,8 +3551,6 @@ ${animHalo}</script>
     switch (kind) {
       case "needs-new": f = [pfDir(0, 500)].concat(pfTilt(1, 1.3), pfTilt(15, 1.3)); f[0].fx = "halo"; return petClip(kind, 2, f);   // looks up, tilts both ways
       case "done-verified": f = pfRow(8, 1.3); f[0].fx = "ok"; return petClip(kind, 2, f);
-      case "plan-error": f = pfRow(5, 1.3); f[0].fx = "bang"; return petClip(kind, 3, f);
-      case "plan-sent": return petClip(kind, 1, pfRow(8));
       case "spawned": return petClip(kind, 1, pfTurnSky(0, 12, 90, 1000));   // towards the Agents tab, the head turning over the top
       case "net-down": return petClip(kind, 1, pfRow(5, 1.3));
       case "alarm-ack": case "wake": case "companion-changed": return petClip(kind, 1, [pfDir(0, 700)].concat(pfTilt(1, 1.3)));   // looks up at you
@@ -3738,7 +3632,7 @@ ${animHalo}</script>
     if (s.q.length > 3) s.q.length = 3;
   }
   function petdReset() { [PETD.big, PETD.med].forEach(function (s) { s.clip = null; s.q.length = 0; s.base = ""; s.key = ""; }); petXf(""); medXf(""); }
-  // the one way in: needs-new, done-verified, plan-error, plan-sent, spawned, interrupted, alarm-ack, wake, touch-owl, touch-stage {x, y},
+  // the one way in: needs-new, done-verified, spawned, interrupted, alarm-ack, wake, touch-owl, touch-stage {x, y},
   // net-down, companion-changed. The big owl reacts only on screen (and never over the mic); the medallion whenever it is not frozen
   function petEvent(kind, o) {
     if (!petActive()) return;
@@ -3754,22 +3648,19 @@ ${animHalo}</script>
   // the medallion's nod to the big owl's reaction: up 3 px for 160 ms
   var medHopT = 0;
   function medHop() { if (PET_REDUCED || !medCv) return; clearTimeout(medHopT); medXf("translateY(-3px)"); medHopT = setTimeout(function () { medXf(""); }, 160); }
-  // effects, on the frame that carries them: amber sparks around the big owl, a "!" (red) or a check (green) badge, the medallion's halo once
+  // effects, on the frame that carries them: amber sparks around the big owl, a check badge on the medallion, its halo once
   var petFxT = [];
-  function petFx(fx, where) {
+  function petFx(fx) {
     if (PET_REDUCED) return;
     if (fx === "sparks") return petSparks();
     if (fx === "halo") { if (MEDM.state) return; var h = MEDM.halo; h.style.transition = "opacity .2s"; h.style.opacity = ".5"; setTimeout(function () { if (MEDM.state) return; h.style.opacity = ""; setTimeout(function () { if (!MEDM.state) h.style.transition = ""; }, 220); }, 300); return; }
-    if (where === "big") return petBadge(petBdg(), "!", "", petCv.offsetLeft + petCv.offsetWidth * 0.74, petCv.offsetTop + petCv.offsetHeight * 0.1);
-    petBadge(medBdg(), fx === "ok" ? "✓" : "!", fx === "ok" ? "pbd" : "pbd err");
+    petBadge(medBdg(), "✓", "pbd");
   }
-  function petBdg() { var e = $("pet-bdg"); if (!e) { e = document.createElement("b"); e.id = "pet-bdg"; e.setAttribute("aria-hidden", "true"); petEl.appendChild(e); } return e; }
   function medBdg() { var w = medEl.querySelector(".mw"), e = w && w.querySelector(".pbd"); if (!e && w) { e = document.createElement("b"); e.className = "pbd"; e.setAttribute("aria-hidden", "true"); w.appendChild(e); } return e; }
   // in 160 ms, held, out in 160 ms: 680 ms in all
-  function petBadge(e, txt, base, x, y) {
+  function petBadge(e, txt, base) {
     if (!e) return;
     clearTimeout(e._t); e.textContent = txt;
-    if (x != null) { e.style.left = Math.round(x) + "px"; e.style.top = Math.round(y) + "px"; }
     e.className = base; void e.offsetWidth; e.className = (base + " on").trim();
     e._t = setTimeout(function () { e.className = base; }, 520);
   }
@@ -3862,7 +3753,7 @@ ${animHalo}</script>
     var k = petDpr(), W = Math.round(PET_W * k), H = Math.round(PET_H * k);
     petXf(PET_REDUCED ? "" : f.xf || "");
     petPaint(petCv, s, c * cw, r * ch, cw, ch, W, H, PET.id + ":" + r + ":" + c);
-    if (f.fx && !PET_REDUCED) petFx(f.fx, "big");
+    if (f.fx && !PET_REDUCED) petFx(f.fx);
     PET.timer = setTimeout(petTick, PET_REDUCED ? 1000 : f.ms);
   }
   /* the medallion's face (#med-pet, on every tab): its own choreography of heads (MED_ROWS), framed on the head of each cell. Frame 0 of its
@@ -3886,7 +3777,7 @@ ${animHalo}</script>
     var cr = (PET.crop && PET.crop[f.r + "," + f.c]) || [30, 8, 132];
     var dy = Math.round(n * MED_LIFT * medLift(f));
     petPaint(medCv, s, f.c * cw + cr[0] * u, f.r * ch + cr[1] * u, cr[2] * u, cr[2] * u, n, n, PET.id + ":" + f.r + ":" + f.c + ":" + cr.join(",") + ":" + dy, dy);
-    if (f.fx && !still) petFx(f.fx, "med");
+    if (f.fx && !still) petFx(f.fx);
     MEDP.timer = setTimeout(medTick, f.ms);
   }
   // reduced motion can change while the board runs (the Mac's setting): both surfaces settle on frame 0 of their base, or come back to life
@@ -3909,7 +3800,7 @@ ${animHalo}</script>
   var PERCH = { el: $("perch"), cv: null, img: null, id: "", ok: false, rows: 9, timer: 0, raf: 0, lv: 0, s: petSurf((Date.now() * 13) ^ 0x1b873593), slot: null, wave: null, card: "", st: "", said: false, key: "", inT: 0, rdT: 0 };
   PERCH.cv = PERCH.el ? PERCH.el.querySelector("canvas") : null;
   function perchPet() { return petActive() ? petById(cfg.pet) : petById("glauka"); }
-  function perchName() { var p = perchPet(); return p ? petName(p) : "Glauka"; }
+  function perchName() { var p = perchPet(); return p ? petName(p) : "The owl"; }
   function perchCan() { if (!PERCH || !PERCH.el) return false; var p = perchPet(); return !!p && PERCH.ok && PERCH.id === p.id; }
   function perchLoad(p) {
     if (PERCH.id === p.id && PERCH.img) return;
@@ -4013,152 +3904,21 @@ ${animHalo}</script>
     $("master").classList.toggle("pet", on);
     stage.classList.toggle("pet", on);   // hides the watermark behind the owl (#wm sits before #master in the DOM, so a sibling selector cannot)
     if (cfg.companion === "pet" && !pets) loadPets(function () { companionChanged(); if (tab === "settings") renderSettings(); });
-    if (on) { petLoad(petById(cfg.pet)); petCaption(); pwIn.placeholder = "Tell " + petName(petById(cfg.pet)) + " what to do"; }
-    else { petStop(); if (was) { recDiscard(); writeClose(); petClear(); } }   // only the pet → chat switch throws the pet's take and exchange away; any other settings change leaves a chat dictation alone
+    if (on) { petLoad(petById(cfg.pet)); petCaption(); }
+    else petStop();
+    if (on !== was) recDiscard();   // a take of the other interface goes away; any other settings change leaves it alone
     if (tab === "master") renderChat(false);
     if (typeof perchRedraw === "function" && PERCH) perchRedraw();   // Glauka at an open card follows the pet
     medLook(); medTick();
     if (on && cfg.pet !== PET.ck) petEvent("companion-changed");   // a new pet (or the first one) says hello; other settings changes do not
     PET.ck = on ? cfg.pet : "";
   }
-  // a tap on the owl waves (the pill and the bubble are its siblings, so dictation and the plan controls never reach this handler);
+  // a tap on the owl waves;
   // a tap elsewhere on the Master stage turns her head towards it for a moment
   petCv.addEventListener("pointerdown", function () { lastTouch = Date.now(); if (petActive()) petEvent("touch-owl"); });
-  $("master").addEventListener("pointerdown", function (e) { if (petActive() && !(e.target && e.target.closest && e.target.closest("#pet-c,#pill,#pet-bub"))) petEvent("touch-stage", { x: e.clientX, y: e.clientY }); });
+  $("master").addEventListener("pointerdown", function (e) { if (petActive() && !(e.target && e.target.closest && e.target.closest("#pet-c"))) petEvent("touch-stage", { x: e.clientX, y: e.clientY }); });
 
-  /* the pet's exchange: one owner line + one reply (busy → plan, or an error line; the plan → sent/cancelled), never the chat ring.
-     pex = null means no bubble. Closed with the cross, a tap outside the bubble and the pill, or 20 s after the plan ended */
-  var pex = null, pexFadeT = 0;
-  function petCap(s) { petCapEl.textContent = s || ""; petCapEl.classList.toggle("on", !!s); }
   function plannerDown() { return mcap().plannerAvailable === true ? "Obsidian is not reachable." : "The supervisor planner is unavailable in this session."; }
-  // an exchange in flight or a plan still waiting for Send keeps the board awake
-  function petLive() { return (!!pex && (mbusy || owlWait || (pex.msg && pex.msg.kind === "plan" && pex.msg.state === "open" && Date.now() < pex.msg.expiresAt))); }
-  function petSay(msg) {
-    clearTimeout(pexFadeT); pexFadeT = 0; if (!pex) pex = { you: null, msg: null }; pex.msg = msg; renderPet();
-    if (msg && msg.kind === "result") petEvent("plan-sent");
-  }
-  function petErr(text) {
-    petSay({ k: "pe:" + Date.now(), t: Date.now(), kind: "err", text: text }); petFadeLater();
-    petEvent("plan-error");
-  }
-  function petFadeLater() { clearTimeout(pexFadeT); pexFadeT = setTimeout(petClear, 20000); }
-  function petClear() { clearTimeout(pexFadeT); pexFadeT = 0; owlStop(); if (!pex) return; pex = null; renderPet(); }
-  function petDismiss() {
-    if (!pex || mbusy) return;
-    var m = pex.msg;
-    if (m && m.kind === "plan" && m.state === "open") m.state = "cancelled";   // out of sight = not sendable; the server lets it expire
-    petClear();
-  }
-  function petAsk(text) {
-    if (!text) return;
-    // a message is on its way (Send tapped while the take was transcribing): the words wait in the write field instead of vanishing
-    if (mbusy) {
-      // the module has no write field to keep them in: say so instead of losing them silently
-      if (SURFACE !== "window") { toast("Still on the last message — say it again in a moment"); return; }
-      pwIn.value = [pwIn.value, text].filter(Boolean).join(" "); petEl.classList.add("write"); pwSendState(); return;
-    }
-    if (!plannerOk()) { petErr(plannerDown()); return; }
-    if (text.length > (mcap().maxMessageChars || 4000)) { petErr("Message is too long"); return; }
-    clearTimeout(pexFadeT); pexFadeT = 0;
-    pex = { you: text, msg: null };
-    owlAsk(text);
-  }
-  /* the owl writes to the Superagent's session of the day (WP-SUPERAGENT-CC §16.3, 2.10.0: one brain): POST /api/superagent/session
-     {from:"owl", text}; the answer is the session's lastReply (its Stop hook), read with GET every 2 s for at most 5 min until lastReplyAt is
-     later than the send, and shown in the owl's bubble. Nothing is planned or sent to other agents from here */
-  var OWL_POLL_MS = 2000, OWL_WAIT_MS = 300000, owlT = 0, owlGen = 0, owlWait = false;
-  var OWL_ERR = { "needs-you": "Your Superagent is waiting for you in its window.", busy: "Your Superagent is busy. Try again in a moment.",
-    "unsafe-mode": "Your Superagent runs in a mode that can't take messages from here.", "mode-unknown": "Can't tell your Superagent's mode yet. Try again in a moment.",
-    "rate-limited": "Too many starts in a row. Try again in a moment.", "no-claude": "Your Superagent needs Claude Code." };
-  function owlStop() { clearTimeout(owlT); owlT = 0; owlGen++; if (owlWait) { owlWait = false; petHold(null); } }
-  function owlAsk(text) {
-    owlStop();
-    var gen = owlGen, sentAt = Date.now();
-    mbusy = true; petHold(7);
-    petSay({ k: "busy:" + sentAt, t: sentAt, who: "master", kind: "busy", text: "Sending to your Superagent…" });
-    postJ("/api/superagent/session", { from: "owl", text: text }, function (st, j) {
-      mbusy = false; pwSendState();
-      if (gen !== owlGen || !pex) { petHold(null); return; }
-      if (st !== 200 || !j || j.ok !== true) {
-        petHold(null);
-        petErr(st < 0 ? "modularOS is not reachable. Nothing was sent." : (j && OWL_ERR[j.error]) || "Your Superagent didn't take it. Nothing was sent.");
-        return;
-      }
-      owlWait = true;
-      petSay({ k: "w:" + sentAt, t: Date.now(), who: "master", kind: "busy", text: "Sent to your Superagent." });
-      owlPoll(gen, sentAt);
-    }, 20000);
-  }
-  function owlPoll(gen, sentAt) {
-    owlT = setTimeout(function () {
-      if (gen !== owlGen || !pex) { owlStop(); return; }
-      fetch("/api/superagent/session", { headers: { "X-MC-Dock": "1" } })
-        .then(function (r) { return r.json(); }).then(function (j) { owlSeen(gen, sentAt, j); }, function () { owlSeen(gen, sentAt, null); });
-    }, OWL_POLL_MS);
-  }
-  function owlSeen(gen, sentAt, j) {
-    if (gen !== owlGen || !pex) return;
-    var at = j && isFinite(j.lastReplyAt) ? +j.lastReplyAt : 0;
-    if (j && typeof j.lastReply === "string" && j.lastReply && at > sentAt) {
-      owlWait = false; petHold(null);
-      petSay({ k: "r:" + at, t: at, who: "master", kind: "text", text: j.lastReply });
-      return;
-    }
-    if (Date.now() - sentAt >= OWL_WAIT_MS) {
-      owlWait = false; petHold(null);
-      petSay({ k: "q:" + sentAt, t: Date.now(), who: "master", kind: "text", text: "No answer yet. It will be in your Superagent's window." });
-      petFadeLater();
-      return;
-    }
-    owlPoll(gen, sentAt);
-  }
-  function renderPet() {
-    if (!petActive()) return;
-    pillEl.classList.toggle("dim", !plannerOk());
-    medLook();
-    var items = [];
-    if (pex) {
-      if (pex.you) items.push({ key: "you", h: 0, html: '<div class="you">' + esc(pex.you) + "</div>" });
-      var m = pex.msg;
-      if (m) items.push({ key: m.k, h: 0, html: m.kind === "err" ? '<div class="err">' + esc(m.text) + "</div>" : bubbleHtml(m) });
-    }
-    sync(biEl, items);
-    var mb = biEl.querySelector(".mb");
-    if (mb) mb.classList.toggle("foot", !!mb.querySelector(".mbr"));   // a plan with Send / Cancel: the sticky row is the bubble's foot
-    petEl.classList.toggle("talk", !!pex);
-    bubEl.classList.toggle("on", !!pex);
-    fitRich(biEl);
-  }
-  // write: the pill morphs into a slim field (the module's app brings the Mac keyboard on focus); Enter or the arrow plans, the cross or an empty blur closes
-  function writeOpen() {
-    if (!petActive()) return;
-    if (!plannerOk()) { petErr(plannerDown()); return; }
-    if (mbusy || rec || pillEl.classList.contains("busy")) return;   // one request at a time: not while a take records or transcribes, nor while a plan is in flight
-    petEl.classList.add("write");
-    pwSendState();
-    setTimeout(function () { try { pwIn.focus({ preventScroll: true }); } catch (err) {} }, 60);
-  }
-  function writeClose() { petEl.classList.remove("write"); try { pwIn.blur(); } catch (err) {} }
-  function pwSendState() { $("pw-snd").classList.toggle("dis", !pwIn.value.trim() || !plannerOk() || mbusy); }
-  function pwGo() {
-    var text = pwIn.value.trim();
-    if (!text || mbusy || !plannerOk()) return;
-    pwIn.value = ""; writeClose();
-    petAsk(text);
-  }
-  pwIn.addEventListener("input", pwSendState);
-  pwIn.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); pwGo(); } else if (e.key === "Escape") { pwIn.value = ""; writeClose(); } });
-  pwIn.addEventListener("blur", function () { setTimeout(function () { if (petEl.classList.contains("write") && !pwIn.value.trim() && document.activeElement !== pwIn) writeClose(); }, 80); });
-  // the field's buttons keep the focus in the field (no blur before their click)
-  pillEl.addEventListener("pointerdown", function (e) { lastTouch = Date.now(); if (e.target.closest && e.target.closest(".pwb")) e.preventDefault(); });
-  function petAct(el) {
-    var act = el.dataset.pact;
-    press(el);
-    if (act === "write") writeOpen();
-    else if (act === "pw-send") pwGo();
-    else if (act === "pw-close") { pwIn.value = ""; writeClose(); }
-    else if (act === "dismiss") petDismiss();
-  }
 
   /* ---------- settings tab: grouped inset lists (Apple Settings style) + two sub-views: the ambient engine list and the ambient-after timer picker ---------- */
   var slEl = $("sl"), slMain = $("sl-main"), slSub = $("sl-sub"), sview = null, pkT = 0, pkNever = false;
@@ -4181,7 +3941,7 @@ ${animHalo}</script>
   function backRow() { return '<div class="srow back" data-set="back"><svg class="chev l" viewBox="0 0 12 20"><path d="M10 2l-8 8 8 8"/></svg><div class="lb">Settings</div></div>'; }
   function renderSettings() {
     var reg = window.BoardAnims || {}, m = (data && data.master) || { judge: true, nudges: false }, cur = Anim.ambientKey(), j = data && data.judge;
-    // the interface of the master tab comes first, visible without scrolling: a pet (voice + a note) or the classic chat
+    // the interface of the master tab comes first, visible without scrolling: a pet or the classic chat
     var html = demoRows(true) + '<div class="sgh">Master tab</div><div class="sg">' +
       '<div class="srow" data-set="sub-interface"><div class="lb">Interface</div><div class="vl">' + esc(petActive() ? petName(petById(cfg.pet)) : "Chat") + "</div>" + CHEV + "</div>" +
       segRow(tr(petActive() ? "med.mode.pet" : "med.mode.chat"), "medmode", [["hold", tr("med.hold")], ["tap", tr("med.tap")]], medMode) + "</div>";
@@ -4286,7 +4046,7 @@ ${animHalo}</script>
     var html = backRow() + '<div class="sgh">Interface</div><div class="sg">' + (pets === null ? '<div class="srow"><div class="lb">Loading…</div></div>' : pets.map(function (p) {
         var nm = esc(petName(p)), id = esc(p.id);
         return '<div class="srow" data-set="iface" data-v="' + id + '"><div class="th" style="background-image:url(' + esc(p.sheet) + ');background-size:512px 762.667px"></div>' +
-          '<div class="lb2"><div class="lb">' + nm + '</div><div class="ds">Pet · talk by voice or a short note</div></div>' + (cur && cur.id === p.id ? CHECK : "") + "</div>";
+          '<div class="lb2"><div class="lb">' + nm + '</div><div class="ds">Pet · shows how your agents are doing</div></div>' + (cur && cur.id === p.id ? CHECK : "") + "</div>";
       }).join("")) +
       '<div class="srow" data-set="iface" data-v="chat"><div class="th ic"><svg viewBox="0 0 24 24"><path d="M1.22 20A11.5 11.5 0 1 1 22.78 20"/><path d="M5.07 20A8 8 0 1 1 18.93 20"/><path d="M9.94 20A4.5 4.5 0 1 1 14.06 20"/></svg></div>' +
       '<div class="lb2"><div class="lb">Chat</div><div class="ds">Supervisor · supervisor reports and a chat log</div></div>' + (cur ? "" : CHECK) + "</div></div>" +
@@ -4471,12 +4231,10 @@ ${animHalo}</script>
     // the list and the other tabs fold back to the home screen after a minute without a touch — never under an open decision or sheet, a take,
     // a plan in flight, typed text, or while a supervisor countdown or the "back online" card (list-only) is up
     // (FOCUS-WF 14.11: while a watched workflow runs or waits for OK, the home screen folds back to its dial too)
-    if (!ambient && (!isHome() || focusWf()) && !isFocus() && !askCur && !sheetId && !mbusy && !rec && !typing() && !petLive() && !hueDrag && !listAlerts().length && !cfmIds && !revealRow && Date.now() - lastTouch > HOME_AFTER) foldHome();
-    // no saver while recording, typing, planning, with a decision open, or while the pet's plan still waits for Send — nor on its own in the
+    if (!ambient && (!isHome() || focusWf()) && !isFocus() && !askCur && !sheetId && !mbusy && !rec && !typing() && !hueDrag && !listAlerts().length && !cfmIds && !revealRow && Date.now() - lastTouch > HOME_AFTER) foldHome();
+    // no saver while recording, typing, planning, with a decision open — nor on its own in the
     // Mac window unless switched on there (ambAuto); the demo has none ("Never") and puts the saver up itself (demoTick)
-    if (!ambient && ambAuto() && !focusHold() && !askCur && !sheetId && !mbusy && !rec && !typing() && !petLive() && data && ambientAfter != null && Date.now() - lastTouch > ambientAfter) setAmbient(true);
-    // the pet's open plan ran out: the bubble says so and fades
-    if (pex && pex.msg && pex.msg.kind === "plan" && pex.msg.state === "open" && Date.now() >= pex.msg.expiresAt) { pex.msg.state = "expired"; renderPet(); petFadeLater(); }
+    if (!ambient && ambAuto() && !focusHold() && !askCur && !sheetId && !mbusy && !rec && !typing() && data && ambientAfter != null && Date.now() - lastTouch > ambientAfter) setAmbient(true);
   }, 1000);
   function typing() { var el = document.activeElement; return !!(el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA") && el.value); }
 
@@ -4771,14 +4529,10 @@ ${animHalo}</script>
     if (aa) { askAct(aa); return; }
     var sa = e.target.closest("[data-sact]");
     if (sa) { sheetAct(sa); return; }
-    var pa = e.target.closest("[data-pact]");
-    if (pa) { petAct(pa); return; }
     var ma = e.target.closest("[data-mact]");
     if (ma) { masterAct(ma); return; }
     var se = e.target.closest("[data-set]");
     if (se) { settingsAct(se); return; }
-    // pet mode: a tap in the master view outside the bubble, the pill and the owl (a tap on the owl only waves) closes the exchange
-    if (pex && petActive() && tab === "master" && e.target.closest("#master") && !e.target.closest("#pet-bub,#pill,#pet-c")) { petDismiss(); return; }
     if (e.target.closest("#svline")) { press($("svline")); setTab("master"); return; }
     if (e.target.closest(".r[data-id]") || e.target.closest("#sheet") || e.target.closest("#toast") || e.target.closest("#mrow") || e.target.closest("#chat") || e.target.closest("#med")) return;
     // the list clamps a decision's text (two lines of a question, the plan and the diff in short boxes): a tap on it opens the whole card,
@@ -5155,16 +4909,16 @@ ${animHalo}</script>
     });
     return n;
   }
-  // phases with a title; the current one as the widget counts it (WidgetWorkflow.currentPhase): the first with a running agent, else the
+  // phases with a title; the current one: the first with a running agent (several can run at once: run = how many), else the
   // number of closed phases; stop = the phase a run that ended badly stopped in (the first started and not closed one)
   function wfPhase(w) {
-    var phs = (Array.isArray(w.phases) ? w.phases : []).filter(function (p) { return p && typeof p.title === "string" && p.title; }), cur = -1, closed = 0, stop = -1;
-    phs.forEach(function (p, i) { if (cur < 0 && p.running > 0) cur = i; if (p.total > 0 && p.done >= p.total) closed++; else if (stop < 0 && p.total > 0) stop = i; });
-    return { phs: phs, cur: cur, n: phs.length, idx: cur >= 0 ? cur + 1 : closed, stop: stop };
+    var phs = (Array.isArray(w.phases) ? w.phases : []).filter(function (p) { return p && typeof p.title === "string" && p.title; }), cur = -1, closed = 0, stop = -1, run = 0;
+    phs.forEach(function (p, i) { if (p.running > 0) { run++; if (cur < 0) cur = i; } if (p.total > 0 && p.done >= p.total) closed++; else if (stop < 0 && p.total > 0) stop = i; });
+    return { phs: phs, cur: cur, run: run, n: phs.length, idx: cur >= 0 ? cur + 1 : closed, stop: stop };
   }
   function wfFrac(P) {
     var closed = 0, part = 0;
-    P.phs.forEach(function (p, i) { if (p.total > 0 && p.done >= p.total) closed++; else if (i === P.cur && p.total > 0) part = Math.max(0, Math.min(1, p.done / p.total)); });
+    P.phs.forEach(function (p) { if (p.total > 0 && p.done >= p.total) closed++; else if (p.running > 0 && p.total > 0) part += Math.max(0, Math.min(1, p.done / p.total)); });
     return Math.min(1, (closed + part) / P.n);
   }
   function clipT(t, n) { t = String(t || ""); return t.length > n ? t.slice(0, n - 1) + "…" : t; }
@@ -5178,18 +4932,20 @@ ${animHalo}</script>
     if (el.className !== cls) el.className = cls;
     var t0 = fdStart(a), frac = 0, val = "", lab = "", ph = "", time = false, wstep = "", wmeta = "", P = null, dn = 0, tot = 0;
     if (W) {
-      // the number = the phase, as the widget at the notch shows it ("2/4"); the ring = the phases closed plus the current one's share,
-      // so it never runs back when the next phase starts its agents (the subagents counted together would: 4/5 → 6/9); no phases = subagents
+      // the number = finished of launched agents, as Claude Code and the widget at the notch show it ("0/3", WP-3.0-OBSERWACJA); the ring =
+      // the phases closed plus the share of those running, so it never runs back when the next phase starts its agents (the agents counted
+      // together would: 4/5 → 6/9); no phases = agents
       P = wfPhase(W); tot = Math.max(1, Math.floor(+W.total) || 0); dn = Math.max(0, Math.min(tot, Math.floor(+W.done) || 0));
       frac = P.n ? wfFrac(P) : dn / tot;
-      if (P.n) { val = P.idx + "/" + P.n; lab = P.n > 1 ? "phases" : "phase"; } else { val = dn + "/" + tot; lab = "agents"; }
+      val = dn + "/" + tot; lab = "agents";
       var from = Math.max(0, Math.min(P.cur < 0 ? 0 : P.cur - 1, P.n - 3));
       ph = P.phs.slice(from, from + 3).map(function (p, i) {
-        var done = p.total > 0 && p.done >= p.total, on = from + i === P.cur, tt = clipT(p.title, 16);
+        var done = p.total > 0 && p.done >= p.total, on = p.running > 0, tt = clipT(p.title, 16);
         return '<span class="' + (on ? "on" : done ? "ok" : "") + '">' + (done ? "<b>✓</b>" : "") + esc(tt) + (on ? " <em>" + p.done + "/" + p.total + "</em>" : "") + "</span>";
       }).join("");
       var cp = P.cur >= 0 ? P.phs[P.cur] : null, r0 = Array.isArray(W.running) && W.running[0] && typeof W.running[0].tool === "string" ? W.running[0].tool : "";
-      wstep = (cp ? '<span class="p">' + esc(clipT(cp.title, 24)) + "</span>" + esc(cp.done + "/" + cp.total + " agents") : esc(dn + "/" + tot + " agents")) + (r0 ? esc(" · " + r0) : "");
+      // the agents are counted above: here the phase (when just one runs) and what its first agent does
+      wstep = (cp && P.run === 1 ? '<span class="p">' + esc(clipT(cp.title, 24)) + "</span>" : "") + esc(r0 || "working…");
       wmeta = esc(clipT(W.name || "workflow", 32)) + " · " + dn + "/" + tot + " agents";
     } else if (tk) {
       frac = tk.done / tk.total; val = tk.done + "/" + tk.total; lab = "tasks";
@@ -5700,7 +5456,7 @@ ${animHalo}</script>
     revealClose(); closeSheet(); cfmClose();
     if (ambient) setAmbient(false);
     spwEl.classList.add("on"); stage.classList.add("spw");
-    renderSpawn();
+    renderSpawn(); medLook();
   }
   function spawnClose() {
     if (!spawnCur) return;
@@ -5709,7 +5465,7 @@ ${animHalo}</script>
     if (dtake && dtake.which === "task") demoTakeEnd();
     spawnCur = null;
     spwEl.classList.remove("on"); stage.classList.remove("spw");
-    perchPlace();
+    perchPlace(); medLook();
   }
   function spawnWhy(c) {
     var sp = spawnCaps(), p = projById(c.project), r = sp && sp.rate;
@@ -5835,12 +5591,12 @@ ${animHalo}</script>
     var fo = isFocus(), wn = !fo && !ambient && tab === "agents" ? watchedIds().length : 0;
     if (fo !== stage.classList.contains("focus") || (wn > 0) !== stage.classList.contains("watching") || (wn && $("ovfocus-t").textContent !== ovText(wn))) applyView();
   }
-  // the chip back to the dial: "Following" ("Following 3"); while a followed workflow runs, its phase as on the dial ("Following · 2/4")
+  // the chip back to the dial: "Following" ("Following 3"); while a followed workflow runs, its agents as on the dial ("Following · 0/3")
   function ovText(wn) {
-    var ids = watchedIds(), i, x, P;
+    var ids = watchedIds(), i, x;
     for (i = 0; i < ids.length; i++) {
       x = wfFocus(focusRow(ids[i]));
-      if (x && !x.end) { P = wfPhase(x.w); return "Following · " + (P.n ? P.idx + "/" + P.n : x.w.done + "/" + x.w.total); }
+      if (x && !x.end) return "Following · " + x.w.done + "/" + x.w.total;
     }
     return wn > 1 ? "Following " + wn : "Following";
   }
@@ -5861,7 +5617,7 @@ ${animHalo}</script>
     wmSwap();
     // the saver only starts over an empty field, so closing the write field and dropping the composer's focus loses nothing — and the
     // module's app hands the Mac keyboard back on blur (a hidden, focused field would keep it and type into the saver)
-    if (on) { writeClose(); try { $("m-in").blur(); } catch (err) {} }
+    if (on) { try { $("m-in").blur(); } catch (err) {} }
     applyView();
   }
   // the saver wakes to the home screen (k = "master": the hardware button wakes straight into the Master tab). The tab and the home flag are
@@ -5886,7 +5642,7 @@ ${animHalo}</script>
     if (phase === "up") { micUp(); return rec ? "rec" : "idle"; }
     // a decision is open: the button dictates its typed answer (a question or a plan note); a permission has no field
     if (askCur) {
-      if (!voiceOk()) { micDown = null; note(voiceWhy()); return "no-whisper"; }
+      if (!voiceOk()) { micDown = null; toast(voiceWhy()); return "no-whisper"; }
       if (!akBody.querySelector(".amic") || (rec && micFor !== "ask")) return "busy";
       micFor = "ask";
       micDown = { at: Date.now(), was: !!rec };
@@ -5895,11 +5651,10 @@ ${animHalo}</script>
     }
     // otherwise the button wakes the board into the Master tab first, with or without whisper (the note then explains why nothing records)
     if (ambient) wake("master"); else if (tab !== "master") setTab("master");
-    if (!voiceOk()) { micDown = null; note(voiceWhy()); return "no-whisper"; }
-    if (petActive() && !rec && (mbusy || !plannerOk())) { micDown = null; if (!mbusy) petErr(plannerDown()); return "busy"; }
+    if (petActive() && !rec) { micDown = null; return "idle"; }
+    if (!voiceOk()) { micDown = null; toast(voiceWhy()); return "no-whisper"; }
     if (rec && micFor === "ask") return "busy";
-    micFor = petActive() ? "pet" : "chat";
-    if (!rec) writeClose();
+    if (!rec) micFor = "chat";
     micDown = { at: Date.now(), was: !!rec };
     if (!rec) recStart();
     return "rec";
@@ -6812,8 +6567,7 @@ ${animHalo}</script>
     }
     if (path === "/api/settings") { Object.keys(b).forEach(function (k) { demo.settings[k] = k === "list" ? Object.assign({}, demo.settings.list, b.list) : b[k]; }); return [200, { ok: true }]; }
     if (path === "/api/master") { demo.master = Object.assign({}, demo.master, b); return [200, { ok: true, master: demo.master }]; }
-    // the owl writes to the Superagent's session (WP-SUPERAGENT-CC §16.3); the demo's question is answered by POST /api/answer like /api/respond
-    if (path === "/api/superagent/session") return demoOwl(method, b, T);
+    // the demo's question is answered by POST /api/answer like /api/respond
     if (path === "/api/answer") {
       var B2 = agentById("demo:2"), r2 = hookReq(B2), q2 = r2 && r2.questions && r2.questions[0] && Array.isArray(r2.questions[0].options) ? r2.questions[0].options : [];
       if (demo.ans || !r2 || b.requestId !== r2.id || b.requestId !== demoReqId() || typeof b.option !== "number" || !q2[b.option]) return [409, { ok: false, error: "changed" }];
@@ -6863,19 +6617,6 @@ ${animHalo}</script>
       return [200, { undone: true }];
     }
     return [404, { ok: false }];
-  }
-  // the owl's message to the Superagent (WP-SUPERAGENT-CC §16.3): taken at once, the session's answer comes a moment later (GET)
-  function demoOwl(method, b, T) {
-    if (method === "GET") {
-      var r = demo.owl && Date.now() >= demo.owl.at ? demo.owl : null;
-      return [200, { ok: true, day: "", sid: null, live: true, state: "idle", mode: "default", lastReply: r ? r.text : null, lastReplyAt: r ? r.at : null, plus: null }];
-    }
-    var pl = LANG !== "en", rows = (data ? data.agents : []).filter(function (a) { return !a.empty && !a.closed; });
-    var fin = rows.filter(function (a) { return a.group === "done"; }), wait = rows.filter(function (a) { return a.group === "needs"; });
-    var text = pl ? "Dziś " + (fin.length ? fin.map(function (a) { return a.name; }).join(" i ") + " skończył pracę" : "nic się jeszcze nie skończyło") + (wait.length ? ", a " + wait[0].name + " czeka na Ciebie." : ".")
-      : "Today " + (fin.length ? fin.map(function (a) { return a.name; }).join(" and ") + " finished" : "nothing has finished yet") + (wait.length ? ", and " + wait[0].name + " is waiting for you." : ".");
-    demo.owl = { text: text, at: Date.now() + 2500 };
-    return [200, { ok: true, result: "sent", sid: "demo", day: "", target: "terminal", viaFile: false }, 600];
   }
   function demoPath(u) { return String(u).replace(/^[a-z]+:\/\/[^\/]*/i, "").split("?")[0]; }
   function demoPass(method, path) { return method === "GET" && (path === "/api/pets" || path.indexOf("/assets/pet/") === 0); }
@@ -6947,8 +6688,6 @@ ${animHalo}</script>
     closeSheet(); demoTakeEnd();
     if (rec) recDiscard();
     if (vpend) voiceCancel(vpend);
-    if (pex && !mbusy) petClear();
-    writeClose();
     $("m-in").value = "";
   }
   function demoStart(how) {
@@ -7055,7 +6794,7 @@ ${animHalo}</script>
   }
   // the sample take (no voice from the host, or &voice=script): the card's mic answers here before its own handler (capture) and the medallion
   // calls demoTakeStart itself (medTakeStart), so no take starts, nothing goes to the host and no microphone opens; the same hold / latch,
-  // caption and spinner, then the sample text through voiceText — into the card's field, the chat field or the pet, like a real transcript
+  // caption and spinner, then the sample text through voiceText — into the card's field or the chat field, like a real transcript
   var dtake = null;
   function demoScript() { return demo.on && (demo.voice === "script" || (moHost() && !voiceOk())); }
   function demoTakeStart(which) {

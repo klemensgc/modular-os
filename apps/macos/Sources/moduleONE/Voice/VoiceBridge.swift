@@ -157,8 +157,6 @@ final class VoiceBridge: BoardVoice {
   private var session = VoiceSession(now: { Touch.now() })
   private var diagnostics = VoiceDiagnostics()
   private var engine: VoiceEngine?
-  /// Galeria 1A: rodzaj silnika bieżącego nagrania (Look rozpoznaje z niego, czy będą wyniki częściowe).
-  var activeEngineKind: VoiceEngineKind? { engine?.kind }
   /// Numer silnika: wejścia od silnika wcześniejszego niż bieżący są pomijane.
   private var engineID = 0
   private var pending: Pending?

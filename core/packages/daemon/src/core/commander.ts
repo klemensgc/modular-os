@@ -1,4 +1,4 @@
-import { execFile, spawn, type ChildProcess, type ExecFileException } from "node:child_process";
+import { execFile, type ChildProcess, type ExecFileException } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
@@ -13,19 +13,7 @@ import { DISABLE_ALL_HOOKS } from "./judge";
 import type { PeerInfo } from "./peer-guard";
 import { defaultDockProfile, isVoiceBackend, type DockProfile, type Language, type VoiceBackend } from "../settings-store";
 import { GlaukaFiles, GlaukaFilesError, autopilotDirFor, type CallCategory } from "./glauka-files";
-import { AdvisorStore } from "./glauka-advisors";
-import { glaukaGalleryRoute, isGlaukaGalleryPath, glaukaPromptsRoute, isGlaukaPromptsPath, type GlaukaRouteResult } from "./glauka-routes";
-import { PromptCollection } from "./glauka-prompts";
-import { RecentPrompts, type RecentN, type LivePrompt } from "./glauka-recent";
-import { Vault } from "./glauka-vault";
-import { OnboardingLearn } from "./onboarding-learn";
-import { onboardingRoute, type OnboardingRouteResult } from "./onboarding-routes";
-import { dummyVaultModel, type VaultModelRequest } from "./glauka-vault-model";
-import { homedir } from "node:os";
-import { workDay, type JournalEntry } from "./journal";
-import type { JournalDayState } from "./journal-backfill";
 import { GlaukaModels, modelArgs, childEnv, runWithModel, type ClaudeRun, type ModelChoice, type ModelGroup } from "./glauka-model";
-import { workArchiveFor, type WorkEntry } from "./work-archive";
 import { CodexEngine, CodexEngineError } from "./codex-engine";
 
 // Reguły tekstu żyją w @mc/shared; re-eksport utrzymuje dotychczasowe importy z "./commander".
@@ -35,8 +23,8 @@ const PLAN_TTL = 5 * 60_000;
 const MAX_PLANS = 32;
 /** Akcje planu (K0-58): najwyżej tyle akcji i tyle identyfikatorów w jednym zamknięciu. */
 const MAX_ACTIONS = 8;
-/** Komunikat wyłączenia na ścieżce Glauki (Learn, vault; bez nazwy planera). */
-const GLAUKA_OFF = "Glauka is turned off.";
+/** Komunikat wyłączenia na ścieżce Glauki (bez nazwy planera). */
+const GLAUKA_OFF = "The owl is turned off.";
 const MAX_CLOSE_IDS = 64;
 /** Akcja superagenta wykonywana od razu po planie (K0-58): zamknięcie sesji (wiele id) albo obserwacja (id, on/off).
  *  Wysyłka tekstu do agentów (deliveries) zostaje osobnym krokiem z kliknięciem. */
@@ -77,12 +65,10 @@ export interface CommanderCapabilities {
   /** Profil głosu z `deps.profile()` (spec D5 v2 §8.5b, K0-13): `voice.backend` (kolejność silników wybiera
    *  aplikacja, K0-22) i język (`-l` whispera, język planera). Czytany przy każdym wywołaniu. */
   voice: { backend: VoiceBackend; language: Language };
-  /** Silnik modelu (planer, vault): Claude Code (`claude -p`) albo, bez niego, Codex (`codex exec`); brak pola = żaden. */
+  /** Silnik modelu (planer): Claude Code (`claude -p`) albo, bez niego, Codex (`codex exec`); brak pola = żaden. */
   engine?: "claude" | "codex";
-  /** Galeria i Learn (dziennik, doradcy, zbiór promptów, okno Recent, vault). WP-SUPERAGENT-CC §16.3 (2.10.0): rozmowa,
-   *  wątki, sugestie, `did`, warstwy persony, szkic i Look sowy przeszły do sesji dnia Superagenta, więc ich pól nie ma.
-   *  Brak = stary demon. */
-  glauka?: { v: 1; journal: "on" | "off"; gallery?: 1; advisors?: 1; prompts?: 1; recent?: 1; vault?: 1 };
+  /** Dziennik pracy (przełącznik). Brak = stary demon. */
+  glauka?: { v: 1; journal: "on" | "off" };
 }
 /** Zdolności, gdy planera nie ma (tryb embedded bez commandera); typowany odpowiednik domyślnych z dock-server.ts
  *  (`voice.backend: "off"` — bez planera nikt nie transkrybuje; spec D5 v2 §8.5b). */
@@ -96,7 +82,7 @@ export class CommanderError extends Error {
   constructor(public readonly status: number, message: string, public readonly reason?: string, public readonly limitS?: number) { super(message); }
 }
 /** Brak Claude Code i Codexa na tym Macu: jedno zdanie dla każdej trasy Glauki i przyczyna, po której aplikacja pokazuje stan. */
-export const NO_CLAUDE_TEXT = "Glauka needs Claude Code or Codex. Nothing was sent.";
+export const NO_CLAUDE_TEXT = "modularOS needs Claude Code or Codex. Nothing was sent.";
 /** Z6: twardy limit wywołań modelu (429). `message` = zdanie dla właściciela (trasa planu oddaje je w `error`). */
 export class CommanderLimitError extends CommanderError {
   readonly code = "calls-limit";
@@ -129,17 +115,12 @@ export interface CommanderPlanContext {
   /** Klient zamknął połączenie: wywołanie modelu jest przerywane. */
   signal?: AbortSignal;
 }
-/** Dziennik pracy dla Learn i vaultu (demon; brak = bez dziennika). */
+/** Dziennik pracy (demon; brak = bez dziennika). */
 export interface CommanderGlaukaDeps {
-  /** Wpisy dnia (okno Recent bierze z nich prompty z ostatnich 24 h). */
-  readDay(day: string): Promise<{ entries: JournalEntry[]; state: JournalDayState }>;
   journalOn(): boolean;
-  /** Strefa dnia roboczego (testy); brak = strefa Maca. */
-  timeZone?: string;
   /** Log klas. */
   log?(event: string, fields?: Record<string, string | number | boolean | null>): void;
-  /** GLAUKA-AUTOPILOT §7: katalog dziennika; obok niego `autopilot/` (galeria, zbiór promptów, vault, licznik wywołań).
-   *  Brak = bez galerii, Learn i licznika. */
+  /** GLAUKA-AUTOPILOT §7: katalog dziennika; obok niego `autopilot/` (licznik wywołań). Brak = bez licznika. */
   journalDir?: string;
 }
 interface StoredPlan { plan: CommanderPlan; sessions: Map<string, string | null> }
@@ -156,7 +137,7 @@ export interface CommanderOptions {
   mine?(rows: readonly DockAgent[]): MineView | null;
   /** Synthetic tests inject a planner and never start Claude or real terminals. */
   planner?: (input: CommanderPlannerInput) => Promise<unknown>;
-  /** Dziennik pracy i katalog galerii (Learn, vault, doradcy). */
+  /** Dziennik pracy i folder licznika wywołań. */
   glauka?: CommanderGlaukaDeps;
   now?: () => number;
   voice?: CommanderVoice;
@@ -164,12 +145,6 @@ export interface CommanderOptions {
    *  Wołany przy każdym `plan()` w trybie modelu i przy każdym `capabilities()` — zmiana z ustawień działa
    *  bez restartu. Brak (tryb embedded) = `defaultDockProfile()`: bez imienia, `pl`, `auto`. */
   profile?: () => DockProfile;
-  /** Agent Gallery 1B: katalog domowy dla reguł kontekstu doradcy (testy); brak = `os.homedir()`. */
-  galleryHome?: string;
-  /** Agent Gallery 2B: katalogi źródeł promptów (testy, piaskownica); brak = `<home>/.claude` i `$CODEX_HOME` albo `<home>/.codex`. */
-  promptSources?: { claudeDir: string; codexDir: string };
-  /** Agent Gallery 2B: model budowy vaultu (atrapa w testach; `"dummy"` = wbudowana atrapa bez sieci); pierwszeństwo przed `bin`. */
-  glaukaVaultModel?: ((req: VaultModelRequest) => Promise<unknown>) | "dummy";
   /** Model i wysiłek grup (ustawienia; czytanie kart, odpowiadający Multiplayera); brak = wartości domyślne w pamięci procesu. */
   models?: GlaukaModels;
   /** Binarka Codexa (getter; usługa rozwiązuje ją w tle). Bez Claude Code (`bin`) model Glauki idzie przez `codex exec`. */
@@ -326,101 +301,18 @@ export class Commander {
   /** Model i wysiłek grup (ustawienia + znacznik poziomu nieprzyjętego). */
   readonly models: GlaukaModels;
 
-  /** Folder autopilota (GLAUKA-AUTOPILOT §7: licznik wywołań, galeria); null = bez plików. Katalog powstaje przy pierwszym użyciu. */
+  /** Folder autopilota (licznik wywołań); null = bez plików. Katalog powstaje przy pierwszym użyciu. */
   private readonly files: GlaukaFiles | null;
-  /** Agent Gallery 1B: doradcy w plikach; null bez folderu autopilota. Doradca idzie do sesji dnia (§16.2). */
-  private readonly advisors: AdvisorStore | null;
-  /** Agent Gallery 2B: zbiór promptów, okno Recent, vault; null bez folderu autopilota. */
-  private readonly prompts: PromptCollection | null;
-  private readonly recent: RecentPrompts | null;
-  private readonly vault: Vault | null;
-  /** Onboarding 2 (plan §1, §3): krok Learn okna Set Up nad zbiorem i vaultem galerii; null bez folderu autopilota. */
-  private readonly onboarding: OnboardingLearn | null;
-
   constructor(private readonly options: CommanderOptions) {
     this.now = options.now ?? Date.now; this.voice = options.voice ?? new CommanderVoice();
     this.codex = options.codexEngine ?? new CodexEngine();
     this.models = options.models ?? new GlaukaModels();
     const jd = options.glauka?.journalDir;
-    this.files = jd ? new GlaukaFiles({ dir: autopilotDirFor(jd), rules: () => GLAUKA_RULES_RETIRED, now: () => this.now() }) : null;
-    this.advisors = this.files ? new AdvisorStore({ dir: this.files.dir, now: () => this.now(), ...(options.galleryHome ? { home: options.galleryHome } : {}) }) : null;
-    if (this.files && this.advisors) {
-      const home = options.galleryHome ?? homedir();
-      const src = options.promptSources ?? { claudeDir: join(home, ".claude"), codexDir: process.env.CODEX_HOME || join(home, ".codex") };
-      const store = this.advisors;
-      const log = options.glauka?.log;
-      this.prompts = new PromptCollection({ autopilotDir: this.files.dir, ...src, now: () => this.now(), ...(log ? { log } : {}),
-        // Domyślne po zgodzie: Glauka z oknem 50; usunięcie zbioru = Off.
-        onConsent: async (on) => { await store.list(); if (!on || (await store.readGallery()).recent === 0) await store.setRecent(on ? 50 : 0); } });
-      this.recent = new RecentPrompts({ collection: this.prompts, ...src, size: async () => (await store.readGallery()).recent as RecentN,
-        setSize: async (n) => { await store.setRecent(n); },
-        agentName: (sid) => { try { return this.options.listAgents().find((a) => a.sessionId === sid)?.name ?? null; } catch { return null; } },
-        live: () => this.livePrompts(), now: () => this.now(), ...(log ? { log } : {}) });
-      this.vault = new Vault({ autopilotDir: this.files.dir, collection: this.prompts, model: (req) => this.runVaultModel(req), now: () => this.now(), ...(log ? { log } : {}) });
-    } else { this.prompts = null; this.recent = null; this.vault = null; }
-    const files = this.files, advisors = this.advisors;
-    this.onboarding = files && advisors && this.prompts && this.vault ? new OnboardingLearn({ autopilotDir: files.dir, prompts: this.prompts, vault: this.vault,
-      advisors: async () => { const l = (await advisors.list()).advisors.filter((a) => a.id !== "glauka"); return { enabled: l.filter((a) => a.enabled).length, total: l.length }; },
-      claudeAvailable: () => !this.stopped && !!(options.glaukaVaultModel || options.bin),
-      engine: () => this.stopped ? null : options.glaukaVaultModel ? "claude" : this.engine(),
-      notesPaths: () => ({ vault: this.vault!.dir, prompts: this.prompts!.dir }),
-      now: () => this.now(), ...(options.glauka?.log ? { log: options.glauka.log } : {}) }) : null;
-    // Po starcie usługi: niedokończony odczyt albo budowa z onboardingu rusza dalej (bez zamiaru = nic).
-    if (this.onboarding) { const ob = this.onboarding; void Promise.resolve().then(() => this.stopped ? "none" : ob.resume()).catch(() => "none"); }
-  }
-  /** Magazyn doradców galerii (§16.2: plik doradcy dla sesji dnia) albo null bez folderu autopilota. */
-  advisorStore(): AdvisorStore | null { return this.advisors; }
-  /** Agent Gallery 1B: `/api/glauka/advisors` po peer guardzie serwera (§16.3: bez `/advisors/context` i `/advisor/ask`). */
-  async glaukaGallery(path: string, o: Record<string, unknown>): Promise<GlaukaRouteResult> {
-    if (!isGlaukaGalleryPath(path)) return { status: 404, body: { ok: false, error: "not-found" } };
-    if (!this.advisors) return { status: 501, body: { ok: false, error: "glauka-gallery-unavailable" } };
-    return glaukaGalleryRoute(this.advisors, o);
-  }
-  /** Agent Gallery 2B: `/api/glauka/prompts`, `/recent`, `/vault` po peer guardzie serwera. */
-  async glaukaPrompts(path: string, o: Record<string, unknown>): Promise<GlaukaRouteResult> {
-    if (!isGlaukaPromptsPath(path)) return { status: 404, body: { ok: false, error: "not-found" } };
-    if (!this.prompts || !this.recent || !this.vault) return { status: 501, body: { ok: false, error: "glauka-prompts-unavailable" } };
-    return glaukaPromptsRoute(this.prompts, this.recent, this.vault, path, o);
-  }
-  /** Onboarding 2: czy usługa obsługuje `POST /api/onboarding` (pole `onboarding: 1` w /api/capabilities). */
-  onboardingAvailable(): boolean { return !!this.onboarding; }
-  /** Onboarding 2: `POST /api/onboarding` po peer guardzie serwera (plan §1). */
-  async onboardingRoute(o: Record<string, unknown>): Promise<OnboardingRouteResult> {
-    if (!this.onboarding) return { status: 501, body: { ok: false, error: "onboarding-unavailable" } };
-    return onboardingRoute(this.onboarding, o);
-  }
-  /** Prompty z żywego dziennika (dziś i wczoraj) z nazwami agentów — dla okna Recent. */
-  private async livePrompts(): Promise<LivePrompt[]> {
-    const g = this.options.glauka;
-    if (!g) return [];
-    const now = this.now();
-    const out: LivePrompt[] = [];
-    for (const at of [now, now - 24 * 3600_000]) {
-      try {
-        const day = await g.readDay(workDay(at, g.timeZone));
-        for (const e of day.entries) if (e.kind === "prompt" && e.sid && now - e.at <= 24 * 3600_000) out.push({ at: e.at, sid: e.sid, agent: e.agent, project: e.project, text: e.text });
-      } catch { /* dziennik jest dodatkiem */ }
-    }
-    return out;
-  }
-  /** Model budowy vaultu: atrapa albo `claude -p` (limit 90 s) na wspólnym liczniku; limit = `{status:429}` (pauza budowy). */
-  private async runVaultModel(req: VaultModelRequest): Promise<unknown> {
-    const m = this.options.glaukaVaultModel;
-    if (m) {
-      try { await this.reserveCall(true, "vault"); } catch (e) { throw e instanceof CommanderLimitError ? { status: 429, text: e.text } : e; }
-      return m === "dummy" ? dummyVaultModel(req) : m(req);
-    }
-    return this.runClaudeJson(JSON.stringify(req.schema), req.system, req.input, 90_000, "The vault batch did not finish.", "glauka", "vault")
-      .catch((e) => { throw e instanceof CommanderLimitError ? { status: 429, text: e.text } : e; });
+    this.files = jd ? new GlaukaFiles({ dir: autopilotDirFor(jd), now: () => this.now() }) : null;
   }
   /** Folder autopilota albo null (stara usługa / tryb embedded). */
   glaukaFiles(): GlaukaFiles | null { return this.files; }
 
-  /** Wpisy archiwum pracy (`/api/glauka/work`; brief telefonu z kart ich nie używa). */
-  async workEntries(): Promise<WorkEntry[]> {
-    if (!this.files) return [];
-    return workArchiveFor(join(this.files.dir, "vault")).entries().catch(() => []);
-  }
   get cwd(): string | null { return this.tempDir; }
   capabilities(): CommanderCapabilities {
     const profile = this.profile();
@@ -430,9 +322,7 @@ export class Commander {
       directAvailable: !this.stopped, transcription: this.voice.available(), transcriptionWav: this.voice.availableWav(),
       maxMessageChars: COMMANDER_MAX_MESSAGE, maxTargets: MAX_TARGETS,
       voice: { backend: isVoiceBackend(profile.voice?.backend) ? profile.voice.backend : "auto", language: commanderLanguage(profile.language) },
-      ...(this.options.glauka ? { glauka: { v: 1 as const, journal: this.glaukaJournalOn() ? "on" as const : "off" as const,
-        ...(this.advisors ? { gallery: 1 as const, advisors: 1 as const } : {}),
-        ...(this.prompts ? { prompts: 1 as const, recent: 1 as const, vault: 1 as const } : {}) } } : {}) };
+      ...(this.options.glauka ? { glauka: { v: 1 as const, journal: this.glaukaJournalOn() ? "on" as const : "off" as const } } : {}) };
   }
   private glaukaJournalOn(): boolean { try { return this.options.glauka?.journalOn() === true; } catch { return false; } }
   /** Zbiór „moich” z gettera; wyjątek albo brak = null (dawny kontekst — plan nie pada przez model sprzątania). */
@@ -462,8 +352,7 @@ export class Commander {
     this.tempDir = null;
   }
 
-  /** WP-SUPERAGENT-CC §16.3: rozmowa z personą (`persona`) i przygotowanie nowego agenta (`spawnFor`) przeszły do sesji
-   *  dnia Superagenta; plan z takim polem = 410 `retired` bez wywołania modelu (trasa w `dock-server.ts` oddaje
+  /** Rozmowę z personą (`persona`) i przygotowanie nowego agenta (`spawnFor`) prowadzi superagent silnika; plan z takim polem = 410 `retired` bez wywołania modelu (trasa w `dock-server.ts` oddaje
    *  `{ok:false, error:"retired", field}`). Plan bez tych pól działa jak dotąd (czat strony tablicy poza trybem sowy). */
   async plan(raw: unknown, ctx: CommanderPlanContext = {}): Promise<CommanderPlan> {
     const retired = retiredPlanField(raw);
@@ -595,13 +484,13 @@ export class Commander {
   private async reserveCall(glauka: boolean, category: CallCategory = "talk"): Promise<void> {
     // Przegląd po szlifie (17.11) #6: bez plików Glauki nie ma licznika, więc wywołanie Glauki odmawia zamiast iść bez limitu.
     if (!this.files) {
-      if (glauka) throw new CommanderError(503, "Glauka cannot count her model calls right now. Nothing was sent.");
+      if (glauka) throw new CommanderError(503, "modularOS cannot count its model calls right now. Nothing was sent.");
       return;
     }
     try { await this.files.reserveCall({ category }); }
     catch (e) {
       if (e instanceof GlaukaFilesError && e.status === 429) {
-        throw new CommanderLimitError(glauka ? e.text ?? "Glauka reached her model call limit." : "The model call limit was reached. Try again later.", e.text ?? "", e.until ?? 0);
+        throw new CommanderLimitError(glauka ? e.text ?? "modularOS reached its model call limit." : "The model call limit was reached. Try again later.", e.text ?? "", e.until ?? 0);
       }
     }
   }
@@ -622,7 +511,7 @@ export class Commander {
     // Dawny planer (bez persony Glauki) zostaje przy sonnet bez wysiłku; Glauka bierze model rozmowy z ustawień.
     const r = await this.runModel((flags) => commanderArgs(schema, system, flags), JSON.stringify(input), timeoutMs, 512 * 1024, failMessage, glauka, category, signal,
       choice ?? (glauka ? this.models.choice("conversation") : null), "conversation");
-    if (!r.result || !("structured_output" in r.result)) throw new CommanderError(502, glauka ? "Glauka could not read the model's answer. Nothing was sent." : "The model's answer could not be read. Nothing was sent.");
+    if (!r.result || !("structured_output" in r.result)) throw new CommanderError(502, glauka ? "modularOS could not read the model's answer. Nothing was sent." : "The model's answer could not be read. Nothing was sent.");
     return { value: r.result.structured_output, used: r.used };
   }
 
@@ -651,9 +540,9 @@ export class Commander {
       if (cls === "stopped") throw off();
       if (cls === "timeout" && glauka) {
         const s = Math.round(timeoutMs / 1000);
-        throw new CommanderError(504, `Glauka got no answer from the model in ${s} s. Nothing was sent.`, "model-timeout", s);
+        throw new CommanderError(504, `modularOS got no answer from the model in ${s} s. Nothing was sent.`, "model-timeout", s);
       }
-      if (cls === "bad-output") throw new CommanderError(502, glauka ? "Glauka could not read the model's answer. Nothing was sent." : "The model's answer could not be read. Nothing was sent.");
+      if (cls === "bad-output") throw new CommanderError(502, glauka ? "modularOS could not read the model's answer. Nothing was sent." : "The model's answer could not be read. Nothing was sent.");
       throw new CommanderError(503, failMessage);
     }
   }
@@ -702,19 +591,13 @@ export class Commander {
 function modelError(error: ExecFileException, timeoutMs: number, failMessage: string, glauka: boolean): CommanderError {
   if (glauka && error.killed && error.signal === "SIGKILL") {
     const s = Math.round(timeoutMs / 1000);
-    return new CommanderError(504, `Glauka got no answer from the model in ${s} s. Nothing was sent.`, "model-timeout", s);
+    return new CommanderError(504, `modularOS got no answer from the model in ${s} s. Nothing was sent.`, "model-timeout", s);
   }
   return new CommanderError(503, failMessage);
 }
 
-/** WP-SUPERAGENT-CC §16.3: pole planu, które przeszło do sesji dnia Superagenta (`persona` przed `spawnFor`); null = brak. */
+/** Pole planu rozmowy z personą, której usługa już nie prowadzi (`persona` przed `spawnFor`); null = brak. */
 export function retiredPlanField(raw: unknown): "persona" | "spawnFor" | null {
   if (!object(raw)) return null;
   return raw.persona !== undefined ? "persona" : raw.spawnFor !== undefined ? "spawnFor" : null;
 }
-
-/** Warstwa 1 w `autopilot/rules/rules.en.md` (kopia do czytania, nadpisywana przy starcie). Od 2.10.0 sowa nie ma
- *  własnego promptu rozmowy: pytania idą do sesji dnia Superagenta, której zasady są w `~/modularOS-guide/CLAUDE.md`. */
-const GLAUKA_RULES_RETIRED = ["# Glauka · rules (layer 1)", "",
-  "Since modularOS 2.10 the owl has no prompt of its own: questions go to your Superagent session of the day.",
-  "Its rules are in ~/modularOS-guide/CLAUDE.md. This file is overwritten on start; editing it changes nothing.", ""].join("\n");

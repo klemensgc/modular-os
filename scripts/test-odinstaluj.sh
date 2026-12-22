@@ -4,7 +4,7 @@
 # MO_KOPIE w katalogu tymczasowym. Sprawdza, że wszystko, co skrypt pokazuje człowiekowi, jest po angielsku (atrapa
 # demona w trybie tekstowym mówi po polsku, jak prawdziwy dockd, więc przeciek tekstu demona = FAIL), że zapis idzie
 # z --expect z podglądu, że odmowa demona zostawia aplikację na miejscu, a aplikacja ląduje w kopii, i że na końcu
-# stoi lista tego, czego skrypt nie rusza (pęk kluczy, tailscale serve, pary Multiplayera), z poleceniami, oraz że
+# stoi lista tego, czego skrypt nie rusza (pęk kluczy, tailscale serve, pary Maców), z poleceniami, oraz że
 # pliki raportów (~/.modular-context/telemetry/) znikają zawsze, a skrypt mówi o tym na ekranie.
 #
 # Użycie: scripts/test-odinstaluj.sh        Kod wyjścia: 0 = wszystko zielone, 1 = co najmniej jeden błąd.
@@ -59,7 +59,7 @@ if (a[0] === "agent-link" && a[1] === "uninstall" && json) {
   const lt = fs.existsSync(path.join(__dirname, "link")) ? fs.readFileSync(path.join(__dirname, "link"), "utf8").trim() : "nic";
   const lb = { schema: 1, command: "uninstall", dryRun: false, expect: null, backups: [], warnings: [] };
   // `jeden` / `oba`: plik (pliki) zmienione przez osobę zostają z ostrzeżeniem `edited` (ścieżki w HOME testu).
-  const cmd = path.join(process.env.HOME, ".local/bin/modularos"), note = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME, ".claude"), "skills/modularos/SKILL.md");
+  const cmd = path.join(process.env.HOME, ".local/bin/modularos-app"), note = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME, ".claude"), "skills/modularos/SKILL.md");
   const ed = (p) => ({ code: "edited", path: p, message: `${p} was changed by hand after modularOS added it, so it stays.` });
   if (lt === "jeden") { process.stdout.write(JSON.stringify({ ...lb, result: "uninstalled", exitCode: 0, warnings: [ed(note)],
     files: [{ target: "command", path: cmd, status: "delete" }, { target: "note", path: note, status: "absent" }] })); process.exit(0); }
@@ -197,21 +197,30 @@ O="$TMP/c13/out.txt"
 angielski "zgoda zostaje: po angielsku" "$O"
 nie_ma "zgoda zostaje: bez „were cleared”" "were cleared" "$O"
 ma "zgoda zostaje: polecenie ręczne" "defaults delete com.receptionos.moduleone readyApp.setupAccepted" "$O"
-ma "zgoda zostaje: zdanie na końcu" "the service consent is still in the app's settings" "$O"
+ma "zgoda zostaje: zdanie na końcu" "the choice about the source build is still in the app's settings" "$O"
 [ $KOD13 = 5 ] && ok_ "zgoda zostaje: kod 5" || fail_ "zgoda zostaje: kod $KOD13"
 /usr/libexec/PlistBuddy -c "Print :readyApp.setupAccepted" "$TMP/c13/home/Library/Preferences/com.receptionos.moduleone.plist" >/dev/null 2>&1 \
   && ok_ "zgoda zostaje: atrapa naprawdę zostawiła klucz" || fail_ "zgoda zostaje: klucz zniknął (atrapa nie blokuje)"
 gotowa_c13 c13b
 HOME="$TMP/c13b/home" MO_CODESIGN=/usr/bin/false MO_KOPIE="$TMP/c13b/home/kopie" TMPDIR="$TMP/c13b/" MO_APPS_DIRS="$TMP/c13b/home/Applications" \
   /bin/bash "$ROOT/scripts/odinstaluj.sh" --cel "$TMP/c13b/home/Applications" --bez-hookow --tak > "$TMP/c13b/out.txt" 2>&1; KOD13=$?
-ma "zgoda usunięta: zdanie" "were cleared" "$TMP/c13b/out.txt"
+ma "zgoda usunięta: zdanie" "was cleared" "$TMP/c13b/out.txt"
 [ $KOD13 = 0 ] && ok_ "zgoda usunięta: kod 0" || fail_ "zgoda usunięta: kod $KOD13"
 
-# 3b. Polecenie `modularos` i notka dla Claude.
+# 3b. Polecenie `modularos-app` (przed 3.0 `modularos`) i notka dla Claude.
 # Treść jak z `dockd agent-link install`: skrypt = szablon shim.sh z pierwszym kandydatem, notka = NOTE_TEXT, a obok
-# wcześniejsza treść NOTE_TEXT_V1 (osoba, która ma notkę sprzed aktualizacji). Kopie dosłowne; te same treści są
+# wcześniejsze treści NOTE_TEXT_V2 i V1 (osoba, która ma notkę sprzed aktualizacji). Kopie dosłowne; te same treści są
 # przypięte w agent-link.test.ts (tam też parytet funkcji odinstaluj.sh z texts.ts), więc zmiana notki wymaga obu.
 NOTKA_TEKST='---
+name: modularos
+description: Use when the person asks about modularOS (the app at the top of their Mac screen that shows their AI agents), how it is set up, or to change one of its settings.
+---
+<!-- installed by modularOS Connect -->
+Run `modularos-app guide` as a single command, alone, and follow what it prints.
+Do not rely on what you remember about modularOS; it changes between versions.
+Only if the shell answers "command not found", run `~/.local/bin/modularos-app guide` as a new, separate command. Never join commands with `||` or `&&`.
+If that is not found either, the modularOS app is not installed on this Mac: tell the person and stop.'
+NOTKA_TEKST_V2='---
 name: modularos
 description: Use when the person asks about modularOS (the app at the top of their Mac screen that shows their AI agents), how it is set up, or to change one of its settings.
 ---
@@ -231,7 +240,7 @@ Do not rely on what you remember about modularOS; it changes between versions.
 If neither works, modularOS is not installed on this Mac: tell the person and stop.'
 znakowane() {  # $1 = HOME, $2 = katalog konfiguracji Claude: nasz skrypt, nasza notka, cudzy skrypt obok
   mkdir -p "$1/.local/bin" "$2/skills/modularos" "$2/skills/notes"
-  sed 's|^first="@@MODULAROS_APP@@"$|first="/Somewhere/moduleONE.app"|' "$ROOT/core/packages/shared/agent/shim.sh" > "$1/.local/bin/modularos"
+  sed 's|^first="@@MODULAROS_APP@@"$|first="/Somewhere/moduleONE.app"|' "$ROOT/core/packages/shared/agent/shim.sh" > "$1/.local/bin/modularos-app"
   printf '%s\n' "$NOTKA_TEKST" > "$2/skills/modularos/SKILL.md"
   printf -- '---\nname: notes\n---\nmine\n' > "$2/skills/notes/SKILL.md"
   printf '#!/bin/sh\necho mine\n' > "$1/.local/bin/other"
@@ -252,9 +261,9 @@ mkdir -p "$TMP/k1/home/cfg" "$TMP/k1/home/Library/Preferences"; znakowane "$TMP/
 CLAUDE_CONFIG_DIR="$TMP/k1/home/cfg" przebieg k1 ok --bez-hookow --tak
 O="$TMP/k1/out.txt"; H="$TMP/k1/home"
 [ "$(cat "$TMP/k1/kod")" = 0 ] && ok_ "bez hooków: kod 0" || { fail_ "bez hooków: kod $(cat "$TMP/k1/kod")"; sed 's/^/      | /' "$O"; }
-[ ! -e "$H/.local/bin/modularos" ] && [ ! -e "$H/cfg/skills/modularos" ] && ok_ "bez hooków: polecenie i notka zdjęte" || fail_ "bez hooków: polecenie albo notka zostały"
+[ ! -e "$H/.local/bin/modularos-app" ] && [ ! -e "$H/cfg/skills/modularos" ] && ok_ "bez hooków: polecenie i notka zdjęte" || fail_ "bez hooków: polecenie albo notka zostały"
 [ -f "$H/.local/bin/other" ] && [ -f "$H/cfg/skills/notes/SKILL.md" ] && ok_ "bez hooków: cudze pliki zostają" || fail_ "bez hooków: cudzy plik zniknął"
-ma "bez hooków: zdanie" "the modularos command and the note for Claude are gone" "$O"
+ma "bez hooków: zdanie" "the modularos-app command and the note for Claude are gone" "$O"
 WY=$(cat "$H"/kopie/moduleONE-uninstalled-*.app/Contents/Resources/daemon/wywolania 2>/dev/null)
 [ -z "$WY" ] && ok_ "bez hooków: demon nie wołany" || fail_ "bez hooków: wywołania demona: $WY"
 P1=$(/usr/libexec/PlistBuddy -c Print "$H/Library/Preferences/com.receptionos.moduleone.plist" 2>/dev/null)
@@ -266,29 +275,46 @@ mkdir -p "$TMP/k7/home/cfg"; znakowane "$TMP/k7/home" "$TMP/k7/home/cfg"
 printf '%s\n' "$NOTKA_TEKST_V1" > "$TMP/k7/home/cfg/skills/modularos/SKILL.md"
 CLAUDE_CONFIG_DIR="$TMP/k7/home/cfg" przebieg k7 ok --bez-hookow --tak
 H="$TMP/k7/home"; O="$TMP/k7/out.txt"
-[ ! -e "$H/.local/bin/modularos" ] && [ ! -e "$H/cfg/skills/modularos" ] && ok_ "bez hooków, bez stanu: wcześniejsza notka zdjęta" \
+[ ! -e "$H/.local/bin/modularos-app" ] && [ ! -e "$H/cfg/skills/modularos" ] && ok_ "bez hooków, bez stanu: wcześniejsza notka zdjęta" \
   || { fail_ "bez hooków, bez stanu: wcześniejsza notka została"; sed 's/^/      | /' "$O"; }
-ma "bez hooków, wcześniejsza notka: zdanie" "the modularos command and the note for Claude are gone" "$O"
+ma "bez hooków, wcześniejsza notka: zdanie" "the modularos-app command and the note for Claude are gone" "$O"
 nie_ma "bez hooków, wcześniejsza notka: bez ostrzeżenia o zmianie" "was changed by hand" "$O"
+# Układ sprzed 3.0 (polecenie `modularos`, notka NOTE_TEXT_V2) znika; polecenie silnika pod tą samą nazwą zostaje.
+mkdir -p "$TMP/k9/home/cfg"; znakowane "$TMP/k9/home" "$TMP/k9/home/cfg"
+sed 's/modularos-app/modularos/g' "$TMP/k9/home/.local/bin/modularos-app" > "$TMP/k9/stare"; mv "$TMP/k9/stare" "$TMP/k9/home/.local/bin/modularos"
+rm "$TMP/k9/home/.local/bin/modularos-app"; printf '%s\n' "$NOTKA_TEKST_V2" > "$TMP/k9/home/cfg/skills/modularos/SKILL.md"
+CLAUDE_CONFIG_DIR="$TMP/k9/home/cfg" przebieg k9 ok --bez-hookow --tak
+H="$TMP/k9/home"; O="$TMP/k9/out.txt"
+[ ! -e "$H/.local/bin/modularos" ] && [ ! -e "$H/cfg/skills/modularos" ] && ok_ "bez hooków: polecenie i notka sprzed 3.0 zdjęte" \
+  || { fail_ "bez hooków: polecenie albo notka sprzed 3.0 zostały"; sed 's/^/      | /' "$O"; }
+nie_ma "bez hooków, bez silnika: bez wskazówki o silniku" "modularos uninstall" "$O"
+mkdir -p "$TMP/k10/home/cfg" "$TMP/k10/home/.local/share/modularos-engine"; znakowane "$TMP/k10/home" "$TMP/k10/home/cfg"
+printf '#!/bin/sh\n# modularos-engine\n' > "$TMP/k10/home/.local/bin/modularos"
+CLAUDE_CONFIG_DIR="$TMP/k10/home/cfg" przebieg k10 ok --bez-hookow --tak
+H="$TMP/k10/home"; O="$TMP/k10/out.txt"
+[ -f "$H/.local/bin/modularos" ] && [ ! -e "$H/.local/bin/modularos-app" ] && ok_ "bez hooków: polecenie silnika zostaje, polecenie aplikacji znika" \
+  || { fail_ "bez hooków: polecenie silnika albo aplikacji"; sed 's/^/      | /' "$O"; }
+ma "silnik zostaje: jak go usunąć" "       modularos uninstall" "$O"
+angielski "bez hooków, z silnikiem: po angielsku" "$O"
 # Plik ze znacznikiem, ale zmieniony przez osobę: bez stanu (treść inna niż szablon) i ze stanem (suma niezgodna) zostaje
 # ze zdaniem ze ścieżką; plik zgodny z sumą ze stanu znika, choć różni się od szablonu (starsza wersja).
 mkdir -p "$TMP/k4/home/cfg"; znakowane "$TMP/k4/home" "$TMP/k4/home/cfg"
-printf '# my own line\n' >> "$TMP/k4/home/.local/bin/modularos"; printf 'My own line.\n' >> "$TMP/k4/home/cfg/skills/modularos/SKILL.md"
+printf '# my own line\n' >> "$TMP/k4/home/.local/bin/modularos-app"; printf 'My own line.\n' >> "$TMP/k4/home/cfg/skills/modularos/SKILL.md"
 CLAUDE_CONFIG_DIR="$TMP/k4/home/cfg" przebieg k4 ok --bez-hookow --tak
 H="$TMP/k4/home"; O="$TMP/k4/out.txt"
-[ -f "$H/.local/bin/modularos" ] && [ -f "$H/cfg/skills/modularos/SKILL.md" ] && ok_ "bez hooków, bez stanu: zmienione pliki zostają" || fail_ "bez hooków, bez stanu: zmieniony plik usunięty"
-ma "bez hooków: zdanie o zmienionym skrypcie" "~/.local/bin/modularos was changed by hand after modularOS added it, so it stays." "$O"
+[ -f "$H/.local/bin/modularos-app" ] && [ -f "$H/cfg/skills/modularos/SKILL.md" ] && ok_ "bez hooków, bez stanu: zmienione pliki zostają" || fail_ "bez hooków, bez stanu: zmieniony plik usunięty"
+ma "bez hooków: zdanie o zmienionym skrypcie" "~/.local/bin/modularos-app was changed by hand after modularOS added it, so it stays." "$O"
 ma "bez hooków: zdanie o zmienionej notce" "~/cfg/skills/modularos/SKILL.md was changed by hand" "$O"
-nie_ma "bez hooków: ścieżka od ~, bez katalogu domowego" "$H/.local/bin/modularos was changed" "$O"
+nie_ma "bez hooków: ścieżka od ~, bez katalogu domowego" "$H/.local/bin/modularos-app was changed" "$O"
 nie_ma "bez hooków: bez „are gone”, gdy wszystko zostało" "are gone" "$O"
 angielski "bez hooków, zmienione: po angielsku" "$O"
 mkdir -p "$TMP/k5/home/cfg"; znakowane "$TMP/k5/home" "$TMP/k5/home/cfg"
-printf '# older text\n' >> "$TMP/k5/home/.local/bin/modularos"
-stan_linku "$TMP/k5/home" command "$TMP/k5/home/.local/bin/modularos" note "$TMP/k5/home/cfg/skills/modularos/SKILL.md"
+printf '# older text\n' >> "$TMP/k5/home/.local/bin/modularos-app"
+stan_linku "$TMP/k5/home" command "$TMP/k5/home/.local/bin/modularos-app" note "$TMP/k5/home/cfg/skills/modularos/SKILL.md"
 printf 'My own line.\n' >> "$TMP/k5/home/cfg/skills/modularos/SKILL.md"
 CLAUDE_CONFIG_DIR="$TMP/k5/home/cfg" przebieg k5 ok --bez-hookow --tak
 H="$TMP/k5/home"; O="$TMP/k5/out.txt"
-[ ! -e "$H/.local/bin/modularos" ] && ok_ "bez hooków, ze stanem: plik o sumie ze stanu zdjęty" || fail_ "bez hooków, ze stanem: plik o zgodnej sumie został"
+[ ! -e "$H/.local/bin/modularos-app" ] && ok_ "bez hooków, ze stanem: plik o sumie ze stanu zdjęty" || fail_ "bez hooków, ze stanem: plik o zgodnej sumie został"
 [ -f "$H/cfg/skills/modularos/SKILL.md" ] && ok_ "bez hooków, ze stanem: notka o innej sumie zostaje" || fail_ "bez hooków, ze stanem: zmieniona notka usunięta"
 ma "bez hooków, ze stanem: zdanie o notce" "~/cfg/skills/modularos/SKILL.md was changed by hand" "$O"
 # `name: modularos` tylko w treści, nie w nagłówku: to nie nasza notka. Stan ma sumę tego pliku, więc o wyniku
@@ -299,14 +325,14 @@ stan_linku "$TMP/k6/home" note "$TMP/k6/home/.claude/skills/modularos/SKILL.md"
 przebieg k6 ok --bez-hookow --tak
 [ -f "$TMP/k6/home/.claude/skills/modularos/SKILL.md" ] && ok_ "bez hooków: name: modularos poza nagłówkiem nie wystarcza" || fail_ "bez hooków: notka z name: modularos w treści usunięta"
 # Plik bez znacznika (cudzy) zostaje, a zdania „are gone” nie ma.
-mkdir -p "$TMP/k2/home/.local/bin"; printf '#!/bin/sh\necho someone else\n' > "$TMP/k2/home/.local/bin/modularos"
+mkdir -p "$TMP/k2/home/.local/bin"; printf '#!/bin/sh\necho someone else\n' > "$TMP/k2/home/.local/bin/modularos-app"
 przebieg k2 ok --bez-hookow --tak
-[ -f "$TMP/k2/home/.local/bin/modularos" ] && ok_ "bez hooków: cudzy modularos zostaje" || fail_ "bez hooków: cudzy modularos usunięty"
+[ -f "$TMP/k2/home/.local/bin/modularos-app" ] && ok_ "bez hooków: cudzy modularos zostaje" || fail_ "bez hooków: cudzy modularos usunięty"
 nie_ma "bez hooków: bez „are gone”, gdy nic nie zdjęto" "are gone" "$TMP/k2/out.txt"
 # Usługa nie zdjęła plików: ręczna wskazówka z prawdziwym katalogiem konfiguracji Claude.
 mkdir -p "$TMP/k3/home"
 CLAUDE_CONFIG_DIR="$TMP/k3/home/cfg" MO_LINK_TRYB=blad przebieg k3 ok --tak
-ma "błąd usługi: ręczna wskazówka z katalogiem konfiguracji" "Delete them by hand: $TMP/k3/home/.local/bin/modularos $TMP/k3/home/cfg/skills/modularos" "$TMP/k3/out.txt"
+ma "błąd usługi: ręczna wskazówka z katalogiem konfiguracji" "Delete them by hand: $TMP/k3/home/.local/bin/modularos-app $TMP/k3/home/cfg/skills/modularos" "$TMP/k3/out.txt"
 nie_ma "błąd usługi: bez „are gone”" "are gone" "$TMP/k3/out.txt"
 # Usługa zostawia plik zmieniony przez osobę (`warnings[]` z kodem `edited`): bez „are gone”, zdanie o zostawionym
 # pliku ze ścieżką od ~ i „Delete it by hand…”; przy jednym zostawionym zdanie mówi, który plik zniknął.
@@ -315,7 +341,7 @@ MO_LINK_TRYB=jeden przebieg k7 ok --tak
 O="$TMP/k7/out.txt"
 nie_ma "usługa, jeden plik został: bez „are gone”" "are gone" "$O"
 ma "usługa, jeden plik został: który został, od ~" "~/.claude/skills/modularos/SKILL.md was changed by hand after modularOS added it, so it stays. Delete it by hand if you do not need it." "$O"
-ma "usługa, jeden plik został: który zniknął" "the modularos command is gone" "$O"
+ma "usługa, jeden plik został: który zniknął" "the modularos-app command is gone" "$O"
 nie_ma "usługa, jeden plik został: notka nie „gone”" "the note for Claude is gone" "$O"
 nie_ma "usługa, jeden plik został: bez katalogu domowego" "$TMP/k7/home/.claude" "$O"
 angielski "usługa, jeden plik został: po angielsku" "$O"
@@ -324,17 +350,17 @@ MO_LINK_TRYB=oba przebieg k8 ok --tak
 O="$TMP/k8/out.txt"
 nie_ma "usługa, oba pliki zostały: bez „are gone”" "are gone" "$O"
 nie_ma "usługa, oba pliki zostały: bez „is gone”" "is gone" "$O"
-ma "usługa, oba pliki zostały: skrypt od ~" "~/.local/bin/modularos was changed by hand after modularOS added it, so it stays. Delete it by hand if you do not need it." "$O"
+ma "usługa, oba pliki zostały: skrypt od ~" "~/.local/bin/modularos-app was changed by hand after modularOS added it, so it stays. Delete it by hand if you do not need it." "$O"
 ma "usługa, oba pliki zostały: notka od ~" "~/.claude/skills/modularos/SKILL.md was changed by hand after modularOS added it, so it stays." "$O"
 
-# 4. Lista tego, czego skrypt nie rusza: pęk kluczy, tailscale serve :8443 i :443, pary Multiplayera, z poleceniami.
+# 4. Lista tego, czego skrypt nie rusza: pęk kluczy, tailscale serve :8443 i :443, pary Maców, z poleceniami.
 O="$TMP/t1/out.txt"
 ma "nie rusza: nagłówek listy" "Not touched by this script" "$O"
-ma "nie rusza: pary na drugim Macu" "Every Mac you paired with still lists this one" "$O"
+ma "nie rusza: pary na drugim Macu" "Each Mac you paired with still lists this one" "$O"
 ma "nie rusza: serve :8443" "serve --https=8443 off" "$O"
 ma "nie rusza: serve :443" "serve --https=443 off" "$O"
 ma "nie rusza: najpierw serve status" "serve status" "$O"
-ma "nie rusza: klucz Multiplayera" "security delete-generic-password -s com.receptionos.moduleone.multiplayer" "$O"
+ma "nie rusza: klucz Other Macs" "security delete-generic-password -s com.receptionos.moduleone.multiplayer" "$O"
 ma "nie rusza: dostęp z telefonu" "security delete-generic-password -s com.receptionos.moduleone.remote" "$O"
 ma "nie rusza: klucze API" "security delete-generic-password -s com.receptionos.modularos.keys" "$O"
 ma "nie rusza: sejf" "security delete-generic-password -s com.receptionos.moduleone.secrets" "$O"
@@ -406,7 +432,7 @@ O="$TMP/g1/out.txt"
 P1=$(/usr/libexec/PlistBuddy -c Print "$PL" 2>/dev/null)
 if ! grep -q 'readyApp\|installedByGesture' <<<"$P1" && grep -q 'inny.klucz = zostaje' <<<"$P1"; then ok_ "gotowa sama: zgoda, wybór i znacznik gestu usunięte z ustawień aplikacji, reszta zostaje"
 else fail_ "gotowa sama: ustawienia aplikacji po odinstalowaniu: $P1"; fi
-ma "gotowa sama: zdanie o zgodzie" "Set Up asks again" "$O"
+ma "gotowa sama: zdanie o wyborze źródeł" "the choice about the source build was cleared" "$O"
 [ "$(cat "$TMP/g1/kod")" = 0 ] && ok_ "gotowa sama: kod 0" || { fail_ "gotowa sama: kod $(cat "$TMP/g1/kod")"; sed 's/^/      | /' "$O"; }
 angielski "gotowa sama: po angielsku" "$O"
 ma "gotowa sama: hooki zdjęte przez demona" "hooks removed" "$O"
@@ -529,9 +555,9 @@ if [ -d "$ROOT/core/node_modules/esbuild" ]; then
     grep -q dock-hook "$H/.claude/settings.json" 2>/dev/null && fail_ "prawdziwy demon: hooki Claude zostały" || ok_ "prawdziwy demon: hooki Claude zdjęte"
     grep -q dock-hook "$RD/dotfiles-codex.json" && [ -L "$H/.codex/hooks.json" ] && ok_ "prawdziwy demon: plik Codexa i dowiązanie nietknięte" || fail_ "prawdziwy demon: plik Codexa zmieniony"
     [ ! -d "$A" ] && ok_ "prawdziwy demon: aplikacja w kopii (--tak)" || fail_ "prawdziwy demon: aplikacja została"
-    [ ! -e "$H/.local/bin/modularos" ] && [ ! -e "$H/.claude/skills/modularos" ] && ok_ "prawdziwy demon: polecenie i notka zdjęte" \
+    [ ! -e "$H/.local/bin/modularos-app" ] && [ ! -e "$H/.claude/skills/modularos" ] && ok_ "prawdziwy demon: polecenie i notka zdjęte" \
       || fail_ "prawdziwy demon: polecenie albo notka zostały"
-    ma "prawdziwy demon: zdanie o poleceniu" "the modularos command and the note for Claude are gone" "$O"
+    ma "prawdziwy demon: zdanie o poleceniu" "the modularos-app command and the note for Claude are gone" "$O"
     # --bez-hookow po prawdziwym `agent-link install`: plik bez zmian znika (po sumie ze stanu albo po szablonie bez
     # stanu), plik zmieniony przez osobę zostaje. Bez stanu = stan usługi w innym katalogu niż ~/.modular-context/dock.
     # Zwykła droga (z usługą) po prawdziwym `agent-link install` bez stanu, notka zmieniona przez osobę: skrypt znika,
@@ -543,11 +569,11 @@ if [ -d "$ROOT/core/node_modules/esbuild" ]; then
     env HOME="$H3" CLAUDE_CONFIG_DIR="$H3/.claude" MC_DOCK_DIR="$H3/.modular-context/dock" MC_DOCK_PORT=47899 MO_CODESIGN=/usr/bin/false MO_KOPIE="$H3/kopie" TMPDIR="$RD/" \
       /bin/bash "$ROOT/scripts/odinstaluj.sh" --cel "$H3/Applications" --tak > "$RD/out-usluga.txt" 2>&1
     O="$RD/out-usluga.txt"
-    [ ! -e "$H3/.local/bin/modularos" ] && [ -f "$H3/.claude/skills/modularos/SKILL.md" ] && ok_ "prawdziwy demon, z usługą, bez stanu: skrypt zniknął, zmieniona notka została" \
+    [ ! -e "$H3/.local/bin/modularos-app" ] && [ -f "$H3/.claude/skills/modularos/SKILL.md" ] && ok_ "prawdziwy demon, z usługą, bez stanu: skrypt zniknął, zmieniona notka została" \
       || { fail_ "prawdziwy demon, z usługą, bez stanu: pliki po odinstalowaniu"; sed 's/^/      | /' "$O"; }
     nie_ma "prawdziwy demon, z usługą, zmieniona notka: bez „are gone”" "are gone" "$O"
     ma "prawdziwy demon, z usługą, zmieniona notka: zdanie od ~" "~/.claude/skills/modularos/SKILL.md was changed by hand after modularOS added it, so it stays. Delete it by hand if you do not need it." "$O"
-    ma "prawdziwy demon, z usługą, zmieniona notka: skrypt zniknął" "the modularos command is gone" "$O"
+    ma "prawdziwy demon, z usługą, zmieniona notka: skrypt zniknął" "the modularos-app command is gone" "$O"
     for wariant in stan-notka bez-stanu bez-stanu-skrypt; do
       H2="$RD/h-$wariant"; mkdir -p "$H2/Applications" "$H2/.claude"
       zrob_aplikacje "$H2/Applications" ok; A2="$H2/Applications/moduleONE.app"
@@ -555,11 +581,11 @@ if [ -d "$ROOT/core/node_modules/esbuild" ]; then
       env HOME="$H2" CLAUDE_CONFIG_DIR="$H2/.claude" MC_DOCK_DIR="$DOCK2" "$NODE_SYS" "$RD/dockd.cjs" agent-link install --json --app "$A2" >> "$RD/przygotowanie.log" 2>&1
       case "$wariant" in
         stan-notka) printf 'My own line.\n' >> "$H2/.claude/skills/modularos/SKILL.md" ;;
-        bez-stanu-skrypt) printf '# my own line\n' >> "$H2/.local/bin/modularos" ;;
+        bez-stanu-skrypt) printf '# my own line\n' >> "$H2/.local/bin/modularos-app" ;;
       esac
       env HOME="$H2" CLAUDE_CONFIG_DIR="$H2/.claude" MO_CODESIGN=/usr/bin/false MO_KOPIE="$H2/kopie" TMPDIR="$RD/" \
         /bin/bash "$ROOT/scripts/odinstaluj.sh" --cel "$H2/Applications" --bez-hookow --tak > "$RD/out-$wariant.txt" 2>&1
-      SK=zniknal; [ -e "$H2/.local/bin/modularos" ] && SK=zostal
+      SK=zniknal; [ -e "$H2/.local/bin/modularos-app" ] && SK=zostal
       NT=zniknela; [ -e "$H2/.claude/skills/modularos/SKILL.md" ] && NT=zostala
       case "$wariant" in
         stan-notka) OCZ="zniknal zostala" ;;

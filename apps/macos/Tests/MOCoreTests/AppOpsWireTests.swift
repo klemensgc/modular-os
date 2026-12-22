@@ -27,15 +27,15 @@ import Testing
 
   @Test func doValueBezUndoDlaWartosciOsobistej() {
     let v = AppOpsWire.doValue(.applied, results: [
-      (key: .ownerName, result: .applied, undo: "modularos set owner.name=Nora"),
-      (key: .notchSound, result: .applied, undo: "modularos set notch.sound=off"),
+      (key: .ownerName, result: .applied, undo: "modularos-app set owner.name=Nora"),
+      (key: .notchSound, result: .applied, undo: "modularos-app set notch.sound=off"),
     ])
     let rs = v["results"] as? [[String: Any]] ?? []
     #expect(rs.count == 2)
     #expect(rs.first?["key"] as? String == "owner.name")
     #expect(rs.first?["undo"] == nil)
     // Kontrola: zwykła wartość zachowuje undo.
-    #expect(rs.last?["undo"] as? String == "modularos set notch.sound=off")
+    #expect(rs.last?["undo"] as? String == "modularos-app set notch.sound=off")
   }
 
   @Test func wpisDziennikaBezWartosciOsobistej() {
@@ -77,9 +77,6 @@ import Testing
   }
 
   @Test func folderyNieSaZmianaOtherMacsJest() {
-    #expect(AgentOperations.spec(.sourcesFiles).kind == .status)
-    #expect(AgentOperations.spec(.sourcesFiles).opClass == .personOnly)
-    #expect(AgentOperations.spec(.sourcesFiles).show == "sources")
     // Other Macs to zwykły przełącznik bez pytania aplikacji: niczego nie otwiera na zewnątrz.
     #expect(AgentOperations.spec(.pluginsOtherMacs).kind == .set)
     #expect(AgentOperations.spec(.pluginsOtherMacs).opClass == .local)

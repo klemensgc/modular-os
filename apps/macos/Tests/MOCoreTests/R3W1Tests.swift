@@ -258,7 +258,7 @@ struct R3LeweSkrzydloTests {
   @Test func koniecPrzedWszystkim() {
     let r = compose(snap(workflowOn: "notes", focus: focusState(["t1", "t2", "t3"]), ends: [endEntry("wf_a")]))
     #expect(r.kind == .workflowEnd)
-    #expect(r.items.last == .endMark(id: "wf_a", hue: .green, label: "4/4", seen: false))
+    #expect(r.items.last == .endMark(id: "wf_a", hue: .green, label: "11/11", seen: false))
     // Najwyżej 3 przegranych: taby skupienia (3) wypełniają limit, workflow i przypięty odpadają.
     #expect(r.losers.count == WidgetLeftWing.maxLosers)
     #expect(r.losers.allSatisfy { if case .loser(_, .tab) = $0 { return true }; return false })
@@ -268,11 +268,11 @@ struct R3LeweSkrzydloTests {
     let r = compose(snap(ends: [endEntry("wf_ok", seen: true), endEntry("wf_bad", failed: true, seen: true)]))
     #expect(r.kind == .pinned)
     // WIDGET-R4: obejrzany koniec = ten sam znak „✓ x/x” (nie mała kropka), tylko najnowszy.
-    #expect(r.losers.isEmpty && r.items.first == .endMark(id: "wf_ok", hue: .green, label: "4/4", seen: true))
+    #expect(r.losers.isEmpty && r.items.first == .endMark(id: "wf_ok", hue: .green, label: "11/11", seen: true))
     #expect(!r.items.contains { if case let .endMark(id, _, _, _) = $0 { return id == "wf_bad" }; return false })
     // Bez nikogo przypiętego: sam znak obejrzanego (pet działa).
     let e = compose(snap(pinMain: false, ends: [endEntry("wf_ok", seen: true)]), petActive: true)
-    #expect(e.kind == .empty && e.items == [.endMark(id: "wf_ok", hue: .green, label: "4/4", seen: true)])
+    #expect(e.kind == .empty && e.items == [.endMark(id: "wf_ok", hue: .green, label: "11/11", seen: true)])
   }
 
   @Test func wszystkieKombinacje() {
@@ -296,15 +296,15 @@ struct R3LeweSkrzydloTests {
 struct R3KoniecTests {
   /// MINIMAL-A §4.7: linia końca zamiast karty-tarczy.
   @Test func zdanieLiniiKonca() {
-    #expect(WidgetWorkflowEnds.sentence(endEntry("wf"), timeZone: utc) == "Finished 13:59 · 4/4 phases · 11/11 agents")
+    #expect(WidgetWorkflowEnds.sentence(endEntry("wf"), timeZone: utc) == "Finished 13:59 · 11/11 agents")
     let l = WidgetLines.endLine(endEntry("wf"), timeZone: utc)
     #expect(l.name == "Wave 11" && l.hue == .green && l.action == .terminal("p:0:7") && l.kind == .end)
   }
 
   @Test func zdanieLiniiPorazki() {
     let e = endEntry("wf", failed: true)
-    #expect(WidgetWorkflowEnds.sentence(e, timeZone: utc) == "Failed 13:59 · 2/4 phases · 6/9 agents")
-    #expect(WidgetLines.endLine(e, timeZone: utc).hue == .red && e.ringFraction == 0.5 && e.bandLabel == "2/4")
+    #expect(WidgetWorkflowEnds.sentence(e, timeZone: utc) == "Failed 13:59 · 6/9 agents")
+    #expect(WidgetLines.endLine(e, timeZone: utc).hue == .red && e.ringFraction == 0.5 && e.bandLabel == "6/9")
   }
 
   @Test func pierwszaMigawkaBezKart() {

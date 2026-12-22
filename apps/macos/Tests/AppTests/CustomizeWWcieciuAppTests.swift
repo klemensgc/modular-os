@@ -64,7 +64,7 @@ struct CustomizeWWcieciuAppTests {
   @Test func wejscieIWyjsciePodmieniajaDane() throws {
     let (c, _) = try controller()
     #expect(c.viewState.presentation == .resting && c.viewState.body == nil, "przed trybem: zwinięte, prawdziwe")
-    let m = CustomizeNotchModel(mode: .full, store: c.layoutStore)
+    let m = CustomizeNotchModel(store: c.layoutStore)
     #expect(c.enterCustomize(m))
     #expect(c.customize === m && c.store.customize?.active == true)
     // Rozwinięte bez kursora, sesje przykładowe tą samą logiką co lista usługi, nic z prawdziwych.
@@ -83,7 +83,7 @@ struct CustomizeWWcieciuAppTests {
     #expect(ids(c) == ["a", "b", "c", "d", "e", "f"] && c.store.customize?.highlight == nil)
     // Od strony wcięcia: element wskazuje pytanie w panelu, wiersze nie skaczą.
     c.store.customize?.hover("m:a:dot", CustomizeMark.dot.link, 2, true)
-    #expect(m.state.on(.order, m.layout) && m.state.lit(.order, part: "needs", m.layout))
+    #expect(m.state.on(.order) && m.state.lit(.order, part: "needs"))
     #expect(ids(c) == ["a", "b", "c", "d", "e", "f"])
     // Prawdziwe dane płyną dalej w tle i nie wchodzą do wcięcia.
     c.received(snapshot(waiting: false))
@@ -98,7 +98,7 @@ struct CustomizeWWcieciuAppTests {
 
   @Test func klikWPrzykladoweWierszeNicNieRobi() throws {
     let (c, posts) = try controller()
-    let m = CustomizeNotchModel(mode: .full, store: c.layoutStore)
+    let m = CustomizeNotchModel(store: c.layoutStore)
     c.enterCustomize(m)
     let before = posts.paths
     let a = WidgetHostRoot.actions(c.makeActions(), store: c.store)
@@ -137,7 +137,7 @@ struct CustomizeWWcieciuAppTests {
 
   @Test func czekajacyLiczaSieINicNieOtwieraSieSamo() throws {
     let (c, _) = try controller()
-    let m = CustomizeNotchModel(mode: .full, store: c.layoutStore)
+    let m = CustomizeNotchModel(store: c.layoutStore)
     c.enterCustomize(m)
     #expect(m.waiting == 0 && CustomizeNotchCopy.waiting(m.waiting) == nil)
     // Prawdziwy agent zaczyna czekać na człowieka w czasie trybu: panel mówi o tym, wcięcie nic samo nie otwiera.
@@ -147,7 +147,7 @@ struct CustomizeWWcieciuAppTests {
     #expect(ids(c) == ["a", "b", "c", "d", "e", "f"])
     #expect(c.viewState.body?.lines?.open == nil)
     let panelHeight = m.panelSize.height
-    #expect(panelHeight == CustomizeNotchLayout.panelSize(mode: .full, visible: 0, waiting: true).height)
+    #expect(panelHeight == CustomizeNotchLayout.panelSize(visible: 0, waiting: true).height)
     // Po „Done” czekający jest w prawdziwym wcięciu (nic nie zginęło).
     c.exitCustomize()
     c.toggleKeepOpen()
@@ -170,7 +170,7 @@ struct CustomizeWWcieciuAppTests {
     clock += AppAskQueue.armMs + 100
     #expect(c.viewState.body?.lines?.open != nil, "karta na wcięciu")
     #expect(c.appAsks.queue.armed(nowMs: clock), "przed trybem karta stoi uzbrojona")
-    let m = CustomizeNotchModel(mode: .full, store: c.layoutStore)
+    let m = CustomizeNotchModel(store: c.layoutStore)
     c.enterCustomize(m)
     #expect(ids(c) == ["a", "b", "c", "d", "e", "f"] && c.viewState.body?.lines?.open == nil)
     #expect(m.waiting == 1 && CustomizeNotchCopy.waiting(m.waiting) != nil, "karta aplikacji liczy się do „need you”")
@@ -189,7 +189,7 @@ struct CustomizeWWcieciuAppTests {
     let (c, _) = try controller()
     c.showNoteText("Answer sent")
     #expect(c.machine.lineActive && c.autoLines.current != nil, "linia stoi przed trybem")
-    let m = CustomizeNotchModel(mode: .full, store: c.layoutStore)
+    let m = CustomizeNotchModel(store: c.layoutStore)
     c.enterCustomize(m)
     #expect(!c.machine.lineActive && c.autoLines.current == nil && c.autoLines.pending.count == 1)
     #expect(c.interaction.mode == .lines && ids(c) == ["a", "b", "c", "d", "e", "f"])
@@ -224,10 +224,9 @@ struct CustomizeWWcieciuAppTests {
       CustomizeNotchMode.store = .shared
     }
     #expect(!CustomizeNotchMode.showsPanel, "w testach panel nie powstaje")
-    // „Get started” i „What's new”: ten sam przycisk „Customize” → tryb w trybie onboarding.
-    HubController.openCustomize()
+    #expect(CustomizeNotchMode.show())
     let mode = try #require(CustomizeNotchMode.current)
-    #expect(mode.model.state.mode == .onboarding && c.customize === mode.model)
+    #expect(c.customize === mode.model)
     // Panel obok wcięcia: po prawej, góra na górze skorupy, nie wyżej niż pasek menu (bez Docka: ramka ekranu bez
     // paska menu, ekran testowy nie istnieje w AppKit).
     let placed = try #require(mode.placed)
@@ -235,50 +234,22 @@ struct CustomizeWWcieciuAppTests {
     #expect(placed.side == .right && visible.contains(placed.frame))
     #expect(placed.frame.maxY == visible.maxY && placed.frame.width == CustomizeNotchLayout.panelWidth)
     #expect(placed.frame.minX > 756, "na prawo od środka wcięcia")
-    // Menu sygnetu i Settings › Notch: ten sam tryb w trybie z menu (bez drugiego wejścia, bez okna).
-    #expect(CustomizeNotchMode.show(.full))
-    #expect(CustomizeNotchMode.current === mode && mode.model.state.mode == .full)
+    // Menu sygnetu i Settings › Notch: ten sam tryb (bez drugiego wejścia, bez okna).
+    #expect(CustomizeNotchMode.show())
+    #expect(CustomizeNotchMode.current === mode)
     #expect(started == 1, "widget testowy nie był uruchomiony: start na czas trybu, raz")
     // „Done” kończy tryb: prawdziwe wcięcie, bez panelu.
-    mode.model.primary()
+    mode.model.close()
     #expect(CustomizeNotchMode.current == nil && c.customize == nil && c.store.customize == nil)
     // Wszystkie wejścia wołają tryb, okna „customize” nie ma.
     #expect(!WindowKind.allCases.map(\.rawValue).contains("customize"))
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    for f in ["Sources/moduleONE/App/StatusMenu.swift", "Sources/moduleONE/Hub/HubController.swift",
-              "Sources/moduleONE/Settings/SettingsWindow.swift"] {
+    for f in ["Sources/moduleONE/App/StatusMenu.swift", "Sources/moduleONE/Settings/SettingsWindow.swift"] {
       let src = try String(contentsOf: root.appendingPathComponent(f), encoding: .utf8)
       #expect(src.contains("CustomizeNotchMode.show("), "\(f)")
       #expect(!src.contains("CustomizeNotchWindow"), "\(f)")
     }
     #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Sources/moduleONE/Customize/CustomizeNotchWindow.swift").path))
-  }
-
-  @Test func onboardingCzteryKrokiIDoneZapisujeOnboarded() throws {
-    let (c, _) = try controller()
-    let store = c.layoutStore
-    CustomizeNotchMode.widget = { c }
-    CustomizeNotchMode.store = store
-    CustomizeNotchMode.startWidget = { _ in }
-    CustomizeNotchMode.widgetWanted = { nil }
-    defer {
-      CustomizeNotchMode.end()
-      CustomizeNotchMode.widget = { .shared }
-      CustomizeNotchMode.store = .shared
-    }
-    #expect(CustomizeNotchMode.show(.onboarding))
-    let mode = try #require(CustomizeNotchMode.current)
-    let m = mode.model
-    #expect(m.state.mode.questions.count == 4 && !store.onboarded)
-    // Stałe podświetlenie bieżącego kroku we wcięciu (krok 1: kolumna logo).
-    #expect(c.store.customize?.highlight == .logo)
-    for _ in 0..<3 { m.primary() }
-    #expect(m.state.step == 3 && !store.onboarded && CustomizeNotchMode.isOn)
-    m.primary()
-    #expect(store.onboarded && m.state.finished && CustomizeNotchMode.isOn, "ekran końcowy w panelu")
-    #expect(store.value == .default, "cztery kliknięcia na domyślnych")
-    m.primary()
-    #expect(!CustomizeNotchMode.isOn && c.customize == nil)
   }
 
   @Test func zamkniecieIZnikniecieWcieciaKonczaTryb() throws {
@@ -293,19 +264,19 @@ struct CustomizeWWcieciuAppTests {
       CustomizeNotchMode.store = .shared
     }
     // „×” (ta sama akcja co „Done” w trybie z menu).
-    CustomizeNotchMode.show(.full)
+    CustomizeNotchMode.show()
     CustomizeNotchMode.current?.model.close()
     #expect(!CustomizeNotchMode.isOn && c.customize == nil)
     // Bez ekranu dla wcięcia tryb się nie włącza (i nie ma okna zapasowego).
     let bare = WidgetController()
     CustomizeNotchMode.widget = { bare }
-    #expect(!CustomizeNotchMode.show(.full) && !CustomizeNotchMode.isOn)
+    #expect(!CustomizeNotchMode.show() && !CustomizeNotchMode.isOn)
   }
 
   /// Panel z pytaniami nigdy nie bierze klawiatury ani nie aktywuje aplikacji (nieaktywujący, nie kluczowy, nie
   /// główny); tworzony, ale nie pokazywany.
   @Test func panelBezKlawiatury() {
-    let p = CustomizeNotchPanel(model: CustomizeNotchModel(mode: .full, store: NotchLayoutStore(storage: nil)))
+    let p = CustomizeNotchPanel(model: CustomizeNotchModel(store: NotchLayoutStore(storage: nil)))
     #expect(!p.canBecomeKey && !p.canBecomeMain && p.styleMask.contains(.nonactivatingPanel))
     #expect(p.level == NotchPanel.level && !p.isVisible)
   }

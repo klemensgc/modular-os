@@ -1,5 +1,5 @@
 /** Liczniki usługi do dziennego zdarzenia `heartbeat_daily`: błędy połykane w wybranych miejscach kodu i rzeczy
- *  częste (przebiegi sędziego, sesje agentów, wiadomości Glauki), które nie są osobnymi zdarzeniami.
+ *  częste (przebiegi sędziego, sesje agentów), które nie są osobnymi zdarzeniami.
  *
  *  Licznik to sama liczba pod stałym identyfikatorem z kodu. Miejsce wołające nie podaje niczego więcej (bez
  *  błędu, bez nazwy sesji), więc tą drogą nie wychodzi żadna treść. Stan żyje w pamięci procesu; dzienne zdarzenie
@@ -19,7 +19,7 @@ export const SWALLOWED_SITES = [
 export type SwallowedSite = typeof SWALLOWED_SITES[number];
 
 /** Liczniki rzeczy częstych; nazwy są polami `heartbeat_daily`. */
-export const USAGE_COUNTERS = ["sessions_claude", "sessions_codex", "questions_answered", "glauka_messages", "judge_runs", "judge_failures"] as const;
+export const USAGE_COUNTERS = ["sessions_claude", "sessions_codex", "questions_answered", "judge_runs", "judge_failures"] as const;
 export type UsageCounter = typeof USAGE_COUNTERS[number];
 
 const swallowed = new Map<SwallowedSite, number>();

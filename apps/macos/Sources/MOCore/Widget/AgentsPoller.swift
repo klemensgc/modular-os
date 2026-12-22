@@ -56,12 +56,10 @@ public enum AgentsPollFailure: Equatable, Sendable {
   }
 }
 
-/// Jeden odczyt JSON dla pasa, Glauki, People i głosu. Słownik Foundation nie opuszcza kolejki odczytu.
+/// Jeden odczyt JSON dla pasa, sowy i głosu. Słownik Foundation nie opuszcza kolejki odczytu.
 public struct AgentsPollSnapshot: Equatable, Sendable {
   public let agents: AgentsSnapshot
   public let pet: GlaukaPetSnapshot
-  public let runs: [MPRunLine]
-  public let session: SuperagentSessionView?
 }
 
 public final class AgentsPoller {
@@ -195,9 +193,7 @@ public final class AgentsPoller {
       guard body.count <= LocalHTTP.maxBody else { return .failure(.tooLarge) }
       guard let root = try? DaemonJSON.rootObject(body) else { return .failure(.badJSON) }
       return .success(AgentsPollSnapshot(agents: AgentsSnapshot.decode(root: root),
-                                         pet: GlaukaPetSnapshot.decode(root: root),
-                                         runs: MPRunLine.decode(root["mpRuns"]),
-                                         session: SuperagentSessionClient.view(root["superagentSession"])))
+                                         pet: GlaukaPetSnapshot.decode(root: root)))
     }
   }
 }

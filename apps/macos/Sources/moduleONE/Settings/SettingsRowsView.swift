@@ -1,208 +1,7 @@
-// Sekcja o zwykłych wierszach w kolumnie okna: zdania nad wierszami, wiersze 22 pt z wartością po prawej, pod nimi pomoc
-// wiersza z fokusem (przy wyborze opcje jako klikalne słowa, bieżąca pogrubiona) i zdania sekcji. Gdy kolumna się
-// przewija, pomoc (z jej zdaniem stanu, np. odmową zapisu) stoi tuż pod wierszem z fokusem, żeby wiersz i pomoc były
-// razem w polu widzenia; wiersz, którego `⌘↵` wymaga porównania słów (urządzenie w remote access), ma ją tam zawsze. Pole tekstu tylko w wierszu w edycji (Enter zapisuje, odmowa zostawia
-// wpis i zdanie odmowy, `esc` wraca). Jedyne wypełnienie to wiersz z fokusem; bez ramek i przełączników.
+// Wiersze okna Ustawień: sekcja z wierszami i kontrolkami, legenda klawiszy, pola z przyciskiem „Save”.
 import AppKit
 import MOCore
 import SwiftUI
-
-struct SettingsRowsView: View {
-  let model: SettingsRowsModel
-  let state: SettingsState
-  let actions: SettingsActions
-
-  private var focus: Int { state.focus(in: model.items).index }
-
-  @Environment(\.settingsScrolling) private var scrolling
-
-  /// Pomoc wiersza z fokusem tuż pod nim: przy przewijanej kolumnie i przy wierszu ze słowami do porównania przed `⌘↵`.
-  private var helpInline: Bool {
-    model.items.indices.contains(focus) && (scrolling || model.items[focus].trustWords != nil)
-  }
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      if !model.lead.isEmpty {
-        lines(model.lead).padding(.bottom, SurfaceTokens.partGap)
-      }
-      ForEach(Array(model.items.enumerated()), id: \.offset) { i, it in
-        if helpInline && i == focus {
-          VStack(alignment: .leading, spacing: 0) {
-            row(i, it, anchor: false)
-            help(it).padding(.bottom, SurfaceTokens.partGap)
-          }
-          .settingsFocus(true)
-        } else {
-          row(i, it, anchor: true)
-        }
-      }
-      if model.items.indices.contains(focus), !helpInline {
-        help(model.items[focus]).padding(.top, SurfaceTokens.partGap)
-      }
-      if !model.notes.isEmpty { lines(model.notes).padding(.top, SurfaceTokens.partGap) }
-    }
-  }
-
-  @ViewBuilder private func row(_ i: Int, _ it: SettingsItem, anchor: Bool) -> some View {
-    let focused = i == focus
-    if state.editing == it.id, it.commit != nil {
-      HStack(spacing: 0) {
-        Text(verbatim: "›").foregroundStyle(SurfaceUI.working).frame(width: SurfaceTokens.signColumn, alignment: .leading)
-        Text(verbatim: it.label).foregroundStyle(SurfaceUI.text).lineLimit(1).fixedSize()
-        Spacer(minLength: SurfaceTokens.dotToName)
-        SettingsInlineField(secret: { if case .secret = it.kind { return true }; return false }(),
-                            initial: { if case let .text(v) = it.kind { return v }; return "" }(),
-                            placeholder: it.placeholder,
-                            commit: { v in
-                              // Odmowa (np. adres bez https://) i niezapisanie: wiersz zostaje w edycji z wpisem
-                              // i zdaniem pod nim. Wynik po odpowiedzi usługi zamyka edycję dopiero po zapisie.
-                              var now: SettingsSaveResult?
-                              var answered = false
-                              it.commit?(v) { r in
-                                if !answered { now = r; return }
-                                if case .saved = r { actions.nav(.edit(nil)) }
-                              }
-                              answered = true
-                              switch now {
-                              case .saved?, .shownByRow?:
-                                actions.nav(.edit(nil))
-                                return true
-                              default: return false
-                              }
-                            })
-      }
-      .font(SurfaceUI.body())
-      .frame(height: SurfaceTokens.rowHeight)
-      .background(
-        RoundedRectangle(cornerRadius: WindowTokens.focusRadius, style: .continuous).fill(SurfaceUI.highlight)
-          .padding(.horizontal, -WindowTokens.focusOutset))
-      .settingsFocus(anchor)
-    } else {
-      SettingsRowView(label: it.label, value: state.recording == it.id ? "type a shortcut…" : it.value,
-                      valueTone: state.recording == it.id ? .copper : it.valueTone, focused: focused, enabled: it.enabled)
-        .settingsFocus(focused && anchor)
-        .contentShape(Rectangle())
-        .onTapGesture { if focused { it.tap(actions) } else { actions.nav(.focusRow(i, id: it.id)) } }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { it.tap(actions) }
-    }
-  }
-
-  private func lines(_ l: [AboutHelpLine]) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
-      ForEach(Array(l.enumerated()), id: \.offset) { _, h in
-        Text(verbatim: h.text).font(SurfaceUI.body()).foregroundStyle(MPSurface.color(h.tone))
-          .lineSpacing(SurfaceUI.bodyLineSpacing).fixedSize(horizontal: false, vertical: true)
-      }
-    }
-    .padding(.leading, SurfaceTokens.signColumn)
-    .frame(maxWidth: .infinity, alignment: .leading)
-  }
-
-  /// Pomoc wiersza z fokusem: opcje wyboru (klik wybiera), zdania wiersza i zdanie stanu (odmowa, wynik).
-  private func help(_ it: SettingsItem) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
-      if case let .choice(opts, sel) = it.kind {
-        HStack(spacing: 0) {
-          ForEach(Array(opts.enumerated()), id: \.offset) { i, o in
-            if i > 0 { Text(verbatim: " · ").foregroundStyle(SurfaceUI.muted) }
-            let current = o.id == sel
-            Text(verbatim: o.word)
-              .fontWeight(current && it.enabled ? .semibold : .regular)
-              .foregroundStyle(!it.enabled || !o.enabled ? SurfaceUI.muted : current ? SurfaceUI.text : SurfaceUI.value)
-              .contentShape(Rectangle())
-              .onTapGesture { if it.enabled && o.enabled { it.choose?(o.id) } }
-              .accessibilityAddTraits(current ? [.isButton, .isSelected] : .isButton)
-              .accessibilityAction { if it.enabled && o.enabled { it.choose?(o.id) } }
-          }
-        }
-        .font(SurfaceUI.body())
-        .lineLimit(1)
-        .frame(height: SurfaceTokens.bodyLeading)
-      }
-      ForEach(Array(it.help.enumerated()), id: \.offset) { _, h in
-        Text(verbatim: h.text).font(SurfaceUI.body()).foregroundStyle(MPSurface.color(h.tone))
-          .lineSpacing(SurfaceUI.bodyLineSpacing).fixedSize(horizontal: false, vertical: true)
-      }
-      if let n = state.note {
-        Text(verbatim: n).font(SurfaceUI.body()).foregroundStyle(SurfaceUI.waiting)
-          .lineSpacing(SurfaceUI.bodyLineSpacing).fixedSize(horizontal: false, vertical: true)
-      }
-    }
-    .padding(.leading, SurfaceTokens.signColumn)
-    .frame(maxWidth: .infinity, minHeight: 2 * SurfaceTokens.bodyLeading, alignment: .topLeading)
-  }
-
-  /// Linia klawiszy wiersza z fokusem; każda pozycja jest przyciskiem i robi to samo co klawisz.
-  static func keyLine(_ model: SettingsRowsModel, state: SettingsState, actions: SettingsActions) -> some View {
-    let (i, stale) = state.focus(in: model.items)
-    let it = model.items.indices.contains(i) ? model.items[i] : nil
-    let keys = it?.keys(editing: state.editing == it?.id, recording: state.recording == it?.id, stale: stale) ?? []
-    return SurfaceKeyLine(line: GlaukaKeyLine(keys), singleGap: true) { k in
-      guard let it else { return }
-      switch k.key {
-      case "↑↓":
-        let j = min(model.items.count - 1, i + 1)
-        actions.nav(.focusRow(j, id: model.items[j].id))
-      case "space": it.space(actions)
-      case "←→": it.step(1)
-      case "↵":
-        if state.editing == it.id { return }
-        it.enter(actions)
-      case "⌘↵": if !stale { it.runTrust() }
-      case "⌘⌫", "⌫":
-        guard !stale else { return }
-        it.remove?.run()
-        if state.recording == it.id { actions.nav(.record(nil)) }
-      case "⌘C": it.copy?.run()
-      default: break
-      }
-    }
-  }
-}
-
-/// Pole tekstu w wierszu w edycji: bez ramki, krojem treści, fokus od razu; Enter zapisuje, `esc` (okno) wraca bez
-/// zapisu. Pole klucza jest hasłowe i czyści się po zapisie (wartość nie trafia do stanu ani do dziennika).
-struct SettingsInlineField: View {
-  let secret: Bool
-  let initial: String
-  let placeholder: String
-  /// true = zapisano (pole się czyści); false = odmowa, wpis zostaje.
-  let commit: (String) -> Bool
-  @State private var draft = ""
-  @FocusState private var focused: Bool
-
-  var body: some View {
-    Group {
-      if secret {
-        SecureField("", text: $draft, prompt: Text(verbatim: placeholder).foregroundColor(SurfaceUI.muted))
-      } else {
-        TextField("", text: $draft, prompt: Text(verbatim: placeholder).foregroundColor(SurfaceUI.muted))
-      }
-    }
-    .textFieldStyle(.plain)
-    .font(SurfaceUI.body())
-    .foregroundStyle(SurfaceUI.text)
-    .multilineTextAlignment(.trailing)
-    .focused($focused)
-    .onSubmit {
-      let v = draft
-      // Klucz nigdy nie zostaje w polu; zwykły wpis zostaje przy odmowie zapisu.
-      if commit(v) || secret { draft = "" }
-    }
-    .onAppear {
-      draft = initial
-      focused = true
-      // W przewijanej kolumnie pole dostaje miejsce w oknie dopiero po przewinięciu do wiersza: fokus jeszcze raz
-      // w następnym obiegu pętli.
-      DispatchQueue.main.async { focused = true }
-    }
-  }
-}
-
-// MARK: okno klasyczne
 
 /// Sekcja o zwykłych wierszach w oknie klasycznym: zdania nad wierszami, wiersze rozdzielone linią (nazwa, opis zawsze
 /// widoczny, kontrolka i przyciski po prawej), zdania pod wierszami. Każda akcja wiersza ma przycisk; klawisze działają
@@ -233,6 +32,33 @@ struct SettingsClassicRows: View {
       }
     }
   }
+
+  /// Linia klawiszy wiersza z fokusem; każda pozycja jest przyciskiem i robi to samo co klawisz.
+  static func keyLine(_ model: SettingsRowsModel, state: SettingsState, actions: SettingsActions) -> some View {
+    let (i, stale) = state.focus(in: model.items)
+    let it = model.items.indices.contains(i) ? model.items[i] : nil
+    let keys = it?.keys(editing: state.editing == it?.id, recording: state.recording == it?.id, stale: stale) ?? []
+    return SurfaceKeyLine(line: GlaukaKeyLine(keys), singleGap: true) { k in
+      guard let it else { return }
+      switch k.key {
+      case "↑↓":
+        let j = min(model.items.count - 1, i + 1)
+        actions.nav(.focusRow(j, id: model.items[j].id))
+      case "space": it.space(actions)
+      case "←→": it.step(1)
+      case "↵":
+        if state.editing == it.id { return }
+        it.enter(actions)
+      case "⌘↵": if !stale { it.runTrust() }
+      case "⌘⌫", "⌫":
+        guard !stale else { return }
+        it.remove?.run()
+        if state.recording == it.id { actions.nav(.record(nil)) }
+      case "⌘C": it.copy?.run()
+      default: break
+      }
+    }
+  }
 }
 
 /// Jeden wiersz okna klasycznego.
@@ -252,7 +78,7 @@ struct SettingsClassicRow: View {
         Image(nsImage: owl).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
           .frame(width: WindowTokens.Classic.owl, height: WindowTokens.Classic.owl)
           .clipShape(Circle())
-          .accessibilityLabel("Glauka")
+          .accessibilityLabel("Owl")
       }
       VStack(alignment: .leading, spacing: 2) {
         HStack(spacing: 6) {
@@ -266,6 +92,7 @@ struct SettingsClassicRow: View {
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
         }
+        if let d = item.details, !d.isEmpty { ClassicDetails(text: d).padding(.top, 4) }
         if focused, let n = state.note {
           Text(verbatim: n).font(UI.help()).foregroundStyle(SurfaceUI.waiting).fixedSize(horizontal: false, vertical: true)
         }

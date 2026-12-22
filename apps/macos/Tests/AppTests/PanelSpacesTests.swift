@@ -6,7 +6,7 @@ import Testing
 
 @MainActor @Suite struct PanelSpacesTests {
   @Test func paneleMogaDolaczycDoObcegoPelnegoEkranu() {
-    let demo = CustomizeNotchModel(mode: .full, store: NotchLayoutStore(storage: nil))
+    let demo = CustomizeNotchModel(store: NotchLayoutStore(storage: nil))
     let panels: [NSPanel] = [NotchPanel(), RightSurfacePanel(root: EmptyView()), CustomizeNotchPanel(model: demo)]
     for p in panels {
       #expect(p.collectionBehavior.contains([.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary]))
@@ -21,14 +21,12 @@ import Testing
     for requested in [false, true] {
       #expect(!Cause.spaceChange.takeKeyboard(requested: requested))
       #expect(Cause.refresh.takeKeyboard(requested: requested) == requested)
-      #expect(Cause.openPeople.takeKeyboard(requested: requested))
     }
     #expect(Cause.spaceChange.raise(visible: true, active: false, covered: false))
     #expect(Cause.spaceChange.raise(visible: true, active: true, covered: true))
     #expect(Cause.spaceChange.raise(visible: false, active: true, covered: false))
     #expect(!Cause.spaceChange.raise(visible: true, active: true, covered: false))
     #expect(!Cause.refresh.raise(visible: true, active: false, covered: true))
-    #expect(Cause.openPeople.raise(visible: true, active: true, covered: false))
   }
 
   @Test func pokazListeDrugiRazJejNieZamyka() throws {
@@ -38,7 +36,7 @@ import Testing
     c.useGeometryForTests(try #require(NotchGeometry.virtual(screen: screen)))
     c.previewExpand()
     #expect(!c.keepOpen)
-    let demo = CustomizeNotchModel(mode: .full, store: NotchLayoutStore(storage: nil))
+    let demo = CustomizeNotchModel(store: NotchLayoutStore(storage: nil))
     demo.close = { [weak c] in c?.exitCustomize() }
     #expect(c.enterCustomize(demo))
     c.showAgentsFromMenu()

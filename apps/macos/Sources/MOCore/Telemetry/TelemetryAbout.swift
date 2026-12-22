@@ -1,11 +1,10 @@
 // Settings › About i informacja o raportach: teksty (jedno źródło w aplikacji), stan przełącznika z powodem
-// wyłączenia i wiersz informacji w „What's new”. Czyste funkcje bez AppKit; nic tu nie wysyła i niczego nie zapisuje
+// wyłączenia i warunek informacji. Czyste funkcje bez AppKit; nic tu nie wysyła i niczego nie zapisuje
 // (zapis „informacja pokazana” robi `TelemetryClient.acknowledgeNotice`).
 //
 // Zasady:
 //   · raporty są domyślnie włączone: w budowie, która zbiera, wychodzą od chwili, gdy informacja stanęła na ekranie
-//     (linia na pierwszym ekranie „Get started”, wiersz w „What's new” albo oba zdania w Settings › About), bez
-//     kliknięcia. Zapis „informacja pokazana” leży w pęku kluczy i w pliku stanu (`TelemetryDefault`);
+//     (oba zdania w Settings › About; do tego czasu prowadzi tam wiersz przy wcięciu), bez kliknięcia. Zapis „informacja pokazana” leży w pęku kluczy i w pliku stanu (`TelemetryDefault`);
 //   · każde źródło „wyłączone” wygrywa: wpis w pęku z `enabled:false`, `enabled:false` w pliku stanu, plik blokady,
 //     zmienna środowiskowa, wyłączenie widziane przez usługę. Pusty albo nieczytelny pęk sam niczego nie wyłącza;
 //   · budowa, która nie zbiera (pusty token, obcy kanał, piaskownica: usługa odpowiada `active:false`), mówi
@@ -46,16 +45,9 @@ public enum TelemetryCopy {
   public static let whatWeCollect = "what we collect"
   public static let whatWeCollectURL = "https://github.com/klemensgc/modular-os/blob/main/TELEMETRY.md"
 
-  /// Linia informacji na pierwszym ekranie „Get started” (jedno zdanie) i odnośnik do przełącznika.
-  public static let firstLine = "modularOS sends usage and error reports to its authors, never your prompts, code or file names."
-  public static var firstLineLink: String { "Turn off in " + AgentCopy.settingsPath(.about) }
-
-  /// Wiersz w „What's new”.
+  /// Wiersz przy wcięciu, dopóki nikt nie widział informacji; klik prowadzi do Settings › About, gdzie stoi przełącznik.
   public static let noticeTitle = "Usage and error reports"
-  public static var noticeText: String { s1 + " " + s2 }
-  public static let noticeButton = "Settings › About"
-  /// Nagłówek „What's new”, gdy instalację wykonał agent (bez informacji w instalatorze) i to jedyna pozycja.
-  public static let agentLead = "modularOS was set up by an agent, so it tells you this here, once."
+  public static let noticeText = "See what is sent"
 }
 
 /// Odpowiedź `GET /api/telemetry/status` po odczycie (tylko pola, których aplikacja używa; reszta odpada).
@@ -206,21 +198,7 @@ public enum TelemetryAbout {
   }
 }
 
-/// Wariant wiersza informacji: osoba aktualizująca albo instalacja bez informacji w instalatorze (agent, `--json`).
-public enum TelemetryNoticeVariant: String, Equatable, Sendable {
-  case update, agentInstall
-}
-
 public enum TelemetryNotice {
-  /// Znacznik w pamięci aplikacji: ta instalacja zaczęła się od pierwszego uruchomienia tej aplikacji.
-  public static let freshInstallKey = "telemetry.freshInstall"
-
-  public static func markFreshInstall(_ s: FlagStorage) { s.set(true, forKey: freshInstallKey) }
-
-  public static func variant(_ s: FlagStorage) -> TelemetryNoticeVariant {
-    (s.object(forKey: freshInstallKey) as? Bool) == true ? .agentInstall : .update
-  }
-
   /// Czy linia informacji ma stanąć: usługa potwierdziła, że budowa zbiera, nic nie wyłącza, a informacji nie
   /// pokazano w wymaganej wersji (ani w pęku, ani w pliku stanu). Także przy pustym i nieczytelnym pęku: człowiek
   /// dostaje informację z przełącznikiem pod ręką, zanim cokolwiek wyjdzie. Wyłączony przełącznik nie potrzebuje
@@ -229,33 +207,5 @@ public enum TelemetryNotice {
     guard i.status?.active == true, i.vaultReady, !i.lockFile, !i.fileOff, !i.vaultOff, i.envVar == nil,
           i.status?.envVar == nil, i.status?.offSeen != true else { return false }
     return !i.noticeSeen
-  }
-
-  /// Wiersz w „What's new” (przycisk prowadzi do Settings › About).
-  public static func item() -> WhatsNewItem {
-    WhatsNewItem(level: 0, title: TelemetryCopy.noticeTitle, text: TelemetryCopy.noticeText,
-                 action: HubButton(TelemetryCopy.noticeButton, .telemetrySettings))
-  }
-}
-
-/// Ekran z informacją o raportach („What's new”, pierwszy ekran „Get started”): zapis „informacja pokazana” powstaje
-/// w chwili, gdy wiersz stanął na ekranie, i tylko raz na jedno pokazanie (do wyjścia z ekranu).
-public struct TelemetryNoticeScreen: Equatable, Sendable {
-  public private(set) var onScreen = false
-
-  public init() {}
-
-  /// Ekran zbudowany z tym wariantem wiersza; nil = wiersza na ekranie nie ma. true = wiersz właśnie stanął:
-  /// zapisz „informacja pokazana” teraz (kolejne przebudowy tego samego ekranu dają false).
-  @discardableResult public mutating func shown(_ variant: TelemetryNoticeVariant?) -> Bool {
-    guard variant != nil, !onScreen else { return false }
-    onScreen = true
-    return true
-  }
-
-  /// Wyjście z ekranu: następne pokazanie wiersza znowu zapisze informację. true = wiersz stał.
-  @discardableResult public mutating func leave() -> Bool {
-    defer { onScreen = false }
-    return onScreen
   }
 }

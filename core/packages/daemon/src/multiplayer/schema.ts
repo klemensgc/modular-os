@@ -3,8 +3,8 @@
  *  characters (except \n and \t) and without bidirectional overrides that could disguise a card. */
 import { sanitizeJwkP256, type JwkP256 } from "../remote/state-schema";
 import {
-  ADDRESS_MAX, ATTACHMENT_MAX, ATTACHMENT_MEDIA_TYPES, CHAIN_DEPTH_MAX, DISPLAY_NAME_MAX, EXT_MP, EXT_OWN, EXT_SIG, FILENAME_MAX, ID_MAX, LINK_MAX, LINK_PREFIX,
-  LINK_TTL_MS, LOGIN_MAX, MP_PROTOCOL, MP_PROTOCOL_MAX, MP_PROTOCOL_MIN, OWN_TEXT_MAX, QUOTE_MAX, WIRE_FORMAT_SINCE,
+  ADDRESS_MAX, ATTACHMENT_MAX, ATTACHMENT_MEDIA_TYPES, CHAIN_DEPTH_MAX, DISPLAY_NAME_MAX, EXT_MP, EXT_OWN, EXT_SIG, FILENAME_MAX, ID_MAX,
+  LOGIN_MAX, MP_PROTOCOL, MP_PROTOCOL_MAX, MP_PROTOCOL_MIN, OWN_TEXT_MAX, QUOTE_MAX, WIRE_FORMAT_SINCE,
 } from "./constants";
 import { sanitizeExpectSeal, sanitizeOwnControlSeal, sanitizeOwnGrant, sanitizeSeal } from "./own-seal";
 import { sha256hex } from "./signature";
@@ -227,10 +227,8 @@ export interface PairBody { displayName: string; address: string; key: JwkP256; 
 
 /** A link secret: 32 random bytes in base64url. */
 export const LINK_SECRET_RE = /^[A-Za-z0-9_-]{43}$/;
-const KEY_ID_RE = /^[A-Za-z0-9_-]{43}$/;
-/** A link names only a Tailscale address, in the one form the app writes (`https://<host>.ts.net[:port]`, no 443). */
-const LINK_ADDRESS_RE = /^https:\/\/[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63})*\.ts\.net(?::[1-9][0-9]{0,4})?$/;
 
+const KEY_ID_RE = /^[A-Za-z0-9_-]{43}$/;
 const VERSION_RE = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}$/;
 /** Version of the other side's service (data only); anything else is dropped. */
 export function sanitizeVersion(v: unknown): string | null {
@@ -247,45 +245,6 @@ export function parsePairBody(body: unknown, opts: { sandbox?: boolean; link?: b
   const key = sanitizeJwkP256(body.key) ?? fail("key");
   const invite = typeof body.invite === "string" && INVITE_ID_RE.test(body.invite) ? body.invite : fail("invite");
   return { displayName, address, key, invite, version: sanitizeVersion(body.version), ...(typeof body.link === "string" ? { link: body.link } : {}) };
-}
-
-// ── Invite links ──
-
-/** What an invite link carries: the address, name and key id of the Mac that made it, its one-time secret and when
- *  it expires. Nothing else (no private key, no login). */
-export interface InviteLink { address: string; displayName: string; keyId: string; secret: string; expiresAt: number }
-
-/** The text of a link: `modularos://join#v1.` + base64url of `{"v":1,"a":…,"n":…,"k":…,"t":…,"e":…}`. */
-export function encodeInviteLink(l: InviteLink): string {
-  const json = JSON.stringify({ v: 1, a: l.address, n: l.displayName, k: l.keyId, t: l.secret, e: l.expiresAt });
-  return LINK_PREFIX + Buffer.from(json, "utf8").toString("base64url");
-}
-
-/** Reads a link pasted on the joining Mac. Refuses (SchemaError `link…`) anything but exactly that shape: another
- *  version, an address outside `*.ts.net`, a field too long, an extra field, control characters, a time already past
- *  `now` (`link.expired`) or too far ahead. The app's decoder (`MultiplayerInviteLink.swift`) refuses the same. */
-export function parseInviteLink(v: unknown, now: number): InviteLink {
-  if (typeof v !== "string" || v.length > LINK_MAX || !v.startsWith(LINK_PREFIX)) return fail("link");
-  const enc = v.slice(LINK_PREFIX.length);
-  if (!/^[A-Za-z0-9_-]{1,1000}$/.test(enc)) return fail("link");
-  let o: unknown;
-  try {
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(enc, "base64url"));
-    o = JSON.parse(text);
-  } catch { return fail("link"); }
-  if (!isObj(o) || Object.keys(o).length !== 6 || !onlyKeys(o, ["v", "a", "n", "k", "t", "e"])) return fail("link");
-  if (o.v !== 1) return fail("link.v");
-  const address = typeof o.a === "string" && LINK_ADDRESS_RE.test(o.a) && !o.a.endsWith(":443") && sanitizeAddress(o.a) === o.a ? o.a : fail("link.a");
-  const port = /:(\d+)$/.exec(address);
-  if (port && Number(port[1]) > 65535) return fail("link.a");
-  const displayName = typeof o.n === "string" && sanitizeDisplayName(o.n) === o.n ? o.n : fail("link.n");
-  const keyId = typeof o.k === "string" && KEY_ID_RE.test(o.k) ? o.k : fail("link.k");
-  const secret = typeof o.t === "string" && LINK_SECRET_RE.test(o.t) ? o.t : fail("link.t");
-  const expiresAt = typeof o.e === "number" && Number.isSafeInteger(o.e) && o.e > 0 ? o.e : fail("link.e");
-  if (expiresAt <= now) return fail("link.expired");
-  // A link is made for LINK_TTL_MS; one that claims much more was not made by this service (an hour of clock skew is allowed).
-  if (expiresAt > now + LINK_TTL_MS + 60 * 60 * 1000) return fail("link.e");
-  return { address, displayName, keyId, secret, expiresAt };
 }
 
 // ── Disk records (own files; light shape checks) ──
@@ -326,7 +285,6 @@ export function sanitizePeerRecord(v: unknown, opts: { sandbox?: boolean } = {})
     ...(typeof v.owedAcceptUntil === "number" && Number.isSafeInteger(v.owedAcceptUntil) ? { owedAcceptUntil: v.owedAcceptUntil } : {}),
     ...(typeof v.owedInviteUntil === "number" && Number.isSafeInteger(v.owedInviteUntil) ? { owedInviteUntil: v.owedInviteUntil } : {}),
     ...(v.viaLink === true ? { viaLink: true } : {}),
-    ...(v.linkKeyMismatch === true && v.state === "unconfirmed" ? { linkKeyMismatch: true } : {}),
     ...(protocolNumber(v.peerProtocol) !== null ? { peerProtocol: protocolNumber(v.peerProtocol)! } : {}),
     ...(protocolNumber(v.peerProtocolMin) !== null ? { peerProtocolMin: protocolNumber(v.peerProtocolMin)! } : {}),
     // The key a link named, sealed (checked against the installation key by the trust store); only on an invite out.
@@ -421,11 +379,12 @@ export function needsUpdate(p: Pick<PeerRecord, "key" | "state" | "peerProtocol"
 export function sanitizeConfig(v: unknown): MpConfig {
   const o = isObj(v) ? v : {};
   const seal = o.ownControl === true ? sanitizeOwnControlSeal(o.ownControlSeal) : null;
-  return { v: 1, acceptRequests: o.acceptRequests !== false, reviewAnswers: o.reviewAnswers === true, ownControl: o.ownControl === true,
+  return { v: 1, acceptRequests: o.acceptRequests !== false, ownControl: o.ownControl === true,
     ...(seal ? { ownControlSeal: seal } : {}),
     // Etap 6: the list "What my agent may read for others" (`agentProjects`, `agentProjectsSeal`) is gone; a file of an
     // older build that still has it is read without it (and written without it next time).
-    ...(o.agentV === 1 ? { agentV: 1 as const } : {}) };
+    ...(o.agentV === 1 ? { agentV: 1 as const } : {}),
+    ...(o.peopleRetired === true ? { peopleRetired: true as const } : {}), ...(o.entranceHeld === true ? { entranceHeld: true as const } : {}) };
 }
 
 
@@ -447,14 +406,6 @@ export function parseIdentity(body: Obj): TailscaleIdentityInput | null {
   return { via: "tailscale", tsLogin: sanitizeLogin(body.tsLogin) ?? fail("tsLogin") };
 }
 
-/** `peers/link`: empty, or `{ forLogin }` (a link for one Tailscale account: its pair request is accepted without a
- *  second click here). */
-export function parseLinkInput(body: unknown): { forLogin: string | null } {
-  if (!isObj(body) || !onlyKeys(body, ["forLogin"])) return fail("body");
-  if (body.forLogin === undefined) return { forLogin: null };
-  return { forLogin: sanitizeLogin(typeof body.forLogin === "string" ? body.forLogin.trim().toLowerCase() : null) ?? fail("forLogin") };
-}
-
 /** `peers/nearby`: addresses of Macs on the same network (at most NEARBY_MAX, each a peer address). */
 export function parseNearbyInput(body: unknown, opts: { sandbox?: boolean }, max: number): { addresses: string[] } {
   if (!isObj(body) || !onlyKeys(body, ["addresses"]) || !Array.isArray(body.addresses) || body.addresses.length > max) return fail("addresses");
@@ -470,23 +421,16 @@ export function parseNearbyInput(body: unknown, opts: { sandbox?: boolean }, max
 export const sameLogin = (a: string | null | undefined, b: string | null | undefined): boolean =>
   typeof a === "string" && typeof b === "string" && a.length > 0 && a.toLowerCase() === b.toLowerCase();
 
-/** `peers/join`: only the link text. */
-export function parseJoinInput(body: unknown): { link: string } {
-  if (!isObj(body) || !onlyKeys(body, ["link"]) || typeof body.link !== "string") return fail("body");
-  return { link: body.link };
-}
-
 export function parsePeerIdInput(body: unknown, extra: readonly string[] = []): { peerId: string } & Obj {
   if (!isObj(body) || !onlyKeys(body, ["peerId", ...extra])) return fail("body");
   if (typeof body.peerId !== "string" || !PEER_ID_RE.test(body.peerId)) return fail("peerId");
   return body as { peerId: string } & Obj;
 }
 
-export function parseSettingsInput(body: unknown): Partial<Pick<MpConfig, "acceptRequests" | "reviewAnswers" | "ownControl">> {
-  if (!isObj(body) || !onlyKeys(body, ["acceptRequests", "reviewAnswers", "ownControl"])) return fail("body");
-  const out: Partial<Pick<MpConfig, "acceptRequests" | "reviewAnswers" | "ownControl">> = {};
+export function parseSettingsInput(body: unknown): Partial<Pick<MpConfig, "acceptRequests" | "ownControl">> {
+  if (!isObj(body) || !onlyKeys(body, ["acceptRequests", "ownControl"])) return fail("body");
+  const out: Partial<Pick<MpConfig, "acceptRequests" | "ownControl">> = {};
   if (body.ownControl !== undefined) out.ownControl = typeof body.ownControl === "boolean" ? body.ownControl : fail("ownControl");
   if (body.acceptRequests !== undefined) out.acceptRequests = typeof body.acceptRequests === "boolean" ? body.acceptRequests : fail("acceptRequests");
-  if (body.reviewAnswers !== undefined) out.reviewAnswers = typeof body.reviewAnswers === "boolean" ? body.reviewAnswers : fail("reviewAnswers");
   return out;
 }

@@ -355,10 +355,10 @@ struct MacBandTests {
     var base = WidgetViewState.empty
     base.right = [.tab(id: "a", name: "A", hue: .green, dimmed: false)]
     base.rightWing = WidgetBandLayout.width(base.right)
-    #expect(base.withMacs([], person: nil, budget: 168) == base)
-    #expect(base.withMacs([], person: nora, budget: 168) == base.withPersonAsk(nora))
+    #expect(base.withPeers([], budget: 168) == base)
+    #expect(base.withPeers([], person: nora, budget: 168).rightWing == base.rightWing + WidgetLayout.dotGap + WidgetPersonAskLayout.width)
     let cells = [MacSignCell(peerId: pMini, label: "1", name: "mini"), MacSignCell(peerId: pStudio, label: "2", name: "studio")]
-    let s = base.withMacs(cells, person: nora, budget: 168)
+    let s = base.withPeers(cells, person: nora, budget: 168)
     guard case let .macs(w)? = s.right.last else { Issue.record("brak komórek"); return }
     #expect(w.cells.count == 3 && s.rightWing == base.rightWing + WidgetLayout.dotGap + 97)
     #expect(s.rightWing == WidgetBandLayout.width(s.right) && Array(s.right.prefix(1)) == base.right)

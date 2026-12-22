@@ -52,9 +52,6 @@ public enum WidgetBandItem: Equatable, Sendable {
   /// przygaszone „+N” mono 12 na zewnętrznym końcu strony śledzonych — tylu śledzonych
   /// terminali nie mieści się w dwóch rzędach (odróżnia się od „+N” odcinków położeniem: poza rzędami).
   case followMore(Int)
-  /// Pytanie od osoby czeka: głowa osoby 27 × 22 pt z bursztynowym krążkiem `?` (liczba przy kilku pytaniach), na
-  /// prawym końcu prawego skrzydła. Klik otwiera ekran pytania.
-  case personAsk(peerId: String, metal: String, count: Int, questionId: String)
   /// Znaki Twoich Maków (Multiplayer włączony): komórki 27 × 22 pt co 8 pt, znak stanu przy każdym Macu, głowa
   /// osoby z pytaniem na końcu i `+N`, gdy nie wszystko mieści się w budżecie (`MacWing`).
   case macs(MacWing)
@@ -80,7 +77,6 @@ public enum WidgetBandItem: Equatable, Sendable {
     case let .followRows(l, _): return WidgetFollowLayout.width(l)
     case let .endMark(_, _, label, _): return WidgetWorkflowEnds.markWidth(label: label)
     case let .followMore(n): return WidgetFollowLayout.textWidth("+\(n)")
-    case .personAsk: return WidgetPersonAskLayout.width
     case let .macs(w): return w.width
     case .plus: return WidgetPlusLayout.hit
     }
@@ -107,58 +103,36 @@ public extension WidgetViewState {
     return nil
   }
 
-  /// Znak pytania od osoby na prawym końcu prawego skrzydła: dokłada jedną komórkę, gdy pytanie czeka, nic więcej
-  /// w pasie nie zmienia (kolejność i szerokość reszty bez zmian).
-  func withPersonAsk(_ a: MultiplayerBandAsk?) -> WidgetViewState {
-    guard let a else { return self }
-    var s = self
-    let item = WidgetBandItem.personAsk(peerId: a.peerId, metal: a.metal, count: a.count, questionId: a.questionId)
-    s.rightWing += (s.right.isEmpty && !s.pinned ? 0 : WidgetLayout.dotGap) + item.width
-    s.right.append(item)
-    return s
-  }
-
   /// Etykieta pod pasem słowami przypinania: przedrostek „Following: ” z `WidgetWingLabel` staje się „Pinned: ”.
   static func pinnedWords(_ label: String) -> String {
     let old = "Following: "
     return label.hasPrefix(old) ? WidgetFollowCopy.following + ": " + label.dropFirst(old.count) : label
   }
 
-  /// Wejście kontrolera: prawy koniec prawego skrzydła to jedna grupa komórek `[znaki Twoich Maków…, sowa People]`
-  /// w budżecie szerokości (`MacWing.layout`, nadmiar w `+N`; sowa nie ustępuje miejsca znakom i stoi raz). Znaki
-  /// przychodzą tylko dla aktywnych par własnych Maków przy włączonym Multiplayerze i dodatku Other Macs (sterownik
-  /// `OwnBandDriver`); bez nich zostaje sama sowa albo nic, czyli pas jak bez Maków. Głowy osoby tu nie ma: pytania
-  /// osób liczy sowa (`owl.count`), więc `person` nie zmienia pasa.
-  func withPeers(_ macs: [MacSignCell], person _: MultiplayerBandAsk? = nil, owl: MacWingOwl? = nil,
-                 budget: CGFloat) -> WidgetViewState {
-    guard !macs.isEmpty else { return withOwl(owl) }
+  /// Wejście kontrolera: prawy koniec prawego skrzydła to jedna grupa komórek `[znaki Twoich Maków…, głowa osoby]`
+  /// w budżecie szerokości (`MacWing.layout`, nadmiar w `+N`; głowa osoby nie ustępuje miejsca znakom).
+  /// Znaki przychodzą tylko dla aktywnych par własnych Maków (sterownik `OwnBandDriver`), głowa osoby ze stanu silnika
+  /// (`EngineRows.mark`). Bez żadnej komórki pas zostaje bez zmian.
+  func withPeers(_ macs: [MacSignCell], person: MultiplayerBandAsk? = nil, budget: CGFloat) -> WidgetViewState {
+    let cells = macs.map(MacWingCell.mac) + (person.map { [.person($0)] } ?? [])
+    guard !cells.isEmpty else { return self }
     var s = self
-    let wing = MacWing.layout(macs.map(MacWingCell.mac) + (owl.map { [MacWingCell.owl($0)] } ?? []), budget: budget)
-    let item = WidgetBandItem.macs(wing)
+    let item = WidgetBandItem.macs(macs.isEmpty ? MacWing(cells: cells) : MacWing.layout(cells, budget: budget))
     s.rightWing += (s.right.isEmpty && !s.pinned ? 0 : WidgetLayout.dotGap) + item.width
     s.right.append(item)
     return s
   }
 
   /// To samo co `withPeers` po filtrze widoczności przy wcięciu (`NotchVisibility`): bez ukrytych Maków (reszta układa
-  /// się jak przy mniejszej liczbie Maków, `+N` przeliczone) i bez ukrytej sowy (także gdy coś czeka na decyzję).
-  func withPeers(_ macs: [MacSignCell], owl: MacWingOwl?, budget: CGFloat, visibility v: NotchVisibility) -> WidgetViewState {
-    withPeers(v.visibleMacs(macs), owl: v.owl(owl), budget: budget)
+  /// się jak przy mniejszej liczbie Maków, `+N` przeliczone).
+  func withPeers(_ macs: [MacSignCell], person: MultiplayerBandAsk? = nil, budget: CGFloat,
+                 visibility v: NotchVisibility) -> WidgetViewState {
+    withPeers(v.visibleMacs(macs), person: person, budget: budget)
   }
 
-  /// Sowa People na prawym końcu prawego skrzydła: jedna komórka, reszta pasa bez zmian.
-  func withOwl(_ owl: MacWingOwl?) -> WidgetViewState {
-    guard let owl else { return self }
-    var s = self
-    let item = WidgetBandItem.macs(MacWing(cells: [.owl(owl)]))
-    s.rightWing += (s.right.isEmpty && !s.pinned ? 0 : WidgetLayout.dotGap) + item.width
-    s.right.append(item)
-    return s
-  }
-
-  /// „+” (nowy agent) na ZEWNĘTRZNYM końcu strony kropek: po prawej za wszystkim (także za sową People), po lewej przed
+  /// „+” (nowy agent) na ZEWNĘTRZNYM końcu strony kropek: po prawej za wszystkim, po lewej przed
   /// wszystkim. Skrzydła są przyklejone do wcięcia od strony kamery, więc dołożenie elementu na zewnętrznym końcu nie
-  /// przesuwa kropek, przypiętego ani sowy People — rośnie tylko skorupa na zewnątrz. Miejsce jest zarezerwowane także
+  /// przesuwa kropek, ani przypiętego — rośnie tylko skorupa na zewnątrz. Miejsce jest zarezerwowane także
   /// w spoczynku (`visible` = false: pusto, bez kliknięć), więc pojawienie się znaku po najechaniu niczego nie przesuwa.
   func withPlus(_ on: Bool, visible: Bool) -> WidgetViewState {
     guard on else { return self }
@@ -171,18 +145,6 @@ public extension WidgetViewState {
       s.leftWing += (s.left.isEmpty ? 0 : WidgetLayout.dotGap) + WidgetPlusLayout.hit
       s.left.insert(.plus, at: 0)
     }
-    return s
-  }
-
-  /// Znaki Twoich Maków na prawym końcu prawego skrzydła, a za nimi głowa osoby z pytaniem: jedna grupa komórek
-  /// w budżecie szerokości (`MacWing.layout`). Bez Maków to samo co `withPersonAsk` (pas bez zmian).
-  func withMacs(_ macs: [MacSignCell], person: MultiplayerBandAsk?, budget: CGFloat) -> WidgetViewState {
-    guard !macs.isEmpty else { return withPersonAsk(person) }
-    var s = self
-    let wing = MacWing.layout(macs.map(MacWingCell.mac) + (person.map { [MacWingCell.person($0)] } ?? []), budget: budget)
-    let item = WidgetBandItem.macs(wing)
-    s.rightWing += (s.right.isEmpty && !s.pinned ? 0 : WidgetLayout.dotGap) + item.width
-    s.right.append(item)
     return s
   }
 }
@@ -220,7 +182,6 @@ public enum WidgetBandLayout {
       if case .followRows = i { return zone.height }
       if case .endMark = i { return WidgetWorkflowEnds.labelSize }
       if case .followMore = i { return WidgetFollowLayout.label }
-      if case .personAsk = i { return WidgetPersonAskLayout.height }
       if case .macs = i { return SurfaceTokens.macCell.height }
       if case .plus = i { return WidgetPlusLayout.hit }
       return i.width
@@ -299,24 +260,22 @@ public struct WidgetQuestion: Equatable, Sendable {
 public struct WidgetTrailing: Equatable, Sendable {
   /// „Open board” (tylko przypięty i tylko w trybie z tablicą testową, UX1 P1).
   public var openBoard = false
-  public var mic = false
   /// Głośnik: dźwięk alarmu zagrał w demonie (znaczek, nie przycisk).
   public var speaker = false
   /// „Show log” przy porażce w rozszerzeniu alarmu: agent i alarm do potwierdzenia.
   public var showLog: (agentId: String, alarmKey: String?)?
 
-  public init(openBoard: Bool = false, mic: Bool = false, speaker: Bool = false,
+  public init(openBoard: Bool = false, speaker: Bool = false,
               showLog: (agentId: String, alarmKey: String?)? = nil) {
     self.openBoard = openBoard
-    self.mic = mic
     self.speaker = speaker
     self.showLog = showLog
   }
 
-  public var isEmpty: Bool { !openBoard && !mic && !speaker && showLog == nil }
+  public var isEmpty: Bool { !openBoard && !speaker && showLog == nil }
 
   public static func == (l: WidgetTrailing, r: WidgetTrailing) -> Bool {
-    l.openBoard == r.openBoard && l.mic == r.mic && l.speaker == r.speaker
+    l.openBoard == r.openBoard && l.speaker == r.speaker
       && l.showLog?.agentId == r.showLog?.agentId && l.showLog?.alarmKey == r.showLog?.alarmKey
   }
 }
@@ -369,8 +328,6 @@ public enum WidgetLayout {
   public static let row: CGFloat = 28
   /// Wiersz nazw tabów (WIDGET2): jedna linia mono 12 pt.
   public static let tabsRow: CGFloat = 16
-  /// Wiersz z przyciskiem mikrofonu (32 pt).
-  public static let rowWithMic: CGFloat = 32
   /// Linia pytania przylega do tarczy (`margin-top:-4px`) i zaczyna się pod nazwą (`padding-left:58px`).
   public static let questionPull: CGFloat = 4
   public static let questionIndent: CGFloat = 58
@@ -378,7 +335,6 @@ public enum WidgetLayout {
   public static let dot: CGFloat = 7
   public static let dotGap: CGFloat = 7
   public static let medallion: CGFloat = 28
-  public static let mic: CGFloat = 32
   /// Pole kliknięcia kropki alarmu (kropka ma 7 pt; makieta nie rysuje pola, palec/kursor potrzebuje więcej).
   public static let alarmHit: CGFloat = 22
   /// Kropka kolejnego przypiętego (R2, D5) i przegranego (R3 S2). WIDGET-R4: jedna wielkość kropek w całym pasie — było 4 pt.
@@ -393,7 +349,7 @@ public enum WidgetLayout {
     if b.question != nil { rows.append(row - questionPull) }
     if b.divider { rows.append(divider) }
     if b.waiting != nil { rows.append(row) }
-    if b.hasGlaukaRow { rows.append(b.trailing.mic ? rowWithMic : row) }
+    if b.hasGlaukaRow { rows.append(row) }
     guard !rows.isEmpty else { return 0 }
     let top = b.head != nil ? padTop : padTopNoHead
     return top + rows.reduce(0, +) + gap * CGFloat(rows.count - 1) + padBottom
@@ -475,12 +431,11 @@ public struct WidgetViewState: Equatable, Sendable {
 
   /// - Parameters:
   ///   - reason: powód rozwinięcia z maszyny (nil = spoczynek).
-  ///   - micAvailable: mikrofon do Glauki ma sens (planer komendanta dostępny, most głosu jest).
   ///   - pulse: licznik akcji obserwowanego (iskra linii postępu, ANIM).
   ///   - boardAvailable: okno tablicy wolno otworzyć (tryb `testBoard`, UX1 P2) — inaczej bez „Open board”.
   ///   - notice: krótka informacja po kliknięciu (UX1 P1) w miejscu zdania Glauki; nil = zwykłe zdanie.
   public static func make(model m: WidgetModel, reason: WidgetExpandReason?, flow: AlarmFlow, link: AgentsLink,
-                          turns: WidgetTurnMemory = WidgetTurnMemory(), micAvailable: Bool = true,
+                          turns: WidgetTurnMemory = WidgetTurnMemory(),
                           pulse: WidgetWingPulse = WidgetWingPulse(), boardAvailable: Bool = true,
                           notice: String? = nil, interaction: WidgetInteraction = WidgetInteraction(),
                           r3: WidgetR3Context = WidgetR3Context()) -> WidgetViewState {
@@ -488,7 +443,7 @@ public struct WidgetViewState: Equatable, Sendable {
     let queue: [WidgetAlarmItem]
     if case .up = link { queue = flow.queue } else { queue = [] }
     if m.isMine {
-      return makeMine(model: m, reason: reason, flow: flow, link: link, queue: queue, micAvailable: micAvailable,
+      return makeMine(model: m, reason: reason, flow: flow, link: link, queue: queue,
                       pulse: pulse, notice: notice, interaction: interaction, r3: r3, state: s)
     }
     let motif = s.presentation == .resting
@@ -503,11 +458,10 @@ public struct WidgetViewState: Equatable, Sendable {
     s.rightWing = WidgetBandLayout.width(r, pinned: s.pinned)
     guard let reason else { return s }
 
-    let mic = micAvailable && m.plannerAvailable != false && link == .up
     if reason == .alarm, let a = flow.current, case .up = link {
       s.body = alarmBody(a, model: m, flow: flow, turns: turns)
     } else {
-      s.body = overviewBody(model: m, queue: queue, link: link, pinned: reason == .pinned && boardAvailable, mic: mic)
+      s.body = overviewBody(model: m, queue: queue, link: link, pinned: reason == .pinned && boardAvailable)
     }
     if let notice, !notice.isEmpty {
       s.body?.glauka = GlaukaRemarkLine(text: notice, tone: nil, face: .calm, source: .notice)
@@ -561,8 +515,7 @@ public struct WidgetViewState: Equatable, Sendable {
     }
   }
 
-  static func overviewBody(model m: WidgetModel, queue: [WidgetAlarmItem], link: AgentsLink, pinned: Bool,
-                           mic: Bool) -> WidgetBody {
+  static func overviewBody(model m: WidgetModel, queue: [WidgetAlarmItem], link: AgentsLink, pinned: Bool) -> WidgetBody {
     var b = WidgetBody(kind: .overview)
     if case .up = link, let tabs = m.tabs {
       b.tabs = tabs.prefix(WidgetModel.maxTabDots).map {
@@ -600,7 +553,7 @@ public struct WidgetViewState: Equatable, Sendable {
     if case .up = link { b.waiting = m.waiting }
     b.divider = b.head != nil && b.waiting != nil
     b.glauka = RemarkModel.line(model: m, queue: queue, link: link)
-    b.trailing = WidgetTrailing(openBoard: pinned, mic: mic)
+    b.trailing = WidgetTrailing(openBoard: pinned)
     return b
   }
 
@@ -673,13 +626,13 @@ public extension WidgetViewState {
   /// nie zmieniają pozycji ani treści; skorupa rośnie wokół nich), bez pinezki panelu w pasie (D3: kłódka „Keep open”
   /// w rogu treści), lewe skrzydło wg D5, treść = lista moich agentów.
   internal static func makeMine(model m: WidgetModel, reason: WidgetExpandReason?, flow: AlarmFlow, link: AgentsLink,
-                                queue: [WidgetAlarmItem], micAvailable: Bool, pulse: WidgetWingPulse, notice: String?,
+                                queue: [WidgetAlarmItem], pulse: WidgetWingPulse, notice: String?,
                                 interaction i: WidgetInteraction, r3: WidgetR3Context = WidgetR3Context(),
                                 state: WidgetViewState) -> WidgetViewState {
     var s = state
     s.mine = true
     if link == .up, let follow = r3.follow {
-      return makeFollow(model: m, reason: reason, flow: flow, link: link, queue: queue, micAvailable: micAvailable,
+      return makeFollow(model: m, reason: reason, flow: flow, link: link, queue: queue,
                         notice: notice, interaction: i, r3: r3, follow: follow, state: s)
     }
     let pinned = WidgetList.leftWing(model: m, queue: queue, flow: flow, link: link, pulse: pulse, interaction: i)
@@ -725,7 +678,7 @@ public extension WidgetViewState {
   /// FOLLOW (§2.3, §3, §5.1): strona śledzonych (`WidgetFollowWing`) i strona kropek (grupy ze stacku; bez `groups` —
   /// taby jak dotąd), przypięte do stron fizycznych wg `sides`. Pas identyczny w spoczynku i po rozwinięciu (D1).
   internal static func makeFollow(model m: WidgetModel, reason: WidgetExpandReason?, flow: AlarmFlow, link: AgentsLink,
-                                  queue: [WidgetAlarmItem], micAvailable: Bool, notice: String?,
+                                  queue: [WidgetAlarmItem], notice: String?,
                                   interaction i: WidgetInteraction, r3: WidgetR3Context, follow: WidgetFollowState,
                                   state: WidgetViewState) -> WidgetViewState {
     var s = state
@@ -735,7 +688,9 @@ public extension WidgetViewState {
     let sleeping: WidgetBandItem? = (r3.petActive || !r3.glaukaCharacter) ? nil : .motif(.sleeping)
     // „Which agents?”: śledzone sesje ukrytego silnika nie stoją w kropkach nad listą (grupy zostają).
     let fw = WidgetFollowWing.compose(model: m, follow: follow.showing(r3.layout, rows: m.rows), sleeping: sleeping,
-                                      hidden: r3.hidden)
+                                      hidden: r3.hidden,
+                                      live: WidgetLiveWork.items(m, layout: r3.layout, hiddenAgents: r3.hiddenAgents,
+                                                                 hidden: r3.hidden))
     let dots: [WidgetBandItem]
     if let g = m.groups {
       dots = WidgetGroupDots.items(g, follow: follow, dragging: i.draggingTab)
@@ -805,8 +760,10 @@ public struct WidgetR3Context: Equatable, Sendable {
   // MARK: kierunek A
   /// Wysokość pasa (sufit treści = 240 − pas).
   public var bandHeight: CGFloat = 38
-  /// Etap 3: wiersze agenta, który odpowiada innym (`mpRuns` z `/api/agents`); puste = brak albo starsza usługa.
-  public var mpRuns: [MPRunLine] = []
+  /// Co jeszcze ustawić (`NotchSetup`): jeden wiersz pod ludźmi; nil = nic.
+  public var setup: NotchSetup?
+  /// Ludzie ze stanu silnika (`EngineRows`), nad agentami; puste = brak silnika albo nic do pokazania.
+  public var people: [EngineRow] = []
   /// Linia samoczynna na ekranie (tryb `auto`).
   public var autoLine: WidgetAutoKind?
   /// Notka po kliknięciu (§4.10).

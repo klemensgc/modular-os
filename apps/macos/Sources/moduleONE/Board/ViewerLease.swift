@@ -95,17 +95,6 @@ final class ViewerLease {
     self.port = nil
   }
 
-  /// „Widzę tablicę” po podłączeniu (karta na module, kreator krok 4 — WP2-14). Ważne do odłączenia. Zwraca, czy
-  /// przyjęto (tylko przy module w `streaming`).
-  @discardableResult
-  func confirmImageSeen() -> Bool {
-    let (owner, state) = ViewerLease.moduleLink()
-    let ok = confirmation.confirm(owner: owner, state: state)
-    log("viewer.lease moduł: „Widzę tablicę” \(ok ? "przyjęte" : "pominięte (moduł bez obrazu)")")
-    update()
-    return ok
-  }
-
   // MARK: odczyt
 
   /// Dowód obrazu na module (wiersz modułu w menu statusu, Stan).

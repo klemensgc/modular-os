@@ -1139,22 +1139,19 @@ public final class OwnLiveDriver {
 
 // MARK: - co stoi po prawej
 
-/// Prawa powierzchnia pokazuje jedną rzecz naraz: listę agentów, podgląd pracy, kartę sterowania albo kartę pytania
-/// od osoby.
+/// Prawa powierzchnia pokazuje jedną rzecz naraz: listę agentów, podgląd pracy, kartę sterowania albo szkic.
 public enum RightContent: Equatable, Sendable {
-  case none, list, live, control, question
+  case none, list, live, control
   /// Szkic do agenta na innym Macu, gdy postać Glauki jest wyłączona (z postacią rysuje go lewa powierzchnia).
   case draft
 
-  /// Karta pytania od osoby (otwarta klikiem w głowę osoby albo w powiadomienie) wygrywa: otwarcie innej rzeczy po
-  /// prawej ją zamyka. Potem lista otwarta wprost (menu, strzałka przy adresacie, `⇥`); potem karta sterowania (Mac
+  /// Najpierw lista otwarta wprost (menu, strzałka przy adresacie, `⇥`); potem karta sterowania (Mac
   /// docelowy), potem podgląd; potem lista przy szkicu do innego Maca. Szkic do adresata podglądu (`↵ send another`)
   /// zostawia podgląd po prawej. `draft` = szkic stoi po prawej (postać Glauki wyłączona, szkic istnieje i jego
   /// wysyłka nie jest w drodze): wygrywa z podglądem i listą przy szkicu, bo to tam człowiek pisze; po wysyłce wraca
   /// podgląd.
-  public static func pick(list: RightSurface, live: OwnLive?, control: Bool = false, question: Bool = false,
+  public static func pick(list: RightSurface, live: OwnLive?, control: Bool = false,
                           draft: Bool = false) -> RightContent {
-    if question { return .question }
     if list.opened, list.current != nil { return .list }
     if control { return .control }
     if draft { return .draft }

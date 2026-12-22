@@ -65,6 +65,10 @@ test("auto-read: (b) only side-effect-free read tools; never Bash, web, MCP or C
     assert.deepEqual(await autoReadVerdict(req(b.project, tool, { file_path: "src/index.ts" }), env), { allow: false, reason: "tool" }, tool);
   }
   assert.deepEqual(await autoReadVerdict(req(b.project, "Bash", { command: "cat src/index.ts" }), env), { allow: false, reason: "tool" });
+  // WP-3.0 §5: sending an answer, a file or trust to a person is always the client's own question.
+  for (const command of ["modularos answer send q1 --digest 0123", "modularos trust set \"Ann Lee\"", "~/.local/bin/modularos answer send q1"]) {
+    assert.deepEqual(await autoReadVerdict(req(b.project, "Bash", { command }), env), { allow: false, reason: "tool" }, command);
+  }
   assert.deepEqual(await autoReadVerdict(req(b.project, "Read", { file_path: "src/index.ts" }, { mc_agent: "codex" }), env), { allow: false, reason: "not-claude" });
   assert.deepEqual(await autoReadVerdict(req(b.project, "Read", { file_path: "src/index.ts" }, { hook_event_name: "PreToolUse" }), env), { allow: false, reason: "not-permission-request" });
 });

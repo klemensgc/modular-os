@@ -57,7 +57,7 @@ private final class Clock { var ms = 10_000 }
     c.appAskSchedule = { _ in }
     var picks = 0
     let folder = AgentAddFolder(pick: { _ in picks += 1 }, add: { _, done in done(true) })
-    let show = AppShow(opener: Opener(), storage: Flags(), hubFlags: Flags(), now: { Date() }, addFolder: folder,
+    let show = AppShow(opener: Opener(), storage: Flags(), now: { Date() }, addFolder: folder,
                        presenter: { c })
     let from = AppOpsCaller(sid8: "sess0001", agent: .claude, folder: "Nora's deck")
     #expect(show.show(AppOpsShowRequest(screen: "add-folder", from: from)).result == "shown")
@@ -66,7 +66,7 @@ private final class Clock { var ms = 10_000 }
 
     let face = AppAskFace.make(e, row: nil, nowMs: clock.ms, armed: false)
     #expect(face.sentence == "Claude asks to add a project folder." && face.button == AgentCopy.chooseFolder)
-    #expect(face.second == nil && face.folder == nil && face.card.isEmpty)
+    #expect(face.folder == nil && face.card.isEmpty)
     var r3 = WidgetR3Context()
     r3.listWidth = 460
     let open = try #require(WidgetLines.appAskBody(e.ask, face: face, r3: r3, keepOpen: false).open)

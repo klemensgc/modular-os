@@ -23,9 +23,10 @@ import Testing
     #expect(AboutPane.classic(input(nil)).row(.autoInstall) == nil)
   }
 
-  @Test func zaraPodAktualizacjami() {
-    #expect(AboutPane.rows(input(true)) == [.updates, .autoInstall, .reports, .installId, .report])
-    #expect(AboutPane.move(input(true, focus: .updates), by: 1) == .autoInstall)
+  /// Kopia z .dmg: bez wiersza o aktualizacji ze źródeł.
+  @Test func kopiaZDmgMaTylkoPrzelacznik() {
+    #expect(AboutPane.rows(input(true)) == [.autoInstall, .reports, .installId, .report])
+    #expect(AboutPane.make(input(true)).line(.updates) == nil)
   }
 
   @Test func kolumnaWlaczony() {

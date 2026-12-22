@@ -24,7 +24,7 @@ struct GlaukaConversationSurface: View {
   var speaking = false
   var now: Double = 0
   /// Kto odpowiada: zawsze Glauka (sowa pisze do sesji dnia Superagenta, §16.2).
-  var addressee = "Glauka"
+  var addressee = "Superagent"
   var width: CGFloat = GlaukaSurface.maxWidth
   let actions: GlaukaPetActions
   /// Look z kliknięcia: gdy trwa, jego wiersze stoją w miejscu wiersza pytania i linii klawiszy.
@@ -166,7 +166,7 @@ struct GlaukaSaysBubble: View {
 
   var body: some View {
     HStack(alignment: .firstTextBaseline, spacing: 0) {
-      Text(verbatim: "Glauka").font(SurfaceUI.body(.semibold)).foregroundStyle(SurfaceUI.text)
+      Text(verbatim: "Owl").font(SurfaceUI.body(.semibold)).foregroundStyle(SurfaceUI.text)
         .padding(.trailing, 8)
       Text(verbatim: text)
         .font(SurfaceUI.body())
@@ -179,7 +179,7 @@ struct GlaukaSaysBubble: View {
     .frame(width: width, alignment: .leading)
     .background(GlaukaSurfaceStyle.shape().fill(GlaukaSurfaceStyle.fill))
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel("Glauka: \(text)")
+    .accessibilityLabel("Owl: \(text)")
   }
 }
 
@@ -437,7 +437,7 @@ struct GlaukaOwnDraftSurface: View {
 }
 
 /// Skróty szkicu działające także wtedy, gdy ich pozycja ustąpiła z linii klawiszy. Skrót i klik w pozycję linii
-/// klawiszy idą jedną trasą (`GlaukaReplyRows.ownSurfaceRoute`, testy w MOCore): powtórzenie przytrzymanego klawisza
+/// klawiszy idą jedną trasą (`OwnDraftKeys.ownSurfaceRoute`, testy w MOCore): powtórzenie przytrzymanego klawisza
 /// nic nie robi, jak w panelu (`MPKeyRoute`).
 struct GlaukaOwnShortcuts: View {
   let draft: OwnDraft?
@@ -458,12 +458,12 @@ struct GlaukaOwnShortcuts: View {
   /// Skrót albo klik w pozycję linii klawiszy szkicu. Zdanie stanu w miejscu klawisza nie jest przyciskiem.
   static func run(_ k: GlaukaSurface.Key, hasDraft: Bool, _ a: OwnDraftActions) {
     let isRepeat = KeyGesture.isRepeat
-    switch GlaukaReplyRows.ownSurfaceRoute(k, hasDraft: hasDraft, isRepeat: isRepeat) {
+    switch OwnDraftKeys.ownSurfaceRoute(k, hasDraft: hasDraft, isRepeat: isRepeat) {
     case .own(.enter): a.enter(isRepeat)
     case .own(.sendAsShown): a.sendAsShown(isRepeat)
     case .own(.copy): a.copy()
     case .own(.speak): a.speak()
-    case .own(.glauka): a.glauka()
+    case .own(.owl): a.glauka()
     case .own(.escape): a.escape(isRepeat)
     case .dismiss: a.dismiss()
     case .none: break

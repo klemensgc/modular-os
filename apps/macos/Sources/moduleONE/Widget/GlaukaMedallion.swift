@@ -2,8 +2,6 @@
 // Paczka aplikacji nie przyjmuje nowych zasobów (`make-app.sh` → `sprawdz_uklad`, lista dozwolonych wpisów), więc
 // obraz żyje w binarce (≈ 9 KB na minę). Statyczny, bez animacji. Regeneracja z kwadratowego PNG miny:
 //   sips -s format jpeg -s formatOptions 85 <mina>.png --out /tmp/g.jpg && base64 -i /tmp/g.jpg
-// Integracja z torem głosu (DT-8…DT-11): `GlaukaFace.image = GlaukaMedallion.calm`,
-// `GlaukaFace.failureImage = GlaukaMedallion.failure`.
 import AppKit
 import MOCore
 

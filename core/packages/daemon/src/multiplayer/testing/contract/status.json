@@ -9,8 +9,9 @@
     "keyId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
     "words": "leaf · clay · 12",
     "acceptRequests": true,
-    "reviewAnswers": true,
     "ownControl": false,
+    "peopleRetired": true,
+    "entranceHeld": false,
     "selfLogin": "owner@example.test",
     "protocol": 2,
     "protocolMin": 1,
@@ -18,11 +19,6 @@
       "peers": 1,
       "inbox": 0,
       "outbox": 0
-    },
-    "agent": {
-      "alwaysAllow": 1,
-      "unreviewed": 1,
-      "answersDay": 3
     }
   },
   "nullable": [

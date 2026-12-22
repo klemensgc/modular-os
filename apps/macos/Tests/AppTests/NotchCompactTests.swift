@@ -53,7 +53,7 @@ import Testing
     let panel = NotchPanel()
     let g = try geometry()
     c.useGeometryForTests(g, panel: panel)
-    let m = CustomizeNotchModel(mode: .full, store: NotchLayoutStore(storage: nil))
+    let m = CustomizeNotchModel(store: NotchLayoutStore(storage: nil))
     let wide = try #require(NotchGeometry(screen: g.screen))
     m.toggleVisible = { [weak c] target in
       #expect(target == .position)
@@ -71,8 +71,6 @@ import Testing
     #expect(c.store.customize?.firstRowId == mark && c.viewState.presentation == .expanded)
     c.useGeometryForTests(g, panel: panel)
     #expect(m.fitToNotch == true)
-    m.open(.onboarding)
-    #expect(m.fitToNotch == nil)
     c.exitCustomize()
     #expect(!panel.isVisible && !c.keepOpen && panel.shellOnScreen == g.notch)
   }

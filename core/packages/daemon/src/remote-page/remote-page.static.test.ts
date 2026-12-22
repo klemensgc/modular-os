@@ -205,66 +205,7 @@ test("TELEFON-K1: sentence(state) — 12 przypadków z tabeli kontraktu", () => 
   }
 });
 
-/** Prośba od osoby (Multiplayer): czysta funkcja zdania z app.js, wyjęta między znacznikami i uruchomiona w vm. */
-test("osoba: peopleLine — zdanie, „Answer on your Mac.”, czas do wygaśnięcia; bez przycisków i bez żadnego wywołania", () => {
-  const js = asText("/r/app.js");
-  const a = js.indexOf("/*PEOPLE*/"), b = js.indexOf("/*END-PEOPLE*/");
-  assert.ok(a >= 0 && b > a);
-  const block = js.slice(a, b);
-  assert.doesNotMatch(block, /\bcall\(|button\(|fetch\(|"allow"|"decline"|"answer"/, "blok osoby niczego nie rozstrzyga");
-  const peopleLine = new Script(`(function(){${block}; return peopleLine; })()`).runInNewContext({}) as
-    (st: unknown, now: number) => { text: string; sub: string; expires: string } | null;
-  const T = 1_000_000;
-  const p = (over: Record<string, unknown>) => ({ peerId: "peer_00000000000000a1", name: "Nora", kind: "agent", expiresAt: T + 9 * 60_000 - 1, ...over });
-  assert.equal(peopleLine({ agents: [] }, T), null);
-  assert.equal(peopleLine({ people: [] }, T), null);
-  assert.deepEqual({ ...peopleLine({ people: [p({})] }, T) }, { text: "Nora asks your agent.", sub: "Answer on your Mac.", expires: "expires in 9 min", left: 9 * 60_000 - 1 });
-  assert.equal(peopleLine({ people: [p({ kind: "question" })] }, T)!.text, "Nora asks you.");
-  assert.equal(peopleLine({ people: [p({ name: "" })] }, T)!.text, "Someone asks your agent.");
-  assert.equal(peopleLine({ people: [p({ expiresAt: T + 1 })] }, T)!.expires, "expires in 1 min");
-  assert.equal(peopleLine({ people: [p({ expiresAt: T })] }, T), null, "wygasła: strona wraca do zwykłego widoku");
-  assert.equal(peopleLine({ people: [p({ kind: "review" }), p({ name: "Sam", kind: "question" })] }, T)!.text, "Sam asks you.");
-});
-
-test("osoba: renderHome pokazuje zdanie osoby tylko przy świeżym stanie; świeży stan zdejmuje powiadomienia o osobach, które już nie czekają", () => {
-  const js = asText("/r/app.js");
-  assert.match(js, /var pl = st && online\(\) \? peopleLine\(st, now\(\) \+ S\.skew\) : null;/);
-  assert.match(js, /S\.state = b\.state; kset\("state", b\.state\);\s+withdrawPeerNotices\(b\.state\);/);
-  assert.match(js, /t\.indexOf\("peer-"\) === 0 && !keep\[t\]\) n\.close\(\)/);
-});
-
 /** Service worker w vm: powiadomienie osoby ma tag pary, stuknięcie otwiera /r/, `open` zdejmuje powiadomienia par, od których nic nie czeka. */
-test("sw.js: prośba od osoby — tag pary, bez agenta; wycofanie powiadomień par spoza `open`", async () => {
-  const handlers: Record<string, (e: any) => void> = {};
-  const shown: { title: string; opts: any }[] = [];
-  const notices: { tag: string; closed: boolean; close(): void }[] = [];
-  const notice = (tag: string) => { const n = { tag, closed: false, close() { n.closed = true; } }; notices.push(n); return n; };
-  const self: any = {
-    addEventListener: (k: string, f: (e: any) => void) => { handlers[k] = f; },
-    registration: {
-      showNotification: async (title: string, opts: any) => { shown.push({ title, opts }); notice(opts.tag); },
-      getNotifications: async () => notices.filter((n) => !n.closed),
-    },
-    location: { origin: "https://mac.example.test" },
-  };
-  new Script(asText("/r/sw.js")).runInNewContext({ self, URL, Promise });
-  const push = async (d: unknown) => { let p: Promise<unknown> = Promise.resolve(); handlers.push({ data: { json: () => d }, waitUntil: (x: Promise<unknown>) => { p = x; } }); await p; };
-  const A = "peer_00000000000000a1", B = "peer_00000000000000b2";
-  await push({ v: 1, agentId: "", kind: "peer-agent", title: "Nora asks your agent", body: "Answer on your Mac", peer: A, open: [A] });
-  await push({ v: 1, agentId: "", kind: "peer-question", title: "Sam asks you", body: "Answer on your Mac", peer: B, open: [A, B] });
-  assert.deepEqual(shown.map((x) => [x.title, x.opts.tag, x.opts.data.agentId, x.opts.data.peer]),
-    [["Nora asks your agent", `peer-${A}`, "", A], ["Sam asks you", `peer-${B}`, "", B]]);
-  // Nora's request no longer waits: the next push (any kind) lists only Sam.
-  await push({ v: 1, agentId: "p:1:1", kind: "question", title: "Docs needs you", body: "A question is waiting.", open: [B] });
-  assert.deepEqual(notices.filter((n) => !n.closed).map((n) => n.tag), [`peer-${B}`, "p:1:1"]);
-  // Nobody waits: a push without `open` takes down every person's notice and leaves the agents'.
-  await push({ v: 1, agentId: "p:1:2", kind: "done", title: "Deck finished", body: "Open to see how it went." });
-  assert.deepEqual(notices.filter((n) => !n.closed).map((n) => n.tag), ["p:1:1", "p:1:2"]);
-  // A peer id that is not one is never a tag.
-  await push({ v: 1, agentId: "", kind: "peer-agent", title: "x", body: "y", peer: "../evil" });
-  assert.equal(shown[shown.length - 1].opts.tag, "modularos");
-});
-
 // Etap I (zamykanie, zwijanie, przerysowanie w miejscu): CSS 40 → 48 KB (gest wiersza, dwa arkusze, pasek Undo, zwijanie).
 test("budżet: app.js ≤ 150 KB, glauka.js ≤ 24 KB, app.css ≤ 48 KB", () => {
   assert.ok(getRemoteAsset("/r/app.js")!.body.length <= 150 * 1024);

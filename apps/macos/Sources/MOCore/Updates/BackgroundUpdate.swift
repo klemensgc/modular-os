@@ -9,7 +9,6 @@
 //     uruchomieniami; „preparing” po martwym procesie = idle),
 //   · `BackgroundBuildPolicy.decide` — kiedy budować sam, a kiedy nie (wyłącznik, nic nowego, jedna budowa naraz, tryb
 //     oszczędzania energii, bateria poniżej 50%, ta sama porażka najwyżej raz na dobę),
-//   · `RestartPromptPolicy` — kiedy pytać „Restart now / Later” i kiedy przypomnieć (następne uruchomienie albo 24 h),
 //   · `RestartImpact` + `BackgroundUpdateCopy` — co powiedzieć o agentach (prawda z kodu, niżej) i teksty interfejsu,
 //   · `RestoreCandidate` — wynik `--kopia` („Go back to the previous version”).
 //
@@ -292,48 +291,6 @@ public enum BackgroundBuildPolicy {
   }
 }
 
-// MARK: - kiedy pytać o restart
-
-/// „Later” zapisane przez aplikację (UserDefaults): dla której gotowej wersji i kiedy.
-public struct RestartLater: Equatable, Sendable, Codable {
-  public var target: String
-  public var at: Date
-  public init(target: String, at: Date) { self.target = target; self.at = at }
-}
-
-public enum RestartPromptPolicy {
-  public static let defaultsKey = "updates.restartLater"
-  /// „Later” = ponowne pytanie przy następnym uruchomieniu aplikacji albo po 24 h.
-  public static let remindAfter: TimeInterval = 24 * 3600
-
-  /// Pytać teraz? Tak, gdy: nie było „Later”, „Later” dotyczyło innej wersji, padło przed tym uruchomieniem aplikacji
-  /// albo minęły 24 h (także zegar cofnięty).
-  public static func shouldAsk(readyTarget: String, later: RestartLater?, launchedAt: Date, now: Date) -> Bool {
-    guard let l = later, l.target == readyTarget else { return true }
-    if l.at < launchedAt { return true }
-    return now.timeIntervalSince(l.at) >= remindAfter || now < l.at
-  }
-
-  public enum NotificationChoice: Equatable, Sendable {
-    /// Stan pracy się nie pogorszył od wysłania powiadomienia — restart od razu (zdanie było prawdziwe).
-    case restart
-    /// Pojawiła się praca, którą restart przerwie (zadania usługi, czekające pytania) albo nie wiadomo, co mówiło
-    /// powiadomienie (np. z poprzedniego uruchomienia) — okno pytania z aktualnym zdaniem.
-    case ask
-  }
-
-  /// „Restart now” kliknięte w powiadomieniu, które mogło wisieć godzinami.
-  /// Przegląd 2 (n2): same liczniki nie wystarczą (jedno zadanie się skończy, inne zacznie) — przy JAKIMKOLWIEK zadaniu
-  /// usługi albo pytaniu czekającym w chwili kliknięcia zawsze okno z aktualnym zdaniem.
-  public static func notificationRestart(sent: RestartImpact?, now: RestartImpact) -> NotificationChoice {
-    guard sent != nil else { return .ask }
-    return now.tasks > 0 || now.waiting > 0 ? .ask : .restart
-  }
-
-  /// Kiedy przypomnieć po „Later” (do zaplanowania zegara w aplikacji).
-  public static func reminderDate(after later: RestartLater) -> Date { later.at.addingTimeInterval(remindAfter) }
-}
-
 // MARK: - agenci przy restarcie
 
 /// Liczniki do zdania w pytaniu o restart.
@@ -360,7 +317,7 @@ public enum BackgroundUpdateCopy {
 
   public static let toggleTitle = "Prepare updates in the background"
   public static let toggleNote =
-    "modularOS downloads and builds a new version on its own, at low priority, then asks before it restarts."
+    "modularOS downloads and builds a new version on its own, at low priority. It restarts only when you click."
   public static let preparingMenu = "Preparing update…"
 
   /// Menu paska, gdy gotowa: „Restart to update · 3 changes”.
@@ -378,12 +335,6 @@ public enum BackgroundUpdateCopy {
   }
   public static let restartNow = "Restart now"
   public static let later = "Later"
-  /// Powiadomienie systemowe (bez kradzieży fokusu).
-  public static func notificationBody(changes: Int?) -> String {
-    guard let n = changes, n > 0 else { return "A new version is ready. Click to restart." }
-    return "\(changesWord(n)) ready. Click to restart."
-  }
-
   /// Jedno zdanie o agentach (prawda z kodu: terminale żyją dalej, czekające pytanie wraca do terminala, zadania usługi
   /// stają). nil, gdy nic nie pracuje i nic nie czeka.
   public static func agentsSentence(_ i: RestartImpact) -> String? {
@@ -494,8 +445,6 @@ public struct RestartPrompt: Equatable, Sendable {
                   confirm: "Restart and Go Back", cancel: "Cancel")
   }
 
-  /// Treść powiadomienia systemowego (tytuł + jedno-dwa zdania).
-  public var notificationBody: String { lead + (agents == RestartPrompt.noAgents ? "" : " " + agents) }
 }
 
 /// Wiersz aktualizacji w menu paska przy drodze z gita.
@@ -546,7 +495,7 @@ public struct AboutUpdatePane: Equatable, Sendable {
     var p = AboutUpdatePane(title: "", detail: "", button: nil, buttonTitle: nil, showsToggle: enabled, toggleOn: background,
                             goBackDetail: back, goBackEnabled: enabled && restore != nil)
     guard enabled else {
-      p.title = "Updates"
+      p.title = "Off"
       p.detail = "This copy of modularOS doesn't update itself from source."
       return p
     }
@@ -563,7 +512,7 @@ public struct AboutUpdatePane: Equatable, Sendable {
           "Built and checked. Restarting takes a few seconds.", .restartNow)
     case let .preparing(n):
       set(n.map { $0 > 0 ? "Preparing update · " + BackgroundUpdateCopy.changesWord($0) : "Preparing update" } ?? "Preparing update",
-          "Building at low priority. modularOS keeps working and asks before it restarts.", nil)
+          "Building at low priority. modularOS keeps working and restarts only when you click.", nil)
     case .prepareFailed:
       if case let .failed(_, cls, sentence, _, _) = state {
         set("Couldn't prepare the update", sentence ?? GitUpdateCopy.sentence(errorClass: cls), .details)

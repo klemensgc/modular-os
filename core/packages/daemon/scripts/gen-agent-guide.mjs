@@ -1,4 +1,4 @@
-// Instrukcja dla agenta: apps/macos/Resources/agent/AGENTS.md = wydruk `modularos guide` (bundel MODULAROS_BUILD
+// Instrukcja dla agenta: apps/macos/Resources/agent/AGENTS.md = wydruk `modularos-app guide` (bundel MODULAROS_BUILD
 // z esbuild.config.mjs, uruchomiony tym samym Node). Jedno źródło: core/packages/shared/agent/operations.json
 // i facts.md. `--check` porównuje plik z wydrukiem bajt w bajt (test usługi agent-ops/ops.test.ts); `--file
 // <ścieżka>` sprawdza albo zapisuje inny plik (testy mutacji).
@@ -21,7 +21,7 @@ export async function guideText() {
     const file = join(dir, 'modularos.cjs');
     await build({ ...MODULAROS_BUILD, outfile: file });
     const r = spawnSync(process.execPath, [file, 'guide'], { encoding: 'utf8', timeout: 60_000 });
-    if (r.status !== 0) throw new Error(`modularos guide exited with ${r.status}: ${r.stderr}`);
+    if (r.status !== 0) throw new Error(`modularos-app guide exited with ${r.status}: ${r.stderr}`);
     return r.stdout;
   } finally {
     rmSync(dir, { recursive: true, force: true });

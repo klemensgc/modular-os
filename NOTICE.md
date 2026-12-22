@@ -1,6 +1,6 @@
 # NOTICE
 
-modularOS (the macOS app in `apps/macos/`, the core in `core/`, the installer in `enabler/` and the scripts in
+modularOS (the macOS app in `apps/macos/`, the core in `core/`, the engine in `engine/`, the installer in `enabler/` and the scripts in
 `scripts/`) is released under the MIT License. See `LICENSE` for the full text. SPDX identifier: `MIT`.
 
 Copyright (c) 2026 receptionOS
@@ -134,7 +134,7 @@ npm dependencies of `core/` are installed by `npm ci` from `core/package-lock.js
 license. The production dependencies use permissive licenses (MIT, ISC, Apache-2.0, BSD variants,
 (MPL-2.0 OR Apache-2.0), (MIT OR CC0-1.0)).
 Two of them are bundled into the service file `dockd.cjs` and their notices are in `core/NOTICE.md`: the A2A
-JavaScript SDK `@a2a-js/sdk` (Apache-2.0, used by the experimental Multiplayer feature) and its dependency `jose` (MIT).
+JavaScript SDK `@a2a-js/sdk` (Apache-2.0, used by the optional Other Macs feature) and its dependency `jose` (MIT).
 
 The optional moduleONE display needs the display vendor's macOS driver. It is not part of this repository; you
 provide it yourself when you build (`scripts/zbuduj.sh --sterownik <file.pkg>`).

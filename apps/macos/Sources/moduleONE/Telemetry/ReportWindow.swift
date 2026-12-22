@@ -122,6 +122,9 @@ final class ReportWindow: NSObject, NSWindowDelegate {
 
 struct ReportFormView: View {
   @ObservedObject var host: ReportFormHost
+  /// Opis stanu tego Maca do wklejenia w rozmowie z pomocą; niczego nie wysyła.
+  static let copyForSupport = "Copy details for support"
+  @State private var copied = false
   typealias T = WindowTokens.Classic
 
   static let width: CGFloat = 520
@@ -236,6 +239,9 @@ struct ReportFormView: View {
           .moButton(.quiet, size: .small, arrow: false)
           .focusable(false)
       }
+      Button { ReportExporter.copy { copied = true } } label: { Text(verbatim: copied ? "Copied" : Self.copyForSupport) }
+        .moButton(.quiet, size: .small, arrow: false)
+        .focusable(false)
       Spacer(minLength: 0)
       ForEach(Array(ReportFormView.footer(model, state).enumerated()), id: \.offset) { _, k in
         Button { host.controller.perform(k.action) } label: { Text(verbatim: ReportFormView.word(k, state)) }

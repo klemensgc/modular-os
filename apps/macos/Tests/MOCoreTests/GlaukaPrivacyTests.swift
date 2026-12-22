@@ -99,57 +99,15 @@ import Testing
     #expect(GlaukaLookPolicy.secretNote == "Text only hides the key and sends no picture.")
     #expect(GlaukaLookPolicy.noAgents == "No agents to send to. Copy the prompt instead.")
     #expect(GlaukaHotkey.optionV.settingsSentence(typed: "√")
-      == "⌥V types √ on this keyboard. While Glauka uses it, that key no longer types √. Click the field to record another shortcut.")
-    #expect(GlaukaHotkey.optionV.takesCharacterSentence(typed: "√") == "⌥V types √ on this keyboard. Glauka takes it now. Change in Settings.")
+      == "⌥V types √ on this keyboard. While the owl uses it, that key no longer types √. Click the field to record another shortcut.")
+    #expect(GlaukaHotkey.optionV.takesCharacterSentence(typed: "√") == "⌥V types √ on this keyboard. The owl takes it now. Change in Settings.")
     #expect(GlaukaHotkey.commandShiftL.settingsSentence(typed: "l") == nil)
     #expect(GlaukaHotkey.optionV.settingsSentence(typed: nil) == nil)
   }
 
   // MARK: Z7 — znak „layer-changed” w warstwie
 
-  @Test func layerChangedOutside() {
-    let o: [String: Any] = ["layers": [
-      ["id": "rules", "editable": false, "text": "R", "changedOutside": true],
-      ["id": "style", "editable": true, "text": "S", "changedOutside": true],
-      ["id": "character", "editable": true, "text": "C"],
-    ], "versions": [], "dir": "/private/tmp/mo-glauka-x/autopilot"]
-    let s = GlaukaPromptSnapshot.decode(o)
-    #expect(s?.layer("style")?.changedOutside == true)
-    #expect(s?.layer("character")?.changedOutside == false)
-    #expect(s?.layer("rules")?.changedOutside == false, "Rules są z kodu, nie mają pieczęci")
-    #expect(GlaukaDeskText.changedOutside == "changed outside the desk")
-  }
-
   // MARK: Z18 — wersje i ścieżka
-
-  @Test func versionRowsNumberPerLayer() {
-    let vs = [
-      GlaukaPromptVersion(id: "s3", layer: "style", at: 3_000, bytes: 10),
-      GlaukaPromptVersion(id: "c1", layer: "character", at: 2_500, bytes: 10),
-      GlaukaPromptVersion(id: "s2", layer: "style", at: 2_000, bytes: 10),
-      GlaukaPromptVersion(id: "s1", layer: "style", at: 1_000, bytes: 10),
-    ]
-    let rows = GlaukaVersionRow.rows(vs)
-    #expect(rows.map(\.label) == ["Your style v4", "Your style v3", "Character v1", "Your style v2", "Your style v1"])
-    var cal = Calendar(identifier: .gregorian)
-    cal.timeZone = TimeZone(identifier: "UTC")!
-    let now = Date(timeIntervalSince1970: 1_900_000_000)   // 2030-03-17
-    #expect(rows[0].when(now: now, calendar: cal) == "now" && rows[0].version == nil)
-    #expect(rows[1].version?.id == "s3" && rows.filter { $0.version == nil }.count == 1)
-    #expect(rows[1].when(now: now, calendar: cal) == "Jan 1", "inny dzień: sam dzień, bez godziny")
-    let today = GlaukaVersionRow(id: "x", label: "Your style v2", version: vs[0], at: 1_900_000_000_000 - 3_600_000)
-    #expect(today.when(now: now, calendar: cal).count == 5, "dzisiaj: HH:mm")
-    #expect(GlaukaVersionRow.rows([]).isEmpty)
-  }
-
-  @Test func shortPath() {
-    let home = "/Users/demo"
-    #expect(GlaukaDeskText.shortPath("/Users/demo/.modular-context/autopilot", home: home) == "~/.modular-context/autopilot")
-    #expect(GlaukaDeskText.shortPath("/Users/demo/a", home: "/Users/dem") == "/Users/demo/a", "home bez granicy katalogu: /Users/dem nie jest przodkiem /Users/demo")
-    let long = GlaukaDeskText.shortPath("/Users/demo/Library/Application Support/modularOS/very/deep/autopilot", home: home)
-    #expect(long.count == 40 && long.hasPrefix("~/Library/") && long.hasSuffix("…/autopilot"))
-    #expect(GlaukaDeskText.shortPath("/a", home: "") == "/a")
-  }
 
   // MARK: Z10a — strażnik struktury
 
@@ -165,8 +123,6 @@ import Testing
       #expect(body.contains("sharingType = .readOnly"), "\(cls): widoczne na zrzutach")
       #expect(body.contains("GlaukaShareGuard.shared.register(self, as: \(kind))"), "\(cls): pod ustawieniem prywatności")
     }
-    let desk = try String(contentsOf: sources.appendingPathComponent("Glauka/GlaukaDeskWindow.swift"), encoding: .utf8)
-    #expect(desk.contains("GlaukaShareGuard.shared.register(window, as: .desk)"))
     // §16.3: karta szkicu i narożniki zrzutu nie istnieją (Look bez rogów, Draft with agent usunięty).
     for gone in ["Widget/GlaukaDraftCardView.swift", "Widget/GlaukaCornersPanel.swift"] {
       #expect(!FileManager.default.fileExists(atPath: sources.appendingPathComponent(gone).path), "\(gone)")

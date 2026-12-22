@@ -23,7 +23,7 @@ public struct WidgetWorkflowMini: Equatable, Sendable {
   public var status: Status
   /// Koniec obejrzany (księga demona); biegnący zawsze false.
   public var seen: Bool
-  /// „1/3” (fazy; bez faz pod-agenci); nil = bez liczby.
+  /// „1/3”: skończeni z uruchomionych agentów, jak w Claude Code; nil = bez liczby.
   public var label: String?
   /// Udział pod-agentów (biegnący) 0…1. Mini-pasek listy rysuje `segment` (ta sama miara co odcinek w pasie).
   public var fraction: Double
@@ -35,6 +35,17 @@ public struct WidgetWorkflowMini: Equatable, Sendable {
   public var startedAt: Double?
   /// Czas przy mini-wierszu listy („12m”); liczy budowa linii z zegarem demona.
   public var clock: String?
+  /// Słowo przy liczbie; „phases” tylko dla końca, którego księga nie zna agentów.
+  public var unit = "agents"
+  /// Suma tokenów przebiegu; nil = nie wiadomo.
+  public var tokens: Int?
+  /// Agenci przebiegu pod jego wierszem (tylko biegnący przebieg w liście).
+  public var agents: [WidgetAgentRow] = []
+
+  /// Wiersz listy za nazwą: „0/3 agents · 4m · 777k tokens” (tylko to, co wiadomo).
+  public var facts: [String] {
+    [label.map { "\($0) \(unit)" }, clock, tokens.map(WidgetTokenCount.text)].compactMap { $0 }
+  }
 
   public init(id: String, name: String = "", status: Status = .running, seen: Bool = false, label: String? = nil,
               fraction: Double = 0, segment: Double? = nil, at: Double = 0, startedAt: Double? = nil) {
@@ -69,12 +80,14 @@ public struct WidgetWorkflowMini: Equatable, Sendable {
   }
 }
 
-/// Wiersze stosu do narysowania: przebiegi i „+N” (ukryte).
+/// Wiersze stosu do narysowania: przebiegi, agenci i „+N” (ukryte).
 public struct WidgetWorkflowFit: Equatable, Sendable {
   public var shown: [WidgetWorkflowMini]
   public var more: Int
   /// Puste wiersze (zamrożony stos, w którym ubyło przebiegów).
   public var blanks: Int
+  /// Wszystkie wiersze w kolejności rysowania (razem z „+N” i pustymi).
+  public var rows: [WidgetStackRow] = []
 }
 
 /// Jeden odcinek pasa: kreska 3 pt wypełniona postępem swojego workflowu.
@@ -136,11 +149,20 @@ public enum WidgetSegmentLayout {
 public enum WidgetWorkflowPhases {
   public static func segments(_ w: WidgetWorkflow) -> [WidgetWorkflowSegment]? {
     guard w.isRunning, (2...WidgetSegmentLayout.max).contains(w.phases.count) else { return nil }
-    // Ta sama faza co liczba „1/3” (`currentPhase`); przed pierwszą domkniętą fazą bieżąca jest pierwsza.
+    // Bieżące są wszystkie fazy z pracującym agentem (fazy bywają równoległe); gdy nie pracuje żadna, jedna:
+    // ostatnia domknięta, a przed pierwszą domkniętą pierwsza.
+    let parallel = w.phases.contains { $0.running > 0 }
     let cur = Swift.max(0, (w.currentPhase ?? 1) - 1)
     let base = w.id ?? "wf"
     return w.phases.enumerated().map { i, p in
       let id = "\(base)#\(i)"
+      if parallel {
+        if p.running > 0 {
+          return WidgetWorkflowSegment(id: id, fraction: p.total > 0 ? Double(p.done) / Double(p.total) : 0, state: .phaseNow)
+        }
+        let closed = p.total > 0 && (i < cur || p.done >= p.total)
+        return WidgetWorkflowSegment(id: id, fraction: closed ? 1 : 0, state: closed ? .phaseDone : .phaseNext)
+      }
       if i < cur { return WidgetWorkflowSegment(id: id, fraction: 1, state: .phaseDone) }
       if i > cur { return WidgetWorkflowSegment(id: id, fraction: 0, state: .phaseNext) }
       let f = p.total > 0 ? Double(p.done) / Double(p.total) : 0
@@ -190,6 +212,7 @@ public struct WidgetHiddenWorkflows: Equatable, Sendable {
     var running = Set<String>()
     for a in m.rows.values {
       for w in a.workflowRuns + (a.workflow.map { [$0] } ?? []) where w.isRunning { if let id = w.id { running.insert(id) } }
+      running.formUnion(a.runningSubagents.map(\.id))
     }
     runs.formIntersection(running)
     if let e = m.workflowEnds { ends.formIntersection(Set(e.map(\.id))) }
@@ -214,30 +237,20 @@ public enum WidgetWorkflowStack {
 
   // MARK: przebiegi agenta
 
-  /// Liczba przy przebiegu: biegnący — bieżąca faza z wszystkich (bez faz pod-agenci); zakończony — domknięte fazy
-  /// (jak znak końca w pasie).
-  static func label(_ w: WidgetWorkflow) -> String? {
-    if w.isRunning {
-      if let c = w.currentPhase { return "\(c)/\(w.phases.count)" }
-      return w.total > 0 ? "\(w.done)/\(w.total)" : nil
-    }
-    if !w.phases.isEmpty {
-      let closed = w.phases.filter { $0.total > 0 && $0.done >= $0.total }.count
-      return "\(closed)/\(w.phases.count)"
-    }
-    return w.total > 0 ? "\(w.done)/\(w.total)" : nil
-  }
+  /// Liczba przy przebiegu: skończeni z uruchomionych agentów („0/3”), tak samo jak w Claude Code. Fazy pokazują
+  /// tylko odcinki paska: przy fazach równoległych „bieżąca faza” nie ma sensu.
+  static func label(_ w: WidgetWorkflow) -> String? { w.total > 0 ? "\(w.done)/\(w.total)" : nil }
 
-  /// Wypełnienie odcinka biegnącego: faza bieżąca / wszystkie (ta sama liczba co „1/3”; ostatnia faza = pełny), bez
-  /// faz pod-agenci, bez miary 0.
+  /// Wypełnienie odcinka biegnącego: faza bieżąca / wszystkie (ostatnia faza = pełny), bez faz pod-agenci, bez miary 0.
   static func segment(_ w: WidgetWorkflow) -> Double {
     if let c = w.currentPhase, !w.phases.isEmpty { return min(1, Double(c) / Double(w.phases.count)) }
     return w.total > 0 ? w.agentFraction : 0
   }
 
   /// Przebiegi wiersza w kolejności startu. Zakończony przebieg bez wpisu w księdze (krótki, < 60 s) liczy się jak
-  /// obejrzany; nieobejrzany wpis księgi, którego przebieg zniknął już z `workflows[]`, dochodzi z księgi.
-  public static func minis(_ a: WidgetAgent, ends: [WidgetWorkflowEnd]?) -> [WidgetWorkflowMini] {
+  /// obejrzany; nieobejrzany wpis księgi, którego przebieg zniknął już z `workflows[]`, dochodzi z księgi. Koniec,
+  /// po którym ruszył nowy, wciąż biegnący przebieg, ustępuje mu od razu.
+  public static func minis(_ a: WidgetAgent, ends: [WidgetWorkflowEnd]?, now: Double? = nil) -> [WidgetWorkflowMini] {
     let ledger = (ends ?? []).filter { $0.rowId == a.id }
     var out: [WidgetWorkflowMini] = []
     var ids = Set<String>()
@@ -246,21 +259,29 @@ public enum WidgetWorkflowStack {
       guard !ids.contains(id) else { continue }
       ids.insert(id)
       if w.isRunning {
-        out.append(WidgetWorkflowMini(id: id, name: w.name, status: .running, label: label(w), fraction: w.fraction,
-                                      segment: segment(w), at: w.updatedAt ?? w.startedAt ?? 0, startedAt: w.startedAt))
+        var m = WidgetWorkflowMini(id: id, name: w.name, status: .running, label: label(w), fraction: w.fraction,
+                                   segment: segment(w), at: w.updatedAt ?? w.startedAt ?? 0, startedAt: w.startedAt)
+        m.tokens = w.tokens
+        m.agents = WidgetAgentRow.rows(w.agents, now: now)
+        out.append(m)
       } else {
         let e = ledger.first { $0.id == id }
-        out.append(WidgetWorkflowMini(id: id, name: w.name.isEmpty ? (e?.name ?? "") : w.name,
-                                      status: w.failed ? .failed : .completed, seen: e.map(\.seen) ?? true,
-                                      label: e?.bandLabel ?? label(w), fraction: 1,
-                                      at: w.endedAt ?? e?.endedAt ?? w.updatedAt ?? 0, startedAt: w.startedAt ?? e.flatMap { $0.startedAt > 0 ? $0.startedAt : nil }))
+        var m = WidgetWorkflowMini(id: id, name: w.name.isEmpty ? (e?.name ?? "") : w.name,
+                                   status: w.failed ? .failed : .completed, seen: e.map(\.seen) ?? true,
+                                   label: e?.bandLabel ?? label(w), fraction: 1,
+                                   at: w.endedAt ?? e?.endedAt ?? w.updatedAt ?? 0, startedAt: w.startedAt ?? e.flatMap { $0.startedAt > 0 ? $0.startedAt : nil })
+        m.tokens = w.tokens
+        if let e, e.bandLabel != nil { m.unit = e.bandUnit }
+        out.append(m)
       }
     }
     for e in ledger where !e.seen && !ids.contains(e.id) {
-      out.append(WidgetWorkflowMini(id: e.id, name: e.name, status: e.failed ? .failed : .completed, seen: false,
-                                    label: e.bandLabel, fraction: 1, at: e.endedAt, startedAt: e.startedAt > 0 ? e.startedAt : nil))
+      var m = WidgetWorkflowMini(id: e.id, name: e.name, status: e.failed ? .failed : .completed, seen: false,
+                                 label: e.bandLabel, fraction: 1, at: e.endedAt, startedAt: e.startedAt > 0 ? e.startedAt : nil)
+      m.unit = e.bandUnit
+      out.append(m)
     }
-    return byStart(out)
+    return byStart(out.filter { $0.isRunning || !WidgetWorkflowEnds.superseded(at: $0.at, id: $0.id, row: a) })
   }
 
   /// Kolejność startu: najwcześniej uruchomiony pierwszy. Przebieg bez `startedAt` (stary
@@ -296,6 +317,18 @@ public enum WidgetWorkflowStack {
     return m.count >= 2 ? m : nil
   }
 
+  /// Wiersze pod rozmową w rozwiniętej karcie: przebiegi z agentami i agenci w tle. Zawsze, gdy coś biegnie; samych
+  /// końców dwa i więcej tylko u śledzonej, jak dotąd. Jeden przebieg bez nazwy i bez agentów (stary demon) = nic.
+  public static func listed(_ a: WidgetAgent, ends: [WidgetWorkflowEnd]?, followed: Bool,
+                            now: Double?) -> (minis: [WidgetWorkflowMini], crew: [WidgetAgentRow]) {
+    let crew = WidgetAgentRow.rows(a.subagents, now: now)
+    var m = minis(a, ends: ends, now: now).map { x in var y = x; y.clock = clock(x, now: now); return y }
+    let running = m.contains(where: \.isRunning)
+    if !running, !(followed && m.count >= 2) { m = [] }
+    if m.count == 1, m[0].name.isEmpty, m[0].agents.isEmpty { m = [] }
+    return (m, crew)
+  }
+
   /// Biegnący przebieg pozycji śledzonej z postępem workflowu (agent albo członkowie grupy; ten sam `id` co postęp).
   public static func run(_ it: WidgetFollowItem, model m: WidgetModel) -> WidgetWorkflow? {
     guard let p = it.progress, p.kind == .workflow else { return nil }
@@ -310,23 +343,36 @@ public enum WidgetWorkflowStack {
   }
 
   /// Wiersz śledzonych z jego znakiem workflowu: odcinki faz jednego biegnącego przebiegu, identyfikatory do zdjęcia
-  /// znaku; przebieg zdjęty z pasa = sama kropka pozycji (jak bezczynna, bez linii i liczby).
+  /// znaku; przebieg zdjęty z pasa = sama kropka pozycji (jak bezczynna, bez linii i liczby). Agenci w tle bez
+  /// workflowu = linia bez miary (Claude Code też nie podaje przy nich liczby). `live` = pozycja nieśledzona.
   public static func decorate(_ l: WidgetFollowLine, item it: WidgetFollowItem, stack: [WidgetWorkflowMini]?,
-                              model m: WidgetModel, hidden: WidgetHiddenWorkflows) -> WidgetFollowLine {
+                              model m: WidgetModel, hidden: WidgetHiddenWorkflows, live: Bool = false) -> WidgetFollowLine {
     var out = l
+    out.live = live
+    let crew = WidgetLiveWork.crew(it, model: m, hidden: hidden).map(\.id)
     if l.segments != nil, let st = stack {
-      out.runIds = st.filter(\.isRunning).map(\.id)
+      out.runIds = st.filter(\.isRunning).map(\.id) + crew
       out.endIds = st.filter { !$0.isRunning && !$0.seen }.map(\.id)
       return out
     }
-    guard l.line, let w = run(it, model: m), let id = w.id else { return out }
+    guard l.line, let w = run(it, model: m), let id = w.id else {
+      if !crew.isEmpty, live || !l.line {
+        out.line = true
+        out.dimmed = false
+        out.runIds = crew
+      }
+      return out
+    }
+    // Liczba z przebiegu, nie z postępu pozycji: starszy demon podaje tam fazy.
+    out.label = label(w)
+    out.fraction = w.fraction
     if hidden.runs.contains(id) {
       out.line = false
       out.label = nil
       out.fraction = nil
       return out
     }
-    out.runIds = [id]
+    out.runIds = [id] + crew
     out.phases = WidgetWorkflowPhases.segments(w)
     return out
   }
@@ -345,15 +391,6 @@ public enum WidgetWorkflowStack {
   public static func segments(_ m: [WidgetWorkflowMini]) -> (segments: [WidgetWorkflowSegment], more: Int) {
     let v = visible(m, max: WidgetSegmentLayout.max)
     return (v.shown.map(WidgetWorkflowSegment.init), v.more)
-  }
-
-  /// Treść `rows` wierszy listy dla przebiegów `m`: wszystkie, gdy się mieszczą; inaczej `rows − 1` (wybór jak
-  /// w pasie: `visible`) + „+N”; mniej przebiegów niż wierszy = puste wiersze (tylko zamrożony stos listy).
-  public static func fit(_ m: [WidgetWorkflowMini], rows: Int) -> WidgetWorkflowFit {
-    guard rows > 0 else { return WidgetWorkflowFit(shown: [], more: m.count, blanks: 0) }
-    if m.count <= rows { return WidgetWorkflowFit(shown: m, more: 0, blanks: rows - m.count) }
-    let v = visible(m, max: Swift.max(0, rows - 1))
-    return WidgetWorkflowFit(shown: v.shown, more: v.more, blanks: 0)
   }
 
   /// Wiersze strony śledzonych: jeden rząd na terminal. Gdy któryś z pokazanych ma odcinki, rzędów jest
@@ -399,12 +436,12 @@ public enum WidgetWorkflowStack {
     return s.count > max ? WidgetLineText.clip(s, max: max) : s
   }
 
-  /// Zdanie linii samoczynnej, gdy kończy się jeden z kilku przebiegów agenta: „review finished 3/3” / „build failed
-  /// 2/3”; nil = agent nie ma innego biegnącego przebiegu.
+  /// Zdanie linii samoczynnej, gdy kończy się jeden z kilku przebiegów agenta: „review finished 6/6 agents” / „build
+  /// failed 2/3 agents”; nil = agent nie ma innego biegnącego przebiegu.
   public static func endSentence(_ e: WidgetWorkflowEnd, row: WidgetAgent?) -> String? {
     guard let row, row.workflowRuns.contains(where: { $0.isRunning && $0.id != e.id }) else { return nil }
     let n = WidgetWorkflowMini(id: e.id, name: e.name).shortName
-    return n + (e.failed ? " failed" : " finished") + (e.bandLabel.map { " \($0)" } ?? "")
+    return n + (e.failed ? " failed" : " finished") + (e.countText.map { " \($0)" } ?? "")
   }
 
   /// Czas przy mini-wierszu listy: biegnący — od startu, zakończony — trwanie.

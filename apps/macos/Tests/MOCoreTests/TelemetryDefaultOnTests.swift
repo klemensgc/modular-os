@@ -381,32 +381,4 @@ private let offA = String(repeating: "a1", count: 16)
     #expect(try FileManager.default.contentsOfDirectory(atPath: target).isEmpty)
   }
 
-  /// Linia informacji na pierwszym ekranie „Get started”: jedno zdanie i odnośnik do Settings › About, tylko gdy
-  /// trzeba; podczas sprawdzania Maca jej nie ma.
-  @Test func firstScreenCarriesTheReportsLineOnlyWhenNeeded() {
-    let hub = HubFacts(daemonRunning: false, hooks: nil, claude: nil, onboarding: nil)
-    let on = FirstLaunchList.make(FirstLaunchFacts(service: .waitsForStart, hub: hub, reportsNotice: true))
-    #expect(on.reports == .standard)
-    #expect(on.reports?.text == TelemetryCopy.firstLine)
-    #expect(on.reports?.link.action == .hub(.telemetrySettings))
-    #expect(on.steps.count == 3, "linia nie jest krokiem")
-    #expect(FirstLaunchList.make(FirstLaunchFacts(service: .waitsForStart, hub: hub)).reports == nil)
-    #expect(FirstLaunchList.make(FirstLaunchFacts(service: .checking, hub: hub, reportsNotice: true)).reports == nil)
-    // Zdanie mówi o wysyłce i o tym, czego nie wysyła; bez słów zakazanych w tekstach o raportach.
-    for w in ["anonymous", "no telemetry", "nothing is sent"] {
-      #expect(!(TelemetryCopy.firstLine + TelemetryCopy.firstLineLink).lowercased().contains(w))
-    }
-  }
-
-  /// Ekran z informacją: zapis „pokazana” w chwili pokazania, raz na pokazanie.
-  @Test func noticeScreenRecordsAtTheMomentItIsShown() {
-    var s = TelemetryNoticeScreen()
-    var got: [Bool] = []
-    got.append(s.shown(nil))
-    got.append(s.shown(.update))
-    got.append(s.shown(.update))                                  // przebudowa tego samego ekranu
-    got.append(s.leave())
-    got.append(s.shown(.agentInstall))                            // kolejne pokazanie
-    #expect(got == [false, true, false, true, true])
-  }
 }

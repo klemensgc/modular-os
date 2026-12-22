@@ -813,21 +813,6 @@ private func help(_ m: AboutPaneModel) -> [String] { m.help.map(\.text) }
     #expect(!r.client.noticeNeeded)
   }
 
-  /// „informacja pokazana” tylko po wyjściu z ekranu, na którym wiersz stał, i tylko raz na pokazanie.
-  @Test func noticeScreenAcknowledgesOnlyWhatWasShown() {
-    var s = TelemetryNoticeScreen()
-    var got: [Bool] = []
-    got.append(s.leave())
-    s.shown(nil)
-    got.append(s.leave())
-    s.shown(.update)
-    got.append(s.leave())
-    got.append(s.leave())
-    s.shown(.agentInstall)
-    s.shown(nil)
-    got.append(s.leave())
-    #expect(got == [false, false, true, false, true])
-  }
 }
 
 @Suite struct TelemetryNoticeTests {
@@ -916,46 +901,11 @@ private func help(_ m: AboutPaneModel) -> [String] { m.help.map(\.text) }
     #expect(!unknown.client.noticeNeeded, "przed odpowiedzią usługi nie wiadomo, czy budowa zbiera")
   }
 
-  @Test func whatsNewRowForUpdatesAndForAgentInstalls() throws {
-    let s = WhatsNewScreen.make([], telemetry: .update)
-    guard case let .items(_, rows) = s.blocks[0] else { Issue.record("brak listy"); return }
-    #expect(rows.count == 1)
-    #expect(rows[0].title == TelemetryCopy.noticeTitle)
-    #expect(rows[0].text == TelemetryCopy.s1 + " " + TelemetryCopy.s2)
-    #expect(rows[0].button?.action == .telemetrySettings)
-    #expect(rows[0].button?.label == "Settings › About")
-    #expect(s.lead == HubCopy.whatsNewLead(1))
-
-    let a = WhatsNewScreen.make([], telemetry: .agentInstall)
-    #expect(a.lead == TelemetryCopy.agentLead)
-
-    // Z innymi nowościami: wiersz jest pierwszy, reszta za nim.
-    let more = WhatsNewScreen.make(WhatsNew.pending(seenLevel: 4), telemetry: .update)
-    guard case let .items(_, all) = more.blocks[0] else { Issue.record("brak listy"); return }
-    #expect(all.first?.title == TelemetryCopy.noticeTitle)
-    #expect(all.count == WhatsNew.pending(seenLevel: 4).count + 1)
-    // Bez wiersza: ekran jak dotąd.
-    #expect(WhatsNewScreen.make([]).lead == HubCopy.whatsNewLead(WhatsNew.all.count))
-  }
-
-  @Test func freshInstallGetsTheAgentVariant() {
-    let fresh = Mem()
-    _ = HubStart.decide(storage: fresh, hooks: nil)
-    #expect(TelemetryNotice.variant(fresh) == .agentInstall)
-    let current = Mem()
-    _ = HubStart.decide(storage: current, hooks: .current)
-    #expect(TelemetryNotice.variant(current) == .agentInstall)
-    let updater = Mem()
-    updater.set(true, forKey: ConnectKeys.connectDone)
-    _ = HubStart.decide(storage: updater, hooks: .current)
-    #expect(TelemetryNotice.variant(updater) == .update)
-  }
-
   /// Teksty: bez słów, których projekt zabrania (dane są pseudonimowe), i bez obietnic „nic nie wychodzi”.
   @Test func copyAvoidsForbiddenWords() {
     let all = [TelemetryCopy.s1, TelemetryCopy.s2, TelemetryCopy.never, TelemetryCopy.cost, TelemetryCopy.lockFile,
                TelemetryCopy.build, TelemetryCopy.paused, TelemetryCopy.serviceDown, TelemetryCopy.idHelp, TelemetryCopy.idNone,
-               TelemetryCopy.resetText, TelemetryCopy.resetTextOff, TelemetryCopy.resetFailed, TelemetryCopy.agentLead,
+               TelemetryCopy.resetText, TelemetryCopy.resetTextOff, TelemetryCopy.resetFailed,
                TelemetryCopy.env("DO_NOT_TRACK")]
     for t in all {
       let l = t.lowercased()
@@ -1116,8 +1066,7 @@ private func help(_ m: AboutPaneModel) -> [String] { m.help.map(\.text) }
                                  restore: nil, now: Date(timeIntervalSince1970: 1_800_000_000))
     let input = AboutPaneInput(version: "1.0.0-beta.6", update: u, telemetry: r.client.aboutInput())
     let m = AboutPane.classic(input)
-    #expect(m.rows.map(\.id) == ["version", "updates", "background", "previous", "reports", "installId", "report",
-                                    "firstLaunch"])
+    #expect(m.rows.map(\.id) == ["version", "updates", "background", "previous", "reports", "installId", "report"])
     for row in m.rows {
       guard let rr = row.row else { continue }
       var f = input
@@ -1136,7 +1085,7 @@ private func help(_ m: AboutPaneModel) -> [String] { m.help.map(\.text) }
     r.noticeAndOn()
     r.client.refreshStatus()
     let row = try #require(classic(r).row(.installId))
-    #expect(row.control == .value("3f9a61d2…c21e"))
+    #expect(row.control == AboutClassicControl.none && row.help.first?.text == "3f9a61d2-7b4e-4c19-a0d5-88e2f6b1c21e")
     #expect(row.buttons.map(\.action) == [.copyId, .armReset])
     #expect(row.buttons.map(\.word) == ["Copy", "Reset…"])
     let armed = try #require(classic(r, armed: true).row(.installId))

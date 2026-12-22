@@ -11,14 +11,13 @@
  *     time gets 401 `{error:"clock-skew"}` so the sender can tell a wrong clock); unknown or unsealed pair → 403 with an
  *     empty body, or a signed 403 `not-paired` for a sender that said protocol 2 or higher (an older sender reads only
  *     the empty one as "not paired");
- *  7) pair state (key-changed / paused / not-confirmed) and the manual switch `acceptRequests` (not-accepting; it never
- *     blocks the answer to an invite sent from this Mac, reads or cancels);
- *  8) A2A-Version 1.0 and both required extensions (A2A errors); in the beta a person may only ask a question answered
- *     by the person (one text part, no chain, no reference) and may not subscribe to a task: anything else gets a
- *     signed 403 `not-in-beta`; at most
- *     OPEN_PER_PAIR_MAX requests per pair wait for the person here (signed 429 `too-many-open`);
- *  then the route. Stage 1c (role `own`): an own-prompt (third extension own-control) and `GET own/agents` replace
- *  step 7's switch with their own conditions — pair role `own`, login header = pair login = this Mac's login,
+ *  7) pair state (key-changed / paused / not-confirmed) and the switch `acceptRequests`: off = no new Mac may ask to
+ *     pair (it never blocks the answer to an invite sent from this Mac, reads or cancels). A request of a person
+ *     (`ask-person`, `ask-agent`, `review-attachment` of a build before 3.0) gets a signed 403 `not-accepting`, always:
+ *     questions between people go through the superagent;
+ *  8) A2A-Version 1.0 and both required extensions (A2A errors);
+ *  then the route. Stage 1c (role `own`): an own-prompt (third extension own-control) and `GET own/agents` have
+ *  their own conditions — pair role `own`, login header = pair login = this Mac's login,
  *  `ownControl` on, `sentAt` at most 10 min old, 30 per minute per pair — refused with a signed 403 `own-off`;
  *  `POST own/revoke` only lowers trust and is taken from any pair. Live view (stage 1b): `GET tasks/{id}:subscribe[?after=N&epoch=E]` and `POST message:stream` answer
  *  with an SSE stream whose every event is signed (`live-hub.ts`); without a hub they answer UnsupportedOperation
@@ -32,22 +31,22 @@
  *  echoes the invite of a repair exchange completes it with the pinned key only.
  *  Etap 5: `GET key` (no body) answers after steps 1–5 and a signature that is well formed and in time (its key is not
  *  known here: only its nonce is used) with this Mac's public key and address, signed and bound to that nonce: the proof
- *  that whoever answers at this Tailscale name holds this key (30 per minute per login). A `pair` request that spends a
- *  link made for exactly its login is accepted here at once (`acceptByLink`); a new key offered by a `pair` request
- *  keeps that request's invite id, so confirming the key answers it. */
+ *  that whoever answers at this Tailscale name holds this key (30 per minute per login). A new key offered by a
+ *  `pair` request keeps that request's invite id, so confirming the key answers it. 3.0: only a Mac of this person's
+ *  own Tailscale account may pair (another account gets a signed 403 `not-accepting`), and invite links are gone
+ *  (403 `link-invalid`). */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AgentCard } from "@a2a-js/sdk";
 import { ListTasksResponse, Task, TaskState } from "@a2a-js/sdk";
 import {
   ContentTypeNotSupportedError, ExtendedAgentCardNotConfiguredError, ExtensionSupportRequiredError, PushNotificationNotSupportedError, RequestMalformedError,
-  restStatusFor, TaskNotFoundError, toRestErrorBody, UnsupportedOperationError, VersionNotSupportedError,
+  restStatusFor, TaskNotFoundError, toRestErrorBody, UnsupportedOperationError,
 } from "@a2a-js/sdk/errors";
 import { ServerCallContext, validateVersion } from "@a2a-js/sdk/server";
 import { KeyedWindows, SlidingWindow } from "../remote/limits";
 import {
-  A2A_BASE_PATH, ATTACHMENT_MEDIA_TYPES, BETA_PERSON_KINDS, BETA_PERSON_KINDS_NO_AGENT, BODY_READ_TIMEOUT_MS, CARD_PATH, EXT_MP, EXT_OWN, EXT_SIG, GATE_REQUESTS_PER_MIN, INVITES_PER_HOUR_PER_LOGIN, LINK_BAD_REQUEST, LIST_PAGE_MAX,
+  A2A_BASE_PATH, ATTACHMENT_MEDIA_TYPES, BODY_READ_TIMEOUT_MS, CARD_PATH, EXT_MP, EXT_OWN, EXT_SIG, GATE_REQUESTS_PER_MIN, INVITES_PER_HOUR_PER_LOGIN, LINK_BAD_REQUEST, LIST_PAGE_MAX,
   KEY_PATH, KEYS_PER_MIN_PER_LOGIN,
-  OPEN_PER_PAIR_MAX,
   MP_PROTOCOL, MP_PROTOCOL_MIN, OWN_AGENTS_PATH, OWN_PER_MIN, OWN_REVOKE_PATH, OWN_SENT_SKEW_MS, OWN_TTL_MS, PAIR_ACCEPT_PATH, PAIR_BYE_PATH, PAIR_INTENT_HEADER,
   PAIR_INTENT_REPAIR, PAIR_PATH, PEER_BODY_MAX, PEER_REQUESTS_PER_MIN, PROTOCOL_HEADER, PROTOCOL_MIN_HEADER,
 } from "./constants";
@@ -95,12 +94,8 @@ export interface PeerGateDeps {
   ownAgents?: () => unknown[];
   /** Live view streams (stage 1b); absent = streaming is answered with UnsupportedOperation (stage 1). */
   live?: LiveHub | null;
-  /** The beta scope between people (`core.beta`); absent = the whole protocol. */
-  beta?: () => boolean;
-  /** Requests to an agent in the beta (`core.agentRequests`); absent or false = refused `not-in-beta`. */
-  agentRequests?: () => boolean;
   /** Durable pairing records (the core): on disk before the answer; absent = the in-memory trust store calls. */
-  recordInvite?: (input: { login: string; displayName: string; address: string; key: JwkP256; inviteId: string; version: string | null; viaLink?: boolean }) => Promise<PeerRecord>;
+  recordInvite?: (input: { login: string; displayName: string; address: string; key: JwkP256; inviteId: string; version: string | null }) => Promise<PeerRecord>;
   completeInvite?: (peerId: string, login: string, key: JwkP256, inviteId: string, version: string | null) => Promise<PeerRecord>;
   /** Etap 1, pair lifecycle (the core). `onBye`: the other Mac removed the pair (`gone`, its open requests closed; on
    *  disk before the answer, PersistError otherwise); absent = the route answers 404 as in an older build.
@@ -114,9 +109,6 @@ export interface PeerGateDeps {
    *  invited this Mac again): the pair takes the invite and owes its answer; on disk before the 202 (PersistError
    *  otherwise). null = the pair cannot take it (the request goes on as before). */
   rejoin?: (peer: PeerRecord, inviteId: string) => Promise<PeerRecord | null>;
-  /** Etap 5: the invite in just recorded spent a link made for exactly this login: accept it without a second click
-   *  (the core: on disk, then `pair/accept` in the background). Absent = the person here clicks Connect as before. */
-  acceptByLink?: (peer: PeerRecord, forLogin: string) => Promise<void>;
 }
 
 const NOT_SAVED = "{\"error\":\"not-saved\"}";
@@ -364,7 +356,11 @@ export class PeerGate {
     if (ownCall) {
       if (!this.ownAllowed(peer, login)) { this.log("mp.own.refused"); return reply(403, { error: "own-off" }); }
       if (route.r !== "own-agents" && !this.ownPrompts.get(peer.peerId).take(now)) throw new Refuse(429, "{\"error\":\"rate-limited\"}");
-    } else if ((route.r === "send" || route.r === "send-stream") && !this.d.config().acceptRequests) return reply(403, { error: "not-accepting" });
+    } else if (route.r === "send" || route.r === "send-stream") {
+      // Questions between people ended with 3.0: a build before it reads this known answer and holds the request.
+      this.log("mp.in.person-refused");
+      return reply(403, { error: "not-accepting" });
+    }
     // 8) A2A version and extensions
     const ctx = new ServerCallContext({ requestedVersion: parts.a2aVersion, requestedExtensions: splitExt(parts.extensions) });
     ctx.state.set(CTX_PEER, peer);
@@ -385,8 +381,6 @@ export class PeerGate {
       if ((route.r === "subscribe" || route.r === "send-stream") && !this.d.live) throw new UnsupportedOperationError({ message: "Streaming is not supported" });
       if (route.r === "subscribe") {
         const task = h.ownedTask(peer, route.id);
-        // The beta has no live view between people (only a prompt from another Mac of ours streams).
-        if (this.d.beta?.() === true && task.kind !== "own-prompt") { this.log("mp.in.not-in-beta"); return reply(403, { error: "not-in-beta" }); }
         if (INBOUND_TERMINAL.has(task.state)) throw new UnsupportedOperationError({ message: "The task is in a terminal state" });
         const m = SUBSCRIBE_QUERY.exec(query);
         const epoch = m?.[2] && EPOCH_RE.test(m[2]) ? m[2] : null;
@@ -410,13 +404,7 @@ export class PeerGate {
           throw new RequestMalformedError({ message: field ? `invalid field: ${field}` : "invalid request" });
         }
         if ((input.meta.kind === "own-prompt") !== ownExt) throw new RequestMalformedError({ message: "invalid field: message.extensions" });
-        // The beta: a person asks the person, in one text part, without a chain (nothing is created otherwise).
-        if (!ownExt && this.d.beta?.() === true && (route.r === "send-stream" || !(this.d.agentRequests?.() === true ? BETA_PERSON_KINDS : BETA_PERSON_KINDS_NO_AGENT).includes(input.meta.kind) || input.attachment
-          || input.meta.chain !== null || input.referenceTaskIds.length > 0)) {
-          this.log("mp.in.not-in-beta");
-          return reply(403, { error: "not-in-beta" });
-        }
-        if (input.meta.kind === "own-prompt" && (now - input.meta.sentAt > OWN_TTL_MS || input.meta.sentAt - now > OWN_SENT_SKEW_MS)) {
+        if ((now - input.meta.sentAt > OWN_TTL_MS || input.meta.sentAt - now > OWN_SENT_SKEW_MS)) {
           this.log("mp.own.stale");
           return reply(403, { error: "own-off" });
         }
@@ -428,13 +416,11 @@ export class PeerGate {
           const cur = this.d.trust.byId(pinned.peerId);
           if (!cur || cur.untrusted || cur.keyId !== pinned.keyId) return "gone";
           if (cur.state !== "active") return cur.state;
-          if (ownExt) return this.ownAllowed(cur, login) ? null : "own-off";
-          return this.d.config().acceptRequests ? null : "not-accepting";
+          return this.ownAllowed(cur, login) ? null : "own-off";
         };
         let task;
-        try { task = await h.acceptDurable(peer, input, ownExt ? null : OPEN_PER_PAIR_MAX, still); } catch (e) {
+        try { task = await h.acceptDurable(peer, input, still); } catch (e) {
           if (e instanceof PersistError) throw new Refuse(503, NOT_SAVED);
-          if (e instanceof StoreError && e.code === "too-many-open") return reply(429, { error: "too-many-open" });
           if (e instanceof StoreError && e.code === "refused") {
             // The same answer the request would get a moment later; a removed pair is an unknown key (empty 403).
             const error = ({ "key-changed": "key-changed", paused: "paused", unconfirmed: "not-confirmed", "not-accepting": "not-accepting",
@@ -541,33 +527,11 @@ export class PeerGate {
       // a key change only from the address of that pair; from another address it is a new Mac (a new invite).
       const sameLogin = this.d.trust.allByLogin(login);
       const sameKey = sameLogin.find((p) => p.keyId === keyId);
-      // One budget per request: a request with a link pays it before the link is looked at (guessing costs the same
-      // as inviting), and never twice.
-      let paid = false;
-      const budget = (): boolean => { if (paid) return true; paid = true; return this.invites.get(login).take(now); };
-      /** Etap 5: the account the spent link was made for (null = for anyone). */
-      let linkFor: string | null = null;
+      const budget = (): boolean => this.invites.get(login).take(now);
       if (pair.link !== undefined) {
-        // An invite link made here: spent by this request at once, on disk before any answer, whatever happens next.
-        // The secret is never logged or kept; refusals name only their class.
-        if (!budget()) throw new Refuse(429, "{\"error\":\"rate-limited\"}");
-        let use;
-        try {
-          if (this.d.trust.useLinkFor) {
-            const u = await this.d.trust.useLinkFor(pair.link, keyId);
-            use = u.use;
-            linkFor = u.forLogin;
-          } else use = await this.d.trust.useLink(pair.link, keyId);
-        } catch (e) {
-          if (e instanceof PersistError) throw new Refuse(503, NOT_SAVED);
-          throw e;
-        }
-        // The same key again is a retry of the request that spent it, answered as before only while its invite exists.
-        if (use === "again" && !sameKey) use = "used";
-        if (use !== "ok" && use !== "again") {
-          this.log("mp.peer.link-refused", { why: use });
-          return reply(403, { error: `link-${use}` });
-        }
+        // Links of a build before 3.0 do not work any more; the joining side reads why.
+        this.log("mp.peer.link-refused");
+        return reply(403, { error: "link-invalid" });
       }
       // The other Mac said goodbye (`gone`) and now its person invites this Mac again with the same pinned key (no
       // repair header): the pair here takes their invite and answers it by itself (`pair/accept` owed), so their
@@ -594,6 +558,7 @@ export class PeerGate {
         this.log("mp.peer.repair-refused");
         return reply(403, { error: "removed" });
       }
+      if (this.otherAccount(login)) { this.log("mp.peer.other-account"); return reply(403, { error: "not-accepting" }); }
       const known = sameLogin.find((p) => p.address === pair.address && p.key);
       if (known) {
         // Same budget as first contact: a flood of key offers cannot keep the pair in key-changed.
@@ -604,18 +569,11 @@ export class PeerGate {
       }
       if (!budget()) throw new Refuse(429, "{\"error\":\"rate-limited\"}");
       try {
-        const input = { login, displayName: pair.displayName, address: pair.address, key: pair.key, inviteId: pair.invite, version: pair.version,
-          ...(pair.link !== undefined ? { viaLink: true } : {}) };
+        const input = { login, displayName: pair.displayName, address: pair.address, key: pair.key, inviteId: pair.invite, version: pair.version };
         const p = this.d.recordInvite ? await this.d.recordInvite(input) : this.d.trust.recordIncomingInvite(input);
         heard(p.peerId);
         this.log("mp.peer.invited-in");
-        // Etap 5: a link made for exactly this login: the person here already chose this account, no second click.
-        // Its outcome never changes this answer (a failure leaves the ordinary card).
-        if (pair.link !== undefined && linkFor && this.d.acceptByLink && sameAccount(linkFor, login)) {
-          await this.d.acceptByLink(p, linkFor).catch(() => undefined);
-          this.log("mp.peer.accepted-by-link");
-        }
-        this.d.onPeerEvent?.("invited-in", this.d.trust.byId(p.peerId) ?? p);
+        this.d.onPeerEvent?.("invited-in", p);
       } catch (e) {
         if (e instanceof PersistError) throw new Refuse(503, NOT_SAVED);
         if (e instanceof TrustError) throw new Refuse(429, "{\"error\":\"rate-limited\"}");
@@ -651,6 +609,7 @@ export class PeerGate {
       if (done) { heard(done.peerId); return reply(200, { state: done.state === "unconfirmed" ? "active" : done.state }); }
       throw new Refuse(403, "");
     }
+    if (this.otherAccount(login)) { this.log("mp.peer.other-account"); return reply(403, { error: "not-accepting" }); }
     try {
       const p = this.d.completeInvite ? await this.d.completeInvite(rec.peerId, login, pair.key, pair.invite, pair.version)
         : this.d.trust.completeOutgoing(rec.peerId, login, pair.key, pair.invite, { version: pair.version });
@@ -662,6 +621,13 @@ export class PeerGate {
       throw new Refuse(403, "");
     }
     return reply(200, { state: "active" });
+  }
+
+  /** The caller's Tailscale account is known not to be this Mac's (3.0 pairs only Macs of one person). An own account
+   *  that is not known yet refuses nobody here: such a pair still waits for the person and never gets the role `own`. */
+  private otherAccount(login: string): boolean {
+    const self = this.d.selfLogin?.() ?? null;
+    return !!self && !sameAccount(login, self);
   }
 
   /** Our invite this answer is for (still waiting for its answer). */

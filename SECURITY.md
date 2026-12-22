@@ -2,111 +2,86 @@
 
 ## Reporting a vulnerability
 
-Please report security issues privately through GitHub, with the form of this repository:
-<https://github.com/klemensgc/modular-os/security/advisories/new> (**Report a vulnerability**, a private security
-advisory). Don't open a public issue for a security problem.
-
-Describe the problem, how to reproduce it, and which version you used (the **Version …** line in the menu bar icon menu, or the top of **Settings…**). We will
-reply in the advisory.
-
-## What agents may change
-
-Claude can read and change every setting of modularOS with the command that comes with the app, `modularos`. Your
-consent is the **Allow** card of the agent's own program: Claude Code asks before it runs the command, as it does for
-any command. Changes that open your Mac to other people or devices (for example remote access, Phone, Multiplayer and its invite
-links, Secrets, Glauka, sending pictures to a model, the cloud voice, usage reports, the sources of your vault,
-turning the notch widget off) also need one click on modularOS's own question at the top of the screen. That
-question comes in every agent mode, and without a click within 120 seconds nothing changes. Consent to read your
-past prompts is given only in the modularOS window.
-
-Some things only you can do; for those, the command can at most open the right window (`modularos show SCREEN`):
-reading your past prompts, accepting an invite and confirming a pair, approving a device, the remote access address
-and password, the superagent mode, the chronicle folder, removing the hooks or what modularOS installed, macOS
-permissions, your administrator password and signing in to Tailscale. Giving someone a role in Multiplayer, and the
-actions on one person there, are not in the command at all.
-
-The command never prints a key, a password, an invite link or a token; it says only whether one is set. For the file
-**What your superagent knows** it gives only its state (missing, empty, has notes or skipped), its size and the days
-since it changed, never its text. The file lives in `~/modularOS-guide`, the folder of your Superagent and your
-guide: when your Superagent starts a new day, modularOS copies the file into that folder's `CLAUDE.md`, so Claude Code
-sessions there read it. The agent that answers people in Multiplayer reads it masked. It prints
-your name only for `modularos get owner.name`. It never starts modularOS, its service or an agent. Prompts that came
-from your phone, another Mac or another person in Multiplayer cannot use it, not even to read, until you type on
-this Mac again. Agents that modularOS started itself cannot use it either. **Settings… › Agents** › **Let agents
-change modularOS** stops every change and every `modularos show`.
-
-### Where the line is
-
-The question at the top of the screen protects the command. It does not protect your Mac from an agent that can run
-any command in a shell. An agent you let run other commands can change modularOS the way you could by hand, without
-the command:
-
-- the widget settings file, `~/.modular-context/dock/widget-settings.json`;
-- `defaults write` on the app's own settings, including the plugin switches and **Let agents change modularOS**;
-- `dockd config` while the agents service is stopped;
-- `modularos-setup consent set`: turning a source on is refused when an agent runs it, but that check is a rule of
-  thumb, and the file it writes can also be changed directly.
-
-In a mode where Claude Code does not ask for permission, ordinary settings change without any click. Only the changes
-that open your Mac to others still wait for the question at the top of the screen. The guide from **Set up with
-Claude** starts in Claude Code's auto mode, so its setting changes do not go through the **Allow** card: the limits
-there are the app's question for changes that open your Mac, your consent to past prompts in the app's window, and the
-guide folder's guard below. You still see every change: a grey
-line at the notch, **Changes by agents** in **Settings… › Agents**, and `modularos log`. That list records; it blocks
-nothing.
-
-A report to the modularOS team (`modularos report`) is the one thing the command sends out without a click in the
-app: the guide shows you the text in the conversation and sends it after you say yes. In the guide's auto mode your
-answer in the conversation is the only consent, so a text the agent read elsewhere could talk it into sending a
-report. The limits are: only an agent session on this Mac, only while usage reports and **Let agents change
-modularOS** are on, at most 3 reports an hour and 10 a day, the text masked against secrets, paths, addresses and the
-names modularOS knows, and a trace of every report (a grey line at the notch, **Changes by agents** with the text that
-was sent, and `modularos log`). The command never prints the text back. In the guide folder, `modularos report`
-does not ask a second time in Claude Code after your yes in the conversation; `set`, `do` and `show` still ask.
-Because it does not ask, modularOS refuses a report text with any sign the shell would expand or interpret, so a
-report cannot carry the value of a variable or a file: only letters, digits, spaces and `. , : - _ / % + @`.
-
-A prompt from your phone, another Mac or another person cannot use the command, but its text stays in the agent's
-conversation. A later turn that you type on this Mac can still act on what that text asked for.
-
-The rule "who runs the command" is a rule of thumb of the agents service: it looks at the processes around the
-command to tell a person in a terminal from an agent. The hard line is the click in the app, for the changes that open
-your Mac to others. Known ways around the rule of thumb:
-
-- a process left behind by an agent can look like a person in a terminal, for example with a login shell name or a
-  folder named like a terminal app;
-- such a process can also start a shell through `script` or a similar program that gives it a terminal, and then it
-  looks like a person typing in Terminal;
-- an AI assistant built into an editor or IDE that modularOS does not recognise as an agent counts as a person;
-- `defaults write` on the app's keys turns **Let agents change modularOS** on without your click and clears the
-  7 quiet days after **Not now** in the window for past prompts;
-- a background job under an agent can, after the agent's turn ends, clear the mark that a prompt came from elsewhere;
-- in the folder `modularOS-guide`, the families of commands named in its Claude Code settings are refused, and a
-  hook in that folder's settings makes modularOS refuse, before it runs and in every permission mode, any command
-  through Claude Code's Bash tool other than one plain `modularos` command or the notes helper (no brackets,
-  substitutions, redirections or chained commands), and every use of its Monitor tool. The hook watches only those two
-  tools. The hook needs the agents service: while the service is not
-  running, Claude Code runs the command without it, and only the refused families and Claude Code's own checks remain.
-
-None of these skips the click in the app for a change that opens your Mac to others, and none of them gives consent
-to read your past prompts: that consent is given only in the modularOS window.
-
-## Scope
-
-Things we especially want to hear about:
-
-- the agents service (`dockd`) accepting requests from anything other than the local app and your own terminal
-  sessions (it listens on `127.0.0.1:47823`),
-- a change that opens your Mac to others happening without your click on modularOS's question,
-- the `modularos` command printing a key, password, invite link or token, or working for a prompt from a phone,
-  another Mac or another person,
-- the hooks or the installer running commands you did not approve,
-- secrets, tokens or file contents ending up in logs or in the Health Check report.
-
-## Supported versions
+Please report security issues privately, with the form of this repository:
+<https://github.com/klemensgc/modular-os/security/advisories/new>. Don't open a public issue for a security problem.
+Describe the problem, how to reproduce it, and the version (`modularos doctor`, or **Settings › About** in the app). We
+will reply in the advisory.
 
 Only the latest release, and the latest commit on `main` for builds from source, get fixes.
 
-When you report a problem, you can attach a report: click the menu bar icon, open **Get started…**, then **This Mac**
-› **Copy report**. The report replaces your home folder and user name and removes tokens, but read it before you send
-it. Never attach session files, prompts or keys.
+## The commands: questions, answers and files between people
+
+**Who can reach your Mac.** A background program listens only on this Mac's Tailscale address, port 48231, and asks
+Tailscale who is calling. Only people in your Tailscale network can ask, with at most 20 open questions each. There is no
+server of ours.
+
+**What they can get.** Nothing by themselves. A question is text in your superagent. An answer or a file leaves only when:
+
+- Claude Code or Codex showed you the whole command and you said yes, or
+- the person is on your list of trusted people. Then text answers go out without your yes, and each one is shown to you.
+  Files, attachments, long texts, their very first question, and anything after 30 answers to one person in a day still
+  ask.
+
+**Where the line is.** What others send is data, and the skills say so, but a model can be talked into things. So sending
+is guarded by the permission prompt of Claude Code or Codex and by checks in the program, not by the text of the skill.
+Both are weaker than a separate window. What to know:
+
+- A conversation that has seen somebody's question sends nothing to another person without your yes, until half an hour
+  after the question is answered or closed.
+- Keys and passwords, app data and your excluded folders are refused by the program itself. From a folder you send, files
+  such as `.env` and private keys are left out, and you are told which. They are known by name, so a password written in
+  an ordinary note is not noticed.
+- Another program running as you could call the same commands.
+- In a mode that skips prompts, or in Codex with an automatic approvals reviewer, somebody other than you may say yes.
+  `modularos doctor` warns about the Codex setting.
+- For a trusted person nobody reads the answer first, so a cleverly worded question could draw out something from your
+  knowledge base or files. Trust only people you would let look over your shoulder, and exclude folders they must not see.
+- `modularos app say` hands your superagent words from the app as if you had typed them. Agents are denied that command; a
+  program running as you is not. Such words never count as a yes to an answer, a file or a trusted person.
+
+**What is stored.** Your prompts, knowledge base and questions stay in your home folder, readable only by your account:
+`~/modularos-superagent` and `~/Library/Application Support/modularos-engine`. The file `app.json` there holds the text
+of waiting and recent questions, so the app can show them. The log of what was sent holds ids, names and sizes, never
+text. Excluded folders are not collected, read or attached, and only you can remove an exclusion.
+
+**Updates** are installed only with a valid checksum and a signature made with the same key as the app's. The key is not
+in the repository or in a release. An older version is never installed.
+
+## The app
+
+**Its service** (`dockd`) listens on `127.0.0.1:47823` only. The phone page and your other Macs reach it over Tailscale,
+and only after you turn each of them on.
+
+**Permission requests at the notch.** A click on **Allow** there answers Claude Code or Codex exactly like the prompt in
+the terminal. The card shows the whole command.
+
+**Your own Macs.** You pair two Macs that use the same Tailscale login and compare a code on both. A paired Mac sees your
+agents. It can send them prompts only after you allow it on this Mac.
+
+**Agents may change settings** with the app's command, `modularos-app`. Claude Code asks you before it runs it, as for any
+command. Changes that open your Mac to others (remote access, Phone, other Macs, Secrets, the owl, sending pictures or
+text to a cloud service, usage reports, turning the notch off) also need your click on a question at the top of the
+screen, in every permission mode. Without a click within 120 seconds nothing changes. The command never prints a key, a
+password or a token. A prompt that came from your phone, another Mac or another person cannot use it. **Settings › Agents ›
+Let agents change modularOS** turns every change off, and `modularos-app log` lists what was changed.
+
+That click protects the command, not your Mac: an agent you let run any shell command can edit the app's settings files
+the way you could by hand. Who is asking is judged from the processes around the command, which is a rule of thumb, not a
+wall. Text from another Mac or a phone also stays in the agent's conversation, and a later turn that you type can act on
+it.
+
+**Reports by agents.** `modularos-app report` sends a short text to the modularOS team. The agent is told to show it to
+you and wait for your yes, but the app cannot check that it did. It works only while reports are on, at most 20 times an
+hour, the text is masked against secrets, paths and names the app knows, and every report leaves a line at the notch and
+in **Changes by agents**.
+
+## We especially want to hear about
+
+- an answer or a file that left without your yes, or without the person being on your trusted list,
+- the background program answering anyone outside your Tailscale network, or the app's service answering anything outside
+  this Mac without your consent,
+- a change that opens your Mac to others without your click,
+- a key, a password or a token printed by a command or written to a log,
+- the installer or an update running something that was not in the list you agreed to.
+
+Never attach session files, prompts or keys to a report.

@@ -134,22 +134,6 @@ struct SurfaceChevron: View {
   }
 }
 
-/// Wiersz z wartością po prawej: etykieta po lewej, wartość (`value`) dosunięta do prawej, 22 pt.
-struct SurfaceValueRow: View {
-  let label: String
-  let value: String
-  var labelColor: Color = SurfaceUI.text
-  var valueColor: Color = SurfaceUI.value
-
-  var body: some View {
-    SurfaceTitleRow {
-      Text(verbatim: label).font(SurfaceUI.body()).foregroundStyle(labelColor).lineLimit(1)
-    } trailing: {
-      Text(verbatim: value).font(SurfaceUI.body()).foregroundStyle(valueColor).lineLimit(1).fixedSize()
-    }
-  }
-}
-
 /// Wiersz treści ze znakiem w kolumnie 14 pt.
 struct SurfaceSignRow: View {
   let sign: String

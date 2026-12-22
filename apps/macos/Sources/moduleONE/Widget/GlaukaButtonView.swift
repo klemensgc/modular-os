@@ -33,7 +33,7 @@ struct GlaukaButtonView: View {
     }
     .buttonStyle(.plain)
     .help(listening ? WidgetGlaukaButton.helpStop : WidgetGlaukaButton.help)
-    .accessibilityLabel(listening ? "Stop and send to Glauka" : "Talk to Glauka")
+    .accessibilityLabel(listening ? "Stop and send to your superagent" : "Talk to your superagent")
     .onAppear { startPulse() }
     .onChange(of: listening) { _, _ in startPulse() }
   }

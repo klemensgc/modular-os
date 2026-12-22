@@ -2,7 +2,7 @@
 // oraz ../shared/src/{dock,terminal}/*.test.ts esbuildem (konfiguracja DOCKD_BUILD z esbuild.config.mjs — te same
 // loadery i wtyczki co bundel demona) i uruchamia każdy plik przez osobny node --test z limitem czasu na plik
 // (FILE_TIMEOUT_S, domyślnie 120 s; zawieszony plik = porażka z nazwą); potem scripts/t-agent-e2e.mjs (test od końca
-// do końca polecenia `modularos`; kod 77 = NOT_RUN poza macOS, pominięty z komunikatem), potem hooks/test-dock-hook.py
+// do końca polecenia `modularos-app`; kod 77 = NOT_RUN poza macOS, pominięty z komunikatem), potem hooks/test-dock-hook.py
 // i hooks/test-install-dock-hooks.py (kod wyjścia: pierwszy niezerowy), o ile python3 jest użyteczny
 // (pythonUsable(): na czystym macOS /usr/bin/python3 to zaślepka Command Line Tools, która przy pierwszym
 // użyciu otwiera okno instalacji — wtedy testy Pythona są pomijane z komunikatem, nie liczone jako błąd).
@@ -180,7 +180,7 @@ try {
   const code = await runFiles(files, { ...process.env, MC_DOCKD_BUNDLE: bundle, MC_DAEMON_ROOT: root, MC_TEST_PYTHON3: python.path ?? '' });
   {
     rmSync(temp, { recursive: true, force: true });
-    // Po testach TS: test od końca do końca polecenia `modularos` (scripts/t-agent-e2e.mjs, własny katalog tymczasowy,
+    // Po testach TS: test od końca do końca polecenia `modularos-app` (scripts/t-agent-e2e.mjs, własny katalog tymczasowy,
     // kod 77 = NOT_RUN poza macOS, nie liczony jako błąd), potem testy klienta hooków i instalatora (python3,
     // biblioteka standardowa), po kolei.
     const extras = !focused && TIMING !== 'only';

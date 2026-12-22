@@ -64,7 +64,7 @@ import Testing
     "plugin:glauka": { s, _ in s.plugins[.glauka] = true },
     "plugin:voice": { s, _ in s.plugins[.voice] = true },
     "plugin:phone": { s, _ in s.plugins[.phone] = true; s.remoteFlag = true },
-    "plugin:multiplayer": { s, _ in s.plugins[.multiplayer] = true; s.multiplayerFlag = true },
+    "plugin:other-macs": { s, _ in s.plugins[.otherMacs] = true },
     "device": { s, _ in s.deviceRunning = true; s.widget.appMode = .device },
     "device-connected": { s, _ in s.module.present = true; s.canDisconnectModule = true },
     "restart-needed": { s, _ in s.restartNeeded = true },
@@ -72,7 +72,6 @@ import Testing
       a.update = AboutUpdatePane.make(enabled: true, background: false, state: .idle, check: nil, checking: false,
                                       lastCheck: nil, restore: nil, now: Date(timeIntervalSince1970: 0))
     },
-    "not-set-up": { s, _ in s.agents.installedByGesture = false },
     "install-id": { _, a in
       a.telemetry = TelemetryAboutInput(status: TelemetryServiceStatus(active: true, installId: "3f9a61d2-7b4e-4c19-a0d5-88e2f6b1c21e"),
                                         vault: .record(TelemetrySwitchRecord(enabled: true, noticeShown: true,
@@ -96,17 +95,14 @@ import Testing
   ]
 
   /// Kolejność, w jakiej warunki zmieniają stan (blokada logowania po włączonym dostępie).
-  static let order = ["plugin:glauka", "plugin:voice", "plugin:phone", "plugin:multiplayer", "device", "device-connected",
-                      "restart-needed", "source-build", "not-set-up", "install-id", "elevenlabs-key", "remote-on",
+  static let order = ["plugin:glauka", "plugin:voice", "plugin:phone", "plugin:other-macs", "device", "device-connected",
+                      "restart-needed", "source-build", "install-id", "elevenlabs-key", "remote-on",
                       "sign-in-locked"]
 
   /// Stan okna klasycznego po instalacji z .dmg (dodatki wyłączone, polecenie zainstalowane gestem, aktualizacje przez
   /// Sparkle, usługa odpowiada) z nałożonymi warunkami.
   static func state(_ conds: Set<String>) -> (SettingsState, AboutPaneInput) {
     var s = SettingsState()
-    s.classic = true
-    s.screen = .section
-    s.agents.installedByGesture = true
     s.journal = false
     s.glauka = false
     s.speechModel = SpeechModelState(asset: .supported, download: .idle)
@@ -190,15 +186,15 @@ import Testing
       for c in conds { #expect(Self.conditions[c] != nil, "\(o.key): warunek \(c) spoza listy") }
       if let why = o.noRow {
         // Wyjątek jest prawdziwy: okno nie rysuje wiersza operacji (ani po id, ani po etykiecie), a zdanie podaje
-        // drogę w oknie albo polecenie modularos dla tego klucza.
+        // drogę w oknie albo polecenie modularos-app dla tego klucza.
         let drawn = Self.drawn(page, plugin, conds)
         #expect(Self.hits(o, drawn).isEmpty, "\(o.key): noRow, a okno rysuje \(o.rows)")
         #expect(!drawn.values.contains { Self.same($0, o.label) }, "\(o.key): noRow, a okno rysuje wiersz \"\(o.label)\"")
-        #expect(why.contains("modularos \(o.kind) \(o.key)") || why.contains(" › "),
-                "\(o.key): noRow bez drogi ani polecenia modularos: \(why)")
+        #expect(why.contains("modularos-app \(o.kind) \(o.key)") || why.contains(" › "),
+                "\(o.key): noRow bez drogi ani polecenia modularos-app: \(why)")
         continue
       }
-      if plugin == .multiplayer {
+      if plugin == .otherMacs {
         // Rysuje MultiplayerClassicView (osobny widok): wiersze operacji muszą stać w jego źródłach.
         #expect(!o.rows.isEmpty, "\(o.key): Multiplayer bez wierszy")
         for r in o.rows { #expect(scan[r] != nil, "\(o.key): \(r) nie ma w źródłach widoku Multiplayer") }
@@ -215,7 +211,7 @@ import Testing
   /// Warunek operacji nie jest ozdobą: bez niego (przy samych warunkach strony) wiersza operacji nie ma.
   @Test func warunekOperacjiJestPotrzebny() throws {
     var checked = 0
-    for (o, p, page, plugin) in try Self.settingsOps() where !o.shownWhen.isEmpty && o.noRow == nil && plugin != .multiplayer {
+    for (o, p, page, plugin) in try Self.settingsOps() where !o.shownWhen.isEmpty && o.noRow == nil && plugin != .otherMacs {
       let hit = Self.hits(o, Self.drawn(page, plugin, Set(p.shownWhen))).filter { Self.same($0.value, o.label) }
       #expect(hit.isEmpty, "\(o.key): wiersz stoi także bez \(o.shownWhen)")
       checked += 1

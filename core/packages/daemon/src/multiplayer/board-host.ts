@@ -8,8 +8,6 @@ export interface BoardHostDeps {
   host: () => FlowHost | null;
   /** Since when the board serves (same clock as the flow); null = it does not serve yet. */
   servingSince: () => number | null;
-  /** Codex binary for a new Codex task (from settings or the service's PATH, never from the request). */
-  codexBin: () => Promise<string | null>;
   /** Pause before the next look for the board core when a turn-end listener is attached before it exists. */
   attachRetryMs?: number;
 }
@@ -26,14 +24,6 @@ export function boardFlowHost(d: BoardHostDeps): FlowHost {
     // Live view and Esc (Stop, and cancel of a prompt from another Mac of ours).
     readLive: (sid, m, cur) => h()?.readLive?.(sid, m, cur) ?? Promise.resolve({ found: false, records: [], cursor: 0 }),
     interrupt: (sid) => h()?.interrupt?.(sid) ?? Promise.resolve(false),
-    sessionOfChain: (chain) => h()?.sessionOfChain?.(chain) ?? null,
-    spawnable: () => h()?.spawnable?.() ?? [],
-    projects: () => h()?.projects?.() ?? [],
-    // Claude Code and the model of the answerer (none until the board core offers them).
-    answerer: () => h()?.answerer?.() ?? null,
-    // Etap 2: "Start an agent" starts a new session in a project of the board.
-    spawn: (cwd) => h()?.spawn?.(cwd) ?? Promise.resolve(null),
-    codexBin: d.codexBin,
     onTurnEnd: (cb) => {
       // The board core may not exist yet when the frame enables the feature: subscribe as soon as it does.
       let off: (() => void) | null = null;

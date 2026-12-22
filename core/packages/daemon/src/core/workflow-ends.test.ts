@@ -363,3 +363,17 @@ test("DockCore: „Clear finished” po końcu wywnioskowanym z ciszy, potem jaw
   assert.equal(again.core.workflowEnds().length, 1);
   await again.core.shutdown();
 });
+
+test("księga: przebieg wznowiony pod tym samym id zdejmuje swój stary koniec, a następny koniec jest nowym wpisem", () => {
+  const now = { t: NOW };
+  const { l, emitted } = ledger(now);
+  const id = "wf_again0001";
+  l.observe([row(1, "working", [wfRun(id, { startedAt: NOW - 1_200_000 })])], now.t, MIN);
+  l.observe([row(1, "idle", [ended(id, NOW - 1_200_000, NOW + 1_000, { state: "stopped", outcome: "killed" })])], NOW + 2_000, MIN);
+  assert.deepEqual(l.view().map((e) => [e.outcome, e.seenAt]), [["killed", null]]);
+  l.observe([row(1, "working", [wfRun(id, { startedAt: NOW + 60_000 })])], NOW + 61_000, MIN);
+  assert.deepEqual(l.view(), [], "znowu biegnie: starego końca nie ma");
+  l.observe([row(1, "done", [ended(id, NOW + 60_000, NOW + 300_000)])], NOW + 301_000, MIN);
+  assert.deepEqual(l.view().map((e) => [e.outcome, e.startedAt, e.endedAt, e.seenAt]), [["completed", NOW + 60_000, NOW + 300_000, null]]);
+  assert.deepEqual(emitted.map((e) => e.outcome), ["killed", "completed"]);
+});

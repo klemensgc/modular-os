@@ -2,7 +2,7 @@
 // Nie edytuj ręcznie: zmień listę i uruchom generator (test usługi sprawdza świeżość: --check).
 import Foundation
 
-/// Klucz operacji polecenia `modularos`. Klucz nie zmienia się po wydaniu.
+/// Klucz operacji polecenia `modularos-app`. Klucz nie zmienia się po wydaniu.
 public enum AgentOpKey: String, CaseIterable, Sendable {
   case notchWidget = "notch.widget"
   case notchDots = "notch.dots"
@@ -19,15 +19,8 @@ public enum AgentOpKey: String, CaseIterable, Sendable {
   case listShowHidden = "list.show-hidden"
   case plusAddFolder = "plus.add-folder"
   case agentsMayChange = "agents.may-change"
-  case agentsSetup = "agents.setup"
-  case agentsPastPrompts = "agents.past-prompts"
-  case agentsSuperagentFile = "agents.superagent-file"
-  case agentsSuperagentFileKb = "agents.superagent-file-kb"
-  case agentsSuperagentFileDays = "agents.superagent-file-days"
   case agentsHooks = "agents.hooks"
   case agentsTerminalApp = "agents.terminal-app"
-  case modelsConversationModel = "models.conversation-model"
-  case modelsConversationEffort = "models.conversation-effort"
   case modelsReadingModel = "models.reading-model"
   case modelsReadingEffort = "models.reading-effort"
   case modelsCallsToday = "models.calls-today"
@@ -50,12 +43,10 @@ public enum AgentOpKey: String, CaseIterable, Sendable {
   case macSessionsCodexApp = "mac.sessions.codex-app"
   case macSessionsOther = "mac.sessions.other"
   case pluginsCodex = "plugins.codex"
-  case pluginsMultiplayer = "plugins.multiplayer"
   case pluginsPhone = "plugins.phone"
   case pluginsOtherMacs = "plugins.other-macs"
   case pluginsVoice = "plugins.voice"
   case pluginsDictation = "plugins.dictation"
-  case pluginsGallery = "plugins.gallery"
   case pluginsObsidian = "plugins.obsidian"
   case pluginsSecrets = "plugins.secrets"
   case pluginsGlauka = "plugins.glauka"
@@ -64,11 +55,8 @@ public enum AgentOpKey: String, CaseIterable, Sendable {
   case glaukaNeverSendImages = "glauka.never-send-images"
   case glaukaHideFromSharing = "glauka.hide-from-sharing"
   case glaukaComments = "glauka.comments"
-  case voiceReadAloud = "voice.read-aloud"
-  case voiceRemarks = "voice.remarks"
   case voiceVoice = "voice.voice"
   case voiceKey = "voice.key"
-  case voiceKeySuperagent = "voice.key-superagent"
   case voiceKeepListening = "voice.keep-listening"
   case voiceJournal = "voice.journal"
   case voiceSpeechModel = "voice.speech-model"
@@ -83,8 +71,6 @@ public enum AgentOpKey: String, CaseIterable, Sendable {
   case remoteReset = "remote.reset"
   case remoteStatus = "remote.status"
   case multiplayerOn = "multiplayer.on"
-  case multiplayerInvite = "multiplayer.invite"
-  case multiplayerInviteLink = "multiplayer.invite-link"
   case multiplayerOwnControl = "multiplayer.own-control"
   case multiplayerAcceptRequests = "multiplayer.accept-requests"
   case multiplayerReach = "multiplayer.reach"
@@ -95,16 +81,6 @@ public enum AgentOpKey: String, CaseIterable, Sendable {
   case multiplayerMacsCompareCode = "multiplayer.macs.compare-code"
   case multiplayerMacsWaitingForThem = "multiplayer.macs.waiting-for-them"
   case multiplayerMacsPaused = "multiplayer.macs.paused"
-  case multiplayerPeoplePaired = "multiplayer.people.paired"
-  case multiplayerPeopleWaitingForYou = "multiplayer.people.waiting-for-you"
-  case multiplayerPeopleCompareCode = "multiplayer.people.compare-code"
-  case multiplayerPeopleWaitingForThem = "multiplayer.people.waiting-for-them"
-  case multiplayerPeoplePaused = "multiplayer.people.paused"
-  case multiplayerPeopleAlwaysAllow = "multiplayer.people.always-allow"
-  case multiplayerAgentAnswersDay = "multiplayer.agent-answers.day"
-  case multiplayerAlwaysAllowRevokeAll = "multiplayer.always-allow.revoke-all"
-  case multiplayerHoldAnswersAllOn = "multiplayer.hold-answers.all-on"
-  case multiplayerJoin = "multiplayer.join"
   case multiplayerPair = "multiplayer.pair"
   case multiplayerConfirm = "multiplayer.confirm"
   case multiplayerReset = "multiplayer.reset"
@@ -112,10 +88,6 @@ public enum AgentOpKey: String, CaseIterable, Sendable {
   case multiplayerNewKey = "multiplayer.new-key"
   case multiplayerTrustNewKey = "multiplayer.trust-new-key"
   case multiplayerTailscaleIdentity = "multiplayer.tailscale-identity"
-  case multiplayerSetup = "multiplayer.setup"
-  case askInstall = "ask.install"
-  case askUninstall = "ask.uninstall"
-  case askCommand = "ask.command"
   case generalOpenAtLogin = "general.open-at-login"
   case generalLanguage = "general.language"
   case ownerName = "owner.name"
@@ -134,10 +106,6 @@ public enum AgentOpKey: String, CaseIterable, Sendable {
   case reportsInstallId = "reports.install-id"
   case reportsResetId = "reports.reset-id"
   case aboutReport = "about.report"
-  case sourcesFiles = "sources.files"
-  case sourcesGmail = "sources.gmail"
-  case sourcesCalendar = "sources.calendar"
-  case sourcesWhatsapp = "sources.whatsapp"
 }
 
 public enum AgentOpKind: String, Sendable { case set, `do`, status }
@@ -183,18 +151,16 @@ public enum AgentOperations {
     "session": ["Notch"],
     "plus": ["Notch", "+"],
     "agents": ["Settings…", "Agents"],
-    "this-mac": ["Repair modularOS", "This Mac"],
     "plugins": ["Settings…", "Plugins"],
-    "glauka": ["Settings…", "Plugins", "Glauka"],
+    "glauka": ["Settings…", "Plugins", "Owl"],
     "voice": ["Settings…", "Plugins", "Voice"],
     "phone": ["Settings…", "Plugins", "Phone"],
-    "multiplayer": ["Settings…", "Plugins", "Multiplayer"],
+    "other-macs": ["Settings…", "Plugins", "Other Macs"],
     "general": ["Settings…", "General"],
     "about": ["Settings…", "About"],
-    "sources": ["Repair modularOS"],
   ]
-  /// Ekrany, które `modularos show` może otworzyć.
-  public static let screens: [String] = ["notch", "notifications", "agents", "plugins", "glauka", "voice", "phone", "multiplayer", "general", "superagent", "about", "sources", "past-prompts", "connect", "installed", "this-mac", "tailscale", "add-folder", "report", "tour"]
+  /// Ekrany, które `modularos-app show` może otworzyć.
+  public static let screens: [String] = ["notch", "notifications", "agents", "plugins", "glauka", "voice", "phone", "other-macs", "general", "about", "tailscale", "add-folder", "report"]
   public static let specs: [AgentOpKey: AgentOpSpec] = [
     .notchWidget: AgentOpSpec(
       key: .notchWidget, kind: .set, type: .`enum`, values: ["on", "off"],
@@ -208,7 +174,7 @@ public enum AgentOperations {
       card: nil, button: nil, value: .plain, show: nil),
     .notchLayout: AgentOpSpec(
       key: .notchLayout, kind: .set, type: .`enum`, values: ["dots-following", "following-dots"],
-      min: nil, max: nil, pattern: nil, page: "notch", label: "layout",
+      min: nil, max: nil, pattern: nil, page: "notch", label: "sides of the notch",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .notchUnpinAll: AgentOpSpec(
@@ -271,51 +237,16 @@ public enum AgentOperations {
       min: nil, max: nil, pattern: nil, page: "agents", label: "Let agents change modularOS",
       opClass: .local, exposesWhen: [], agentValues: ["off"],
       card: nil, button: nil, value: .plain, show: nil),
-    .agentsSetup: AgentOpSpec(
-      key: .agentsSetup, kind: .status, type: .`enum`, values: ["installed", "not installed"],
-      min: nil, max: nil, pattern: nil, page: "agents", label: "Set up…",
-      opClass: .personOnly, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: "agents"),
-    .agentsPastPrompts: AgentOpSpec(
-      key: .agentsPastPrompts, kind: .status, type: .`enum`, values: ["allowed", "not allowed"],
-      min: nil, max: nil, pattern: nil, page: "agents", label: "Your prompts",
-      opClass: .personOnly, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: "past-prompts"),
-    .agentsSuperagentFile: AgentOpSpec(
-      key: .agentsSuperagentFile, kind: .status, type: .`enum`, values: ["missing", "empty", "has notes", "skipped"],
-      min: nil, max: nil, pattern: nil, page: "agents", label: "What your superagent knows",
-      opClass: .personOnly, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: "agents"),
-    .agentsSuperagentFileKb: AgentOpSpec(
-      key: .agentsSuperagentFileKb, kind: .status, type: .int, values: [],
-      min: 0, max: nil, pattern: nil, page: "agents", label: "What your superagent knows",
-      opClass: .local, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: nil),
-    .agentsSuperagentFileDays: AgentOpSpec(
-      key: .agentsSuperagentFileDays, kind: .status, type: .int, values: [],
-      min: 0, max: nil, pattern: nil, page: "agents", label: "What your superagent knows",
-      opClass: .local, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: nil),
     .agentsHooks: AgentOpSpec(
       key: .agentsHooks, kind: .status, type: .`enum`, values: ["connected", "outdated", "not installed"],
       min: nil, max: nil, pattern: nil, page: "agents", label: "Hooks",
       opClass: .personOnly, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: "connect"),
+      card: nil, button: nil, value: .plain, show: "agents"),
     .agentsTerminalApp: AgentOpSpec(
       key: .agentsTerminalApp, kind: .set, type: .`enum`, values: ["on", "off"],
       min: nil, max: nil, pattern: nil, page: "agents", label: "Type into Terminal.app windows",
       opClass: .exposes, exposesWhen: ["on"], agentValues: [],
-      card: "modularOS can add prompts to sessions that already run in Terminal.app windows, for example from the superagent or from your other Mac.", button: "Turn on", value: .plain, show: nil),
-    .modelsConversationModel: AgentOpSpec(
-      key: .modelsConversationModel, kind: .set, type: .`enum`, values: ["haiku", "sonnet", "opus"],
-      min: nil, max: nil, pattern: nil, page: "agents", label: "conversation model",
-      opClass: .local, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: nil),
-    .modelsConversationEffort: AgentOpSpec(
-      key: .modelsConversationEffort, kind: .set, type: .`enum`, values: ["low", "medium", "high"],
-      min: nil, max: nil, pattern: nil, page: "agents", label: "conversation effort",
-      opClass: .local, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: nil),
+      card: "modularOS can add prompts to sessions that already run in Terminal.app windows, for example from the owl or from your other Mac.", button: "Turn on", value: .plain, show: nil),
     .modelsReadingModel: AgentOpSpec(
       key: .modelsReadingModel, kind: .set, type: .`enum`, values: ["haiku", "sonnet", "opus"],
       min: nil, max: nil, pattern: nil, page: "agents", label: "reading model",
@@ -333,92 +264,92 @@ public enum AgentOperations {
       card: nil, button: nil, value: .plain, show: nil),
     .macClaudeCode: AgentOpSpec(
       key: .macClaudeCode, kind: .status, type: .`enum`, values: ["installed", "not installed"],
-      min: nil, max: nil, pattern: nil, page: "this-mac", label: "Claude Code",
+      min: nil, max: nil, pattern: nil, page: "general", label: "Claude Code",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .macCodex: AgentOpSpec(
       key: .macCodex, kind: .status, type: .`enum`, values: ["installed", "not installed"],
-      min: nil, max: nil, pattern: nil, page: "this-mac", label: "Codex",
+      min: nil, max: nil, pattern: nil, page: "general", label: "Codex",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .macObsidian: AgentOpSpec(
       key: .macObsidian, kind: .status, type: .`enum`, values: ["installed", "not installed"],
-      min: nil, max: nil, pattern: nil, page: "this-mac", label: "Obsidian",
+      min: nil, max: nil, pattern: nil, page: "general", label: "Obsidian",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .macObsidianPlugin: AgentOpSpec(
       key: .macObsidianPlugin, kind: .status, type: .`enum`, values: ["connected", "not connected"],
-      min: nil, max: nil, pattern: nil, page: "this-mac", label: "Obsidian plugin",
+      min: nil, max: nil, pattern: nil, page: "general", label: "Obsidian plugin",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .macTerminalControl: AgentOpSpec(
       key: .macTerminalControl, kind: .status, type: .`enum`, values: ["allowed", "not allowed", "not asked"],
-      min: nil, max: nil, pattern: nil, page: "this-mac", label: "Jump to terminal",
+      min: nil, max: nil, pattern: nil, page: "general", label: "Jump to terminal",
       opClass: .personOnly, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: "this-mac"),
+      card: nil, button: nil, value: .plain, show: "general"),
     .macTerminal: AgentOpSpec(
       key: .macTerminal, kind: .status, type: .`enum`, values: ["installed", "not installed"],
-      min: nil, max: nil, pattern: nil, page: "this-mac", label: "Terminal",
+      min: nil, max: nil, pattern: nil, page: "general", label: "Terminal",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .macIterm: AgentOpSpec(
       key: .macIterm, kind: .status, type: .`enum`, values: ["installed", "not installed"],
-      min: nil, max: nil, pattern: nil, page: "this-mac", label: "iTerm",
+      min: nil, max: nil, pattern: nil, page: "general", label: "iTerm",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .macWarp: AgentOpSpec(
       key: .macWarp, kind: .status, type: .`enum`, values: ["installed", "not installed"],
-      min: nil, max: nil, pattern: nil, page: "this-mac", label: "Warp",
+      min: nil, max: nil, pattern: nil, page: "general", label: "Warp",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .macGhostty: AgentOpSpec(
       key: .macGhostty, kind: .status, type: .`enum`, values: ["installed", "not installed"],
-      min: nil, max: nil, pattern: nil, page: "this-mac", label: "Ghostty",
+      min: nil, max: nil, pattern: nil, page: "general", label: "Ghostty",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .macVscode: AgentOpSpec(
       key: .macVscode, kind: .status, type: .`enum`, values: ["installed", "not installed"],
-      min: nil, max: nil, pattern: nil, page: "this-mac", label: "VS Code",
+      min: nil, max: nil, pattern: nil, page: "general", label: "VS Code",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .macCursor: AgentOpSpec(
       key: .macCursor, kind: .status, type: .`enum`, values: ["installed", "not installed"],
-      min: nil, max: nil, pattern: nil, page: "this-mac", label: "Cursor",
+      min: nil, max: nil, pattern: nil, page: "general", label: "Cursor",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .macClaudeApp: AgentOpSpec(
       key: .macClaudeApp, kind: .status, type: .`enum`, values: ["installed", "not installed"],
-      min: nil, max: nil, pattern: nil, page: "this-mac", label: "Claude app",
+      min: nil, max: nil, pattern: nil, page: "general", label: "Claude app",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .macCodexApp: AgentOpSpec(
       key: .macCodexApp, kind: .status, type: .`enum`, values: ["installed", "not installed"],
-      min: nil, max: nil, pattern: nil, page: "this-mac", label: "Codex app",
+      min: nil, max: nil, pattern: nil, page: "general", label: "Codex app",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .macSessionsTerminal: AgentOpSpec(
       key: .macSessionsTerminal, kind: .status, type: .int, values: [],
-      min: 0, max: nil, pattern: nil, page: "this-mac", label: "Sessions in a terminal",
+      min: 0, max: nil, pattern: nil, page: "general", label: "Sessions in a terminal",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .macSessionsObsidian: AgentOpSpec(
       key: .macSessionsObsidian, kind: .status, type: .int, values: [],
-      min: 0, max: nil, pattern: nil, page: "this-mac", label: "Sessions in Obsidian",
+      min: 0, max: nil, pattern: nil, page: "general", label: "Sessions in Obsidian",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .macSessionsClaudeApp: AgentOpSpec(
       key: .macSessionsClaudeApp, kind: .status, type: .int, values: [],
-      min: 0, max: nil, pattern: nil, page: "this-mac", label: "Sessions in the Claude app",
+      min: 0, max: nil, pattern: nil, page: "general", label: "Sessions in the Claude app",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .macSessionsCodexApp: AgentOpSpec(
       key: .macSessionsCodexApp, kind: .status, type: .int, values: [],
-      min: 0, max: nil, pattern: nil, page: "this-mac", label: "Sessions in the Codex app",
+      min: 0, max: nil, pattern: nil, page: "general", label: "Sessions in the Codex app",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .macSessionsOther: AgentOpSpec(
       key: .macSessionsOther, kind: .status, type: .int, values: [],
-      min: 0, max: nil, pattern: nil, page: "this-mac", label: "Other sessions",
+      min: 0, max: nil, pattern: nil, page: "general", label: "Other sessions",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .pluginsCodex: AgentOpSpec(
@@ -426,11 +357,6 @@ public enum AgentOperations {
       min: nil, max: nil, pattern: nil, page: "plugins", label: "Codex",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
-    .pluginsMultiplayer: AgentOpSpec(
-      key: .pluginsMultiplayer, kind: .set, type: .`enum`, values: ["on", "off"],
-      min: nil, max: nil, pattern: nil, page: "plugins", label: "Multiplayer",
-      opClass: .exposes, exposesWhen: ["on"], agentValues: [],
-      card: "Multiplayer turns on. People you paired with before can reach this Mac again.", button: "Turn on", value: .plain, show: nil),
     .pluginsPhone: AgentOpSpec(
       key: .pluginsPhone, kind: .set, type: .`enum`, values: ["on", "off"],
       min: nil, max: nil, pattern: nil, page: "plugins", label: "Phone",
@@ -451,11 +377,6 @@ public enum AgentOperations {
       min: nil, max: nil, pattern: nil, page: "plugins", label: "Dictation",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
-    .pluginsGallery: AgentOpSpec(
-      key: .pluginsGallery, kind: .set, type: .`enum`, values: ["on", "off"],
-      min: nil, max: nil, pattern: nil, page: "plugins", label: "Agent Gallery",
-      opClass: .local, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: nil),
     .pluginsObsidian: AgentOpSpec(
       key: .pluginsObsidian, kind: .set, type: .`enum`, values: ["on", "off"],
       min: nil, max: nil, pattern: nil, page: "plugins", label: "Obsidian",
@@ -468,9 +389,9 @@ public enum AgentOperations {
       card: "Secrets turns on. Agents can ask to use keys saved in Secrets, and access you allowed before works again until its time runs out. Each new request waits for your click.", button: "Turn on Secrets", value: .plain, show: nil),
     .pluginsGlauka: AgentOpSpec(
       key: .pluginsGlauka, kind: .set, type: .`enum`, values: ["on", "off"],
-      min: nil, max: nil, pattern: nil, page: "plugins", label: "Glauka",
+      min: nil, max: nil, pattern: nil, page: "plugins", label: "Owl",
       opClass: .exposes, exposesWhen: ["on"], agentValues: [],
-      card: "Glauka turns on. What you write to her, and Look after your click, go to your Superagent session of the day in Terminal, on your Claude account.", button: "Turn on", value: .plain, show: nil),
+      card: "The owl turns on. What you write or say to it, and Look after your click, go to your superagent, on your Claude account.", button: "Turn on", value: .plain, show: nil),
     .glaukaShowShortcut: AgentOpSpec(
       key: .glaukaShowShortcut, kind: .set, type: .`enum`, values: ["default", "off"],
       min: nil, max: nil, pattern: nil, page: "glauka", label: "Show and hide shortcut",
@@ -485,42 +406,27 @@ public enum AgentOperations {
       key: .glaukaNeverSendImages, kind: .set, type: .`enum`, values: ["on", "off"],
       min: nil, max: nil, pattern: nil, page: "glauka", label: "never send images",
       opClass: .exposes, exposesWhen: ["off"], agentValues: [],
-      card: "Look will give your Superagent session pictures of your screen: a copy in its folder, deleted after an hour.", button: "Send pictures", value: .plain, show: nil),
+      card: "Look will give your superagent pictures of your screen: a copy on this Mac, deleted after a day.", button: "Send pictures", value: .plain, show: nil),
     .glaukaHideFromSharing: AgentOpSpec(
       key: .glaukaHideFromSharing, kind: .set, type: .`enum`, values: ["on", "off"],
       min: nil, max: nil, pattern: nil, page: "glauka", label: "hide from screen sharing",
       opClass: .exposes, exposesWhen: ["off"], agentValues: [],
-      card: "Glauka will show in screen sharing and recordings.", button: "Show", value: .plain, show: nil),
+      card: "The owl will show in screen sharing and recordings.", button: "Show", value: .plain, show: nil),
     .glaukaComments: AgentOpSpec(
       key: .glaukaComments, kind: .set, type: .`enum`, values: ["on", "off"],
       min: nil, max: nil, pattern: nil, page: "glauka", label: "comments after events",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
-    .voiceReadAloud: AgentOpSpec(
-      key: .voiceReadAloud, kind: .set, type: .`enum`, values: ["on", "off"],
-      min: nil, max: nil, pattern: nil, page: "voice", label: "read replies aloud",
-      opClass: .local, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: nil),
-    .voiceRemarks: AgentOpSpec(
-      key: .voiceRemarks, kind: .set, type: .`enum`, values: ["on", "off"],
-      min: nil, max: nil, pattern: nil, page: "voice", label: "read the superagent's remarks aloud",
-      opClass: .local, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: nil),
     .voiceVoice: AgentOpSpec(
       key: .voiceVoice, kind: .set, type: .`enum`, values: ["cloud", "mac", "off"],
-      min: nil, max: nil, pattern: nil, page: "voice", label: "Superagent's voice",
+      min: nil, max: nil, pattern: nil, page: "voice", label: "The owl's voice",
       opClass: .exposes, exposesWhen: ["cloud"], agentValues: [],
-      card: "Glauka's replies will be spoken by ElevenLabs. The text of each reply goes to ElevenLabs.", button: "Use ElevenLabs", value: .plain, show: nil),
+      card: "ElevenLabs will speak for the owl. The text of each reply goes to ElevenLabs.", button: "Use ElevenLabs", value: .plain, show: nil),
     .voiceKey: AgentOpSpec(
       key: .voiceKey, kind: .status, type: .`enum`, values: ["set", "not set"],
       min: nil, max: nil, pattern: nil, page: "voice", label: "ElevenLabs key",
       opClass: .secret, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .secret, show: nil),
-    .voiceKeySuperagent: AgentOpSpec(
-      key: .voiceKeySuperagent, kind: .set, type: .`enum`, values: ["on", "off"],
-      min: nil, max: nil, pattern: nil, page: "voice", label: "let superagent use this key",
-      opClass: .exposes, exposesWhen: ["on"], agentValues: [],
-      card: "The superagent may use your ElevenLabs key. What it says goes to ElevenLabs.", button: "Allow", value: .plain, show: nil),
     .voiceKeepListening: AgentOpSpec(
       key: .voiceKeepListening, kind: .set, type: .`enum`, values: ["on", "off"],
       min: nil, max: nil, pattern: nil, page: "voice", label: "keep listening after a reply",
@@ -530,7 +436,7 @@ public enum AgentOperations {
       key: .voiceJournal, kind: .set, type: .`enum`, values: ["on", "off"],
       min: nil, max: nil, pattern: nil, page: "voice", label: "keep a work journal",
       opClass: .exposes, exposesWhen: ["off"], agentValues: [],
-      card: "Glauka stops keeping a work journal on this Mac.", button: "Turn off", value: .plain, show: nil),
+      card: "modularOS stops keeping a work journal on this Mac.", button: "Turn off", value: .plain, show: nil),
     .voiceSpeechModel: AgentOpSpec(
       key: .voiceSpeechModel, kind: .`do`, type: nil, values: [],
       min: nil, max: nil, pattern: nil, page: "voice", label: "speech model",
@@ -588,174 +494,94 @@ public enum AgentOperations {
       card: nil, button: nil, value: .plain, show: nil),
     .multiplayerOn: AgentOpSpec(
       key: .multiplayerOn, kind: .set, type: .`enum`, values: ["on", "off"],
-      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "Turn on Multiplayer",
+      min: nil, max: nil, pattern: nil, page: "other-macs", label: "Turn on",
       opClass: .exposes, exposesWhen: ["on"], agentValues: [],
-      card: "Multiplayer turns on. This Mac listens for people you trust over Tailscale.", button: "Turn on Multiplayer", value: .plain, show: nil),
-    .multiplayerInvite: AgentOpSpec(
-      key: .multiplayerInvite, kind: .`do`, type: nil, values: [],
-      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "Copy invite link",
-      opClass: .exposes, exposesWhen: [], agentValues: [],
-      card: "Make an invite link? Turns on Multiplayer and lets one person reach this Mac. The link goes to your clipboard.", button: "Allow", value: .plain, show: nil),
-    .multiplayerInviteLink: AgentOpSpec(
-      key: .multiplayerInviteLink, kind: .status, type: .`enum`, values: ["set", "not set"],
-      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "Copy invite link",
-      opClass: .secret, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .secret, show: nil),
+      card: "This Mac will listen for your other Macs over Tailscale. Macs you paired before can reach it again.", button: "Turn on", value: .plain, show: nil),
     .multiplayerOwnControl: AgentOpSpec(
       key: .multiplayerOwnControl, kind: .set, type: .`enum`, values: ["on", "off"],
-      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "Prompts from your Macs",
+      min: nil, max: nil, pattern: nil, page: "other-macs", label: "Prompts from your Macs",
       opClass: .exposes, exposesWhen: ["on"], agentValues: [],
       card: "Prompts from your Macs that have a role will be typed straight into your agents' terminals here. No one is asked.", button: "Turn on", value: .plain, show: nil),
     .multiplayerAcceptRequests: AgentOpSpec(
       key: .multiplayerAcceptRequests, kind: .set, type: .`enum`, values: ["on", "off"],
-      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "Questions from people",
+      min: nil, max: nil, pattern: nil, page: "other-macs", label: "New Macs can ask to pair",
       opClass: .exposes, exposesWhen: ["on"], agentValues: [],
-      card: "People you paired with will be able to send questions and requests to this Mac.", button: "Turn on", value: .plain, show: nil),
+      card: "Your other Macs will be able to ask to pair with this Mac.", button: "Turn on", value: .plain, show: nil),
     .multiplayerReach: AgentOpSpec(
       key: .multiplayerReach, kind: .set, type: .`enum`, values: ["on", "off"],
-      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "Reachable",
+      min: nil, max: nil, pattern: nil, page: "other-macs", label: "Reachable",
       opClass: .exposes, exposesWhen: ["on"], agentValues: [],
-      card: "People you paired with will be able to reach this Mac over Tailscale.", button: "Turn on", value: .plain, show: nil),
+      card: "Your paired Macs will be able to reach this Mac over Tailscale.", button: "Turn on", value: .plain, show: nil),
     .multiplayerTailscale: AgentOpSpec(
       key: .multiplayerTailscale, kind: .status, type: .`enum`, values: ["not installed", "installed", "needs sign-in", "connected"],
-      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "Tailscale",
+      min: nil, max: nil, pattern: nil, page: "other-macs", label: "Tailscale",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .multiplayerListening: AgentOpSpec(
       key: .multiplayerListening, kind: .status, type: .`enum`, values: ["listening", "no address", "off"],
-      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "Listening",
+      min: nil, max: nil, pattern: nil, page: "other-macs", label: "Listening",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .multiplayerMacsPaired: AgentOpSpec(
       key: .multiplayerMacsPaired, kind: .status, type: .int, values: [],
-      min: 0, max: nil, pattern: nil, page: "multiplayer", label: "Your other Macs",
+      min: 0, max: nil, pattern: nil, page: "other-macs", label: "Your other Macs",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .multiplayerMacsWaitingForYou: AgentOpSpec(
       key: .multiplayerMacsWaitingForYou, kind: .status, type: .int, values: [],
-      min: 0, max: nil, pattern: nil, page: "multiplayer", label: "Your other Macs",
+      min: 0, max: nil, pattern: nil, page: "other-macs", label: "Your other Macs",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .multiplayerMacsCompareCode: AgentOpSpec(
       key: .multiplayerMacsCompareCode, kind: .status, type: .int, values: [],
-      min: 0, max: nil, pattern: nil, page: "multiplayer", label: "Your other Macs",
+      min: 0, max: nil, pattern: nil, page: "other-macs", label: "Your other Macs",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .multiplayerMacsWaitingForThem: AgentOpSpec(
       key: .multiplayerMacsWaitingForThem, kind: .status, type: .int, values: [],
-      min: 0, max: nil, pattern: nil, page: "multiplayer", label: "Your other Macs",
+      min: 0, max: nil, pattern: nil, page: "other-macs", label: "Your other Macs",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .multiplayerMacsPaused: AgentOpSpec(
       key: .multiplayerMacsPaused, kind: .status, type: .int, values: [],
-      min: 0, max: nil, pattern: nil, page: "multiplayer", label: "Your other Macs",
+      min: 0, max: nil, pattern: nil, page: "other-macs", label: "Your other Macs",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
-    .multiplayerPeoplePaired: AgentOpSpec(
-      key: .multiplayerPeoplePaired, kind: .status, type: .int, values: [],
-      min: 0, max: nil, pattern: nil, page: "multiplayer", label: "People",
-      opClass: .local, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: nil),
-    .multiplayerPeopleWaitingForYou: AgentOpSpec(
-      key: .multiplayerPeopleWaitingForYou, kind: .status, type: .int, values: [],
-      min: 0, max: nil, pattern: nil, page: "multiplayer", label: "People",
-      opClass: .local, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: nil),
-    .multiplayerPeopleCompareCode: AgentOpSpec(
-      key: .multiplayerPeopleCompareCode, kind: .status, type: .int, values: [],
-      min: 0, max: nil, pattern: nil, page: "multiplayer", label: "People",
-      opClass: .local, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: nil),
-    .multiplayerPeopleWaitingForThem: AgentOpSpec(
-      key: .multiplayerPeopleWaitingForThem, kind: .status, type: .int, values: [],
-      min: 0, max: nil, pattern: nil, page: "multiplayer", label: "People",
-      opClass: .local, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: nil),
-    .multiplayerPeoplePaused: AgentOpSpec(
-      key: .multiplayerPeoplePaused, kind: .status, type: .int, values: [],
-      min: 0, max: nil, pattern: nil, page: "multiplayer", label: "People",
-      opClass: .local, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: nil),
-    .multiplayerPeopleAlwaysAllow: AgentOpSpec(
-      key: .multiplayerPeopleAlwaysAllow, kind: .status, type: .int, values: [],
-      min: 0, max: nil, pattern: nil, page: "multiplayer", label: "Always allow",
-      opClass: .local, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: nil),
-    .multiplayerAgentAnswersDay: AgentOpSpec(
-      key: .multiplayerAgentAnswersDay, kind: .status, type: .int, values: [],
-      min: 0, max: nil, pattern: nil, page: "multiplayer", label: "Answered today",
-      opClass: .local, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: nil),
-    .multiplayerAlwaysAllowRevokeAll: AgentOpSpec(
-      key: .multiplayerAlwaysAllowRevokeAll, kind: .`do`, type: nil, values: [],
-      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "Turn off Always allow for everyone",
-      opClass: .local, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: nil),
-    .multiplayerHoldAnswersAllOn: AgentOpSpec(
-      key: .multiplayerHoldAnswersAllOn, kind: .`do`, type: nil, values: [],
-      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "Review answers for everyone",
-      opClass: .local, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: nil),
-    .multiplayerJoin: AgentOpSpec(
-      key: .multiplayerJoin, kind: .`do`, type: nil, values: [],
-      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "Have a link? Paste it here",
-      opClass: .exposes, exposesWhen: [], agentValues: [],
-      card: "Paste the invite link? modularOS reads your clipboard only when you click Paste link, then shows who it is from.", button: "Paste link", value: .plain, show: nil),
     .multiplayerPair: AgentOpSpec(
       key: .multiplayerPair, kind: .status, type: .`enum`, values: ["waiting", "none"],
-      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "Invite someone",
+      min: nil, max: nil, pattern: nil, page: "other-macs", label: "Pair a Mac",
       opClass: .personOnly, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: "multiplayer"),
+      card: nil, button: nil, value: .plain, show: "other-macs"),
     .multiplayerConfirm: AgentOpSpec(
       key: .multiplayerConfirm, kind: .status, type: .`enum`, values: ["waiting", "none"],
-      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "code",
+      min: nil, max: nil, pattern: nil, page: "other-macs", label: "code",
       opClass: .personOnly, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: "multiplayer"),
+      card: nil, button: nil, value: .plain, show: "other-macs"),
     .multiplayerReset: AgentOpSpec(
       key: .multiplayerReset, kind: .status, type: .`enum`, values: ["none"],
-      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "reset key",
+      min: nil, max: nil, pattern: nil, page: "other-macs", label: "reset key",
       opClass: .personOnly, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: "multiplayer"),
+      card: nil, button: nil, value: .plain, show: "other-macs"),
     .multiplayerNearby: AgentOpSpec(
       key: .multiplayerNearby, kind: .status, type: .int, values: [],
-      min: 0, max: nil, pattern: nil, page: "multiplayer", label: "+ Invite",
+      min: 0, max: nil, pattern: nil, page: "other-macs", label: "Pair a Mac",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .multiplayerNewKey: AgentOpSpec(
       key: .multiplayerNewKey, kind: .status, type: .`enum`, values: ["waiting", "none"],
-      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "key changed",
+      min: nil, max: nil, pattern: nil, page: "other-macs", label: "key changed",
       opClass: .local, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: nil),
     .multiplayerTrustNewKey: AgentOpSpec(
       key: .multiplayerTrustNewKey, kind: .status, type: .`enum`, values: ["waiting", "none"],
-      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "Trust new key",
+      min: nil, max: nil, pattern: nil, page: "other-macs", label: "Trust new key",
       opClass: .personOnly, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: "multiplayer"),
+      card: nil, button: nil, value: .plain, show: "other-macs"),
     .multiplayerTailscaleIdentity: AgentOpSpec(
       key: .multiplayerTailscaleIdentity, kind: .set, type: .`enum`, values: ["on", "off"],
-      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "Confirm with Tailscale",
+      min: nil, max: nil, pattern: nil, page: "other-macs", label: "Confirm with Tailscale",
       opClass: .exposes, exposesWhen: ["on"], agentValues: [],
-      card: "Tailscale will confirm who is on the other Mac. Trust new key and pairing then need one click, without comparing codes.", button: "Turn on", value: .plain, show: nil),
-    .multiplayerSetup: AgentOpSpec(
-      key: .multiplayerSetup, kind: .status, type: .`enum`, values: ["get tailscale", "sign in", "turn on", "starting", "invite", "done"],
-      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "Multiplayer",
-      opClass: .local, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: nil),
-    .askInstall: AgentOpSpec(
-      key: .askInstall, kind: .`do`, type: nil, values: [],
-      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "Install /ask",
-      opClass: .exposes, exposesWhen: [], agentValues: [],
-      card: "Install /ask? Claude Code and Codex can then ask people you paired with. A question you type with /ask in Claude Code goes out without a click; any other waits for Send.", button: "Install /ask", value: .plain, show: nil),
-    .askUninstall: AgentOpSpec(
-      key: .askUninstall, kind: .`do`, type: nil, values: [],
-      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "Remove /ask",
-      opClass: .local, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: nil),
-    .askCommand: AgentOpSpec(
-      key: .askCommand, kind: .status, type: .`enum`, values: ["installed", "partial", "not installed"],
-      min: nil, max: nil, pattern: nil, page: "multiplayer", label: "/ask",
-      opClass: .local, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: nil),
+      card: "Tailscale will confirm that the other Mac is yours. Trust new key and pairing then need one click, without comparing codes.", button: "Turn on", value: .plain, show: nil),
     .generalOpenAtLogin: AgentOpSpec(
       key: .generalOpenAtLogin, kind: .set, type: .`enum`, values: ["on", "off"],
       min: nil, max: nil, pattern: nil, page: "general", label: "open at login",
@@ -846,26 +672,6 @@ public enum AgentOperations {
       min: nil, max: nil, pattern: nil, page: "about", label: "report a problem…",
       opClass: .personOnly, exposesWhen: [], agentValues: [],
       card: nil, button: nil, value: .plain, show: "report"),
-    .sourcesFiles: AgentOpSpec(
-      key: .sourcesFiles, kind: .status, type: .`enum`, values: ["allowed", "not allowed"],
-      min: nil, max: nil, pattern: nil, page: "sources", label: "Folders I choose",
-      opClass: .personOnly, exposesWhen: [], agentValues: [],
-      card: nil, button: nil, value: .plain, show: "sources"),
-    .sourcesGmail: AgentOpSpec(
-      key: .sourcesGmail, kind: .set, type: .`enum`, values: ["on", "off"],
-      min: nil, max: nil, pattern: nil, page: "sources", label: "Gmail",
-      opClass: .exposes, exposesWhen: ["on"], agentValues: [],
-      card: "modularOS will read Gmail on this Mac. Turn it off any time in Repair modularOS.", button: "Allow", value: .plain, show: nil),
-    .sourcesCalendar: AgentOpSpec(
-      key: .sourcesCalendar, kind: .set, type: .`enum`, values: ["on", "off"],
-      min: nil, max: nil, pattern: nil, page: "sources", label: "Google Calendar",
-      opClass: .exposes, exposesWhen: ["on"], agentValues: [],
-      card: "modularOS will read Google Calendar on this Mac. Turn it off any time in Repair modularOS.", button: "Allow", value: .plain, show: nil),
-    .sourcesWhatsapp: AgentOpSpec(
-      key: .sourcesWhatsapp, kind: .set, type: .`enum`, values: ["on", "off"],
-      min: nil, max: nil, pattern: nil, page: "sources", label: "WhatsApp",
-      opClass: .exposes, exposesWhen: ["on"], agentValues: [],
-      card: "modularOS will read WhatsApp on this Mac. Turn it off any time in Repair modularOS.", button: "Allow", value: .plain, show: nil),
   ]
 
   public static func spec(_ key: AgentOpKey) -> AgentOpSpec { specs[key]! }

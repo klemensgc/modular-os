@@ -50,7 +50,9 @@ public enum ReportCopy {
   public static let noToken = "This build sends nothing. Copy puts your text and the diagnostics on the clipboard."
   public static let serviceDown = "The agents service is not running. Your text is saved and sent when it runs again; diagnostics are not attached."
   public static let serviceDownNoSend = "The agents service is not running, so nothing can be sent now. Copy puts your text on the clipboard."
-  public static func limit(until: String) -> String { "5 reports an hour is the limit. Try again after \(until), or copy this one." }
+  /// Limit usługi (`REPORTS_PER_HOUR`, `REPORTS_PER_DAY` w core/packages/daemon/src/telemetry/feedback.ts); test pilnuje zgodności.
+  public static let reportsPerHour = 20, reportsPerDay = 100
+  public static func limit(until: String) -> String { "The limit is \(reportsPerHour) reports an hour and \(reportsPerDay) a day. Try again after \(until), or copy this one." }
   public static let duplicate = "This report number was already sent."
   public static let notReady = "The agents service is not ready yet. Try again in a moment."
   public static let notSaved = "Not saved. Try again."
@@ -487,7 +489,7 @@ public enum ReportForm {
     let stroke: MPStroke?
     switch e.key {
     case .escape: stroke = .esc
-    case .enter: stroke = e.command ? .cmdEnter : (e.shift ? .shiftEnter : .enter)
+    case .enter: stroke = e.command ? .cmdEnter : .enter
     case .space: stroke = e.command ? nil : .space
     case .tab: stroke = .tab
     case .character:
@@ -502,7 +504,7 @@ public enum ReportForm {
     guard let stroke else { return nil }
     if e.isRepeat {
       // Przytrzymany Enter albo spacja w polu piszą dalej; każde inne powtórzenie nic nie robi (także `⌘↵`).
-      let typing = s.focus == .text && s.canType && (stroke == .enter || stroke == .space || stroke == .shiftEnter)
+      let typing = s.focus == .text && s.canType && (stroke == .enter || stroke == .space)
       return typing ? nil : ReportAction.none
     }
     if stroke == .esc { return .close }

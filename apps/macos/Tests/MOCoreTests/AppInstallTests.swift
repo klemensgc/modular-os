@@ -586,7 +586,7 @@ private func makeJob(_ net: FakeInstallNet, _ product: AppInstallProduct, _ runn
 
   @Test func kodBezPodnoszeniaUprawnienIAppleScript() throws {
     let macos = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    let files = ["Sources/MOCore/Setup/AppInstall.swift", "Sources/moduleONE/Hub/AppInstaller.swift"]
+    let files = ["Sources/MOCore/Install/AppInstall.swift", "Sources/moduleONE/App/AppInstaller.swift"]
     let banned = ["su" + "do", "osa" + "script", "NSApple" + "Script", "Authorization" + "ExecuteWithPrivileges", "with administrator"]
     for f in files {
       let text = try String(contentsOf: macos.appendingPathComponent(f), encoding: .utf8)

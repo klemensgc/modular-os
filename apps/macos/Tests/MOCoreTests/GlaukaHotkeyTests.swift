@@ -20,7 +20,7 @@ import Testing
     var p = GlaukaHotkeyPlan()
     _ = p.update(setting: .optionV, draftAvailable: true)
     let takes = GlaukaHotkey.optionV.takesCharacterSentence(typed: "√")
-    #expect(p.registered(.optionV, status: .registered(takes: takes)) == "⌥V types √ on this keyboard. Glauka takes it now. Change in Settings.")
+    #expect(p.registered(.optionV, status: .registered(takes: takes)) == "⌥V types √ on this keyboard. The owl takes it now. Change in Settings.")
     #expect(p.update(setting: .controlOptionG, draftAvailable: true) == .register(.controlOptionG))
     #expect(p.registered(.controlOptionG, status: .registered(takes: nil)) == nil)
     #expect(p.registered == .controlOptionG)
@@ -67,8 +67,8 @@ import Testing
   }
 
   @Test func galeriaZdanieOZabranymZnaku() {
-    #expect(GlaukaHotkey.toggleSub(.optionG, typed: "©") == "⌥G types © on this keyboard. Glauka takes it now.")
-    #expect(GlaukaHotkey.toggleSub(.optionG, typed: nil) == "⌥G shows or hides Glauka.")
+    #expect(GlaukaHotkey.toggleSub(.optionG, typed: "©") == "⌥G types © on this keyboard. The owl takes it now.")
+    #expect(GlaukaHotkey.toggleSub(.optionG, typed: nil) == "⌥G shows or hides the owl.")
     #expect(GlaukaHotkey.toggleSub(nil, typed: nil).hasPrefix("No shortcut."))
     #expect(GlaukaHotkey.optionG.takenSentence() == "⌥G is taken by another app. Pick another.")
   }

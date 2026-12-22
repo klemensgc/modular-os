@@ -16,7 +16,7 @@ import type { PeerInfo } from "../core/peer-guard";
 import { formatLogLine } from "../logger";
 import {
   buildFeedback, closedGateView, coarseTime, dayOf, ErrorRing, LogRing, maskedCount, parsePreviewInput, parseResolved,
-  REPORTS_PER_HOUR, type FeedbackContext, type PreviewInput,
+  REPORTS_PER_DAY, REPORTS_PER_HOUR, ReportQuota, type FeedbackContext, type PreviewInput,
 } from "./feedback";
 import { buildTelemetryConfig } from "./config";
 import { handleTelemetryRoute } from "./routes";
@@ -101,9 +101,11 @@ function call(r: Rig, method: string, path: string, body?: unknown): Promise<{ s
 
 let codeSeq = 0;
 const ALPHA = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+/** Kolejny numer zgłoszenia: znak `i` to `i`-ta cyfra `n` w systemie o podstawie 32 (pomieszana), więc numery się nie
+ *  powtarzają (wcześniejszy wzór dawał tylko 32 różne numery na cały plik, za mało przy limicie godzinowym 20). */
 function code(): string {
   const n = codeSeq++;
-  return "MO-" + Array.from({ length: 6 }, (_, i) => ALPHA[(n * 7 + i * 13 + Math.floor(n / ALPHA.length)) % ALPHA.length]).join("");
+  return "MO-" + Array.from({ length: 6 }, (_, i) => ALPHA[(Math.floor(n / ALPHA.length ** i) * 7 + i * 13) % ALPHA.length]).join("");
 }
 
 function form(over: Record<string, unknown> = {}): Record<string, unknown> {
@@ -440,13 +442,29 @@ test("OFFLINE: zgłoszenie zapisane w kolejce mówi `queued`; ten sam numer nie 
   assert.equal(outboxText(r.files).split("\n").filter((l) => l.includes(c)).length, 1, "w kolejce jeden wiersz z tym numerem");
 });
 
-test("limit: 5 zgłoszeń na godzinę, szóste = 429 z chwilą, od której wolno", async (t) => {
+test("limit: REPORTS_PER_HOUR zgłoszeń na godzinę, następne = 429 z chwilą, od której wolno", async (t) => {
   const r = await rig(t);
-  for (let i = 0; i < REPORTS_PER_HOUR; i++) assert.equal((await submit(r, await preview(r))).status, 202);
+  for (let i = 0; i < REPORTS_PER_HOUR; i++) assert.equal((await submit(r, await preview(r))).status, 202, `zgłoszenie ${i + 1}`);
   const res = await submit(r, await preview(r));
   assert.equal(res.status, 429);
   assert.equal(res.json.error, "rate-limited");
   assert.ok(res.json.retryAt > Date.now());
+});
+
+test("limit doby: po REPORTS_PER_DAY zgłoszeniach w 24 h następne czeka do wygaśnięcia najstarszego", () => {
+  const clock = { t: 1_000_000_000_000 };
+  const q = new ReportQuota(() => clock.t);
+  const start = clock.t;
+  let sent = 0;
+  for (let h = 0; sent < REPORTS_PER_DAY; h++) {
+    clock.t = start + h * 61 * 60 * 1000;
+    for (let i = 0; i < REPORTS_PER_HOUR && sent < REPORTS_PER_DAY; i++, sent++) {
+      assert.equal(q.blockedUntil(), null, `zgłoszenie ${sent + 1}`);
+      q.note();
+    }
+  }
+  clock.t += 61 * 60 * 1000;
+  assert.equal(q.blockedUntil(), start + 24 * 60 * 60 * 1000);
 });
 
 test("PAMIĘĆ PO TRWAŁYM ZAPISIE: porażka zapisu w kolejce nie zużywa numeru, limitu ani podglądu", async (t) => {
@@ -460,7 +478,7 @@ test("PAMIĘĆ PO TRWAŁYM ZAPISIE: porażka zapisu w kolejce nie zużywa numeru
   const ok = await submit(r, p);
   assert.equal(ok.status, 202, "ten sam podgląd po naprawie zapisu");
   assert.equal(fbEvents(r).length, 1);
-  // Nieudany zapis nie zjadł miejsca w limicie godzinowym: mieści się jeszcze pełne 5.
+  // Nieudany zapis nie zjadł miejsca w limicie godzinowym: mieści się jeszcze pełne REPORTS_PER_HOUR.
   for (let i = 1; i < REPORTS_PER_HOUR; i++) assert.equal((await submit(r, await preview(r))).status, 202, `zgłoszenie ${i + 1}`);
 });
 

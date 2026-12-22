@@ -6,8 +6,8 @@
  *  nie ma żadnej dozwolonej wartości (każda wartość poza null = 400 `bad-request` z `field`). Start z „+” niesie
  *  `from: "plus"` (jedyna wartość) i dostaje tryb z `plusLaunchMode`: claude `auto` od `GUIDE_AUTO_MIN_CLAUDE` (starszy
  *  albo nieznany Claude Code = bez flagi), codex preset piaskownicy (`CODEX_AUTO_FLAGS`). Start bez `from` (tablica,
- *  głos, budowniczy) jak dotąd bez flagi. Sesję Superagenta w folderze przewodnika otwiera wyłącznie trasa
- *  `POST /api/superagent/session`; start z „+” i `modularos start` w tym folderze = 409 `superagent-folder`. Trybów,
+ *  głos, budowniczy) jak dotąd bez flagi. Start z „+” i `modularos-app start`
+ *  w folderze dawnego przewodnika (`~/modularOS-guide`) = 409 `superagent-folder`. Trybów,
  *  które pomijają uprawnienia, nie ma na żadnej drodze. */
 import {
   ANY_PROJECT_ID_RE, SPAWN_RATE, normalizeProjectName, normalizeSpawnPrompt,
@@ -17,7 +17,7 @@ import { claudeVersionAtLeast } from "./claude-cli";
 import type { LaunchMode } from "../terminal-app";
 
 /** Najstarszy Claude Code z trybem `auto` (ta sama wartość co `AgentGuideSkill.autoModeMinClaude` w aplikacji; test
- *  pilnuje zgodności). Starsza albo nieznana wersja = Superagent w `manual`, agent z „+” bez flagi trybu. */
+ *  pilnuje zgodności). Starsza albo nieznana wersja = agent z „+” bez flagi trybu. */
 export const GUIDE_AUTO_MIN_CLAUDE = "2.1.329";
 
 /** Czy znany Claude Code ma tryb `auto` (nieznana albo zła wersja = nie). */
@@ -61,12 +61,6 @@ export function parseSpawnRequest(o: Record<string, unknown>): SpawnParse {
   return { ok: true, req: { project: o.project, prompt: prompt.value, provider, name: name.value, target, hostId: typeof o.hostId === "string" ? o.hostId : null,
     ...(o.from === "plus" ? { from: "plus" as const } : {}) } };
 }
-
-/** Adres hooka strażnika (profil sesji Superagenta, `superagent-session.ts`). */
-export const guideHookUrl = (port: number): string => `http://127.0.0.1:${port}/hook/decide`;
-
-/** Matcher hooka strażnika w profilu sesji Superagenta: oba narzędzia uruchamiające powłokę. */
-export const GUIDE_HOOK_MATCHER = "Bash|Monitor";
 
 /** Limit przesuwny w pamięci (K.5 pkt 2): `perMinute` w 60 s i `perHour` w 3600 s. */
 export class SpawnRateLimiter {

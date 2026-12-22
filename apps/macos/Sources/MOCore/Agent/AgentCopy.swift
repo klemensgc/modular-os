@@ -1,4 +1,4 @@
-// Teksty aplikacji dla sterowania przez agenta (polecenie `modularos`): wiersze Settings › Agents, wiersz modelu mowy,
+// Teksty aplikacji dla sterowania przez agenta (polecenie `modularos-app`): wiersze Settings › Agents, wiersz modelu mowy,
 // przyciski startu z Claude, karta pytania aplikacji przy wcięciu i szara linia śladu po zmianie. Jedno miejsce dla
 // nowych etykiet, więc lista operacji (core/packages/shared/agent/operations.json) może je cytować dosłownie (test
 // literałów w agent-ops/ops.test.ts). Teksty po angielsku, krótkie; żaden przycisk nie reaguje na Enter.
@@ -8,16 +8,12 @@ public enum AgentCopy {
   // MARK: Settings › Agents
 
   public static let switchRow = "Let agents change modularOS"
-  public static let switchHelp = "Claude and Codex can change settings with the modularos command. Changes that open this Mac to other people still ask you at the top of the screen."
+  public static let switchHelp = "Claude and Codex can change these settings when you ask them. Changes that open this Mac to other devices or send data out still ask you at the top of the screen."
   public static let changesRow = "Changes by agents"
   public static let changesNone = "None yet."
-  public static let setUpRow = "Set up…"
-  public static let setUpHelp = "Installs the modularos command and a short note for Claude. You see both before anything is written."
-  /// Ekran „Set up…”, gdy coś stoi w miejscu polecenia albo notki: bez obietnicy, że coś się doda.
-  public static let setUpBlockedLead = "Set up can't add anything yet."
   public static let terminalAppRow = "Type into Terminal.app windows"
   /// Co włącza wiersz: to samo zdanie stoi w liście operacji jako `what` i `card` operacji `agents.terminal-app`.
-  public static let terminalAppHelp = "modularOS can add prompts to sessions that already run in Terminal.app windows, for example from the superagent or from your other Mac."
+  public static let terminalAppHelp = "modularOS can add prompts to sessions that already run in Terminal.app windows, for example from the owl or from your other Mac."
   /// Zapis przełącznika nie przeszedł (usługa nie odpowiedziała albo odmówiła): wartość wraca do poprzedniej.
   public static let terminalAppFailed = "Didn’t save. Try again."
 
@@ -38,44 +34,9 @@ public enum AgentCopy {
     case .notAvailable?: return "not available right now, nothing changed"
     case .noReading?: return "modularOS couldn’t read the current setting, nothing changed"
     case .deadline?: return "took too long, nothing changed"
-    case .noLink?: return "no invite link on the clipboard, nothing was sent"
-    case .notReady?: return "Multiplayer isn’t ready on this Mac, nothing was sent"
     case nil: return "didn’t work, no reason recorded"
     }
   }
-
-  // MARK: Setup › Installed by modularOS
-
-  /// Jeden wiersz na polecenie i notkę: jedno „Undo…” cofa oba pliki.
-  public static let installedRow = "modularos command and note"
-  public static let installedOlder = "From an older modularOS"
-  public static let installedUndoWhat = "The modularos command and the note for Claude"
-  public static func installedUndoLead(_ paths: [String]) -> String {
-    paths.isEmpty ? "modularOS removes them, only if it wrote them."
-      : "modularOS removes " + paths.joined(separator: " and ") + ", only if it wrote them."
-  }
-  public static let installedUndoWarning = "Claude can no longer change modularOS until you choose " + setUpRow + " in "
-    + settingsPath(.agents) + "."
-  public static let installedUndoDone = "Removed. Claude can no longer change modularOS."
-  /// Po cofnięciu został plik zmieniony przez osobę (ścieżki `~/…`).
-  public static func installedUndoKept(_ paths: [String]) -> String {
-    paths.count == 1 ? "Removed what modularOS added. A file you changed stays: \(paths[0])."
-      : "Removed what modularOS added. Files you changed stay: " + paths.joined(separator: " and ") + "."
-  }
-  /// Cofnięcie niczego nie usunęło: oba pliki zmieniła osoba (ścieżki `~/…`).
-  public static func installedUndoNoneRemoved(_ paths: [String]) -> String {
-    paths.count == 1 ? "Nothing was removed. The file you changed stays: \(paths[0])."
-      : "Nothing was removed. Files you changed stay: " + paths.joined(separator: " and ") + "."
-  }
-  /// Wiersz pliku, który po cofnięciu został, bo zmieniła go osoba: bez „Undo…”, z „Show in Finder”.
-  public static func installedKeptRow(_ count: Int) -> String {
-    count == 1 ? "You changed this file, so modularOS left it. Delete it by hand if you do not need it."
-      : "You changed these files, so modularOS left them. Delete them by hand if you do not need them."
-  }
-  public static let showInFinder = "Show in Finder"
-  /// Cofnięcie bez plików do usunięcia (już ich nie było).
-  public static let installedUndoNothing = "There was nothing to remove. Claude can no longer change modularOS."
-  public static let installedUndoFailed = "modularOS could not remove the command and the note. Nothing else changed."
 
   // MARK: Settings › Plugins › Voice
 
@@ -84,23 +45,8 @@ public enum AgentCopy {
   /// Cytowane dosłownie w TESTING.md (test dokumentów publicznych), więc zostaje literałem; droga jest prawdziwa.
   public static let speechModelMissing = "Download it in Settings › Plugins › Voice, or type instead."
 
-  // MARK: Repair modularOS › What modularOS may do
-
-  /// Nazwa zgody `d.files` w liście operacji (tytuł w oknie daje silnik).
-  public static let filesSource = "Folders I choose"
-
-  // MARK: Start z Claude
-
-  public static let setUpWithClaude = "Set up with Claude"
-  /// Przycisk po podłączeniu (krok 3 okna „Get started”).
-  public static let nextSetUpWithClaude = "Next: set up with Claude"
-  /// Ekran po podłączeniu z Claude Code: tytuł i zdanie zgodne z przyciskiem `nextSetUpWithClaude`.
-  public static let connectedTitle = "Connected."
-  public static let connectedLead = "The widget is on. Next, Claude checks that modularOS works and stays to answer your questions."
-  public static let copyPrompt = "Copy prompt"
-  /// „Copy prompt” po kliknięciu, przez chwilę (bez okna, bez dźwięku).
+  /// Napis po skopiowaniu, przez chwilę.
   public static let copied = "Copied"
-  public static let copiedSeconds = 2.0
   public static let notNow = "Not now"
 
   // MARK: Pytanie aplikacji przy wcięciu
@@ -172,9 +118,6 @@ public enum AgentCopy {
   public static let usageOfferTurnOn = "Turn on"
   /// „Turn on” nie przeszło (zapis ustawienia nieudany): nic się nie zmieniło, propozycja wraca jutro.
   public static let usageOfferTurnOnFailed = "modularOS couldn't turn this on. It will ask again tomorrow."
-  /// Tekst pola przewodnika po „Set up with Claude” na karcie (agent rusza dopiero po „Start”).
-  public static let usageOfferPrompt = "/modularos-guide I want a sound or a banner when a pinned agent needs me."
-
   // MARK: Ślad zmiany
 
   /// Szara linia przy wcięciu po zastosowanej zmianie: „Claude changed “sound when an agent needs you” to on.”

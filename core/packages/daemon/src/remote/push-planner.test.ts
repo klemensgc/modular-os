@@ -6,7 +6,6 @@ import { request } from "node:http";
 import { RemoteAuthority } from "./authority";
 import { RemoteGate } from "./gate";
 import { installPush, PushPlanner, IDLE_THRESHOLD_MS } from "./push-planner";
-import type { PeopleAsk } from "./people";
 import type { SlimAgent } from "./slim";
 import type { RemoteState } from "./state-schema";
 import { generateVapid, sendPush } from "./webpush";
@@ -21,7 +20,7 @@ function agent(over: Partial<SlimAgent>): SlimAgent {
 }
 
 interface PRig {
-  clock: { now: number }; idle: { ms: number | null }; agents: SlimAgent[]; people: PeopleAsk[] | (() => PeopleAsk[]); polls: Map<string, number>;
+  clock: { now: number }; idle: { ms: number | null }; agents: SlimAgent[]; polls: Map<string, number>;
   planner: PushPlanner; mock: PushMock; sub: TestSubscription; unsubs: string[]; state: RemoteState;
   messages(): any[];
 }
@@ -33,10 +32,10 @@ async function prig(t: { after(fn: () => unknown): void }): Promise<PRig> {
   const keys = await makeDeviceKeys();
   const state = makeState({ origin: "http://localhost:4000", macEcdh: keys.ecdhPub, devices: [deviceRecord("dev_00000000000000a1", keys)] });
   state.push = { enabled: true, vapid: generateVapid(), subs: [{ deviceId: "dev_00000000000000a1", endpoint: `${mock.url}/p/1`, p256dh: sub.p256dh, auth: sub.auth, createdAt: 1 }] };
-  const r = { clock: { now: 10_000_000 }, idle: { ms: 300_000 as number | null }, agents: [] as SlimAgent[], people: [] as PeopleAsk[], polls: new Map<string, number>(),
+  const r = { clock: { now: 10_000_000 }, idle: { ms: 300_000 as number | null }, agents: [] as SlimAgent[], polls: new Map<string, number>(),
     mock, sub, unsubs: [] as string[], state } as PRig;
   r.planner = new PushPlanner({
-    view: () => ({ agents: r.agents }), people: () => (typeof r.people === "function" ? r.people() : r.people), idleMs: () => r.idle.ms, state: () => state, lastPollAt: (id) => r.polls.get(id) ?? null,
+    view: () => ({ agents: r.agents }), idleMs: () => r.idle.ms, state: () => state, lastPollAt: (id) => r.polls.get(id) ?? null,
     send: (s, payload) => sendPush(s, payload, { vapid: state.push.vapid!, origin: state.origin!, now: r.clock.now }),
     unsub: (id) => r.unsubs.push(id), now: () => r.clock.now,
   });
@@ -129,97 +128,6 @@ test("410 z końcówki → operacja push.unsub dla urządzenia", async (t) => {
   assert.equal(await r.planner.tick(), 0);
   assert.deepEqual(r.unsubs, ["dev_00000000000000a1"]);
   assert.equal(r.planner.stats.lastError, "gone");
-});
-
-// ── Prośby od osób (Multiplayer) ──
-
-const NORA = "peer_00000000000000a1";
-const SAM = "peer_00000000000000b2";
-function person(over: Partial<PeopleAsk>, r: PRig): PeopleAsk {
-  return { peerId: NORA, name: "Nora", kind: "agent", deliveredAt: r.clock.now - 1000, expiresAt: r.clock.now + 9 * 60_000, seen: false, ...over };
-}
-
-test("osoba: prośba do agenta → jedno powiadomienie bez treści; pytanie do osoby → „asks you”; stuknięcie prowadzi na stronę, nie do zgody", async (t) => {
-  const r = await prig(t);
-  r.people = [person({}, r), person({ peerId: SAM, name: "Sam", kind: "question", deliveredAt: r.clock.now }, r)];
-  assert.equal(await r.planner.tick(), 2);
-  assert.equal(await r.planner.tick(), 0);
-  const m = r.messages();
-  assert.deepEqual(m[0], { v: 1, agentId: "", kind: "peer-agent", title: "Nora asks your agent", body: "Answer on your Mac", peer: NORA, open: [NORA, SAM] });
-  assert.deepEqual(m[1], { v: 1, agentId: "", kind: "peer-question", title: "Sam asks you", body: "Answer on your Mac", peer: SAM, open: [NORA, SAM] });
-  assert.equal(m[0].agentId, "", "bez agenta: stuknięcie otwiera /r/, nie kartę zgody");
-});
-
-test("osoba: Z-56 — dwie prośby jednej pary → jedno; po obejrzeniu wszystkich nowa daje drugie; zmiana rodzaju najstarszej nic nie dosyła", async (t) => {
-  const r = await prig(t);
-  r.people = [person({}, r), person({ kind: "question", deliveredAt: r.clock.now }, r)];
-  assert.equal(await r.planner.tick(), 1);
-  r.clock.now += 120_000;
-  r.people = [person({ kind: "question" }, r)];
-  assert.equal(await r.planner.tick(), 0, "druga rzecz tej samej pary, nadal nieobejrzana");
-  r.people = [person({ kind: "question", seen: true }, r)];
-  assert.equal(await r.planner.tick(), 0, "obejrzane: nic nowego");
-  r.people = [person({ kind: "question", seen: true }, r), person({ kind: "agent", deliveredAt: r.clock.now }, r)];
-  assert.equal(await r.planner.tick(), 1, "nowa nieobejrzana po obejrzeniu poprzednich");
-  assert.deepEqual(r.messages().map((x) => x.title), ["Nora asks your agent", "Nora asks your agent"]);
-});
-
-test("osoba: wycofanie — prośba rozstrzygnięta przed progiem bezczynności nie wychodzi; para zapomniana, nowa prośba później daje powiadomienie", async (t) => {
-  const r = await prig(t);
-  r.idle.ms = 5_000;
-  r.people = [person({}, r)];
-  assert.equal(await r.planner.tick(), 0);
-  r.people = [];
-  r.idle.ms = 500_000;
-  assert.equal(await r.planner.tick(), 0);
-  assert.equal(r.mock.requests.length, 0);
-  r.people = [person({}, r)];
-  assert.equal(await r.planner.tick(), 1);
-  r.people = [];
-  assert.equal(await r.planner.tick(), 0);
-  r.clock.now += 61_000;
-  r.people = [person({ deliveredAt: r.clock.now }, r)];
-  assert.equal(await r.planner.tick(), 1, "po wycofaniu następna prośba tej pary znów powiadamia");
-});
-
-test("osoba: wycofanie na telefonie — powiadomienie agenta niesie `open` tylko, gdy ktoś czeka", async (t) => {
-  const r = await prig(t);
-  r.people = [person({ seen: true }, r)];
-  r.agents = [agent({})];
-  assert.equal(await r.planner.tick(), 1);
-  assert.deepEqual(r.messages()[0].open, [NORA]);
-  r.people = [];
-  r.clock.now += 61_000;
-  r.agents = [agent({ requestId: "req-00000002" })];
-  assert.equal(await r.planner.tick(), 1);
-  assert.ok(!("open" in r.messages()[1]), "nikt nie czeka: telefon zdejmuje powiadomienia o osobach");
-});
-
-test("osoba: imię bez znaków sterujących i zmiany kierunku, najwyżej 40 znaków, puste → Someone; przeterminowane i obcy kształt pominięte", async (t) => {
-  const r = await prig(t);
-  const RLO = String.fromCharCode(0x202e), ZW = String.fromCharCode(0x200b), BEL = String.fromCharCode(7);
-  r.people = [
-    person({ name: `No${RLO}ra${BEL}${ZW}\n` }, r),
-    person({ peerId: SAM, name: "S".repeat(60), deliveredAt: r.clock.now }, r),
-    person({ peerId: "peer_00000000000000c3", name: "   ", deliveredAt: r.clock.now + 1 }, r),
-    person({ peerId: "peer_00000000000000d4", expiresAt: r.clock.now }, r),
-    person({ peerId: "../../etc", deliveredAt: r.clock.now + 2 }, r),
-    { ...person({ peerId: "peer_00000000000000e5" }, r), kind: "review" as never },
-  ];
-  assert.equal(await r.planner.tick(), 3);
-  const titles = r.messages().map((x) => x.title);
-  assert.deepEqual(titles, ["No ra asks your agent", `${"S".repeat(40)} asks your agent`, "Someone asks your agent"]);
-  for (const x of titles) assert.doesNotMatch(x, /[\u0000-\u001f\u200b-\u200f\u202a-\u202e]/);
-});
-
-test("osoba: pusta lista (Multiplayer albo przyjmowanie wyłączone) → nic; źródło rzuca → nic o osobach, agenci dalej", async (t) => {
-  const r = await prig(t);
-  r.people = [];
-  assert.equal(await r.planner.tick(), 0);
-  r.people = () => { throw new Error("mp down"); };
-  r.agents = [agent({})];
-  assert.equal(await r.planner.tick(), 1);
-  assert.equal(r.messages()[0].kind, "question");
 });
 
 // ── Przez furtkę ──

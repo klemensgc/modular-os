@@ -27,6 +27,7 @@ A maintainer reads the diff before running anything. Expect questions in the pul
 
 ### Please don't change
 
+- `engine/` has no dependencies and a size limit (`node engine/scripts/loc.mjs`). Please keep it that way.
 - `start.sh`: it is generated from `enabler/bin/modularos-setup` by `enabler/scripts/zloz-start.sh`. Change the
   source and say so; we regenerate the file.
 - `LICENSE`, `NOTICE.md`, `apps/macos/VERSION`, `apps/macos/BUILDNUMBER`, and anything under `.github/`.
@@ -49,6 +50,7 @@ comments are fine.
 From the root of the repository:
 
 ```bash
+(cd engine && node --test test/)                               # the commands: /ask, /superagent, /send-file
 (cd core && npm ci && npm run test:daemon)                     # agents service (each test file: 120 s limit)
 (cd core && npx tsc --noEmit -p packages/daemon)               # types
 (cd core && npm run test:plugin)                               # Obsidian plugin

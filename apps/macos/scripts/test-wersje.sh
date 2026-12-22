@@ -141,6 +141,9 @@ if [ -f "$PLUGIN_REPO/manifest.json" ]; then
   kod "VERSION = manifest.json wtyczki w repo" 0 - wersja_wtyczki_rowna "$PLUGIN_REPO" "$(wersja_repo)"
   rowne "versions.json wtyczki w repo: najnowsza = VERSION" "$(wersja_repo)" najnowsza_wersja_wtyczki "$PLUGIN_REPO/versions.json"
 fi
+# The engine goes out in the same release under the same number.
+ENGINE_REPO="$EKRANIK_ROOT/../../engine/package.json"
+[ ! -f "$ENGINE_REPO" ] || rowne "silnik (engine/package.json) = VERSION" "$(wersja_repo)" plutil -extract version raw -o - "$ENGINE_REPO"
 rowne "CFBundleVersion repo > 1.1.0.19 (appcast beta.7)" 1 porownaj_wersje "$(wersja_cfbundle "$(wersja_repo)" "$(numer_budowy_repo)")" 1.1.0.19
 rowne "CFBundleVersion repo > 1.1.0.202612041743 (budowa lokalna)" 1 porownaj_wersje "$(wersja_cfbundle "$(wersja_repo)" "$(numer_budowy_repo)")" 1.1.0.202612041743
 
@@ -270,11 +273,6 @@ kod "fetch-vendor.sh: MO_BEZ_STEROWNIKA=1 z otoczenia bez flagi nie zmienia tryb
 kod "fetch-vendor.sh --bez-sterownika --pkg (wykluczają się)" 2 'exclude each other' \
   env MO_VENDOR_DIR="$AV" MO_VENDOR_LOCK="$AL" "$FV" --sprawdz --bez-sterownika --pkg "$TMPW/x.pkg"
 MA="$EKRANIK_ROOT/scripts/make-app.sh"
-# Atrapa źródła instalatora (WP-ENABLER K-1): make-app.sh bez enabler/bin/modularos-setup odmawia już w etapie 1.
-mkdir -p "$TMPW/enabler/bin" "$TMPW/enabler/vault/starter"
-printf '#!/bin/bash\n' > "$TMPW/enabler/bin/modularos-setup"
-for s in $ENABLER_SKRYPTY_VAULTA; do printf '#!/bin/bash\n' > "$TMPW/enabler/vault/$s"; done
-export MO_ENABLER_DIR="$TMPW/enabler"
 # Release without the display maker's driver (stable channel): devid accepts the flag and stops only on the release
 # conditions (here: the template Sparkle key), before writing anything.
 kod "make-app.sh --podpis devid --bez-sterownika: flaga przyjęta, stop na warunkach wydania" 1 'needs a real SUPublicEDKey' \

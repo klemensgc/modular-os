@@ -87,40 +87,30 @@ enum AppName {
 
 // MARK: - akcje
 
-/// Akcje menu głównego i menu statusu (cel pozycji menu). Akcja nil → pozycja wyszarzona.
+/// Akcje menu głównego i menu statusu (cel pozycji menu). Akcja nil → pozycja wyszarzona (Board: ukryta).
 final class AppActions: NSObject, NSMenuItemValidation {
   static let shared = AppActions()
 
   /// Okno tablicy na Macu (WP2-08).
   var openBoard: (() -> Void)?
-  /// Onboarding w 4 krokach (DT-18; zastępuje kreator WP2-12, K0-88) — bez pozycji w menu paska (K0-85).
-  var openWizard: (() -> Void)?
-  /// „Stan” (WP2-16).
-  var openStatus: (() -> Void)?
   /// Ustawienia (WP2-17).
   var openSettings: (() -> Void)?
-  /// Okno „Set Up This Mac” na wskazanej stronie (WP-ENABLER etap 2: menu paska, Health Check, Settings, przewodnik).
-  var openSetup: ((SetupPage) -> Void)?
   /// Menu statusu: „Tablica: błąd — uruchom ponownie” (AppDelegate: `retry()`/`start()` nadzorcy).
   var retryDaemon: (() -> Void)?
-  /// „Start” przy usłudze w oknie Set Up (gotowa aplikacja: jedyny gest zgody na start usługi).
-  var startDaemonFromSetUp: (() -> Void)?
   /// Menu statusu: „Moduł: brak sterownika — napraw…” (WP2-10/14).
   var repairDriver: (() -> Void)?
 
   @objc func showAbout(_ sender: Any?) { AboutWindow.show() }
   @objc func board(_ sender: Any?) { openBoard?() }
-  @objc func wizard(_ sender: Any?) { openWizard?() }
-  @objc func status(_ sender: Any?) { openStatus?() }
   @objc func settings(_ sender: Any?) { openSettings?() }
   @objc func daemonRetry(_ sender: Any?) { retryDaemon?() }
   @objc func driverRepair(_ sender: Any?) { repairDriver?() }
 
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     switch item.action {
-    case #selector(board(_:)): return openBoard != nil
-    case #selector(wizard(_:)): return openWizard != nil
-    case #selector(status(_:)): return openStatus != nil
+    case #selector(board(_:)):
+      item.isHidden = openBoard == nil   // tablica jest tylko w trybie z tablicą testową
+      return openBoard != nil
     case #selector(settings(_:)): return openSettings != nil
     case #selector(daemonRetry(_:)): return retryDaemon != nil
     case #selector(driverRepair(_:)): return repairDriver != nil
@@ -191,7 +181,7 @@ final class AboutWindow: NSObject, NSWindowDelegate {
     WindowRegistry.shared.show(w.window, kind: .about)
   }
 
-  private override init() {
+  override init() {
     window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 300), styleMask: [.titled, .closable],
                       backing: .buffered, defer: false)
     super.init()

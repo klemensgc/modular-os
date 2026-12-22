@@ -25,8 +25,6 @@ private func tempStore() -> WidgetSettingsStore {
 
 private func classicState() -> SettingsState {
   var s = SettingsState()
-  s.classic = true
-  s.screen = .section
   return s
 }
 
@@ -37,15 +35,11 @@ private func button(_ it: SettingsItem, _ word: String, _ a: SettingsActions = S
 @Suite struct SettingsClassicTests {
   // MARK: okno
 
-  @MainActor @Test func settingsWindowIsClassicOthersStayBorderless() {
+  @MainActor @Test func settingsWindowIsAClassicWindow() {
     let classic = SettingsPanelWindow.classic(size: WindowTokens.Classic.size, title: "Settings")
     #expect(classic.styleMask.contains(.titled) && classic.styleMask.contains(.closable))
-    #expect(classic.isClassic)
     #expect(classic.contentRect(forFrameRect: classic.frame).size == WindowTokens.Classic.size)
     #expect(classic.titlebarAppearsTransparent, "the title bar is the same black as the page")
-    let plain = SettingsPanelWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-    #expect(plain.styleMask == [.borderless], "Set Up and the guide keep the window without a title bar")
-    #expect(!plain.isClassic)
   }
 
   @Test func sidebarPagesInOrder() {
@@ -58,7 +52,7 @@ private func button(_ it: SettingsItem, _ word: String, _ a: SettingsActions = S
     let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent().appendingPathComponent("Sources/moduleONE")
     let files = ["Settings/SettingsView.swift", "Settings/SettingsRowsView.swift", "Settings/SettingsNav.swift",
-                 "Hub/HubClassicView.swift", "Hub/HubWindow.swift", "Settings/MultiplayerSettingsView.swift"]
+                 "Settings/MultiplayerSettingsView.swift", "Settings/MultiplayerClassicView.swift"]
     let banned = try NSRegularExpression(pattern: #"Color\.white|\bhex\(0x|srgbRed:|NSColor\(red:|Color\(red:"#)
     for f in files {
       let text = try String(contentsOf: src.appendingPathComponent(f), encoding: .utf8)
@@ -128,7 +122,8 @@ private func button(_ it: SettingsItem, _ word: String, _ a: SettingsActions = S
                                physicalNotch: false)
     #expect(visibility.keepMenuBarClear && c.state.keepMenuBarClear && !c.state.physicalNotch)
     let items = SettingsRows.model(c.state.with(section: .customize), c.actions).items
-    #expect(items.map(\.id) == ["widget", "customizeNotch", "dots", "following", "newProject"])
+    // W miejscu „Fit to notch” stoi „Black notch” (2.14.3, `CzarnePoleAppTests`).
+    #expect(items.map(\.id) == ["widget", "blackNotch", "customizeNotch", "dots", "following", "newProject"])
     let widget = try #require(items.first { $0.id == "widget" })
     #expect(widget.help.first?.text.contains("Hover over the dots") == true)
   }
@@ -164,15 +159,15 @@ private func button(_ it: SettingsItem, _ word: String, _ a: SettingsActions = S
     #expect(n.lead.isEmpty)
     s.section = .claude
     #expect(SettingsRows.model(s, SettingsActions()).items.map(\.id)
-      == ["hooks", "agentsSwitch", "agentsTerminalApp", "agentsSetUp", "agentsChanges", "superagentFile", "yourPrompts", "learned"])
+      == ["connect", "agentsSwitch", "agentsTerminalApp", "agentsChanges"])
   }
 
   @Test func modeAndDeviceOnlyInDeviceMode() {
     var s = classicState()
     s.page = .general
-    #expect(s.shown == [.general])
+    #expect(s.shown == [.general, .thisMac])
     s.deviceRunning = true
-    #expect(s.shown == [.general, .module])
+    #expect(s.shown == [.general, .thisMac, .module])
   }
 
   // MARK: Plugins
@@ -185,8 +180,8 @@ private func button(_ it: SettingsItem, _ word: String, _ a: SettingsActions = S
     var a = SettingsActions()
     a.setPlugin = { set.append(($0, $1)) }
     let items = SettingsRows.model(s, a).items
-    #expect(items.map(\.id) == ["plugin:multiplayer", "plugin:otherMacs", "plugin:codex", "plugin:phone", "plugin:voice",
-                                 "plugin:dictation", "plugin:gallery", "plugin:obsidian", "plugin:secrets", "plugin:glauka"])
+    #expect(items.map(\.id) == ["plugin:otherMacs", "plugin:codex", "plugin:phone", "plugin:voice",
+                                 "plugin:dictation", "plugin:obsidian", "plugin:secrets", "plugin:glauka"])
     // The row of a plugin that is not available is greyed out and its switch does nothing.
     s.pluginAvailable[.codex] = false
     let other = try #require(SettingsRows.model(s, a).items.first { $0.id == "plugin:codex" })
@@ -245,13 +240,12 @@ private func button(_ it: SettingsItem, _ word: String, _ a: SettingsActions = S
     #expect(c.state.page == .plugins && c.state.pluginDetail == nil && c.state.shown == [.plugins])
   }
 
-  @Test func multiplayerIsNotOnTheAgentsPage() {
+  @Test func otherMacsIsNotOnTheAgentsPage() {
     var s = classicState()
-    s.multiplayerFlag = true
-    s.plugins = [.multiplayer: true, .glauka: true]
+    s.plugins = [.otherMacs: true, .glauka: true]
     s.page = .agents
-    #expect(!s.shown.contains(.multiplayer))
-    #expect(SettingsState.place(.multiplayer) == (.plugins, .multiplayer))
+    #expect(!s.shown.contains(.otherMacs))
+    #expect(SettingsState.place(.otherMacs) == (.plugins, .otherMacs))
   }
 
   // MARK: Agents › Models › calls
@@ -272,30 +266,19 @@ private func button(_ it: SettingsItem, _ word: String, _ a: SettingsActions = S
     c.poster = { path, _, done in done(path == "/api/glauka/models" ? 200 : 404, data) }
     c.actions.selectPage(.agents)
     #expect(c.state.models.snapshot?.calls != nil)
-    c.actions.models.tapRow(ModelsPane.Row.callsToday.rawValue)
-    #expect(c.state.models.screen == .calls)
+    c.actions.models.showCalls(true)
+    #expect(c.state.models.showsCalls)
     // `‹ Models`
-    c.actions.models.key(.escape, false)
-    #expect(c.state.models.screen == .section)
+    c.actions.models.showCalls(false)
+    #expect(!c.state.models.showsCalls)
 
-    c.actions.models.tapRow(ModelsPane.Row.callsToday.rawValue)
-    #expect(c.state.models.screen == .calls)
+    c.actions.models.showCalls(true)
+    #expect(c.state.models.showsCalls)
     c.actions.selectPage(.plugins)
     c.actions.selectPage(.agents)
-    #expect(c.state.models.screen == .section)
+    #expect(!c.state.models.showsCalls)
   }
 
-  // MARK: Plugins › Multiplayer bez nagłówka z esc
-
-  /// The classic window has no header with a clickable `esc`, so the way back stays in the key line as a button.
-  @Test func classicMultiplayerKeepsTheWayBackAsAButton() {
-    let keys = [MPKey(.enter, "↵", "send", .sendQuestion), MPKey(.esc, "esc", "back", .leavePerson), MPKey(.esc, "esc", "", .cancel)]
-    let classic = MultiplayerSettingsView.shown(keys, part: .keys, header: false)
-    #expect(classic.contains { $0.stroke == .esc && $0.action == .leavePerson })
-    #expect(classic.count == keys.count)
-    let column = MultiplayerSettingsView.shown(keys, part: .keys, header: true)
-    #expect(!column.contains { $0.stroke == .esc }, "the column window has esc in its header")
-  }
 
   // MARK: Plugins › Codex
 

@@ -30,10 +30,8 @@ final class WidgetR3Bridge: ObservableObject {
   // W2 → W1
   /// Pet G1 działa: W1 chowa śpiącą mini-Glaukę w lewym skrzydle.
   @Published var petActive = false
-  /// Licznik wczytań sowy z arkusza Glauki (`GlaukaAdvisorLook.setOwl`): widoki z jej twarzą przerysowują się po nim.
-  @Published var owlRevision = 0
-  /// Etap 3: agent, który odpowiada innym (`mpRuns` z `/api/agents`): wiersze z „Stop” na liście.
-  @Published var mpRuns: [MPRunLine] = []
+  /// Twarz sowy z jej arkusza (klatka spoczynku) do pasa; nil = jeszcze nie wczytana.
+  @Published var owlFace: CGImage?
   /// Rozmowa z Glauką otwarta (kapsuła na ekranie): najechanie nie rozwija linii (§8.4).
   @Published var conversationOpen = false
   /// „Talk to Glauka” (menu prawego kliku pasa): sowa się wysuwa i od razu otwiera kapsułę.

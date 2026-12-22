@@ -1,124 +1,64 @@
-// Settings › models i `models › calls` (`ModelsPane`): klawisze przez model jak z widoku (strzałki z flagą powtórzenia,
-// `↵`, `esc`), ciało zapisu dla usługi, odpowiedź usługi i błąd zapisu, znacznik poziomu nieprzyjętego, licznik wywołań
-// z kategoriami i budżetem. Plakietka modelu i potwierdzenie w rozmowie (`GlaukaConversation`). Dane zmyślone.
+// Settings › models (`ModelsPane`): wybór z listy i ciało zapisu dla usługi, odpowiedź usługi i błąd zapisu, zdanie
+// o poziomie nieprzyjętym, licznik wywołań z budżetem. Dane zmyślone.
 import Foundation
 import Testing
 @testable import MOCore
 
-private func body(_ conversation: [String: String] = ["model": "sonnet", "effort": "medium"], rejected: Bool = false,
+private func body(_ reading: [String: String] = ["model": "sonnet", "effort": "low"], rejected: Bool = false,
                   calls: [String: Any]? = nil, claude: Bool = true) -> Data {
-  var o: [String: Any] = ["ok": true, "models": ["conversation": conversation, "reading": ["model": "sonnet", "effort": "low"]],
-                          "rejected": ["conversation": rejected, "reading": false], "claude": claude]
+  var o: [String: Any] = ["ok": true, "models": ["conversation": ["model": "opus", "effort": "high"], "reading": reading],
+                          "rejected": ["conversation": false, "reading": rejected], "claude": claude]
   if let calls { o["calls"] = calls }
   return try! JSONSerialization.data(withJSONObject: o)
 }
-private let calls: [String: Any] = ["hour": 38, "limit": 60, "day": 212, "dayLimit": 800,
-                                    "categories": ["talk": 31, "draft": 12, "advisor": 4, "vault": 6, "card": 118, "light": 41, "brief": 0]]
+private let calls: [String: Any] = ["hour": 38, "limit": 60, "day": 212, "dayLimit": 800, "categories": ["card": 118, "light": 41]]
 
 @Suite struct ModelsPaneTests {
-  @Test func strzalkiZmieniajaWartoscWGranicachListyINaglowkiNieBioraFokusu() throws {
+  @Test func wyborZListyZapisujeTylkoZmiane() {
     var p = ModelsPane()
+    #expect(p.pick(.model, "opus") == nil, "bez odczytu z usługi nic nie wychodzi")
     p.loaded(ModelsSnapshot.decode(body(calls: calls)))
-    #expect(p.title == "models")
-    // Wiersze z fokusem: model, effort, model, effort, calls today — nagłówki grup ich nie biorą.
-    let focusable = p.lines.compactMap { if case let .value(i, l, _, _, _, _) = $0 { return "\(i):\(l)" } else { return nil } }
-    #expect(focusable == ["0:model", "1:effort", "2:model", "3:effort", "4:calls today"])
-    #expect(p.keys.text == "↑↓ row|←→ change")
-    // ← na `sonnet` → `haiku`, drugi ← zostaje na `haiku` (bez wyjścia poza listę i bez zawijania).
-    let e1 = p.key(.left)
-    #expect(e1 == .set(ModelsPatch(group: "conversation", model: "haiku")))
-    #expect(p.snapshot?.conversation.model == "haiku", "widok pokazuje zmianę od razu")
-    #expect(p.key(.left) == .none)
-    // Powtórzenie przytrzymanej strzałki nie zmienia wartości.
-    #expect(p.key(.right, isRepeat: true) == .none)
-    p.saved(ModelsSnapshot.decode(body(["model": "haiku", "effort": "medium"], calls: calls)), ok: true)
-    _ = p.key(.down)
-    let e2 = p.key(.right)
-    guard case let .set(patch) = e2 else { Issue.record("brak zapisu"); return }
-    #expect(NSDictionary(dictionary: patch.json) == NSDictionary(dictionary: ["op": "set", "conversation": ["effort": "high"]]))
-    #expect(p.key(.right) == .none, "high to koniec listy w Ustawieniach (xhigh i max nie)")
-    // Klik w słowo opcji w pomocy.
-    #expect(p.help?.options.map(\.word) == ["low", "medium", "high"])
-    #expect(p.pick("max") == .none)
-    #expect(p.pick("low") == .set(ModelsPatch(group: "conversation", effort: "low")))
-    for _ in 0..<10 { _ = p.key(.down) }
-    #expect(p.focus == 4, "↓ nie wychodzi za ostatni wiersz")
-    #expect(p.keys.text == "↑↓ row|↵ details")
+    #expect(p.current(.model) == "sonnet" && p.current(.effort) == "low")
+    #expect(p.pick(.model, "sonnet") == nil && p.pick(.effort, "max") == nil, "ta sama wartość i wartość spoza listy")
+    let patch = p.pick(.effort, "high")
+    #expect(patch.map { NSDictionary(dictionary: $0.json) } == NSDictionary(dictionary: ["op": "set", "reading": ["effort": "high"]]))
+    #expect(p.current(.effort) == "high", "widok pokazuje zmianę od razu")
   }
 
   @Test func bladZapisuWracaDoOstatniegoPotwierdzonegoStanu() {
     var p = ModelsPane()
     p.loaded(ModelsSnapshot.decode(body()))
-    _ = p.key(.right)   // sonnet → opus
-    #expect(p.snapshot?.conversation.model == "opus")
-    p.saved(nil, ok: false)   // usługa nie odpowiedziała
-    #expect(p.snapshot?.conversation.model == "sonnet")
-    #expect(p.failure == "The superagent could not save this. The usual model stays.")
-    // Dwa gesty naraz: odczyt w trakcie nie cofa wyboru, odpowiedzi wracają po kolei.
-    _ = p.key(.right); _ = p.key(.right)
-    #expect(p.snapshot?.conversation.model == "opus" && p.inFlight == 1, "drugi → na końcu listy nic nie wysyła")
+    _ = p.pick(.model, "opus")
     p.loaded(ModelsSnapshot.decode(body(calls: calls)))
-    #expect(p.snapshot?.conversation.model == "opus" && p.snapshot?.calls?.day == 212)
-    // Błąd zapisu z poprzednimi wartościami w ciele (500 z usługi).
-    p.saved(ModelsSnapshot.decode(body()), ok: false)
-    #expect(p.snapshot?.conversation.model == "sonnet")
+    #expect(p.current(.model) == "opus" && p.snapshot?.calls?.day == 212, "odczyt w trakcie zapisu nie cofa wyboru")
+    p.saved(nil, ok: false)   // usługa nie odpowiedziała
+    #expect(p.current(.model) == "sonnet")
+    #expect(p.failure == "modularOS could not save this. The usual model stays.")
   }
 
-  @Test func poziomNieprzyjetyDajeZnakIZdanieAzDoZmiany() {
+  @Test func zdaniaPodWierszami() {
     var p = ModelsPane()
     p.loaded(ModelsSnapshot.decode(body(["model": "opus", "effort": "high"], rejected: true)))
-    let effort = p.lines.first { if case let .value(i, _, _, _, _, _) = $0 { return i == 1 } else { return false } }
-    guard case let .value(_, _, _, sign, _, _)? = effort else { Issue.record("brak wiersza"); return }
-    #expect(sign)
-    _ = p.key(.down)
-    #expect(p.help?.text == "Opus did not take this effort level. The superagent answered without it. Pick another level.")
-    #expect(p.key(.left) == .set(ModelsPatch(group: "conversation", effort: "medium")))
-    p.saved(ModelsSnapshot.decode(body(["model": "opus", "effort": "medium"])), ok: true)
-    #expect(p.help?.text.hasPrefix("How long the superagent thinks") == true)
-  }
-
-  @Test func bezClaudeIStaraUslugaWierszePrzygaszoneBezZmiany() {
-    var p = ModelsPane()
+    #expect(p.help(.effort) == "Opus did not take this effort level. modularOS answered without it. Pick another level.")
     p.loaded(ModelsSnapshot.decode(body(claude: false)))
-    #expect(p.titleValue == NeedsClaude.label)
-    #expect(p.keys.text == "↑↓ row")
-    #expect(p.key(.right) == .none)
-    var old = ModelsPane()
-    old.loaded(nil, tooOld: true)
-    #expect(old.help?.text == "Needs a newer modularOS background service.")
-    #expect(old.key(.right) == .none)
+    #expect(p.disabled && p.help(.model) == NeedsClaude.settings && p.pick(.model, "opus") == nil)
+    p.loaded(nil, tooOld: true)
+    #expect(p.disabled && p.help(.model) == "Needs a newer modularOS background service.")
   }
 
-  @Test func licznikWywolanKategoriePasekILimitZGodzinaWznowienia() {
-    var p = ModelsPane()
-    p.timeZone = TimeZone(identifier: "UTC")!
-    var c = calls
-    c["readingBlocked"] = "hour"
-    c["readingResumesAt"] = 1_900_000_800_000.0 - 1_900_000_800_000.0.truncatingRemainder(dividingBy: 3_600_000) + 3_600_000
-    p.loaded(ModelsSnapshot.decode(body(calls: c)))
-    for _ in 0..<4 { _ = p.key(.down) }
-    _ = p.key(.enter)
-    #expect(p.screen == .calls && p.title == "models › calls" && p.titleValue == "212 of 800")
-    let rows = p.lines.compactMap { if case let .value(_, l, v, _, _, _) = $0 { return "\(l) \(v)" } else { return nil } }
-    #expect(rows == ["talk 31", "drafts 12", "advisors 4", "notes 6", "agent cards 118", "quick checks 41", "this hour 38 of 60", "daily budget 800"])
-    #expect(p.lines.contains(.bar(used: 11, total: 44)), "212 z 800 = 11 z 44 znaków")
+  @Test func limitZGodzinaWznowienia() {
+    func pane(_ change: [String: Any]) -> ModelsPane {
+      var p = ModelsPane()
+      p.timeZone = TimeZone(identifier: "UTC")!
+      p.loaded(ModelsSnapshot.decode(body(calls: calls.merging(change) { $1 })))
+      return p
+    }
     // 38 z 60: samoczynne czytanie stoi (połowa godziny), limit nie jest zużyty — bez „calls are used” (2.10.2).
-    #expect(p.limitNotice?.hasPrefix("The superagent read agents enough for this hour. It reads them on its own again at ") == true)
-    #expect(p.limitNotice?.contains("used") == false)
-    var full = c
-    full["hour"] = 60
-    var h = ModelsPane()
-    h.timeZone = TimeZone(identifier: "UTC")!
-    h.loaded(ModelsSnapshot.decode(body(calls: full)))
-    #expect(h.limitNotice?.hasPrefix("This hour’s calls are used. The superagent reads agents again at ") == true, "60 z 60: zużyte")
-    var d = calls
-    d["day"] = 640; d["readingBlocked"] = "day"
-    var q = ModelsPane()
-    q.loaded(ModelsSnapshot.decode(body(calls: d)))
-    #expect(q.limitNotice?.contains("budget is used") == false, "640 z 800: czytanie wstrzymane, budżet nie jest zużyty")
-    #expect(p.keys.text == "↑↓ row|esc back")
-    #expect(p.key(.right) == .none, "wiersze licznika są tylko do odczytu")
-    _ = p.key(.escape)
-    #expect(p.screen == .section && p.focus == 4)
+    let half = pane(["readingBlocked": "hour", "readingResumesAt": 1_900_000_800_000.0]).limitNotice
+    #expect(half?.hasPrefix("modularOS read agents enough for this hour. It reads them on its own again at ") == true)
+    let full = pane(["hour": 60, "readingBlocked": "hour", "readingResumesAt": 1_900_000_800_000.0]).limitNotice
+    #expect(full?.hasPrefix("This hour’s calls are used. modularOS reads agents again at ") == true, "60 z 60: zużyte")
+    #expect(pane(["day": 640, "readingBlocked": "day"]).limitNotice?.contains("budget is used") == false, "640 z 800: budżet zostaje")
+    #expect(pane([:]).limitNotice == nil)
   }
 }

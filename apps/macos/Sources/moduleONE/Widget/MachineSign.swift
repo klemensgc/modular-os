@@ -65,7 +65,7 @@ struct MachineSign: View {
 
 // MARK: - prawe skrzydło
 
-/// Znaki Twoich Maków w pasie (podpowiedź z nazwą Maca), sowa People, głowa osoby z pytaniem i `+N`.
+/// Znaki Twoich Maków w pasie (podpowiedź z nazwą Maca), głowa osoby z pytaniem i `+N`.
 struct MacWingView: View {
   let wing: MacWing
   var animate = true
@@ -86,19 +86,11 @@ struct MacWingView: View {
             .accessibilityLabel(MacWingView.spoken(m))
             .accessibilityAddTraits(.isButton)
         case let .person(a):
-          PersonAskMark(metal: a.metal, count: a.count)
+          PersonAskMark(metal: a.metal, count: a.count, back: a.back)
             .contentShape(Rectangle())
             .onTapGesture { tapPerson(a.questionId) }
             .accessibilityElement()
-            .accessibilityLabel(a.count > 1 ? "\(a.count) questions from people" : "A question from a person")
-            .accessibilityAddTraits(.isButton)
-        case let .owl(o):
-          PeopleOwlMark(owl: o)
-            .contentShape(Rectangle())
-            .onTapGesture { tapPerson(MacWingOwl.tapId) }
-            .help("People")
-            .accessibilityElement()
-            .accessibilityLabel(PeopleOwlMark.spoken(o))
+            .accessibilityLabel(a.spoken)
             .accessibilityAddTraits(.isButton)
         }
       }
@@ -169,45 +161,28 @@ struct MacSignCellView: View {
   }
 }
 
-/// Sowa People w prawym skrzydle: ta sama rzeźba co głowy osób (nigdy rysunek uproszczony), w komórce 27 × 22 pt.
-struct PeopleOwlMark: View {
-  let owl: MacWingOwl
-  /// Barwa rzeźby sowy People.
-  static let metal = "copper"
+/// Głowa osoby, która pyta (bursztynowe `?` albo liczba) albo wróciła (zielona kropka); komórka 27 × 22 pt.
+struct PersonAskMark: View {
+  let metal: String
+  var count = 1
+  var back = false
 
   var body: some View {
-    PersonHead(head: MPHead(metal: Self.metal, outline: false))
+    PersonHead(head: MPHead(metal: metal, outline: false))
       .frame(width: WidgetPersonAskLayout.width, height: WidgetPersonAskLayout.height)
-      .overlay(alignment: .topTrailing) {
-        if owl.dot {
-          let d = SurfaceTokens.bandDot, ring = SurfaceTokens.bandDotRing
-          ZStack {
-            Circle().fill(Color.black).frame(width: d + 2 * ring, height: d + 2 * ring)
-            Circle().fill(MacMarkRank.answer.hue.color).frame(width: d, height: d)
-          }
-          .offset(x: SurfaceTokens.bandDotOut.width + ring, y: -ring)
-        }
-      }
       .overlay(alignment: .bottomTrailing) {
-        if owl.count > 0 {
-          ZStack {
-            Circle().fill(Color.black)
-              .frame(width: WidgetPersonAskLayout.badge + 2 * WidgetPersonAskLayout.badgeRing,
-                     height: WidgetPersonAskLayout.badge + 2 * WidgetPersonAskLayout.badgeRing)
-            Circle().fill(SurfaceUI.waiting).frame(width: WidgetPersonAskLayout.badge, height: WidgetPersonAskLayout.badge)
-            Text(verbatim: owl.count > 9 ? "9+" : "\(owl.count)")
-              .font(.system(size: owl.count > 9 ? 7 : WidgetPersonAskLayout.badgeGlyph, weight: .heavy, design: .rounded))
+        ZStack {
+          Circle().fill(Color.black)
+            .frame(width: WidgetPersonAskLayout.badge + 2 * WidgetPersonAskLayout.badgeRing,
+                   height: WidgetPersonAskLayout.badge + 2 * WidgetPersonAskLayout.badgeRing)
+          Circle().fill(back ? WidgetHue.green.color : MPSurface.amber).frame(width: WidgetPersonAskLayout.badge, height: WidgetPersonAskLayout.badge)
+          if !back {
+            Text(count > 1 ? (count > 9 ? "9+" : "\(count)") : "?")
+              .font(.system(size: count > 9 ? 7 : WidgetPersonAskLayout.badgeGlyph, weight: .heavy, design: .rounded))
               .foregroundStyle(Color.black)
           }
-          .offset(x: WidgetPersonAskLayout.badgeOut.width, y: WidgetPersonAskLayout.badgeOut.height)
         }
+        .offset(x: WidgetPersonAskLayout.badgeOut.width, y: WidgetPersonAskLayout.badgeOut.height)
       }
-  }
-
-  static func spoken(_ o: MacWingOwl) -> String {
-    var s = "People"
-    if o.dot { s += ", an answer is waiting" }
-    if o.count > 0 { s += o.count == 1 ? ", 1 question for you" : ", \(o.count) questions for you" }
-    return s
   }
 }

@@ -25,11 +25,11 @@ import {
 
 export class StoreError extends Error {
   /** `refused`: a caller's guard, checked in the write queue, refused the change (`detail` says why). */
-  constructor(readonly code: "not-found" | "state-changed" | "bad-transition" | "duplicate" | "in-progress" | "too-many-open" | "refused",
+  constructor(readonly code: "not-found" | "state-changed" | "bad-transition" | "duplicate" | "in-progress" | "refused",
     readonly detail: string | null = null) { super(code); }
 }
 
-type ConfigPatch = Partial<Pick<MpConfig, "acceptRequests" | "reviewAnswers" | "ownControl" | "ownControlSeal" | "agentV">>;
+type ConfigPatch = Partial<Pick<MpConfig, "acceptRequests" | "ownControl" | "ownControlSeal" | "peopleRetired" | "entranceHeld">>;
 
 /** Only the state "on" carries a seal; turning the switch off drops it. */
 function mergeConfig(cfg: MpConfig, patch: ConfigPatch): MpConfig {
@@ -63,8 +63,7 @@ export class MultiplayerStore {
   }
 
   /** `controlValid` (with `keyPolicy: "supervisor-only"`): `ownControl:true` without a valid seal is read as off. */
-  /** `reviewOff` (the beta): answer review has no screen yet, so `reviewAnswers:true` in the file is read as off. */
-  async load(controlValid?: (c: MpConfig) => boolean, opts: { reviewOff?: boolean } = {}): Promise<void> {
+  async load(controlValid?: (c: MpConfig) => boolean): Promise<void> {
     const inbox = await readJsonFile(this.inboxFile.path, this.now);
     const outbox = await readJsonFile(this.outboxFile.path, this.now);
     const cfg = await readJsonFile(this.configFile.path, this.now);
@@ -74,7 +73,6 @@ export class MultiplayerStore {
       ? outbox.tasks.filter((t): t is OutboundTask => isObj(t) && typeof t.id === "string" && OUTBOUND_STATES.has(t.state as string)).map(cleanOutbound) : [];
     this.cfg = sanitizeConfig(cfg);
     if (controlValid && this.cfg.ownControl && !controlValid(this.cfg)) this.cfg = { ...this.cfg, ownControl: false, ownControlSeal: null };
-    if (opts.reviewOff) this.cfg = { ...this.cfg, reviewAnswers: false };
   }
 
   flush(): Promise<unknown> { return Promise.all([this.inboxFile.flush(), this.outboxFile.flush(), this.configFile.flush()]); }
@@ -127,32 +125,22 @@ export class MultiplayerStore {
 
   // ── inbox ──
   listInbound(): InboundTask[] { return this.inbox.map(clone); }
-  /** Requests of a pair still waiting for the person here (received or answering; etap 6: a draft waiting for Send). */
-  openInboundCount(peerId: string): number {
-    // Etap 2: a request the agent that answers still has (queued or reading, no proposal yet) counts as open too, so one
-    // pair cannot pile up runs past OPEN_PER_PAIR_MAX (the next request is held at the sender and tried again later).
-    return this.inbox.filter((t) => t.peerId === peerId && (t.state === "received" || t.state === "answering" || t.state === "answer-ready"
-      || (t.state === "allowed" && t.executor?.kind === "superagent" && !t.proposal))).length;
-  }
   persistInbox(): Promise<void> {
     return this.inboxFile.commit(() => { this.took("inbox"); return { v: 1, tasks: this.inbox }; }, () => this.landed("inbox"))
       .catch((e) => { throw new PersistError(persistCause(e)); });
   }
-  /** `openMax`: refused with StoreError `too-many-open` when the pair already has that many open requests. `guard`: a
-   *  reason to refuse (StoreError `refused` with that detail), for example the pair was removed or paused meanwhile.
-   *  All conditions are checked when the queued step runs, so changes made while the request waited count. `guard` is
+  /** `guard`: a reason to refuse (StoreError `refused` with that detail), for example the pair was removed or paused meanwhile.
+   *  It is checked when the queued step runs, so changes made while the request waited count. `guard` is
    *  asked again once the file is on disk: a change made during the write itself (the pair removed meanwhile) still
    *  refuses the request, which then never enters memory and is dropped from the file again. */
-  async createInboundDurable(t: InboundTask, opts: { openMax?: number | null; guard?: () => string | null } = {}): Promise<InboundTask> {
+  async createInboundDurable(t: InboundTask, opts: { guard?: () => string | null } = {}): Promise<InboundTask> {
     if (this.inbox.some((x) => x.id === t.id)) throw new StoreError("duplicate");
     const rec = clone(t);
-    const openMax = opts.openMax ?? null;
     let late = null as string | null;
     await this.inboxFile.commit(() => {
       if (this.inbox.some((x) => x.id === rec.id)) throw new StoreError("duplicate");
       const why = opts.guard?.() ?? null;
       if (why) throw new StoreError("refused", why);
-      if (openMax !== null && this.openInboundCount(rec.peerId) >= openMax) throw new StoreError("too-many-open");
       this.took("inbox");
       return { v: 1, tasks: [...this.inbox, rec] };
     }, () => {

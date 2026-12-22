@@ -66,30 +66,3 @@ extension MultiplayerClient {
     call("POST", "own/send", body, done)
   }
 }
-
-/// Podgląd, potem wysyłka tylko z decyzji, która ją dopuszcza.
-public final class MultiplayerSendFlow {
-  private let client: MultiplayerClient
-  public private(set) var decision: MPSendDecision?
-
-  public init(client: MultiplayerClient) { self.client = client }
-
-  public func preview(to peerId: String, name: String, sid: String, text: String, _ done: @escaping (MPSendDecision) -> Void) {
-    decision = nil
-    client.preview(to: peerId, sid: sid, text: text) { [weak self] r in
-      let d = MultiplayerSendGate.decide(r, name: name)
-      self?.decision = d
-      done(d)
-    }
-  }
-
-  /// `Send` (przy `reconfirm` dopiero z `reconfirmed == true`). Bez dopuszczającej decyzji nic nie wychodzi.
-  @discardableResult
-  public func send(reconfirmed: Bool = false, _ done: @escaping (MultiplayerCallResult) -> Void) -> Bool {
-    guard let d = decision, let token = d.previewToken,
-          d.actions.contains(.send) || (reconfirmed && d.actions.contains(.reconfirm)) else { return false }
-    decision = nil
-    client.send(previewToken: token, confirm: d.actions.contains(.reconfirm) ? d.confirm : nil, done)
-    return true
-  }
-}

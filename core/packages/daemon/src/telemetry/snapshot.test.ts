@@ -31,7 +31,7 @@ function leaky(): RawSnapshot {
     ],
     appValues: {
       "mac.terminal-control": "not asked", "multiplayer.tailscale": Z("tailnet"), "multiplayer.on": "on",
-      "multiplayer.listening": Z("adres.ts.net"), "plugins.multiplayer": "on", "plugins.phone": Z("telefon"), "plugins.voice": "off",
+      "multiplayer.listening": Z("adres.ts.net"), "plugins.phone": Z("telefon"), "plugins.voice": "off",
       "owner.name": Z("wlasciciel"),
     },
     agentsSwitch: true,
@@ -39,8 +39,8 @@ function leaky(): RawSnapshot {
       gate: Z("bramka"),
       peers: [
         { role: "own", state: "active", displayName: Z("mac"), login: Z("login"), address: Z("adres") },
-        { role: "person", state: "active", displayName: Z("osoba") },
-        { role: "person", state: "invited-out", displayName: Z("zaproszony") },
+        { role: "none", state: "active", displayName: Z("osoba") },
+        { role: "none", state: "invited-out", displayName: Z("zaproszony") },
         { role: "own", state: "paused", displayName: Z("wstrzymany") },
         { role: Z("rola"), state: Z("stan") },
       ],
@@ -57,7 +57,7 @@ test("migawka: tylko wartości z list schematu i liczby; ostatnie nieudane zmian
     ["multiplayer.on", "failed", "not-confirmed"], ["owner.name", "applied", "none"], ["other", "failed", "other"], ["notch.dots", "failed", "none"],
   ]);
   assert.deepEqual(d.app_state, { terminal_control: "not-asked", tailscale: "unknown", multiplayer: "on", listening: "unknown", agents_switch: true });
-  assert.deepEqual(d.multiplayer, { gate: "unknown", own_macs: 1, people: 1, waiting: 2, paused: 1 });
+  assert.deepEqual(d.multiplayer, { gate: "unknown", own_macs: 2, waiting: 2, paused: 1 });
   assert.deepEqual(d.features, ["multiplayer"]);
   // Przy zamkniętej bramce czas co do doby.
   assert.equal(snapshotDiagnostics(leaky(), false).agent_changes[0].at, "2026-11-30T00:00:00.000Z");
@@ -98,7 +98,7 @@ test("migawka na prawdziwej drodze: podgląd formularza i zgłoszenie agenta nio
   const diag = (p as unknown as { properties: { diagnostics: Record<string, unknown> } }).properties.diagnostics;
   assert.ok(Array.isArray(diag.agent_changes) && (diag.agent_changes as unknown[]).length === 4);
   assert.deepEqual((diag.app_state as Record<string, unknown>).terminal_control, "not-asked");
-  assert.deepEqual((diag.multiplayer as Record<string, unknown>).own_macs, 1);
+  assert.deepEqual((diag.multiplayer as Record<string, unknown>).own_macs, 2);
   assert.ok((diag.features as string[]).includes("multiplayer"));
   assert.ok(!JSON.stringify(p).includes("ZNACZNIK"));
   // Zgłoszenie agenta tą samą migawką, aż do atrapy odbiorcy.

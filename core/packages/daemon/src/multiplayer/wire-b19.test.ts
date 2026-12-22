@@ -1,14 +1,14 @@
-/** Wire compatibility with build 19 (the released 1.1.0-beta.7), receiving side: a question to a person, a request to
- *  the agent and a pair request with an invite link, as this service sends them, must pass the readers build 19 runs at
+/** Wire compatibility with build 19 (the released 1.1.0-beta.7), receiving side: a pair request and a
+ *  prompt to an agent of an own Mac, as this service sends them, must pass the readers build 19 runs at
  *  its entrance. The readers below are frozen copies of `schema.ts` at that build (`parseSendMessage`, `parsePairBody`
  *  and the helpers they call, verbatim but for names; the limits are copied as numbers, so a later change of a
- *  constant here does not move them). The bodies are taken at the moment the sender's client sends them (Nora's
- *  `PeerClient.send` and Sam's `PeerClient.pair`), after a JSON round trip, the way they travel. */
+ *  constant here does not move them). The bodies are taken at the moment the sender's client sends them (`PeerClient.send`
+ *  and `PeerClient.pair`), after a JSON round trip, the way they travel. */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { sanitizeJwkP256, type JwkP256 } from "../remote/state-schema";
-import { delivered, pairNodes } from "./testing/flow-rig";
-import { localApi, peerAt, startPeopleRig } from "./testing/people";
+import { delivered, giveOwn, ownPrompt, pairNodes } from "./testing/flow-rig";
+import { startPeopleRig } from "./testing/people";
 import { sha256hex } from "./signature";
 import { buildSendBody } from "./outbox-runner";
 import { EXT_MP as EXT_MP_NOW } from "./constants";
@@ -221,50 +221,28 @@ function capture(node: { core: { client: unknown } }): { sends: unknown[]; pairs
   return out;
 }
 
-test("build 19 reads a question to a person and a request to the agent exactly as this service sends them", async () => {
-  const r = await startPeopleRig(["n", "s"]);
-  const { n, s } = r.n;
-  try {
-    await pairNodes(r, n, s);
-    const wire = capture(n);
-    const peerId = peerAt(n, s).peerId;
-    const quotes: Array<[string, "ask-person" | "ask-agent"]> = [["Lunch at one? Café.", "ask-person"], ["Which port does the API use?", "ask-agent"]];
-    for (const [quote, kind] of quotes) {
-      const o = await n.core.createOutbound({ peerId, kind, quote, attachment: null, returnTo: null });
-      await delivered(n, o.id);
-    }
-    const asks = wire.sends.filter((b) => (b as { message?: { metadata?: Obj } }).message?.metadata);
-    assert.equal(asks.length, 2, "both left through the client");
-    for (const [i, [quote, kind]] of quotes.entries()) {
-      const read = parseSendMessageB19(asks[i]);
-      assert.deepEqual([read.quote, read.meta.kind, read.attachment, read.referenceTaskIds, read.meta.chain, read.meta.own, read.meta.probe],
-        [quote, kind, null, [], null, null, false]);
-      assert.equal(read.meta.returnContext.hasReturnTo, false);
-    }
-    // And the receiving service of today took both (same parser shape): two open rows at Sam's.
-    assert.equal(s.core.store.listInbound().length, 2);
-  } finally { await r.close(); }
-});
+const SID = "dddddddd-4444-4444-8444-444444444444";
 
-test("build 19 reads a pair request that carries an invite link (Sam joins with Nora's link)", async () => {
-  const r = await startPeopleRig(["a", "b"]);
-  const { a, b } = r.n;
-  const apiA = await localApi(r, a), apiB = await localApi(r, b);
+test("build 19 reads a pair request and a prompt to an agent of an own Mac exactly as this service sends them", async () => {
+  const r = await startPeopleRig(["a", "d"]);
+  const { a, d } = r.n;
   try {
-    const wire = capture(b);
-    const link: string = (await apiA.call("POST", "peers/link", {})).json.link;
-    const joined = await apiB.call("POST", "peers/join", { link });
-    assert.equal(joined.status, 200, JSON.stringify(joined.json));
-    assert.equal(wire.pairs.length, 1);
-    const read = parsePairBodyB19(wire.pairs[0], { sandbox: true, link: true });
-    assert.equal(read.address, b.address);
-    assert.ok(read.link && LINK_SECRET_RE.test(read.link), "the secret travels in the one field build 19 knows");
-    assert.deepEqual(read.key, b.core.signer.publicJwk());
-    assert.equal(peerAt(a, b).state, "invited-in");
-    assert.equal(peerAt(a, b).viaLink, true);
-    // Without the link field (an ordinary invite) build 19 refuses `link`, as before: the shape is the same as then.
-    assert.throws(() => parsePairBodyB19(wire.pairs[0], { sandbox: true, link: false }), (e: unknown) => e instanceof SchemaErrorB19 && e.field === "pair");
-  } finally { await apiA.close(); await apiB.close(); await r.close(); }
+    const wire = capture(a);
+    await pairNodes(r, a, d);
+    await giveOwn(r, d, a);
+    d.host.addSession({ sid: SID, name: "api" });
+    const pair = parsePairBodyB19(wire.pairs[0], { sandbox: true });
+    assert.deepEqual([pair.address, pair.key], [a.address, a.core.signer.publicJwk()]);
+    const o = ownPrompt(r, a, d, SID, "Run the unit tests. Café.");
+    await delivered(a, o.id);
+    const sent = wire.sends.filter((b) => (b as { message?: { metadata?: Obj } }).message?.metadata);
+    assert.equal(sent.length, 1, "it left through the client");
+    const read = parseSendMessageB19(sent[0]);
+    assert.deepEqual([read.quote, read.meta.kind, read.meta.own, read.attachment, read.referenceTaskIds, read.meta.chain, read.meta.probe],
+      ["Run the unit tests. Café.", "own-prompt", { sid: SID }, null, [], null, false]);
+    // And the receiving service of today took it (same parser shape).
+    assert.equal(d.core.store.listInbound().length, 1);
+  } finally { await r.close(); }
 });
 
 test("protocol 2: a request to a pair that never said its protocol has the metadata keys of build 19 exactly; the update marker goes only to protocol 2", () => {

@@ -179,19 +179,6 @@ struct CustomizeRings: View {
 
 // MARK: - znaki panelu
 
-/// „+” (prototyp: `M6.5 1.5v10M1.5 6.5h10`, pole 13).
-struct CustomizePlusGlyph: Shape {
-  func path(in r: CGRect) -> Path {
-    let s = r.width / 13
-    var p = Path()
-    p.move(to: CGPoint(x: r.minX + 6.5 * s, y: r.minY + 1.5 * s))
-    p.addLine(to: CGPoint(x: r.minX + 6.5 * s, y: r.minY + 11.5 * s))
-    p.move(to: CGPoint(x: r.minX + 1.5 * s, y: r.minY + 6.5 * s))
-    p.addLine(to: CGPoint(x: r.minX + 11.5 * s, y: r.minY + 6.5 * s))
-    return p
-  }
-}
-
 /// „×” panelu: ten sam znak co „+”, obrócony o 45°.
 struct CustomizeCloseGlyph: Shape {
   func path(in r: CGRect) -> Path {
@@ -213,18 +200,6 @@ struct CustomizeChevronGlyph: Shape {
     p.move(to: CGPoint(x: r.minX + 1.5 * s, y: r.minY + 3 * s))
     p.addLine(to: CGPoint(x: r.minX + 4 * s, y: r.minY + 5.5 * s))
     p.addLine(to: CGPoint(x: r.minX + 6.5 * s, y: r.minY + 3 * s))
-    return p
-  }
-}
-
-/// Ptaszek (prototyp: `M2 5.8l2.4 2.4L9 3`, pole 11).
-struct CustomizeCheckGlyph: Shape {
-  func path(in r: CGRect) -> Path {
-    let s = r.width / 11
-    var p = Path()
-    p.move(to: CGPoint(x: r.minX + 2 * s, y: r.minY + 5.8 * s))
-    p.addLine(to: CGPoint(x: r.minX + 4.4 * s, y: r.minY + 8.2 * s))
-    p.addLine(to: CGPoint(x: r.minX + 9 * s, y: r.minY + 3 * s))
     return p
   }
 }

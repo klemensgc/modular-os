@@ -52,9 +52,6 @@ final class PanelHarness {
   var confirms: [String] = []
   var confirmAnswer = true
   var confirmDetails: [String] = []
-  /// Pamięć aplikacji (zamiar zaproszenia, barwy głów) w pamięci testu.
-  let memory = PamiecFlag()
-  var selfVersion: String? = "1.0.0-beta.5+123"
   /// Odłożone wywołania `later` (zdanie, które gaśnie samo): test woła je ręcznie.
   var laters: [(TimeInterval, () -> Void)] = []
   /// Zegar panelu; nil = czas rzeczywisty.
@@ -63,7 +60,7 @@ final class PanelHarness {
     controller: h.c, client: MultiplayerClient(transport: t), command: MultiplayerPane.command("tailscale"),
     thisMac: "laptop", copy: { [unowned self] in copied.append($0) },
     confirm: { [unowned self] title, detail, _, done in confirms.append(title); confirmDetails.append(detail); done(confirmAnswer) },
-    memory: memory, selfVersion: selfVersion, later: { [unowned self] t, f in laters.append((t, f)) },
+    later: { [unowned self] t, f in laters.append((t, f)) },
     now: { [unowned self] in clock ?? Date() })
 
   init(peers: [[String: Any]] = [], status: [String: Any]? = statusBody()) {
@@ -222,23 +219,6 @@ final class PanelHarness {
 
   // MARK: przychodzące zaproszenie
 
-  /// Twój drugi Mac otworzył link z tego Maca: „connect” jak przy osobie, bez kroku porównania kodu (kod w szczegółach);
-  /// zgoda nadal tylko z kliknięcia albo ⌘↵, nigdy z samego Enter.
-  @Test func wlasnyMacZLinkuToConnectBezPorownaniaKodu() {
-    var body = peerBody("invited-in")
-    body["viaLink"] = true
-    let p = PanelHarness(peers: [body])
-    p.t.replies["POST peers/accept"] = p.t.json(["ok": true])
-    p.on()
-    p.panel.focus(.mac(peerId))
-    #expect(p.keyWords == ["connect", "⌘⌫ decline"])
-    #expect(!p.m.lines.contains { if case let .sub(t, _, _, _) = $0 { return t.contains("must") || t.contains("differs") } else { return false } })
-    p.panel.press(.enter)
-    #expect(!p.t.posts.contains("peers/accept"))
-    p.panel.tap(.cmdEnter)
-    #expect(p.t.calls.last { $0.path == "peers/accept" }?.body["keyId"] as? String == keyB)
-  }
-
   @Test func przyjecieWysylaKeyIdPokazanychSlowAOdmowaJestPrzyciskiem() {
     let p = PanelHarness(peers: [peerBody("invited-in")])
     p.t.replies["POST peers/accept"] = p.t.json(["ok": true])
@@ -255,23 +235,6 @@ final class PanelHarness {
     #expect(acc?.body["keyId"] as? String == keyB)
     p.panel.perform(.decline(peerId))
     #expect(p.t.posts.contains("peers/decline"))
-  }
-
-  @Test func zaproszenieZInnegoLoginuStoiWLiscieOsobZDwomaKodami() {
-    // Wiersz innego loginu nie należy do „your Macs”: fokus Maca na nim nie staje, stoi w „people” (`MultiplayerPeopleTests`).
-    let p = PanelHarness(peers: [peerBody("invited-in", sameLogin: false)])
-    p.t.replies["POST peers/accept"] = p.t.json(["ok": true, "delivered": true])
-    p.on()
-    p.panel.focus(.mac(peerId))
-    #expect(p.panel.input.focus == .title)
-    p.panel.focus(.person(peerId))
-    #expect(p.keyWords == ["codes match · pair", "⌘⌫ decline"])
-    #expect(!p.m.lines.contains(.sub("people aren’t available in this version", right: nil, tone: .dim, strong: false)))
-    p.panel.press(.enter)
-    p.panel.press(.space)
-    #expect(!p.t.posts.contains("peers/accept"))
-    p.panel.perform(.accept(peerId))                               // klik w „codes match · pair”
-    #expect(p.t.calls.last { $0.path == "peers/accept" }?.body["keyId"] as? String == keyB)
   }
 
   // MARK: rola „takes prompts from” i przełącznik ownControl
@@ -438,7 +401,6 @@ final class PanelHarness {
     p.panel.key(space)
     p.panel.key(MPKeyEvent.from(key: "\r", characters: "\r", command: true, isRepeat: true))
     #expect(settings() == 0, "space, Enter and a repeated key never turn it on")
-    #expect(p.m.rowTapAction == nil, "a second click on the row does not turn it on")
     p.panel.tap(.cmdEnter)
     #expect(settings() == 1)
     #expect(p.t.calls.last { $0.path == "settings" }?.body["ownControl"] as? Bool == true)
@@ -484,18 +446,15 @@ final class PanelHarness {
       #expect(p.m.keys.first?.stroke == .click)
       #expect(p.m.lines.contains(.sub("then allow its prompts here again", right: nil, tone: .tx2, strong: false)) == (why == "update"))
       // The whole address with its port, wrapped into rows that fit, never cut with an ellipsis.
-      // A Mac of this login and another person's pair alike.
-      for (address, shown, same) in [("https://mini.example.ts.net:8443", "mini.example.ts.net:8443", true),
+      for (address, shown) in [("https://mini.example.ts.net:8443", "mini.example.ts.net:8443"),
                                      ("https://studio-of-a-rather-long-name.tail1234abcd.ts.net:8443",
-                                      "studio-of-a-rather-long-name.tail1234abcd.ts.net:8443", true),
-                                     ("https://studio-of-a-rather-long-name.tail1234abcd.ts.net:8443",
-                                      "studio-of-a-rather-long-name.tail1234abcd.ts.net:8443", false)] {
-        var long = peerBody("unconfirmed", sameLogin: same)
+                                      "studio-of-a-rather-long-name.tail1234abcd.ts.net:8443")] {
+        var long = peerBody("unconfirmed")
         long["untrustedBy"] = why
         long["address"] = address
         let q = PanelHarness(peers: [long])
         q.on()
-        q.panel.focus(same ? .mac(peerId) : .person(peerId))
+        q.panel.focus(.mac(peerId))
         let texts = q.m.lines.compactMap { if case let .sub(t, _, _, _) = $0 { return t } else { return nil } }
         guard let first = texts.firstIndex(where: { $0.hasPrefix("address  ") }) else {
           Issue.record("\(why): no address row for \(address)"); continue
@@ -538,36 +497,18 @@ final class PanelHarness {
 
   // MARK: zmiana klucza i usunięcie pary
 
-  @Test func paraDoPotwierdzeniaPotwierdzaKodTylkoCmdEnterZOstrzezeniemOInnejOsobie() {
-    let p = PanelHarness(peers: [peerBody("unconfirmed", sameLogin: false)])
+  @Test func paraDoPotwierdzeniaPotwierdzaKodTylkoCmdEnter() {
+    let p = PanelHarness(peers: [peerBody("unconfirmed")])
     p.t.replies["POST peers/confirm"] = p.t.json(["ok": true])
     p.on()
-    p.panel.focus(.person(peerId))
-    #expect(p.keyWords == ["codes match · pair", "⌘⌫ remove"])
-    #expect(p.m.lines.contains(.warning("another person · someone@example.test")))
-    #expect(p.m.lines.contains(.labeled("their code", "gecko · bundle · 34", right: nil, tone: .tx, strong: true)))
+    p.panel.focus(.mac(peerId))
+    #expect(p.keyWords == ["code matches · pair", "⌘⌫ remove"])
     #expect(p.m.keys.first { $0.word == "remove" }?.keeps == true)
     p.panel.press(.enter)                                          // sam Enter nie podnosi zaufania
     p.panel.press(.space)
     #expect(!p.t.posts.contains("peers/confirm"))
     p.panel.tap(.cmdEnter)
     #expect(p.t.calls.last { $0.path == "peers/confirm" }?.body["keyId"] as? String == keyB)
-  }
-
-  @Test func sparowanaOsobaNieDostajeRoliAniJejOddania() {
-    // Rola `own` istnieje tylko między Makami jednego loginu: usługa odmówi jej drugiej osobie (not-own-login).
-    let p = PanelHarness(peers: [peerBody("active", sameLogin: false)])
-    p.t.replies["POST peers/own"] = p.t.json(["ok": true])
-    p.t.replies["POST peers/pause"] = p.t.json(["ok": true])
-    p.on()
-    p.panel.focus(.person(peerId))
-    #expect(p.keyWords == ["↵ ask", "⇥ ask agent", "space pause", "⌘⌫ remove"])
-    #expect(!p.m.lines.contains { if case let .sub(t, _, _, _) = $0 { return t.contains("takes prompts") } else { return false } })
-    p.panel.press(.space)
-    p.panel.tap(.cmdEnter)
-    p.panel.press(.cmdG)
-    #expect(!p.t.posts.contains("peers/own"))
-    #expect(!p.t.posts.contains { $0.hasPrefix("own/") })
   }
 
   @Test func kluczZmienionyPotwierdzaKandydataTylkoCmdEnter() {
@@ -624,13 +565,12 @@ final class PanelHarness {
 
   @Test func kazdaLiniaKlawiszyMiesciSieW50Znakach() {
     for peer in [peerBody("active"), peerBody("invited-in"), peerBody("invited-out"), peerBody("key-changed", candidate: true),
-                 peerBody("unconfirmed", sameLogin: false)] {
+                 peerBody("unconfirmed")] {
       var b = peer
       b["displayName"] = "a-long-mac-name-18"
       let p = PanelHarness(peers: [b])
       p.on()
       p.panel.focus(.mac(peerId))
-      p.panel.focus(.person(peerId))
       #expect(p.panel.input.focus != .title)
       for _ in 0..<2 {
         let len = p.m.keys.map { $0.label.count + 1 + $0.word.count }.reduce(0, +) + max(0, p.m.keys.count - 1) * 3
@@ -672,12 +612,6 @@ final class PanelHarness {
     #expect(!page.contains("multiplayer/settings"))
   }
 
-  @Test func sekcjaTylkoZFlagaZarazPoRemoteAccess() {
-    #expect(!SettingsSection.visible(remote: true).contains(.multiplayer))
-    let all = SettingsSection.visible(remote: true, multiplayer: true)
-    #expect(all.firstIndex(of: .multiplayer) == all.firstIndex(of: .remote)! + 1)
-    #expect(SettingsSection.multiplayer.title == "Multiplayer")
-  }
 }
 
 // MARK: hamulec, kod porównawczy, 503 not-saved, stan z GET status

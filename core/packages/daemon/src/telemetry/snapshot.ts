@@ -22,13 +22,13 @@ export interface RawSnapshot {
 
 /** Klucze odczytu aplikacji, z których migawka bierze stan (zamknięte listy wartości w operations.json). */
 export const SNAPSHOT_KEYS = {
-  base: ["multiplayer.on", "plugins.multiplayer", "plugins.phone", "plugins.voice", "plugins.secrets", "plugins.obsidian"],
+  base: ["multiplayer.on", "plugins.phone", "plugins.voice", "plugins.secrets", "plugins.obsidian"],
   late: ["mac.terminal-control", "multiplayer.tailscale", "multiplayer.listening"],
 } as const;
 
 /** Dodatek w aplikacji → funkcja w schemacie (`diagnostics.features`). */
 const PLUGIN_FEATURE: Readonly<Record<string, string>> = Object.freeze({
-  "plugins.multiplayer": "multiplayer", "plugins.phone": "remote", "plugins.voice": "voice", "plugins.secrets": "secrets", "plugins.obsidian": "plugin",
+  "multiplayer.on": "multiplayer", "plugins.phone": "remote", "plugins.voice": "voice", "plugins.secrets": "secrets", "plugins.obsidian": "plugin",
 });
 
 const DIAG = (SCHEMA.structs.diagnostics as { fields: Record<string, any> }).fields;
@@ -86,16 +86,14 @@ export function snapshotDiagnostics(raw: RawSnapshot, gateOpen: boolean): Snapsh
   };
   if (typeof raw.agentsSwitch === "boolean") app_state.agents_switch = raw.agentsSwitch;
   const mp = DIAG.multiplayer;
-  const multiplayer: Record<string, string | number> = { gate: pick(raw.multiplayer?.gate, values(mp.gate), "unknown"), own_macs: 0, people: 0, waiting: 0, paused: 0 };
+  const multiplayer: Record<string, string | number> = { gate: pick(raw.multiplayer?.gate, values(mp.gate), "unknown"), own_macs: 0, waiting: 0, paused: 0 };
   const peers = Array.isArray(raw.multiplayer?.peers) ? raw.multiplayer!.peers as unknown[] : [];
   for (const p of peers.slice(0, 500)) {
     if (!isObj(p)) continue;
     const st = p.state;
     if (st === "paused") multiplayer.paused = count((multiplayer.paused as number) + 1);
-    else if (st === "active") {
-      if (p.role === "own") multiplayer.own_macs = count((multiplayer.own_macs as number) + 1);
-      else multiplayer.people = count((multiplayer.people as number) + 1);
-    } else multiplayer.waiting = count((multiplayer.waiting as number) + 1);
+    else if (st === "active") multiplayer.own_macs = count((multiplayer.own_macs as number) + 1);
+    else multiplayer.waiting = count((multiplayer.waiting as number) + 1);
   }
   const allowed = values(DIAG.features);
   const features = Object.entries(PLUGIN_FEATURE).filter(([k]) => v[k] === "on").map(([, f]) => f).filter((f) => allowed.includes(f));

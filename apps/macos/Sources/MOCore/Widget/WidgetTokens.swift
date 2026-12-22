@@ -126,8 +126,6 @@ public enum WidgetTokens {
   public static let medallionRingAlpha = 0.14
   public static let micRingAlpha = 0.16
   public static let micFillAlpha = 0.06
-  /// Halo włączonego mikrofonu (`rgba(235,103,15,.22)`).
-  public static let micHaloAlpha = 0.22
 
   /// Tokeny, które muszą być równe zmiennym CSS tablicy (nazwa bez `--`).
   public static let dockPage: [(name: String, rgb: WidgetRGB)] = [

@@ -65,7 +65,7 @@ async function server(commander: Commander) {
   return { s, base, post, row };
 }
 
-const glaukaDeps = (journalDir: string) => ({ readDay: async () => ({ entries: [], state: "empty" as const }), journalOn: () => true, journalDir });
+const glaukaDeps = (journalDir: string) => ({ journalOn: () => true, journalDir });
 
 test("bez Claude, z Codexem: plan przez trasę usługi odpowiada z `codex exec` (tylko odczyt, bez zapisu, bez hooków, bez kluczy, licznik)", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "mo-glauka-codex-"));
@@ -135,7 +135,7 @@ test("bez Claude i bez Codexa: „Needs Claude or Codex” (no-claude), nic nie 
   const r = await post("/api/commander/plan", { message: "hello" });
   assert.equal(r.status, 503);
   const b = await r.json();
-  assert.equal(b.error, "Glauka needs Claude Code or Codex. Nothing was sent.");
+  assert.equal(b.error, "modularOS needs Claude Code or Codex. Nothing was sent.");
   assert.equal(b.reason, "no-claude");
 });
 

@@ -69,8 +69,8 @@ const diskPeer = (dir: string) => (JSON.parse(readFileSync(join(dir, "peers.json
 /** Every way something could leave for the pair: an own-prompt queued and woken, a prompt working there (its status
  *  read and its live view), a cancel waiting for its outcome there, the queue and the owed messages ticked a few times. */
 async function tryToReach(core: MultiplayerCore): Promise<void> {
-  const mint = () => mintHumanApproval(HUMAN, "own-send", PEER_ID, T0, { sealed: true });
-  assert.ok(mint(), "own-send is a human gesture (any human caller)");
+  const mint = () => mintHumanApproval(APP, "own-send", PEER_ID, T0, { sealed: true });
+  assert.equal(mintHumanApproval(HUMAN, "own-send", PEER_ID, T0, { sealed: true }), null, "own-send is only the app's");
   const own = () => core.createOutbound({ peerId: PEER_ID, kind: "own-prompt", quote: "PROMPT-TEXT", attachment: null, returnTo: null, ownSid: "sess_abcdefgh" }, mint());
   try {
     const t = await own();

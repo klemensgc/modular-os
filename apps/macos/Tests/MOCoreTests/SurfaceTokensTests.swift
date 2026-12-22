@@ -247,7 +247,7 @@ import Testing
     #expect(!time.contains("? 0 :"), "kolumna znaku bez wyjątku dla pustego znaku")
   }
 
-  /// Powierzchnie z kartą Glauki biorą linię klawiszy i styl z części wspólnych.
+  /// Powierzchnie sowy biorą linię klawiszy i styl z części wspólnych.
   @Test func glaukaSurfacesUseSharedParts() throws {
     let rows = try String(contentsOf: Self.root.appendingPathComponent("Sources/moduleONE/Widget/GlaukaLeftRows.swift"),
                           encoding: .utf8)
@@ -260,8 +260,5 @@ import Testing
     // Ten sam wiersz adresata (kropka i słowo stanu) w rozmowie i na powierzchni ze szkicami.
     #expect(conv.contains("struct GlaukaAddresseeRow"))
     #expect(conv.contains("GlaukaAddresseeRow(name: addressee"))
-    #expect(rows.contains("GlaukaAddresseeRow(name: \"Glauka\""))
-    #expect(rows.contains("GlaukaSurface.addresseeState("))
-    #expect(!rows.contains("scrollCap + SurfaceTokens.rowHeight"), "pułap przewijania liczony z wierszem adresata")
   }
 }

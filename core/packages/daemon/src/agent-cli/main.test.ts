@@ -1,4 +1,4 @@
-// Polecenie `modularos` na atrapie usługi (losowy port na 127.0.0.1, nigdy 47823-47825; lock w katalogu
+// Polecenie `modularos-app` na atrapie usługi (losowy port na 127.0.0.1, nigdy 47823-47825; lock w katalogu
 // tymczasowym przez MC_DOCK_DIR): złote wyjścia przykładów kontraktu i każdego kodu wyjścia, maskowanie po stronie
 // polecenia (test mutacji z wyłączonym maskowaniem), sprawdzenie przed wysłaniem, odnajdywanie usługi.
 import { test } from "node:test";
@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cleanLog, cleanProblems, cleanUndo, cleanValue, run, type Io } from "./main";
-import { AFTER_DONE, AFTER_WAITING, M, MP_PAGE, PROBLEMS, where } from "./messages";
+import { AFTER_WAITING, M, PROBLEMS, where } from "./messages";
 import { findOp, OPS } from "../agent-ops/ops";
 import { AGENT_CAUSES, AGENT_EXIT, AGENT_REFUSALS, exitForRefusal } from "../agent-ops/wire";
 
@@ -97,7 +97,7 @@ test("set dwóch par: applied i jedna linia undo z poprzednimi wartościami, kod
   const r = await withService(applied([{ key: "notch.sound", undo: "off" }, { key: "notch.dots", undo: "auto" }]),
     ["set", "notch.sound=on", "notch.dots=projects"]);
   assert.equal(r.code, 0);
-  assert.equal(r.out, "applied: notch.sound=on\napplied: notch.dots=projects\nundo: modularos set notch.sound=off notch.dots=auto\n");
+  assert.equal(r.out, "applied: notch.sound=on\napplied: notch.dots=projects\nundo: modularos-app set notch.sound=off notch.dots=auto\n");
   assert.equal(r.err, "");
   const calls = agentCalls(r.seen);
   assert.equal(calls.length, 1);
@@ -138,7 +138,7 @@ test("asked: nie pojawia się, gdy usługa nie działa, jest cudza, odmawia albo
     assert.equal(r.out, "", `${error}: no question was shown`);
   }
   for (const result of ["busy", "no-notch"]) {
-    const r = await withService(() => ({ body: { id: "c1", result, results: [] } }), ["do", "multiplayer.invite"], { askedDelayMs: 200 });
+    const r = await withService(() => ({ body: { id: "c1", result, results: [] } }), ["do", "remote.unlock"], { askedDelayMs: 200 });
     assert.equal(r.code, 3, result);
     assert.equal(r.out, "", `${result}: no question was shown`);
   }
@@ -148,7 +148,7 @@ test("przełącznik wyłączony: zdanie i krok z kontraktu, kod 3", async () => 
   const r = await withService(() => ({ status: 403, body: { ok: false, error: "switch-off", sentence: "x", next: "y" } }), ["set", "notch.sound=off"]);
   assert.equal(r.code, 3);
   assert.equal(r.out, "");
-  assert.equal(r.err, "modularos: agents may not change modularOS on this Mac right now.\n"
+  assert.equal(r.err, "modularos-app: agents may not change modularOS on this Mac right now.\n"
     + "next: the person can turn it on in Settings… > Agents > \"Let agents change modularOS\".\n");
 });
 
@@ -156,20 +156,20 @@ test("przełącznik wyłączony: zdanie i krok z kontraktu, kod 3", async () => 
 
 test("kod 2: zły klucz, zła wartość, wartość spoza agentValues, para exposes z drugą parą — bez żądania do usługi", async () => {
   const cases: [string[], RegExp][] = [
-    [["set", "notch.nope=on"], /^modularos: there is no setting named notch\.nope\.\nnext: run modularos list to see the keys\.\n$/],
-    [["set", "notch.sound=loud"], /^modularos: notch\.sound cannot be set to that value\.\nnext: use one of: on, off\.\n$/],
-    [["set", "agents.may-change=on"], /^modularos: an agent may only set agents\.may-change to off\.\nnext: the person changes it in Settings… > Agents > "Let agents change modularOS"\.\n$/],
-    [["set", "remote.access=on", "notch.sound=on"], /^modularos: remote\.access needs the person's click in modularOS, so it goes alone\.\nnext: run modularos set remote\.access=on by itself, then set the rest\.\n$/],
-    [["set", "notch.sound"], /^modularos: set takes KEY=VALUE pairs\.\n/],
-    [["set", "a.b=1", "a.c=1", "a.d=1", "a.e=1", "a.f=1", "a.g=1"], /^modularos: set takes one to 5 KEY=VALUE pairs/],
-    [["set", "voice.key=x"], /^modularos: voice\.key is secret, so the command only says whether it is set\.\n/],
-    [["get"], /^modularos: name at least one key\.\n/],
-    [["get", "nope.key"], /^modularos: there is no setting named nope\.key\.\n/],
-    [["list", "nope"], /^modularos: there is no page named nope\.\n/],
-    [["show", "nope"], /^modularos: there is no screen named nope\.\n/],
-    [["do", "notch.sound"], /^modularos: notch\.sound is a setting, not an action\.\n/],
-    [["frobnicate"], /^modularos: there is no command named frobnicate\.\nnext: run modularos guide\.\n$/],
-    [[], /^modularos: this is not a modularos command\.\n/],
+    [["set", "notch.nope=on"], /^modularos-app: there is no setting named notch\.nope\.\nnext: run modularos-app list to see the keys\.\n$/],
+    [["set", "notch.sound=loud"], /^modularos-app: notch\.sound cannot be set to that value\.\nnext: use one of: on, off\.\n$/],
+    [["set", "agents.may-change=on"], /^modularos-app: an agent may only set agents\.may-change to off\.\nnext: the person changes it in Settings… > Agents > "Let agents change modularOS"\.\n$/],
+    [["set", "remote.access=on", "notch.sound=on"], /^modularos-app: remote\.access needs the person's click in modularOS, so it goes alone\.\nnext: run modularos-app set remote\.access=on by itself, then set the rest\.\n$/],
+    [["set", "notch.sound"], /^modularos-app: set takes KEY=VALUE pairs\.\n/],
+    [["set", "a.b=1", "a.c=1", "a.d=1", "a.e=1", "a.f=1", "a.g=1"], /^modularos-app: set takes one to 5 KEY=VALUE pairs/],
+    [["set", "voice.key=x"], /^modularos-app: voice\.key is secret, so the command only says whether it is set\.\n/],
+    [["get"], /^modularos-app: name at least one key\.\n/],
+    [["get", "nope.key"], /^modularos-app: there is no setting named nope\.key\.\n/],
+    [["list", "nope"], /^modularos-app: there is no page named nope\.\n/],
+    [["show", "nope"], /^modularos-app: there is no screen named nope\.\n/],
+    [["do", "notch.sound"], /^modularos-app: notch\.sound is a setting, not an action\.\n/],
+    [["frobnicate"], /^modularos-app: there is no command named frobnicate\.\nnext: run modularos-app guide\.\n$/],
+    [[], /^modularos-app: this is not a modularos-app command\.\n/],
   ];
   for (const [argv, want] of cases) {
     const r = await withService(() => { throw new Error("no request expected"); }, argv);
@@ -194,7 +194,7 @@ test("kod 3, 2 i 6 dla każdej klasy odmowy usługi", async () => {
     assert.equal(r.code, want[error], error);
     assert.equal(exitForRefusal(error), want[error], `${error}: one map for the command and wire.ts`);
     assert.ok(r.err.startsWith(NOTE), error);
-    assert.match(r.err.slice(NOTE.length), /^modularos: [^\n]+\nnext: [^\n]+\n$/, error);
+    assert.match(r.err.slice(NOTE.length), /^modularos-app: [^\n]+\nnext: [^\n]+\n$/, error);
     assert.ok(!r.err.includes("service text") && !r.err.includes("service step"), `${error}: the command writes its own sentences`);
   }
   const old = await withService(() => ({ status: 409, body: { ok: false, error: "old-app", sentence: "", next: "" } }), ["get", "notch.sound"]);
@@ -206,7 +206,7 @@ test("kod 4: nikt nie kliknął, zdanie zakazuje ponawiania", async () => {
   assert.equal(r.code, 4);
   assert.match(r.out, /^asked: /);
   assert.ok(r.err.includes("Nothing changed. Ask the person before trying again."), r.err);
-  assert.match(r.err, /^modularos: [^\n]+\nnext: [^\n]+\n$/);
+  assert.match(r.err, /^modularos-app: [^\n]+\nnext: [^\n]+\n$/);
 });
 
 test("kod 4: usługa nie odpowiedziała w limicie polecenia", async () => {
@@ -232,7 +232,7 @@ test("kod 3: busy i no-notch jako wynik zmiany", async () => {
 test("kod 6: brak usługi, martwy pid, cudza usługa, usługa bez odpowiedzi", async () => {
   const none = await cli(["status"], null);
   assert.equal(none.code, 6);
-  assert.equal(none.err, NOTE + "modularos: modularOS is not running.\nnext: ask the person to open modularOS from Applications.\n");
+  assert.equal(none.err, NOTE + "modularos-app: modularOS is not running.\nnext: ask the person to open modularOS from Applications.\n");
 
   const svc = await service(() => ({ body: {} }));
   try {
@@ -244,7 +244,7 @@ test("kod 6: brak usługi, martwy pid, cudza usługa, usługa bez odpowiedzi", a
 
   const foreign = await withService(() => { throw new Error("no agent request expected"); }, ["set", "notch.sound=on"], {}, "inna-instancja");
   assert.equal(foreign.code, 6);
-  assert.match(foreign.err, /^modularos: the modularOS service on this Mac does not belong to this modularOS\.\nnext: ask the person to click Quit in the modularOS menu, then open modularOS from Applications\.\n$/);
+  assert.match(foreign.err, /^modularos-app: the modularOS service on this Mac does not belong to this modularOS\.\nnext: ask the person to click Quit in the modularOS menu, then open modularOS from Applications\.\n$/);
   assert.equal(agentCalls(foreign.seen).length, 0);
 
   const closed = createServer();
@@ -252,27 +252,27 @@ test("kod 6: brak usługi, martwy pid, cudza usługa, usługa bez odpowiedzi", a
   await new Promise<void>((ok) => closed.close(() => ok()));
   const starting = await cli(["status"], { pid: process.pid, port, instanceId: INSTANCE });
   assert.equal(starting.code, 6);
-  assert.match(starting.err, /^note: [^\n]+\nmodularos: modularOS is starting or does not answer\.\n/);
+  assert.match(starting.err, /^note: [^\n]+\nmodularos-app: modularOS is starting or does not answer\.\n/);
 
   const codex = await cli(["status"], { pid: process.pid, port, instanceId: INSTANCE }, { env: { CODEX_SANDBOX: "seatbelt" } });
   assert.equal(codex.code, 6);
-  assert.equal(codex.err, NOTE + "modularos: Codex's sandbox blocked the connection to modularOS.\n"
-    + "next: ask the person to approve running modularos outside the sandbox, then run the same command again.\n");
+  assert.equal(codex.err, NOTE + "modularos-app: Codex's sandbox blocked the connection to modularOS.\n"
+    + "next: ask the person to approve running modularos-app outside the sandbox, then run the same command again.\n");
 });
 
 test("kod 1: odpowiedź, której polecenie nie rozumie", async () => {
   const r = await withService(() => ({ status: 500, body: { what: "?" } }), ["status"]);
   assert.equal(r.code, 1);
-  assert.equal(r.err, NOTE + "modularos: modularOS gave an answer this command does not understand.\nnext: tell the person what you tried.\n");
+  assert.equal(r.err, NOTE + "modularos-app: modularOS gave an answer this command does not understand.\nnext: tell the person what you tried.\n");
   const odd = await withService(() => ({ body: { id: "c1", result: "maybe" } }), ["set", "notch.sound=on"]);
   assert.equal(odd.code, 1);
 });
 
 test("kod 6: usługa bez tras /api/agent/* (404 not-found) albo z odmową spoza listy klas — zdanie o restarcie", async () => {
-  const RESTART = "modularos: modularOS needs a restart or an update for the modularos command.\n"
+  const RESTART = "modularos-app: modularOS needs a restart or an update for the modularos-app command.\n"
     + "next: ask the person to click Quit in the modularOS menu, then open modularOS from Applications.\n";
   const old = (status: number, body: unknown) => () => ({ status, body });
-  for (const argv of [["status"], ["set", "remote.access=on"], ["set", "notch.sound=on"], ["get", "notch.sound"], ["list"], ["log"], ["do", "update.check"], ["show", "connect"]]) {
+  for (const argv of [["status"], ["set", "remote.access=on"], ["set", "notch.sound=on"], ["get", "notch.sound"], ["list"], ["log"], ["do", "update.check"], ["show", "agents"]]) {
     const r = await withService(old(404, { ok: false, error: "not-found" }), argv);
     assert.equal(r.code, 6, argv.join(" "));
     assert.equal(r.err.replace(NOTE, ""), RESTART, argv.join(" "));
@@ -286,29 +286,29 @@ test("kod 6: usługa bez tras /api/agent/* (404 not-found) albo z odmową spoza 
   assert.equal(otherError.err, RESTART);
 });
 
-test("żadne zdanie next: nie odsyła do modularos status po błędzie, który status powtórzy", async () => {
+test("żadne zdanie next: nie odsyła do modularos-app status po błędzie, który status powtórzy", async () => {
   const cases: [Handler, string[]][] = [
     [() => ({ status: 404, body: { ok: false, error: "not-found" } }), ["status"]],
     [() => ({ status: 500, body: {} }), ["status"]],
     [() => ({ body: { id: "c1", result: "failed", results: [] } }), ["set", "notch.sound=on"]],
-    [() => ({ body: { result: "maybe" } }), ["show", "connect"]],
+    [() => ({ body: { result: "maybe" } }), ["show", "agents"]],
   ];
   for (const [h, argv] of cases) {
     const r = await withService(h, argv);
     assert.notEqual(r.code, 0, argv.join(" "));
-    assert.doesNotMatch(r.err, /^next: .*modularos status/m, `${argv.join(" ")}: ${r.err}`);
+    assert.doesNotMatch(r.err, /^next: .*modularos-app status/m, `${argv.join(" ")}: ${r.err}`);
   }
 });
 
 test("not-available przy kluczach multiplayer.*: krok mówi, gdzie człowiek to włącza, nie „carry on”", () => {
-  for (const key of ["multiplayer.invite", "multiplayer.on", "multiplayer.reach"]) {
+  for (const key of ["multiplayer.own-control", "multiplayer.on", "multiplayer.reach"]) {
     const op = findOp(key);
     assert.ok(op, key);
     const s = M.failedBecause("not-available", OPS, op);
     assert.doesNotMatch(s.next, /carry on/, key);
-    assert.match(s.next, /^run modularos show multiplayer so the person can turn on what this needs in Settings… > Plugins > Multiplayer /, key);
-    assert.match(s.next, /"Turn on Multiplayer"/, key);
-    assert.match(s.next, /then run modularos get multiplayer\.on\.$/, key);
+    assert.match(s.next, /^run modularos-app show other-macs so the person can turn on what this needs in Settings… > Plugins > Other Macs /, key);
+    assert.match(s.next, /"Turn on"/, key);
+    assert.match(s.next, /then run modularos-app get multiplayer\.on\.$/, key);
   }
   // Inne klucze bez zmian.
   const other = M.failedBecause("not-available", OPS, findOp("notch.sound"));
@@ -322,20 +322,20 @@ test("failed z przyczyną: jedno zdanie na przyczynę, krok z istniejącą drog�
     assert.equal(r.code, AGENT_EXIT.other, cause);
     const lines = r.err.trimEnd().split("\n");
     assert.equal(lines.length, 2, cause);
-    assert.match(lines[0], /^modularos: \S/, cause);
+    assert.match(lines[0], /^modularos-app: \S/, cause);
     assert.match(lines[1], /^next: \S/, cause);
     assert.doesNotMatch(r.err, /could not make the change/, cause);
-    // Krok `next:` wskazuje tylko ekran z listy albo polecenie modularos.
+    // Krok `next:` wskazuje tylko ekran z listy albo polecenie modularos-app.
     for (const m of r.err.matchAll(/modularos show ([a-z-]+)/g)) assert.ok(OPS.screens.some((x) => x.id === m[1]), `${cause}: ${m[1]}`);
     seen.add(lines[0]);
   }
   assert.equal(seen.size, AGENT_CAUSES.length, "każda przyczyna ma własne zdanie");
   const wait = await withService(() => ({ body: { id: "c1", result: "failed", results: [], cause: "keychain-waiting" } }), ["set", "multiplayer.on=on"]);
   assert.match(wait.err, /nothing was undone/);
-  assert.match(wait.err, /modularos get multiplayer\.on/);
+  assert.match(wait.err, /modularos-app get multiplayer\.on/);
   // Bez jednej operacji (paczka kilku zmian): krok podaje prawdziwy klucz do odczytu, nie znacznik.
   const many = M.failedBecause("keychain-waiting", OPS, undefined);
-  assert.match(many.next, /then run modularos get multiplayer\.on\.$/);
+  assert.match(many.next, /then run modularos-app get multiplayer\.on\.$/);
   assert.ok(findOp("multiplayer.on"), "klucz z kroku jest na liście");
   assert.doesNotMatch(many.next, /\bKEY\b/);
   // Pęk nie dał odczytu: przełącznik zostaje, więc zdanie nie mówi, że nic się nie zmieniło.
@@ -343,10 +343,10 @@ test("failed z przyczyną: jedno zdanie na przyczynę, krok z istniejącą drog�
   assert.match(denied.err, /not on yet; it turns on once modularOS can read it/);
   assert.doesNotMatch(denied.err, /nothing changed/);
   const mp = await withService(() => ({ body: { id: "c1", result: "failed", results: [], cause: "not-confirmed" } }), ["set", "multiplayer.on=on"]);
-  assert.match(mp.err, /next: run modularos show multiplayer so the person can change "/);
+  assert.match(mp.err, /next: run modularos-app show other-macs so the person can change "/);
   // Przyczyna spoza listy = dawne zdanie, bez tekstu od usługi.
   const odd = await withService(() => ({ body: { id: "c1", result: "failed", results: [], cause: "Nora's Mac" } }), ["set", "notch.sound=on"]);
-  assert.equal(odd.err, "modularos: modularOS could not make the change.\nnext: tell the person what you tried.\n");
+  assert.equal(odd.err, "modularos-app: modularOS could not make the change.\nnext: tell the person what you tried.\n");
   const log = await withService(() => ({ body: { entries: [
     { at: "2026-11-28T10:00:00Z", agent: "claude", key: "multiplayer.on", value: "on", result: "failed", cause: "keychain-waiting" },
     { at: "2026-11-28T10:01:00Z", agent: "claude", key: "notch.sound", value: "on", result: "failed" },
@@ -357,24 +357,10 @@ test("failed z przyczyną: jedno zdanie na przyczynę, krok z istniejącą drog�
   assert.doesNotMatch(log.out, /didn.t work/);
 });
 
-test("after a service restart ask and people explain how to re-establish the same session without resubmitting", async () => {
-  for (const error of ["unknown-caller", "no-session"]) {
-    for (const argv of [["ask", "--check"], ["ask", "--wait"], ["people"]]) {
-      const r = await withService(() => ({ status: 403, body: { ok: false, error, sentence: "do not show", next: "wrong" } }), argv);
-      assert.equal(r.code, 3);
-      assert.equal(r.out, "");
-      assert.match(r.err, /same conversation/);
-      assert.match(r.err, /modularos ask --check/);
-      assert.doesNotMatch(r.err, /Terminal app|do not show|wrong/);
-      assert.equal(agentCalls(r.seen).length, 1, "no automatic second request");
-    }
-  }
-});
-
 test("unknown-caller: zdanie i krok polecenia", async () => {
   const r = await withService(() => ({ status: 403, body: { ok: false, error: "unknown-caller", sentence: "", next: "" } }), ["get", "notch.sound"]);
   assert.equal(r.code, 3);
-  assert.equal(r.err, "modularos: modularOS could not tell who is asking.\nnext: open the Terminal app and run it there, or ask your agent to run it.\n");
+  assert.equal(r.err, "modularos-app: modularOS could not tell who is asking.\nnext: open the Terminal app and run it there, or ask your agent to run it.\n");
 });
 
 test("note: status mówi o podstawionym miejscu usługi (bez ścieżki), inne polecenia i domyślne miejsce milczą", async () => {
@@ -392,7 +378,7 @@ test("note: status mówi o podstawionym miejscu usługi (bez ścieżki), inne po
     // Domyślne miejsce w katalogu tymczasowym podanym jako katalog domowy (bez locka: nic nie odpowiada).
     const plain = await run(["status"], { out: () => {}, err: (s) => { err += s; }, env: {}, home: dir });
     assert.equal(plain, 6);
-    assert.equal(err, "modularos: modularOS is not running.\nnext: ask the person to open modularOS from Applications.\n");
+    assert.equal(err, "modularos-app: modularOS is not running.\nnext: ask the person to open modularOS from Applications.\n");
   } finally { rmSync(dir, { recursive: true, force: true }); }
   const get = await withService(() => ({ body: { values: { "notch.sound": "on" } } }), ["get", "notch.sound"]);
   assert.equal(get.err, "");
@@ -431,46 +417,28 @@ test("status, list, get, log, do i show: złote wyjścia", async () => {
   assert.equal(d.code, 0);
   assert.equal(d.out, "applied: update.check\n");
   assert.deepEqual(agentCalls(d.seen)[0].body, { changes: [{ key: "update.check", value: "run" }] });
-  const sh = await withService(handler, ["show", "connect"]);
-  assert.equal(sh.out, "shown: connect\n");
-  assert.deepEqual(agentCalls(sh.seen)[0].body, { screen: "connect" });
+  const sh = await withService(handler, ["show", "agents"]);
+  assert.equal(sh.out, "shown: agents\n");
+  assert.deepEqual(agentCalls(sh.seen)[0].body, { screen: "agents" });
   assert.equal(st.err, NOTE);
   for (const r of [get, list, log, d, sh]) { assert.equal(r.code, 0); assert.equal(r.err, ""); }
   assert.equal(st.code, 0);
 });
 
-test("show past-prompts: linia next: każe czekać na człowieka i przeczytać wynik; po „Not now” powód decyzji, nie błąd", async () => {
-  const shown = await withService(() => ({ body: { result: "shown" } }), ["show", "past-prompts"]);
-  assert.equal(shown.code, 0);
-  assert.equal(shown.out, "shown: past-prompts\n");
-  assert.equal(shown.err, "next: the person looks at the modularOS window. Ask them to tell you when they are done, then run modularos get agents.past-prompts.\n");
-  assert.ok(!/decid/.test(shown.err), "przy pustej historii nie ma decyzji: linia next: o niej nie mówi");
-  assert.match(shown.err, /^next: .*tell you when they are done.*modularos get agents\.past-prompts\.$/m);
-  const no = await withService(() => ({ body: { result: "declined" } }), ["show", "past-prompts"]);
-  assert.equal(no.code, AGENT_EXIT.declined, "Not now człowieka = kod 5, nie odmowa ani błąd");
-  assert.equal(no.out, "");
-  assert.equal(no.err, "modularos: the person chose Not now; do not bring it up again.\nnext: carry on without past prompts.\n");
-  // Inny ekran odmówiony (wyłącznie z tej samej odpowiedzi usługi): dawne zdanie, kod 3.
-  const other = await withService(() => ({ body: { result: "declined" } }), ["show", "connect"]);
+test("show: ekran odmówiony i limit trzech ekranów na minutę mają własne zdania", async () => {
+  const other = await withService(() => ({ body: { result: "declined" } }), ["show", "agents"]);
   assert.equal(other.code, AGENT_EXIT.refused);
-  assert.match(other.err, /^modularos: modularOS did not open the screen\./);
-  // Limit 10 minut (`cooling-down` z aplikacji) zostaje odmową z własnym zdaniem, bez zdania o decyzji.
-  const cool = await withService(() => ({ status: 409, body: { ok: false, error: "cooling-down", sentence: "x", next: "y" } }), ["show", "past-prompts"]);
-  assert.equal(cool.code, AGENT_EXIT.refused);
-  assert.ok(!cool.err.includes("chose Not now"), cool.err);
-  assert.equal(cool.err, "modularos: modularOS opened this window a few minutes ago; the person may still be deciding.\n"
-    + "next: wait for the person, then run modularos get agents.past-prompts.\n");
-  assert.ok(!/clicked|Not now/.test(cool.err), "nikt niczego nie kliknął");
+  assert.match(other.err, /^modularos-app: modularOS did not open the screen\./);
   // Limit usługi (trzy ekrany na minutę) na każdym ekranie: własne zdanie, bez okna i bez decyzji człowieka.
-  for (const screen of ["past-prompts", "connect"]) {
+  for (const screen of ["add-folder", "agents"]) {
     const lim = await withService(() => ({ status: 409, body: { ok: false, error: "cooling-down", limit: "per-minute", sentence: "x", next: "y" } }), ["show", screen]);
     assert.equal(lim.code, AGENT_EXIT.refused);
-    assert.equal(lim.err, "modularos: agents asked modularOS to open three screens in the last minute, so it did not open another one.\n"
+    assert.equal(lim.err, "modularos-app: agents asked modularOS to open three screens in the last minute, so it did not open another one.\n"
       + "next: wait a minute, then run the command once more.\n", screen);
   }
   // Zmiana po „Not now” człowieka na karcie: dawne zdanie (tam ktoś naprawdę kliknął).
   const set = await withService(() => ({ status: 409, body: { ok: false, error: "cooling-down", sentence: "x", next: "y" } }), ["set", "notch.sound=off"]);
-  assert.match(set.err, /^modularos: the person clicked Not now a few minutes ago\./);
+  assert.match(set.err, /^modularos-app: the person clicked Not now a few minutes ago\./);
 });
 
 // ── Maskowanie po stronie polecenia (test mutacji) ──
@@ -487,8 +455,8 @@ const leaky: Handler = (s) => {
         schema: 1, version: KEY, build: NAME, switch: true,
         problems: [{ id: "hooks", fix: `Ask ${NAME} for ${KEY}` }, { id: NAME, fix: "Open Connect." }],
         values: {
-          "owner.name": NAME, "voice.key": KEY, "multiplayer.invite-link": LINK, "remote.password": KEY,
-          "notch.sound": KEY, "notch.dots": NAME, "remote.address": "https://" + NAME + ".example",
+          "owner.name": NAME, "voice.key": KEY, "remote.address": LINK, "remote.password": KEY,
+          "notch.sound": KEY, "notch.dots": NAME,
         },
       },
     };
@@ -536,10 +504,10 @@ test("status, list, log, set i undo: nie drukują sekretu ani imienia, które od
   assert.match(outs["log"], /claude owner\.name=set applied/);
   assert.equal(outs["log"].trim().split("\n").length, 2);
   assert.equal(outs["set notch.sound=on owner.name=Sam notch.dots=projects"],
-    "applied: notch.sound=on\napplied: owner.name\napplied: notch.dots=projects\nundo: modularos set notch.dots=auto\n");
+    "applied: notch.sound=on\napplied: owner.name\napplied: notch.dots=projects\nundo: modularos-app set notch.dots=auto\n");
   assert.ok(!outs["set notch.sound=on owner.name=Sam notch.dots=projects"].includes("Sam"));
-  const get = await withService(leaky, ["get", "owner.name", "voice.key", "multiplayer.invite-link", "notch.sound"]);
-  assert.equal(get.out, `owner.name: ${NAME}\nvoice.key: set\nmultiplayer.invite-link: set\nnotch.sound: unknown\n`);
+  const get = await withService(leaky, ["get", "owner.name", "voice.key", "remote.address", "notch.sound"]);
+  assert.equal(get.out, `owner.name: ${NAME}\nvoice.key: set\nremote.address: set\nnotch.sound: unknown\n`);
 });
 
 test("mutacja: bez maskowania po stronie polecenia ta sama atrapa przecieka do wydruku", async () => {
@@ -653,7 +621,7 @@ test("cleanUndo: tylko plain, tylko dozwolone, tylko wysłane klucze; personal i
 test("cleanUndo: pełne polecenie aplikacji dla tego samego klucza daje poprzednią wartość", () => {
   const sent = [{ key: "notch.sound", value: "on" }, { key: "notch.dots", value: "projects" }];
   assert.deepEqual(cleanUndo(OPS, sent, [
-    { key: "notch.sound", result: "applied", undo: "modularos set notch.sound=off" },
+    { key: "notch.sound", result: "applied", undo: "modularos-app set notch.sound=off" },
     { key: "notch.dots", result: "applied", undo: "auto" },
   ]), { "notch.sound": "off", "notch.dots": "auto" });
 });
@@ -661,43 +629,43 @@ test("cleanUndo: pełne polecenie aplikacji dla tego samego klucza daje poprzedn
 test("cleanUndo: pełne polecenie z innym kluczem, drugim argumentem, dopiskiem albo wartością spoza listy odrzucone", () => {
   const sent = [{ key: "notch.sound", value: "on" }];
   const bad = [
-    "modularos set notch.dots=auto",
-    "modularos set notch.sound=off notch.dots=auto",
-    "modularos set notch.sound=off notch.sound=on",
-    "modularos set notch.sound=off; rm x",
-    "modularos set notch.sound=off;",
-    "modularos set notch.sound=off | sh",
-    "modularos set notch.sound=off|sh",
-    "modularos set notch.sound=off && echo",
-    "modularos set notch.sound=$(off)",
-    "modularos set notch.sound=`off`",
-    "modularos set notch.sound=off\n",
-    "modularos set notch.sound=off\u0007",
-    "modularos set notch.sound=loud",
-    "modularos set notch.sound=",
-    "modularos set notch.sound",
-    "modularos set  notch.sound=off",
-    "modularos do notch.sound=off",
-    "modularos set notch.sound==off",
+    "modularos-app set notch.dots=auto",
+    "modularos-app set notch.sound=off notch.dots=auto",
+    "modularos-app set notch.sound=off notch.sound=on",
+    "modularos-app set notch.sound=off; rm x",
+    "modularos-app set notch.sound=off;",
+    "modularos-app set notch.sound=off | sh",
+    "modularos-app set notch.sound=off|sh",
+    "modularos-app set notch.sound=off && echo",
+    "modularos-app set notch.sound=$(off)",
+    "modularos-app set notch.sound=`off`",
+    "modularos-app set notch.sound=off\n",
+    "modularos-app set notch.sound=off\u0007",
+    "modularos-app set notch.sound=loud",
+    "modularos-app set notch.sound=",
+    "modularos-app set notch.sound",
+    "modularos-app set  notch.sound=off",
+    "modularos-app do notch.sound=off",
+    "modularos-app set notch.sound==off",
   ];
   for (const undo of bad) {
     assert.deepEqual(cleanUndo(OPS, sent, [{ key: "notch.sound", result: "applied", undo }]), {}, JSON.stringify(undo));
   }
   assert.deepEqual(cleanUndo(OPS, [{ key: "owner.name", value: "Sam" }],
-    [{ key: "owner.name", result: "applied", undo: "modularos set owner.name=Nora" }]), {});
+    [{ key: "owner.name", result: "applied", undo: "modularos-app set owner.name=Nora" }]), {});
 });
 
 test("set: pełne polecenie undo z aplikacji drukuje linię undo:, a odrzucone nie drukuje żadnej", async () => {
-  const ok = await withService(applied([{ key: "notch.sound", undo: "modularos set notch.sound=off" },
-    { key: "notch.dots", undo: "modularos set notch.dots=auto" }]), ["set", "notch.sound=on", "notch.dots=projects"]);
+  const ok = await withService(applied([{ key: "notch.sound", undo: "modularos-app set notch.sound=off" },
+    { key: "notch.dots", undo: "modularos-app set notch.dots=auto" }]), ["set", "notch.sound=on", "notch.dots=projects"]);
   assert.equal(ok.code, 0);
-  assert.equal(ok.out, "applied: notch.sound=on\napplied: notch.dots=projects\nundo: modularos set notch.sound=off notch.dots=auto\n");
-  const bad = await withService(applied([{ key: "notch.sound", undo: "modularos set notch.dots=auto" }]), ["set", "notch.sound=on"]);
+  assert.equal(ok.out, "applied: notch.sound=on\napplied: notch.dots=projects\nundo: modularos-app set notch.sound=off notch.dots=auto\n");
+  const bad = await withService(applied([{ key: "notch.sound", undo: "modularos-app set notch.dots=auto" }]), ["set", "notch.sound=on"]);
   assert.equal(bad.code, 0);
   assert.equal(bad.out, "applied: notch.sound=on\n");
 });
 
-// ── `report` i `mark` ──
+// ── `report` ──
 
 const REPORT_TEXT = "I tried ZNACZNIK-TEKST twice. It said failed.";
 
@@ -768,19 +736,6 @@ test("report: trzy przyczyny odmowy mają trzy różne zdania (wyłączone przez
   assert.equal(new Set([off, inactive, pending]).size, 3);
 });
 
-test("mark: krok z listy idzie do usługi; nieznany krok = kod 2 bez połączenia", async () => {
-  const ok = await withService(() => ({ body: { result: "marked" } }), ["mark", "scan-asked"]);
-  assert.equal(ok.code, 0);
-  assert.equal(ok.out, "marked: scan-asked\n");
-  assert.deepEqual(agentCalls(ok.seen), [{ method: "POST", url: "/api/agent/mark", body: { step: "scan-asked" } }]);
-  for (const argv of [["mark", "ZNACZNIK-krok"], ["mark"], ["mark", "scan-yes", "scan-no"]]) {
-    const r = await withService(() => ({ body: { result: "marked" } }), argv);
-    assert.equal(r.code, 2, argv.join(" "));
-    assert.equal(agentCalls(r.seen).length, 0);
-    assert.ok(!r.err.includes("ZNACZNIK"));
-  }
-});
-
 test("start (§21): pierwsza wiadomość ze stdin (nigdy argv), jedna linia started: <projekt>; złe użycie = kod 2 bez połączenia; odmowy usługi z własnym zdaniem", async () => {
   const stdin = (t: string) => ({ stdin: async () => t });
   const ok = await withService(() => ({ body: { result: "started", label: "Landing" } }), ["start", "Landing"], stdin("fix the totals\n"));
@@ -824,12 +779,12 @@ test("log: wpis zgłoszenia agenta pokazuje sam numer; wartość spoza wzoru nie
   assert.ok(!r.out.includes("ZNACZNIK"));
 });
 
-// ── Multiplayer: liczby par i krok dla człowieka ──
+// ── Własne Maki: liczby par i krok dla człowieka ──
 
-const PAIR_KEYS = OPS.operations.filter((o) => /^multiplayer\.(macs|people)\./.test(o.key)).map((o) => o.key);
+const PAIR_KEYS = OPS.operations.filter((o) => /^multiplayer\.macs\./.test(o.key)).map((o) => o.key);
 
-test("liczby par Multiplayera: same liczby; imię, login, adres albo kod od usługi nie wychodzą", async () => {
-  assert.equal(PAIR_KEYS.length, 11);
+test("liczby par własnych Maków: same liczby; imię, login, adres albo kod od usługi nie wychodzą", async () => {
+  assert.equal(PAIR_KEYS.length, 5);
   for (const k of PAIR_KEYS) {
     const op = findOp(k)!;
     assert.equal(op.kind, "status", k);
@@ -840,42 +795,11 @@ test("liczby par Multiplayera: same liczby; imię, login, adres albo kod od usł
   const leak = ["Nora's MacBook", "sam@example.com", "nora-mac.tail1234.ts.net:8443", "valley · salmon · 67"];
   const values: Record<string, string> = {};
   PAIR_KEYS.forEach((k, i) => { values[k] = i < 4 ? leak[i] : String(i); });
-  const r = await withService(() => ({ body: { schema: 1, version: "0", build: "0", switch: true, values, problems: [] } }), ["list", "multiplayer"]);
+  const r = await withService(() => ({ body: { schema: 1, version: "0", build: "0", switch: true, values, problems: [] } }), ["list", "other-macs"]);
   assert.equal(r.code, 0);
   for (const s of leak) assert.ok(!r.out.includes(s) && !r.err.includes(s), s);
   assert.match(r.out, new RegExp(`${PAIR_KEYS[4].replace(/\./g, "\\.")}: 4`));
   for (const k of PAIR_KEYS.slice(0, 4)) assert.match(r.out, new RegExp(`${k.replace(/\./g, "\\.")}: unknown`));
-});
-
-test("do multiplayer.invite: po applied linia next: mówi o schowku, bez linku; dalej liczby par", async () => {
-  const r = await withService(applied([{ key: "multiplayer.invite" }]), ["do", "multiplayer.invite"], { askedDelayMs: 200 });
-  assert.equal(r.code, 0);
-  assert.equal(r.out, "applied: multiplayer.invite\n");
-  assert.match(r.err, /^next: the invite link is on the person's clipboard, and you never see it\. [^\n]*\n$/);
-  assert.ok(!/modularos:\/\/|join#/.test(r.out + r.err), "the command never prints a link");
-  // Każdy klucz i ekran w zdaniu istnieje na liście; droga drugiego Maca to `do multiplayer.join`.
-  for (const m of r.err.matchAll(/modularos show ([a-z-]+)/g)) assert.ok(OPS.screens.some((x) => x.id === m[1]), m[0]);
-  for (const m of r.err.matchAll(/modularos (?:get|do)((?: [a-z-]+\.[a-z.-]*[a-z])+)/g)) {
-    for (const k of m[1].trim().split(" ")) assert.ok(!!findOp(k), `${m[0]}: ${k}`);
-  }
-  assert.ok(r.err.includes("modularos do multiplayer.join"));
-});
-
-test("do multiplayer.join: applied = czeka na ich Connect (waiting-for-them); no-link, not-ready i odmowa jako klasy", async () => {
-  const ok = await withService(applied([{ key: "multiplayer.join" }]), ["do", "multiplayer.join"], { askedDelayMs: 200 });
-  assert.equal(ok.code, 0);
-  assert.equal(ok.out.split("\n").filter((l) => !l.startsWith("asked:")).join("\n"), "applied: multiplayer.join\n");
-  assert.ok(ok.err.includes("waiting-for-them") && ok.err.includes("paired above 0 means connected"), ok.err);
-  assert.ok(ok.err.includes("can't be reached yet, modularOS keeps trying while it's open"), "the #325 sentence for a Mac that is off");
-  const none = await withService(() => ({ body: { id: "c1", result: "failed", results: [], cause: "no-link" } }), ["do", "multiplayer.join"]);
-  assert.equal(none.code, 1);
-  assert.match(none.err, /^modularos: there was no invite link modularOS could use on the clipboard, so nothing was sent\.\nnext: /);
-  const notReady = await withService(() => ({ body: { id: "c1", result: "failed", results: [], cause: "not-ready" } }), ["do", "multiplayer.join"]);
-  assert.equal(notReady.code, 1);
-  assert.match(notReady.err, /^modularos: Multiplayer is not ready on this Mac yet, so nothing was sent\./);
-  const no = await withService(() => ({ body: { id: "c1", result: "declined", results: [] } }), ["do", "multiplayer.join"]);
-  assert.equal(no.code, 5);
-  for (const r of [ok, none, notReady, no]) assert.ok(!/modularos:\/\/|join#|\.ts\.net/.test(r.out + r.err), "no link, host or name");
 });
 
 test("get przy waiting: linia next: dla człowieka; przy none bez niej", async () => {
@@ -884,15 +808,7 @@ test("get przy waiting: linia next: dla człowieka; przy none bez niej", async (
     assert.equal(w.code, 0, k);
     assert.equal(w.out, `${k}: waiting\n`, k);
     assert.match(w.err, /^next: [^\n]+\n$/, k);
-    assert.match(w.err, /Settings… > Plugins > Multiplayer/, k);
-    // Część strony, w której człowiek znajdzie parę: prośba do decyzji i nowy klucz (etap 5) pod „Waiting for you”,
-    // para czekająca na drugą stronę pod „People”.
-    if (k === "multiplayer.pair") {
-      assert.ok(w.err.includes(`under "${MP_PAGE.connected}"`) && w.err.includes(`"${MP_PAGE.pending}"`), k);
-      assert.ok(!w.err.includes(MP_PAGE.waiting), k);
-    } else {
-      assert.ok(w.err.includes(`under "${MP_PAGE.waiting}" at the top of Settings… > Plugins > Multiplayer`), k);
-    }
+    assert.match(w.err, /Settings… > Plugins > Other Macs/, k);
     for (const m of w.err.matchAll(/modularos (show|get) ([a-z-]+(?:\.[a-z-]+)*)/g)) {
       assert.ok(m[1] === "show" ? OPS.screens.some((x) => x.id === m[2]) : !!findOp(m[2]), `${k}: ${m[0]}`);
     }
@@ -902,17 +818,3 @@ test("get przy waiting: linia next: dla człowieka; przy none bez niej", async (
   }
 });
 
-test("nazwy części strony Multiplayera w linii next: są tymi z widoku", () => {
-  const root = process.env.MC_DAEMON_ROOT ?? join(__dirname, "../..");
-  const swift = readFileSync(join(root, "../../../apps/macos/Sources/MOCore/Multiplayer/MultiplayerSettingsClassic.swift"), "utf8");
-  // Tytuły części strony biorą się z tych stałych (grupy `.waiting` i `.connected`).
-  assert.ok(swift.includes(`public static let waiting = "${MP_PAGE.waiting}"`), MP_PAGE.waiting);
-  assert.ok(swift.includes(`public static let connected = "${MP_PAGE.connected}"`), MP_PAGE.connected);
-  assert.ok(swift.includes("MPClassicGroup(part: .waiting, title: Copy.waiting)"));
-  assert.ok(swift.includes("MPClassicGroup(part: .connected, title: Copy.connected)"));
-  // Stan pary z linku czekającej na drugą stronę: „…” w zdaniu agenta stoi w miejscu nazwy Maca albo osoby.
-  assert.ok(swift.includes(`e.state = hint == nil ? "${MP_PAGE.pending.replace("…", "\\(n)")}"`), MP_PAGE.pending);
-  assert.ok(AFTER_WAITING["multiplayer.confirm"].includes(`"${MP_PAGE.waiting}"`));
-  assert.ok(AFTER_DONE["multiplayer.invite"].includes(`"${MP_PAGE.waiting}"`));
-  assert.ok(AFTER_WAITING["multiplayer.pair"].includes(`"${MP_PAGE.connected}"`));
-});

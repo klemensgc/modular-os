@@ -29,7 +29,6 @@ export interface RequestHandlerDeps {
   journal: MpJournal;
   card: () => AgentCard;
   now: () => number;
-  onInbound?: (t: InboundTask) => void;
   /** Stage 1c: an own-prompt was created already approved (the flow hands it to the session at once). */
   onOwnPrompt?: (t: InboundTask) => void;
   /** A task was canceled by its sender (the flow drops grants; an own-prompt that works is interrupted). */
@@ -86,18 +85,16 @@ export class MultiplayerRequestHandler implements A2ARequestHandler {
   }
 
   /** The entrance: like `accept`, but the task exists (for this side and the sender) only once it is on disk; a failed
-   *  write throws PersistError. `openMax` (person requests): past that many waiting requests of the pair → StoreError
-   *  "too-many-open" and nothing is created. The limit is checked in the write queue, so requests of the pair still
-   *  being written count too. `guard` runs there as well (StoreError "refused" with its reason): a pair removed,
+   *  write throws PersistError. `guard` runs in the write queue (StoreError "refused" with its reason): a pair removed,
    *  paused or re-keyed while the request waited for the disk never gets a request. */
-  async acceptDurable(peer: PeerRecord, input: ValidSendMessage, openMax: number | null, guard?: () => string | null): Promise<InboundTask> {
+  async acceptDurable(peer: PeerRecord, input: ValidSendMessage, guard?: () => string | null): Promise<InboundTask> {
     const key = `${peer.peerId} ${input.messageId}`;
     const running = this.writing.get(key);
     if (running) return running;
     const dup = this.d.store.findInboundByMessage(peer.peerId, input.messageId);
     if (dup) return this.expireIfDue(dup);
     if (input.meta.probe) throw new TaskNotFoundError();
-    const p = this.d.store.createInboundDurable(this.build(peer, input), { openMax, ...(guard ? { guard } : {}) }).then((t) => this.announce(t, peer));
+    const p = this.d.store.createInboundDurable(this.build(peer, input), guard ? { guard } : {}).then((t) => this.announce(t, peer));
     this.writing.set(key, p);
     try { return await p; } finally { this.writing.delete(key); }
   }
@@ -113,8 +110,6 @@ export class MultiplayerRequestHandler implements A2ARequestHandler {
       kind: input.meta.kind, quote: input.quote, attachment: input.attachment,
       contentHash: contentHashOf(input), depth: input.meta.chain?.depth ?? 0, parentLogin: input.meta.chain?.parentLogin ?? null,
       referenceTaskIds: input.referenceTaskIds, hasReturnTo: input.meta.returnContext.hasReturnTo,
-      // Etap 2: "Always allow" (`alwaysOpenQuestions`) no longer opens a question for the person's answer: a request of
-      // such a pair is handed to this Mac's agent that answers by the flow, right after it is on disk (`onInbound`).
       state: own ? "allowed" : "received",
       reason: null, declineText: null, decideBy: now + DECIDE_MS, deliveredAt: now, seenAt: null, allowedAt: own ? now : null, workingAt: null,
       answeredAt: null, updatedAt: now, agentSid: own ? own.sid : null, promptMarker: null, answer: null, ...(own ? { live: "ready" as const } : {}),
@@ -131,7 +126,6 @@ export class MultiplayerRequestHandler implements A2ARequestHandler {
     void this.d.journal.append({ ev: own ? "in.own.received" : "in.received", side: "in", taskId: t.id, peer: { login, displayName: peer.displayName }, kind: t.kind,
       hashes: { content: t.contentHash, ...(t.attachment ? { attachment: t.attachment.sha256 } : {}) },
       content: { quote: t.quote, ...(t.attachment ? { attachment: t.attachment.text } : {}) } });
-    try { this.d.onInbound?.(created); } catch { /* listener errors never fail the request */ }
     if (own) { try { this.d.onOwnPrompt?.(created); } catch { /* the hand-off reports its own failure */ } }
     return created;
   }
@@ -202,7 +196,7 @@ export class MultiplayerRequestHandler implements A2ARequestHandler {
     // On disk before the sender is told: a failed write throws PersistError (503), the sender asks again.
     // A prompt already handed to the session (working, or still waiting for its confirmation) may be running there:
     // the cancel asks for an interrupt, so the sender never reads "nothing was typed" for it.
-    const reached = t.state === "working" || (t.state === "allowed" && !!t.handedOffAt && t.executor?.kind !== "codex-task");
+    const reached = t.state === "working" || (t.state === "allowed" && !!t.handedOffAt);
     const u = await this.d.store.commitInbound(t.id, { state: "canceled", reason: "canceled", interrupt: reached ? "requested" : null }, { expectState: t.state });
     void this.d.journal.append({ ev: "in.canceled", side: "in", taskId: t.id, peer: { login: t.owner, displayName: "" }, kind: t.kind });
     try { this.d.onCanceled?.(t, u); } catch { /* listener */ }

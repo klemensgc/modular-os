@@ -54,7 +54,7 @@ struct WciecieOdcinkiFazTests {
     let b = try #require(WidgetWorkflowPhases.segments(wf("r2", phases: [(2, 2, 0), (4, 1, 3), (1, 0, 0)])))
     #expect(b.map(\.state) == [.phaseDone, .phaseNow, .phaseNext])
     #expect(b[0].fraction == 1 && b[1].fraction == 0.25)
-    // Między fazami (nic nie pracuje): bieżąca to ostatnia domknięta, jak liczba „1/2”.
+    // Między fazami (nic nie pracuje): bieżąca to ostatnia domknięta.
     let c = try #require(WidgetWorkflowPhases.segments(wf("r3", phases: [(2, 2, 0), (2, 0, 0)])))
     #expect(c.map(\.state) == [.phaseNow, .phaseNext] && c[0].fraction == 1)
     // Bez faz, jedna faza, ponad sześć faz, zakończony: linia jak dotąd.
@@ -68,7 +68,7 @@ struct WciecieOdcinkiFazTests {
   @Test func wierszZOdcinkami() throws {
     let m = model([deck([wf("r1", phases: twoPhases)])])
     let l = try #require(line(WidgetFollowWing.compose(model: m, follow: follow(m), sleeping: nil)))
-    #expect(l.line && l.label == "1/2" && l.phases?.count == 2)
+    #expect(l.line && l.label == "1/5" && l.phases?.count == 2)
     #expect(l.sign == .running(rowId: "p:1", runs: ["r1"], ends: []))
     // Dwie fazy: 36 pt odcinków = dawna linia 36 pt, pas nie rośnie.
     #expect(WidgetFollowLayout.width(l, rows: 1) == 36 + 5 + 7 + WidgetFollowLayout.textWidth("1/2") + 5)
@@ -144,18 +144,19 @@ struct WciecieZnakSlowamiTests {
   @Test func poNajechaniu() {
     let m = model([deck([wf("r1", name: "strona-v21", phases: twoPhases)])])
     let it = follow(m).items[0]
-    #expect(WidgetWingLabel.follow(it, model: m) == "Workflow running · strona-v21 · phase 1 of 2")
-    let ok = WidgetWorkflowEnd(id: "e", rowId: "p:1", name: "strona-v21", phasesDone: 2, phasesTotal: 2)
-    #expect(WidgetWingLabel.end(ok) == "Workflow finished · strona-v21")
+    #expect(WidgetWingLabel.follow(it, model: m) == "Workflow running · strona-v21 · 1/5 agents")
+    let ok = WidgetWorkflowEnd(id: "e", rowId: "p:1", name: "strona-v21", phasesDone: 2, phasesTotal: 2, agentsDone: 5,
+                               agentsTotal: 5)
+    #expect(WidgetWingLabel.end(ok) == "Workflow finished · strona-v21 · 5/5 agents")
     let bad = WidgetWorkflowEnd(id: "e", rowId: "p:1", name: "strona-v21", outcome: .failed, phasesDone: 1, phasesTotal: 2)
-    #expect(WidgetWingLabel.end(bad) == "Workflow failed · strona-v21")
+    #expect(WidgetWingLabel.end(bad) == "Workflow failed · strona-v21 · 1/2 phases")
     // Długa nazwa: cięta na granicy członu, stan zostaje.
     #expect(WidgetWingLabel.workflowName("strona-v21-przycisk-pobierania", max: 22) == "strona-v21-przycisk…")
     var long = follow(model([deck([wf("r1", name: "strona-v21-przycisk-pobierania-nowy", phases: twoPhases)])])).items[0]
     long.name = "Deck"
     let lm = model([deck([wf("r1", name: "strona-v21-przycisk-pobierania-nowy", phases: twoPhases)])])
     let s = WidgetWingLabel.follow(long, model: lm, max: 50)
-    #expect(s.hasPrefix("Workflow running · strona-v21") && s.hasSuffix(" · phase 1 of 2") && s.count <= 50)
+    #expect(s.hasPrefix("Workflow running · strona-v21") && s.hasSuffix(" · 1/5 agents") && s.count <= 50)
     // W stanie widoku: najechanie na znak końca daje to zdanie pod pasem.
     var r3 = WidgetR3Context()
     r3.follow = WidgetFollowState()
@@ -163,6 +164,6 @@ struct WciecieZnakSlowamiTests {
     i.wingHover = WidgetWingHover(target: .end("e"), x: 90)
     let mm = model([deck([])], ends: [ok])
     let st = WidgetViewState.make(model: mm, reason: nil, flow: AlarmFlow(), link: .up, interaction: i, r3: r3)
-    #expect(st.tabHover?.name == "Workflow finished · strona-v21")
+    #expect(st.tabHover?.name == "Workflow finished · strona-v21 · 5/5 agents")
   }
 }

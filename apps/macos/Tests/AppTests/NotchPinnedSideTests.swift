@@ -9,7 +9,6 @@ import Testing
 struct NotchPinnedSideTests {
   private func sentence(_ sides: WidgetSides) -> String? {
     var s = SettingsState()
-    s.classic = true
     s.customize = CustomizePaneState(available: true, setting: .agents, sides: sides, projects: [], followed: 0)
     var n = NotificationsPaneState(rules: nil, reachable: true)
     n.focusNames = ["Nora", "Sam"]

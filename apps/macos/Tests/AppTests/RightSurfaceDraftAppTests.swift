@@ -146,7 +146,7 @@ private final class Rig {
     r.panel.onKeyStatus?(true)
     r.buttons.press(.send)
     #expect(r.own.desk.draft?.phase == .masked && r.previews == 1 && r.sends == 0)
-    r.now += MultiplayerQuestionPane.reconfirmPauseMs
+    r.now += OwnFormat.reconfirmPauseMs
     r.key(36, "\r")
     #expect(r.sends == 0 && r.previews == 1, "Enter alone does not send the masked text")
     r.buttons.press(.sendAsShown)
@@ -159,7 +159,7 @@ private final class Rig {
     r.own.open(deploy, text: "Check commit 4f2a9c1e07b3d5a8.")
     r.panel.onKeyStatus?(true)
     r.buttons.press(.send)
-    r.now += MultiplayerQuestionPane.reconfirmPauseMs
+    r.now += OwnFormat.reconfirmPauseMs
     r.panel.onKeyStatus?(false)
     r.buttons.press(.sendAsShown)
     #expect(r.sends == 0)

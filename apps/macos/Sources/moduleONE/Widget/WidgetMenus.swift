@@ -40,7 +40,7 @@ extension WidgetController {
     }
     menu.addItem(.separator())
     if glaukaOn {
-      add(menu, "What Glauka knows") { [weak self] in self?.openAgentCard(id, line: line) }
+      add(menu, "What modularOS knows") { [weak self] in self?.openAgentCard(id, line: line) }
       menu.addItem(.separator())
     }
     if case let .via(group) = line.pin {
@@ -115,7 +115,7 @@ extension WidgetController {
     right.probe()
     for item in items {
       switch item {
-      case .talkToGlauka: add(menu, "Talk to Glauka") { [weak self] in self?.talkToGlauka() }
+      case .talkToGlauka: add(menu, "Talk to your superagent") { [weak self] in self?.talkToGlauka() }
       case .yourMacs:
         add(menu, WidgetBandMenu.yourMacsTitle) { RightSurfaceController.shared.showList(peerId: nil, focus: true) }
       case .separator: menu.addItem(.separator())
@@ -148,10 +148,16 @@ extension WidgetController {
 
   /// Dostęp także wtedy, gdy ikona w pasku nie mieści się na ekranie.
   /// Tylko na ekranie z fizycznym wcięciem: na pasie zastępczym przełącznik niczego nie dopasowuje (jak w „Customize
-  /// your notch” i na stronie Notch).
+  /// your notch” i na stronie Notch). Tam w tym miejscu stoi „Black notch” (2.14.3).
   private func appendPosition(_ menu: NSMenu) {
-    guard geometry?.isVirtual == false else { return }
+    guard let geometry else { return }
     let store = NotchVisibilityStore.shared
+    if geometry.isVirtual {
+      let black = add(menu, NotchVisibilityCopy.blackNotch) { store.toggle(.blackNotch) }
+      black.state = store.blackNotch ? .on : .off
+      black.toolTip = NotchVisibilityCopy.blackNotchHelp
+      return
+    }
     let position = add(menu, NotchVisibilityCopy.keepMenuBarClear) { store.toggle(.position) }
     position.state = store.keepMenuBarClear ? .on : .off
   }

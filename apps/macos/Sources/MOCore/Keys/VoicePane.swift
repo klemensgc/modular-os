@@ -1,7 +1,7 @@
-// Klucz głosu w Ustawieniach › Voice i na ekranie onboardingu „Better voice (optional)” (GLOS, 14.11) jako dane:
+// Klucz głosu w Ustawieniach › Voice (GLOS, 14.11) jako dane:
 // dostawca (ElevenLabs / głos Maca), stan klucza (maska `sk_…••••` + Remove, nigdy wartość), przełącznik „Allow
 // superagent to use this key” (domyślnie wyłączony), wynik „Test voice”. Teksty po angielsku (K0-87). Okna rysują
-// to w `Sources/moduleONE/{Settings,Onboarding}`; samo pole na klucz (`SecureField`) żyje tylko w widoku i oddaje
+// to w `Sources/moduleONE/Settings`; samo pole na klucz (`SecureField`) żyje tylko w widoku i oddaje
 // tekst prosto do sejfu — wartość nie przechodzi przez `OnbAction`, stan ani log. Bez AppKit.
 import Foundation
 
@@ -38,44 +38,29 @@ public struct VoiceKeyPane: Equatable, Sendable {
 }
 
 public enum VoicePaneCopy {
-  public static let sectionLead = "How Glauka sounds, and when she speaks."
-  public static let readAloudTitle = "Read replies aloud"
-  public static let readAloudSub = "Glauka reads her answers through the Mac speakers. The bubble stays either way."
-  public static let remarksTitle = "Read Glauka's remarks aloud"
-  public static let remarksSub = "Also the few words after an agent finishes or asks. Off by default."
-  public static let providerTitle = "Voice"
-  public static let keyTitle = "ElevenLabs API key"
+  public static let sectionLead = "How the owl sounds, and when it speaks."
   public static let keyPlaceholder = "Paste API key"
-  public static let superagentTitle = "Allow superagent to use this key"
-  public static let superagentSub = "Glauka can ask modularOS to speak with this key. She never sees the key itself."
-  public static let testLabel = "Test voice"
-  public static let betterTitle = "Better voice (optional)"
-  public static let betterLead = "Glauka can read her replies in a natural voice from ElevenLabs. Paste your API key, or skip and keep the voice on this Mac."
-  public static let betterSmall = "The key stays in this Mac's keychain, readable only by modularOS. Agents never see it. Replies Glauka reads aloud are sent to ElevenLabs."
 
   public static let providers: [(id: String, label: String)] = [("cloud", "ElevenLabs"), ("mac", "This Mac")]
 
   // WP-GLAUKA-ROZMOWA §10: głos odpowiedzi Glauki, nasłuch po odpowiedzi, dziennik pracy demona.
-  public static let replyVoiceTitle = "Glauka's voice"
   public static let replyVoices: [(id: String, label: String)] = [("cloud", "ElevenLabs"), ("mac", "Mac"), ("off", "Off")]
-  public static let cloudPrivacy = "Glauka's short spoken reply is sent to ElevenLabs to be read aloud. Nothing else is sent."
-  public static let keepListeningTitle = "Keep listening after a reply"
-  public static let keepListeningSub = "After Glauka speaks, the microphone stays open for 6 seconds so you can go on. A click stops her."
-  public static let journalTitle = "Keep a work journal"
-  public static let journalSub = "Local text files in ~/.modular-context/journal. When you ask Glauka about your work, the entries she needs go to your model (Claude Code or Codex) with your question."
+  public static let cloudPrivacy = "The superagent's answer is sent to ElevenLabs to be read aloud. Nothing else is sent."
+  public static let keepListeningSub = "After the owl speaks, the microphone stays open for 6 seconds so you can go on. A click stops it."
+  public static let journalSub = "Local text files in ~/.modular-context/journal. What your agents did, by day. It stays on this Mac."
 
   public static func replyVoiceSub(_ v: ReplyVoice, hasKey: Bool) -> String {
     switch v {
-    case .cloud: return hasKey ? cloudPrivacy : cloudPrivacy + " Until you add a key, Glauka uses this Mac's voice."
+    case .cloud: return hasKey ? cloudPrivacy : cloudPrivacy + " Until you add a key, the owl uses this Mac's voice."
     case .mac: return "The voice built into macOS. Nothing leaves this Mac."
-    case .off: return "Glauka answers in text only."
+    case .off: return "Answers stay in text only."
     }
   }
 
   public static func providerSub(_ p: VoiceKeyPane) -> String {
     if !p.cloudVoice { return "The voice built into macOS. Nothing leaves this Mac." }
-    if p.key.masked == nil { return "Natural voice. Needs your ElevenLabs API key; until then Glauka uses this Mac's voice." }
-    return "Natural voice. Replies Glauka reads aloud are sent to ElevenLabs."
+    if p.key.masked == nil { return "Natural voice. Needs your ElevenLabs API key; until then the owl uses this Mac's voice." }
+    return "Natural voice. Answers the owl reads aloud are sent to ElevenLabs."
   }
 
   public static func keySub(_ p: VoiceKeyPane) -> String {
@@ -88,7 +73,7 @@ public enum VoicePaneCopy {
     switch p.key {
     case .none: return "Kept in the macOS keychain. Only modularOS can read it."
     case .stored: return "In the keychain. Only modularOS can read it."
-    case .unreadable: return "modularOS can't read the saved key, so Glauka uses this Mac's voice. Remove it and paste it again."
+    case .unreadable: return "modularOS can't read the saved key, so the owl uses this Mac's voice. Remove it and paste it again."
     }
   }
 
@@ -107,40 +92,7 @@ public enum VoicePaneCopy {
 
   /// Zdanie „Test voice” w języku czytania.
   public static func sample(language: String) -> String {
-    language == "en" ? "Hi, it's Glauka. This is how I sound when I read your replies."
-      : "Cześć, tu Glauka. Tak brzmię, kiedy czytam ci odpowiedzi."
-  }
-}
-
-/// Akcje ekranu „Better voice” i sekcji klucza (bez wartości klucza — ta idzie z pola prosto do sejfu).
-public enum BetterVoiceAction: Equatable, Sendable {
-  /// „Continue” albo „Skip”: ekran opcjonalny zamknięty, onboarding idzie dalej.
-  case done
-  case skip
-  case test
-  case remove
-  case superagent(Bool)
-}
-
-/// Kiedy pokazać „Better voice (optional)”: raz, po teście mikrofonu (przejście kroku 2 → 3 do przodu), gdy klucza
-/// jeszcze nie ma. Zapamiętane „widziane” = nie wraca po restarcie ani przy „Run setup again”.
-public enum BetterVoiceGate {
-  public static let seenKey = "onboarding.betterVoiceSeen"
-
-  public static func shouldShow(from: OnboardingStep, to: OnboardingStep, seen: Bool, keyPresent: Bool) -> Bool {
-    from == .microphone && to == .hooks && !seen && !keyPresent
-  }
-}
-
-extension OnboardingScreen {
-  /// Ekran „Better voice (optional)” (pasek postępu jak krok 2, strzałka wstecz wraca do testu mikrofonu).
-  public static func betterVoice(_ pane: VoiceKeyPane) -> OnboardingScreen {
-    let has = pane.key.masked != nil
-    return OnboardingScreen(
-      step: .microphone, canGoBack: true, title: VoicePaneCopy.betterTitle, lead: VoicePaneCopy.betterLead,
-      body: .betterVoice(pane), small: VoicePaneCopy.betterSmall, smallLink: nil, note: nil,
-      primary: OnbButton("Continue", enabled: has, action: .betterVoice(.done)),
-      link: has ? nil : OnbButton("Skip", style: .secondary, action: .betterVoice(.skip)),
-      diff: nil)
+    language == "en" ? "Hi, it's your owl. This is how I sound when I read your answers."
+      : "Cześć, tu sowa. Tak brzmię, kiedy czytam ci odpowiedzi."
   }
 }

@@ -719,7 +719,7 @@ sprawdz() {
 zdanie() {
   case "$1" in
     offline) echo "Can't reach GitHub. Check your connection and try again." ;;
-    dostep) echo "GitHub didn't let this Mac read the modularOS code. Sign in again: open Get started… from the menu bar, then More › Repair this install › Open." ;;
+    dostep) echo "GitHub didn't let this Mac read the modularOS code. Sign in again: run gh auth login in Terminal, then try again." ;;
     klon-obcy) echo "The updater's copy of the code points to another repository. Delete it and try again." ;;
     repo) echo "The registered modularOS repository name looks wrong." ;;
     galaz) echo "The update channel's branch name looks wrong. See it with: bash ~/modularos/start.sh channel" ;;
@@ -735,7 +735,7 @@ zdanie() {
     zajete) echo "An update is already in progress. Wait for it to finish." ;;
     zawieszona) echo "The update stopped responding and was cancelled. Your current version is untouched." ;;
     sdk) echo "Apple's developer tools on this Mac can't build modularOS: their macOS SDK needs the full Xcode, and no macOS 26 SDK is installed. Install Xcode from the App Store, or Command Line Tools for Xcode 26 from developer.apple.com/download/all, then try again. Your current version is untouched." ;;
-    narzedzia) echo "Some build tools are missing. Install them from Get started… in the menu bar (More › Repair this install › Open), then try again." ;;
+    narzedzia) echo "Some build tools are missing. Run bash ~/modularos/start.sh in Terminal, then try again." ;;
     miejsce) echo "There isn't enough free disk space to update. Your current version is untouched." ;;
     brak-gotowej) echo "There's no prepared update to install. modularOS will prepare it again." ;;
     brak-kopii) echo "There's no earlier version in ~/modularOS-kopie to go back to." ;;
@@ -770,7 +770,7 @@ porazka() {  # <klasa> [szczegół do logu]
   { [ -n "$ODLOZONA" ] || [ $STARA_ZAMKNIETA = 1 ]; } && wynik=rolled_back
   [ -n "${2:-}" ] && info "$2"
   z=$(zdanie "$klasa")
-  [ "$klasa" = narzedzia ] && [ -n "${BRAKI:-}" ] && z="Missing build tools: $BRAKI. Install them from Get started… in the menu bar (More › Repair this install › Open), then try again."
+  [ "$klasa" = narzedzia ] && [ -n "${BRAKI:-}" ] && z="Missing build tools: $BRAKI. Run bash ~/modularos/start.sh in Terminal, then try again."
   [ "$klasa" = podpis ] && [ -n "${ZDANIE_PODPISU:-}" ] && z=$ZDANIE_PODPISU
   rm -rf "$GOTOWA.nowa" 2>/dev/null                    # połowa przygotowanej wersji nigdy nie zostaje
   if [ -n "$ODLOZONA" ] && [ -d "$ODLOZONA" ]; then
@@ -1447,7 +1447,7 @@ wtyczka() {
   ustal_aplikacje || { znacznik blad aplikacja "$(zdanie aplikacja)"; exit 1; }
   zr="$APP/Contents/Resources/enabler/plugin"
   for f in $PLIKI_WTYCZKI; do [ -s "$zr/$f" ] || { znacznik blad wtyczka "This copy of modularOS doesn't carry the plugin files."; exit 1; }; done
-  vault=$(sciezka_vaulta) || { znacznik blad vault "No vault is set up for modularOS yet (Get started… in the menu bar, then More › Obsidian)."; exit 1; }
+  vault=$(sciezka_vaulta) || { znacznik blad vault "No vault is set up for modularOS yet."; exit 1; }
   cel="$vault/.obsidian/plugins/modular-context"
   [ -d "$cel" ] || { znacznik blad wtyczka "The Modular Context plugin isn't installed in this vault yet."; exit 1; }
   info "vault: $vault"

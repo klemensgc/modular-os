@@ -1,19 +1,11 @@
-/** GLAUKA-AUTOPILOT etap 1 (projekt §7, §13): prompt Glauki w plikach i licznik wywołań modelu.
+/** Folder autopilota i licznik wywołań modelu.
  *
- *  Katalog autopilota = `<dirname(journalDir)>/autopilot` (`~/.modular-context/autopilot`, przy MC_DOCK_DIR
- *  `<MC_DOCK_DIR>/autopilot`). Katalogi 0700, pliki 0600. Przy pierwszym użyciu zakłada `rules/rules.en.md`
- *  (notka z kodu, nadpisywana za każdym razem) i `README.md`. Poza `rules/` niczego nie nadpisuje.
- *  WP-SUPERAGENT-CC §16.4 (2.10.0): warstw 2 i 3 nic w usłudze nie czyta (sowa nie ma własnego promptu), więc
- *  usługa nie zakłada już ich starterów; pliki z 2.9 zostają nietknięte. Poniższy opis warstw dotyczy API biurka,
- *  które zostało tylko dla zgodności i testów.
- *
- *  Warstwy 2 (character, ≤ 8 KB) i 3 (style, ≤ 16 KB) są czytane przy każdym wywołaniu: tylko zwykły plik
- *  (lstat + O_NOFOLLOW + porównanie dev/ino, jak `captures.ts`), UTF-8, bez znaków sterujących poza \n i \t.
- *  Każdy błąd = wbudowany zapas (pusta warstwa) i `fallback: true`. Komentarze HTML są wycinane — starter nie
- *  zmienia promptu. Zapis atomowy (tmp + rename); poprzednia treść do `versions/<ts>-<layer>.md`, najwyżej 50.
+ *  Katalog = `<dirname(journalDir)>/autopilot` (`~/.modular-context/autopilot`, przy MC_DOCK_DIR `<MC_DOCK_DIR>/autopilot`),
+ *  0700, pliki 0600. Usługa trzyma tu karty agentów (`cards/`), historię pracy (`vault/work/`), licznik i `README.md`.
+ *  Pliki galerii, doradców, zbioru promptów i notatek sprzed 3.0 zostają nietknięte: nic ich nie czyta.
  *
  *  `calls.json` (v2): kubełki godzinowe z kategoriami (`talk`, `draft`, `advisor`, `vault`, `card`, `light`, `brief`), suma
- *  7 dni i liczniki sesji na dobę. Zwiększany wyłącznie przez `reserveCall()`: rozmowa, szkic, doradca i notatki
+ *  7 dni i liczniki sesji na dobę. Zwiększany wyłącznie przez `reserveCall()`: planer
  *  (`Commander`) oraz czytanie agentów (`AgentJudge`). Limit godziny 60 dzieli się na dwie pule: samoczynne czytanie agentów
  *  najwyżej 30, więc rozmowa, szkice, doradcy, notatki i czytanie na żądanie człowieka mają zawsze co najmniej 30 (i całe 60,
  *  gdy czytanie stoi). Samoczynne czytanie w godzinie liczy osobne pole `auto` (kubełki godzinowe), bo kategorie `card`
@@ -22,17 +14,12 @@
  *  429 `calls-limit` z godziną wznowienia, proces `claude` nie startuje. Plik v1 (kubełek = liczba) czytany jako `talk`. Licznik w pamięci procesu łączy się z plikiem (max na
  *  kubełek i kategorię), więc uszkodzony albo podmieniony `calls.json` nie otwiera limitu w trakcie pracy usługi.
  *
- *  `seals.json`: sha256 treści warstw 2 i 3 zapisanej przez biurko (`save`, `restore`, `accept`). Plik różny od pieczęci
- *  = `changedOutside`. Pieczęć leży na tym samym dysku co warstwy: to wykrywanie zmiany, nie granica bezpieczeństwa.
  *  Bez wywołań *Sync (reguła demona); zapisy idą przez jedną kolejkę obietnic, więc równoległe żądania się nie mieszają. */
 import { constants as fsConstants } from "node:fs";
-import { chmod, lstat, mkdir, open, readdir, rename, unlink, type FileHandle } from "node:fs/promises";
-import { createHash, randomBytes } from "node:crypto";
+import { chmod, lstat, mkdir, open, rename, unlink, type FileHandle } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 
-export const CHARACTER_MAX = 8 * 1024;
-export const STYLE_MAX = 16 * 1024;
-export const VERSIONS_MAX = 50;
 /** Twardy limit wywołań modelu na godzinę (wszystkie kategorie razem). */
 export const CALLS_HARD_HOUR = 60;
 /** Budżet dnia (od godziny 5 rano, czas lokalny), wszystkie kategorie razem. */
@@ -58,16 +45,11 @@ const READ_CATEGORIES: ReadonlySet<CallCategory> = new Set<CallCategory>(["card"
 /** Identyfikator sesji w liczniku: ten sam kształt co identyfikator karty (`w_` + 8 hex). */
 const SESSION_KEY_RE = /^w_[0-9a-f]{8}$/;
 const SESSIONS_MAX = 500;
-const RULES_MAX = 64 * 1024;
 const HOUR = 3_600_000;
 const WEEK = 7 * 24 * HOUR;
 const OPEN_FLAGS = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
 const WRITE_FLAGS = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW ?? 0);
 
-export type GlaukaEditableLayer = "character" | "style";
-export type GlaukaLayerId = "rules" | GlaukaEditableLayer;
-export interface GlaukaLayerView { id: GlaukaLayerId; editable: boolean; text: string; path?: string; bytes: number; max: number; fallback: boolean; changedOutside?: boolean }
-export interface GlaukaVersionView { id: string; layer: GlaukaEditableLayer; at: number; bytes: number }
 export interface GlaukaCallsView {
   hour: number; limit: number; week: number; day: number; dayLimit: number;
   /** Wywołania dnia (od 05:00) według kategorii; kategoria bez wywołań = 0. */
@@ -84,9 +66,6 @@ type Buckets = Record<string, Partial<Record<CallCategory, number>>>;
 /** Samoczynne czytanie według kubełka godzinowego. */
 type AutoCounts = Record<string, number>;
 type SessionCounts = Record<string, number>;
-/** Warstwy do promptu: tekst po wycięciu komentarzy (pusty = brak sekcji). */
-export interface GlaukaPromptLayers { character: string; style: string; fallback: { character: boolean; style: boolean }; changedOutside: { character: boolean; style: boolean } }
-
 export class GlaukaFilesError extends Error {
   /** `text`: zdanie dla człowieka (429 `calls-limit`); `until`: koniec kubełka, po którym limit puszcza; `scope`: który
    *  limit zadziałał (`hour`, `day`, `session`). */
@@ -94,11 +73,6 @@ export class GlaukaFilesError extends Error {
     readonly scope?: "hour" | "day" | "session") { super(code); }
 }
 
-const VERSION_RE = /^(\d{13})(?:-(\d{1,3}))?-(character|style)$/;
-const REL: Record<GlaukaEditableLayer, string> = { character: "characters/glauka/persona.md", style: "style/style.md" };
-const MAX: Record<GlaukaEditableLayer, number> = { character: CHARACTER_MAX, style: STYLE_MAX };
-export function sha256(text: string): string { return createHash("sha256").update(text, "utf8").digest("hex"); }
-const SHA_RE = /^[0-9a-f]{64}$/;
 /** Godzina lokalna `HH:MM`. */
 function hhmm(ms: number): string { const d = new Date(ms); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; }
 /** Początek doby budżetu (godzina 5 rano, czas lokalny) dla `ms`. */
@@ -124,63 +98,22 @@ function bucketSum(b: Partial<Record<CallCategory, number>> | undefined): number
   return n;
 }
 
-export const PERSONA_STARTER = [
-  "<!-- Glauka · character (layer 2 of 3)",
-  "     How Glauka talks to you: tone, length, humour. Plain text, up to 8 KB.",
-  "     It never changes the rules, the recipients or the answer format.",
-  "     Everything inside this comment is ignored. Write below it. -->",
-  "",
-].join("\n");
-export const STYLE_STARTER = [
-  "<!-- Your style (layer 3 of 3)",
-  "     How you brief agents: what you ask for, how you nudge, what you never accept. Up to 16 KB.",
-  "     Glauka writes prompts to agents in this style. It never changes the rules, the recipients or the format.",
-  "     Everything inside this comment is ignored. Write below it. -->",
-  "",
-].join("\n");
 /** Pierwsza linia README pisanego przez usługę: po niej poznaje, że może je odświeżyć (własne README zostaje). */
-export const README_HEAD = "# Glauka · autopilot folder";
+const README_HEAD = "# Glauka · autopilot folder";
 export const README = [
   README_HEAD,
   "",
   "Written by modularOS and refreshed on start. If you replace this file with your own text, modularOS leaves it alone.",
   "",
-  "Since modularOS 2.10.0 the owl has no prompt of her own. Talking with Glauka, Look, Prepare, advisor questions and the",
-  "phone go to your Superagent's session of the day; its rules are in ~/modularOS-guide/CLAUDE.md.",
+  "| Path | What |",
+  "|---|---|",
+  "| `cards/` | What modularOS knows about each agent: one small card per session, secrets masked. |",
+  "| `vault/work/` | What finished agents did: one short note per session, kept for 180 days. |",
+  "| `calls.json` | How many times modularOS asked a model: hourly counts, last 7 days. |",
+  "| `calls.bad-*.json` | A damaged counter moved aside. Safe to delete. |",
   "",
-  "## Map",
-  "",
-  "| Path | What | Who changes it |",
-  "|---|---|---|",
-  "| `rules/rules.en.md` | A note that the owl's own rules are retired. Overwritten on start; editing it changes nothing. | nobody |",
-  "| `characters/<id>/persona.md` | An advisor: a short header (name, perspective, color, look, vault, recent, context paths) and its first prompt, up to 8 KB. | you |",
-  "| `characters/<id>/look/` | Optional advisor art: `sheet.webp`, `card.png`. | you |",
-  "| `characters/.trash/` | Deleted advisors. Safe to delete. | modularOS |",
-  "| `gallery.json` | Your advisors, their order, the active one, confirmed prompts and paths, the Recent window. | modularOS |",
-  "| `versions/` | Earlier versions of advisors (the last 50 each). Restore them in the Agent Gallery. | modularOS |",
-  "| `cards/` | What modularOS knows about each agent: one small card per session, secrets masked. | modularOS |",
-  "| `calls.json` | Model call counter: hourly buckets by kind (agent cards, quick checks, notes; older kinds stay from earlier versions), last 7 days, and per-agent reads today. | modularOS |",
-  "| `calls.bad-*.json` | A damaged counter moved aside. Safe to delete. | modularOS |",
-  "",
-  "## Retired in 2.10.0 (left on disk, never read)",
-  "",
-  "- `characters/glauka/persona.md` and `style/style.md`: the old layers 2 and 3 (how Glauka talked, how you briefed agents). Nothing reads them; modularOS does not create them any more. Put what still matters into ~/modularOS-guide/superagent.md.",
-  "- `seals.json`: fingerprints of those two layers.",
-  "- `log/sent-YYYY-MM.jsonl`: prompts Glauka sent in earlier versions.",
-  "- Going back to an older version finds all of them as they were.",
-  "",
-  "## Rules for advisors",
-  "",
-  "- An advisor only advises: it never gets the list of agents and never sends anything. Its question goes to your Superagent's session of the day after your click.",
-  "- A prompt or a path changed outside the Gallery waits until you confirm it there. A new path is never read before that.",
-  "- Context paths: text files under your home folder only. Never read: ~/.ssh, ~/.aws, ~/.gnupg, ~/.config, ~/.claude, ~/.codex, ~/Library, .env files, keys, databases, links that lead elsewhere. Keys, e-mails and phone numbers are masked before the model sees anything.",
-  "",
-  "## For the workshop",
-  "",
-  "- Edit advisors here or in the Agent Gallery; both read the same files. No restart needed.",
-  "- The service API (owner only, POST with `X-MC-Dock: 1`): `/api/glauka/advisors` (advisors).",
-  "- Screenshots never land here. Look puts a copy in the Superagent's folder (`~/modularOS-guide/.modularos/look/`), deletes the original at once and the copy after an hour.",
-  "- Test with a sandbox copy (`MC_DOCK_DIR=/private/tmp/...` puts this folder in `<MC_DOCK_DIR>/autopilot`).",
+  "Everything else here (`characters/`, `style/`, `rules/`, `versions/`, `prompts/`, `gallery.json`, `seals.json`, `log/` and the",
+  "other notes in `vault/`) was written by versions before 3.0. Nothing reads it any more, and you can delete it.",
   "",
 ].join("\n");
 /** Licznik większy niż to w jednym kubełku godzinowym = uszkodzony wpis (pomijany). */
@@ -198,9 +131,6 @@ export function autopilotDirFor(journalDir: string): string { return join(dirnam
 
 /** Znaki sterujące poza \n i \t (C0, DEL, C1) oraz separatory wierszy Unicode. */
 export function hasControlChars(text: string): boolean { return /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u2028\u2029]/.test(text); }
-/** Treść warstwy do promptu: bez komentarzy HTML, przycięta. */
-export function layerContent(text: string): string { return text.replace(/<!--[\s\S]*?-->/g, "").trim(); }
-
 type ReadResult = { ok: true; text: string; bytes: number } | { ok: false; reason: "missing" | "not-file" | "too-large" | "bad-utf8" | "control" | "io"; bytes: number };
 
 /** Odczyt jednego zwykłego pliku: lstat → rozmiar → open(O_NOFOLLOW) → fstat (ten sam i-węzeł) → UTF-8 → znaki sterujące. */
@@ -227,18 +157,8 @@ export async function readLayerFile(path: string, max: number): Promise<ReadResu
   finally { await fd.close().catch(() => undefined); }
 }
 
-/** Z7: plik istnieje i jest czytelny, a jego skrót różni się od pieczęci; bez pieczęci — treść różni się od startera. */
-function changedOutside(layer: GlaukaEditableLayer, f: ReadResult, seals: Partial<Record<GlaukaEditableLayer, string>>): boolean {
-  if (!f.ok) return false;
-  const seal = seals[layer];
-  if (seal) return sha256(f.text) !== seal;
-  return f.text !== (layer === "character" ? PERSONA_STARTER : STYLE_STARTER);
-}
-
 export interface GlaukaFilesOptions {
   dir: string;
-  /** Warstwa 1 (kopia do `rules/rules.en.md`). */
-  rules: () => string;
   now?: () => number;
 }
 
@@ -246,8 +166,7 @@ export class GlaukaFiles {
   readonly dir: string;
   private readonly now: () => number;
   private ensured = false;
-  private seq = 0;
-  /** Kolejka zapisów (save, restore, licznik): jeden naraz. */
+  /** Kolejka zapisów: jeden naraz. */
   private chain: Promise<unknown> = Promise.resolve();
   /** Z6: kubełki policzone w tym procesie (łączone z plikiem przez max), żeby uszkodzony plik nie zerował limitu. */
   private mem: Buckets = {};
@@ -255,22 +174,14 @@ export class GlaukaFiles {
   private memSessions: { day: number; counts: SessionCounts } = { day: 0, counts: {} };
   private memAuto: AutoCounts = {};
 
-  constructor(private readonly options: GlaukaFilesOptions) { this.dir = options.dir; this.now = options.now ?? Date.now; }
+  constructor(options: GlaukaFilesOptions) { this.dir = options.dir; this.now = options.now ?? Date.now; }
 
-  path(layer: GlaukaEditableLayer): string { return join(this.dir, REL[layer]); }
-  private rulesPath(): string { return join(this.dir, "rules", "rules.en.md"); }
-
-  /** Katalog 0700 (bez dowiązań w drodze z `dir`), startery tylko gdy brak, reguły zawsze. Rzuca `GlaukaFilesError(500)`. */
+  /** Katalog 0700 (bez dowiązań) i raz na proces README. Rzuca `GlaukaFilesError(500)`. */
   async ensure(): Promise<void> {
     await this.dirSafe(this.dir);
-    for (const d of ["characters", "characters/glauka", "style", "rules", "versions"]) await this.dirSafe(join(this.dir, d));
-    if (!this.ensured) {
-      // Raz na proces: reguły z kodu (nadpisywane) i README. WP-SUPERAGENT-CC §16.4 (2.10.0): warstw 2 i 3 nic już nie
-      // czyta, więc usługa nie zakłada ich starterów; pliki z 2.9 zostają nietknięte (wycofanie do 2.9 je odzyska).
-      await this.writeAtomic(this.rulesPath(), this.options.rules());
-      await this.refreshReadme();
-      this.ensured = true;
-    }
+    if (this.ensured) return;
+    await this.refreshReadme();
+    this.ensured = true;
   }
 
   /** README: brak → zapis; nasze (pierwsza linia `README_HEAD`) i nieaktualne → odświeżenie; cudze → bez zmian. */
@@ -285,109 +196,6 @@ export class GlaukaFiles {
     const next = this.chain.then(fn, fn);
     this.chain = next.catch(() => undefined);
     return next;
-  }
-
-  /** Warstwy do promptu; każdy błąd = pusta warstwa i `fallback`. Nigdy nie rzuca. */
-  async promptLayers(): Promise<GlaukaPromptLayers> {
-    try { await this.serial(() => this.ensure()); } catch { return { character: "", style: "", fallback: { character: true, style: true }, changedOutside: { character: false, style: false } }; }
-    const c = await readLayerFile(this.path("character"), CHARACTER_MAX);
-    const s = await readLayerFile(this.path("style"), STYLE_MAX);
-    const seals = await this.readSeals();
-    return { character: c.ok ? layerContent(c.text) : "", style: s.ok ? layerContent(s.text) : "", fallback: { character: !c.ok, style: !s.ok },
-      changedOutside: { character: changedOutside("character", c, seals), style: changedOutside("style", s, seals) } };
-  }
-
-  /** Widok warstw (dawne okno „Glauka's desk”; trasa `/api/glauka/prompt` usunięta w 2.10.0, §16.3). */
-  async snapshot(): Promise<{ layers: GlaukaLayerView[]; versions: GlaukaVersionView[]; calls: GlaukaCallsView; dir: string }> {
-    await this.serial(() => this.ensure());
-    const layers: GlaukaLayerView[] = [];
-    const r = await readLayerFile(this.rulesPath(), RULES_MAX);
-    const rules = this.options.rules();
-    layers.push({ id: "rules", editable: false, text: rules, path: this.rulesPath(), bytes: Buffer.byteLength(rules), max: RULES_MAX, fallback: !r.ok || r.text !== rules });
-    const seals = await this.readSeals();
-    for (const id of ["character", "style"] as const) {
-      const f = await readLayerFile(this.path(id), MAX[id]);
-      layers.push({ id, editable: true, text: f.ok ? f.text : "", path: this.path(id), bytes: f.bytes, max: MAX[id], fallback: !f.ok,
-        changedOutside: changedOutside(id, f, seals) });
-    }
-    return { layers, versions: await this.versions(), calls: await this.calls(), dir: this.dir };
-  }
-
-  /** Zapis warstwy: walidacja → poprzednia treść do `versions/` → tmp + rename → przycięcie wersji. */
-  save(layer: GlaukaEditableLayer, raw: string): Promise<void> {
-    const text = raw.replace(/\r\n?/g, "\n");
-    if (Buffer.byteLength(text) > MAX[layer]) return Promise.reject(new GlaukaFilesError(413, "too-large"));
-    if (hasControlChars(text)) return Promise.reject(new GlaukaFilesError(400, "control-chars"));
-    return this.serial(() => this.saveNow(layer, text));
-  }
-
-  private async saveNow(layer: GlaukaEditableLayer, text: string): Promise<void> {
-    await this.ensure();
-    const prev = await readLayerFile(this.path(layer), MAX[layer]);
-    if (prev.ok && prev.text === text) { await this.seal(layer, text); return; }
-    if (prev.ok) await this.writeAtomic(await this.versionPath(layer), prev.text);
-    await this.writeAtomic(this.path(layer), text);
-    await this.seal(layer, text);
-    await this.prune();
-  }
-
-  /** Z7 `op:"accept"`: bieżąca treść warstwy (także zmieniona poza biurkiem) dostaje pieczęć. Brak/zły plik = 409. */
-  accept(layer: GlaukaEditableLayer): Promise<void> {
-    return this.serial(async () => {
-      await this.ensure();
-      const f = await readLayerFile(this.path(layer), MAX[layer]);
-      if (!f.ok) throw new GlaukaFilesError(409, "layer-unreadable");
-      await this.seal(layer, f.text);
-    });
-  }
-
-  /** Pieczęcie z `seals.json`; zły plik = brak pieczęci. Nigdy nie rzuca. */
-  private async readSeals(): Promise<Partial<Record<GlaukaEditableLayer, string>>> {
-    const f = await readLayerFile(join(this.dir, "seals.json"), 4 * 1024);
-    if (!f.ok) return {};
-    try {
-      const j = JSON.parse(f.text) as { layers?: Record<string, unknown> };
-      const out: Partial<Record<GlaukaEditableLayer, string>> = {};
-      for (const id of ["character", "style"] as const) { const v = j?.layers?.[id]; if (typeof v === "string" && SHA_RE.test(v)) out[id] = v; }
-      return out;
-    } catch { return {}; }
-  }
-
-  /** Zapis pieczęci (w kolejce zapisów wołającego): atomowo, 0600, O_NOFOLLOW. */
-  private async seal(layer: GlaukaEditableLayer, text: string): Promise<void> {
-    const seals = await this.readSeals();
-    seals[layer] = sha256(text);
-    await this.writeAtomic(join(this.dir, "seals.json"), JSON.stringify({ v: 1, layers: seals }) + "\n");
-  }
-
-  /** Przywrócenie wersji = zapis jej treści (bieżąca treść też trafia do `versions/`). */
-  restore(version: string): Promise<GlaukaEditableLayer> {
-    const m = VERSION_RE.exec(version);
-    if (!m) return Promise.reject(new GlaukaFilesError(400, "bad-version"));
-    const layer = m[3] as GlaukaEditableLayer;
-    return this.serial(async () => {
-      await this.ensure();
-      const f = await readLayerFile(join(this.dir, "versions", `${version}.md`), MAX[layer]);
-      if (!f.ok) throw new GlaukaFilesError(f.reason === "missing" ? 404 : 422, f.reason === "missing" ? "no-version" : "bad-version-file");
-      await this.saveNow(layer, f.text);
-      return layer;
-    });
-  }
-
-  async versions(): Promise<GlaukaVersionView[]> {
-    let names: string[];
-    try { names = await readdir(join(this.dir, "versions")); } catch { return []; }
-    const out: GlaukaVersionView[] = [];
-    for (const n of names) {
-      if (!n.endsWith(".md")) continue;
-      const id = n.slice(0, -3);
-      const m = VERSION_RE.exec(id);
-      if (!m) continue;
-      let bytes = 0;
-      try { const st = await lstat(join(this.dir, "versions", n)); if (!st.isFile()) continue; bytes = st.size; } catch { continue; }
-      out.push({ id, layer: m[3] as GlaukaEditableLayer, at: Number(m[1]), bytes });
-    }
-    return out.sort((a, b) => b.at - a.at || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0));
   }
 
   /** Rezerwacja jednego wywołania modelu. W jednej kolejce zapisów: kubełki (plik ∪ pamięć) → limit godziny (60 razem;
@@ -421,20 +229,20 @@ export class GlaukaFiles {
       if (hour >= CALLS_HARD_HOUR || (auto && autoHour >= CALLS_AUTO_READ_HOUR)) {
         const until = hourKey + HOUR;
         throw new GlaukaFilesError(429, "calls-limit", reading
-          ? `Glauka used this hour’s calls. Reading resumes at ${hhmm(until)}.`
-          : `Glauka reached her limit of ${CALLS_HARD_HOUR} model calls this hour. Try again after ${hhmm(until)}.`, until, "hour");
+          ? `modularOS used this hour’s calls. Reading resumes at ${hhmm(until)}.`
+          : `modularOS reached its limit of ${CALLS_HARD_HOUR} model calls this hour. Try again after ${hhmm(until)}.`, until, "hour");
       }
       let day = 0;
       for (const [k, v] of Object.entries(merged)) if (Number(k) + HOUR > dayStart) day += bucketSum(v);
       if (day >= CALLS_HARD_DAY || (auto && day >= CALLS_AUTO_READ_DAY)) {
         const until = nextBudgetDay(now);
         throw new GlaukaFilesError(429, "calls-limit", reading
-          ? `Glauka used today’s calls. Reading resumes at ${hhmm(until)}.`
-          : `Glauka reached her limit of ${CALLS_HARD_DAY} model calls today. Try again after ${hhmm(until)}.`, until, "day");
+          ? `modularOS used today’s calls. Reading resumes at ${hhmm(until)}.`
+          : `modularOS reached its limit of ${CALLS_HARD_DAY} model calls today. Try again after ${hhmm(until)}.`, until, "day");
       }
       if (session && (sessions[session] ?? 0) >= CALLS_SESSION_DAY) {
         const until = nextBudgetDay(now);
-        throw new GlaukaFilesError(429, "calls-limit", `Glauka read this agent ${CALLS_SESSION_DAY} times today. Reading resumes at ${hhmm(until)}.`, until, "session");
+        throw new GlaukaFilesError(429, "calls-limit", `modularOS read this agent ${CALLS_SESSION_DAY} times today. Reading resumes at ${hhmm(until)}.`, until, "session");
       }
       const b = { ...(merged[String(hourKey)] ?? {}) };
       b[category] = (b[category] ?? 0) + 1;
@@ -560,21 +368,6 @@ export class GlaukaFiles {
     return { buckets, sessions, auto, bad: false };
   }
 
-  private async versionPath(layer: GlaukaEditableLayer): Promise<string> {
-    const ts = String(this.now()).padStart(13, "0");
-    for (let i = 0; i < 1000; i++) {
-      const id = i === 0 ? `${ts}-${layer}` : `${ts}-${i}-${layer}`;
-      const p = join(this.dir, "versions", `${id}.md`);
-      try { await lstat(p); } catch { return p; }
-    }
-    throw new GlaukaFilesError(500, "versions-full");
-  }
-
-  private async prune(): Promise<void> {
-    const all = await this.versions();
-    for (const v of all.slice(VERSIONS_MAX)) await unlink(join(this.dir, "versions", `${v.id}.md`)).catch(() => undefined);
-  }
-
   private async dirSafe(d: string): Promise<void> {
     try { await mkdir(d, { mode: 0o700 }); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw new GlaukaFilesError(500, "io"); }
     let st;
@@ -585,7 +378,7 @@ export class GlaukaFiles {
 
   /** tmp (O_EXCL, O_NOFOLLOW, 0600) w tym samym katalogu → rename. Rename podmienia też dowiązanie (nie idzie za nim). */
   private async writeAtomic(path: string, text: string): Promise<void> {
-    const tmp = join(dirname(path), `.tmp-${process.pid}-${++this.seq}-${randomBytes(4).toString("hex")}`);
+    const tmp = join(dirname(path), `.tmp-${process.pid}-${randomBytes(4).toString("hex")}`);
     let fd: FileHandle | null = null;
     try {
       fd = await open(tmp, WRITE_FLAGS, 0o600);

@@ -47,9 +47,6 @@ public enum WidgetGlaukaYield {
     now + max(lineUntil - heldSince, WidgetLineTiming.openGraceMs)
   }
 
-  /// Górna krawędź karty (punkty ekranu, y w górę): pod garbem Glauki, nie na nim.
-  public static func cardTop(shellMinY: CGFloat, below: CGFloat) -> CGFloat { shellMinY - max(0, below) }
-
   /// Czas ruchu karty przy zmianie skorupy (s).
   public static let moveSeconds = 0.18
 

@@ -12,7 +12,8 @@ import { jwkThumbprint } from "./signature";
 import { expectSealValid, pairSealCheck, sealExpect, sealPair, type ExpectSeal, type ExpectSubject } from "./own-seal";
 import { protocolFromHeader, protocolMinFromHeader } from "./schema";
 import { KeySigner } from "./signer";
-import { FileTrustStore, HumanApproval, mintHumanApproval, TrustError, type LinkRecord } from "./trust-store";
+import { FileTrustStore, HumanApproval, mintHumanApproval, TrustError } from "./trust-store";
+import { rmTemp } from "../testing/rm-temp";
 
 const HUMAN: PeerInfo = { pid: 1, kind: "human" };
 
@@ -23,7 +24,7 @@ async function fresh() {
   const now = () => t;
   const store = new FileTrustStore(dir, now);
   await store.load();
-  return { dir, store, advance: (ms: number) => { t += ms; }, now, cleanup: () => rmSync(join(dir, ".."), { recursive: true, force: true }) };
+  return { dir, store, advance: (ms: number) => { t += ms; }, now, cleanup: () => rmTemp(join(dir, "..")) };
 }
 
 test("approvals: only a human verdict mints one; agents, unknown callers and remote devices get none; not constructible", () => {
@@ -110,18 +111,12 @@ test("completeOutgoing only for a human-created invite with the same invite id; 
   } finally { f.cleanup(); }
 });
 
-test("the answer to our invite never becomes active without the code comparison when seals apply, even with this Mac's own login", async () => {
+test("the answer to our invite never becomes active without the code comparison, even with this Mac's own login", async () => {
   const f = await fresh();
   try {
-    const APP: PeerInfo = { pid: 1, kind: "human", supervisor: true };
-    const own = "nora@example.test";
-    const plain = f.store.invite(mintHumanApproval(APP, "invite", "https://mini.example.ts.net:8443", f.now())!, { address: "https://mini.example.ts.net:8443", displayName: "MINI" });
-    assert.equal(f.store.completeOutgoing(plain.peerId, own, KeySigner.generate().publicJwk(), plain.inviteId!, { selfLogin: own }).state, "active",
-      "without seals (tests built with file-ok) another Mac of this login is active at once");
-    f.store.appOnly = true;
-    const addr = "https://sam.example.ts.net:8443";
-    const rec = f.store.invite(mintHumanApproval(APP, "invite", addr, f.now(), { sealed: true })!, { address: addr, displayName: "Sam" });
-    const done = f.store.completeOutgoing(rec.peerId, own, KeySigner.generate().publicJwk(), rec.inviteId!, { selfLogin: own });
+    const addr = "https://mini.example.ts.net:8443";
+    const rec = f.store.invite(mintHumanApproval(HUMAN, "invite", addr, f.now())!, { address: addr, displayName: "MINI" });
+    const done = f.store.completeOutgoing(rec.peerId, "nora@example.test", KeySigner.generate().publicJwk(), rec.inviteId!);
     assert.equal(done.state, "unconfirmed", "the login is a header a local process can forge: it never replaces the comparison");
   } finally { f.cleanup(); }
 });
@@ -284,115 +279,14 @@ test("a lowering never seals a pair whose pair seal is missing: no seal appears 
   } finally { rmSync(join(dir, ".."), { recursive: true, force: true }); }
 });
 
-// ── invite links ──
+/** The account the app confirmed for an address of these tests: `a.example.ts.net` belongs to `a@example.test`. */
+const loginAt = (addr: string) => `${new URL(addr).hostname[0]}@example.test`;
 
-const LINKS = (dir: string) => join(dir, "links.json");
-/** Makes writes of links.json fail (a directory takes its name) until the returned function puts it back. */
-function blockLinks(dir: string): () => void {
-  const p = LINKS(dir);
-  const kept = `${p}.kept`;
-  const had = (() => { try { statSync(p); return true; } catch { return false; } })();
-  if (had) renameSync(p, kept);
-  mkdirSync(join(p, "held"), { recursive: true });
-  return () => { rmSync(p, { recursive: true, force: true }); if (had) renameSync(kept, p); };
-}
-
-test("links: made only with the approval invite-link (the app only when sealed); only the hash is on disk, before the secret is returned", async () => {
+test("invited by the Tailscale identity: active without the code comparison only when the answer carries the key it proved", async () => {
   const f = await fresh();
-  try {
-    await assert.rejects(f.store.createLink(null as never), /no-approval/);
-    await assert.rejects(f.store.createLink(mintHumanApproval(HUMAN, "invite", "link", f.now())!), /no-approval/);
-    assert.equal(mintHumanApproval(HUMAN, "invite-link", "link", f.now(), { sealed: true }), null, "a human outside the app gets no approval when sealed");
-    const { secret, expiresAt } = await f.store.createLink(mintHumanApproval(HUMAN, "invite-link", "link", f.now())!);
-    assert.match(secret, /^[A-Za-z0-9_-]{43}$/);
-    assert.equal(expiresAt, f.now() + 24 * 60 * 60 * 1000);
-    const file = readFileSync(LINKS(f.dir), "utf8");
-    assert.ok(!file.includes(secret), "the secret is never on disk");
-    assert.ok(file.includes(createHash("sha256").update(secret).digest("hex")), "its hash is, already when createLink resolves");
-    assert.equal(statSync(LINKS(f.dir)).mode & 0o777, 0o600);
-  } finally { f.cleanup(); }
-});
-
-test("links: one use; the same key again is a retry; a wrong secret, another key, expiry and revoking refuse", async () => {
-  const f = await fresh();
-  const mk = async () => (await f.store.createLink(mintHumanApproval(HUMAN, "invite-link", "link", f.now())!)).secret;
-  try {
-    const k = KeySigner.generate().keyId(), other = KeySigner.generate().keyId();
-    const s1 = await mk();
-    assert.equal(await f.store.useLink(s1.slice(0, -1) + (s1.endsWith("A") ? "B" : "A"), k), "invalid");
-    assert.equal(await f.store.useLink(s1, k), "ok");
-    assert.equal(await f.store.useLink(s1, other), "used");
-    assert.equal(await f.store.useLink(s1, k), "again");
-    const spent = JSON.parse(readFileSync(LINKS(f.dir), "utf8")).links[0];
-    assert.equal(spent.usedBy, k, "the use is on disk when useLink resolves");
-    assert.equal(typeof spent.usedAt, "number");
-    // After a restart the link stays spent.
-    const again = new FileTrustStore(f.dir, f.now);
-    await again.load();
-    assert.equal(await again.useLink(s1, other), "used");
-    const s2 = await mk();
-    f.advance(24 * 60 * 60 * 1000);
-    assert.equal(await f.store.useLink(s2, k), "expired");
-    const s3 = await mk();
-    assert.equal(await f.store.revokeLinks(null as never).catch((e) => String(e)), "Error: no-approval");
-    assert.equal(await f.store.revokeLinks(mintHumanApproval(HUMAN, "revoke-links", "link", f.now(), { sealed: true })!), 1, "revoking is lowering: any human");
-    assert.equal(await f.store.useLink(s3, k), "invalid");
-    assert.deepEqual(f.store.openLinks(), []);
-  } finally { f.cleanup(); }
-});
-
-test("links: at most 5 open; a sixth stops the oldest open one", async () => {
-  const f = await fresh();
-  try {
-    const made: string[] = [];
-    for (let i = 0; i < 6; i++) {
-      made.push((await f.store.createLink(mintHumanApproval(HUMAN, "invite-link", "link", f.now())!)).secret);
-      f.advance(1000);
-    }
-    assert.equal(f.store.openLinks().length, 5);
-    const k = KeySigner.generate().keyId();
-    assert.equal(await f.store.useLink(made[0], k), "invalid", "the oldest is gone");
-    for (const s of made.slice(1)) assert.equal(await f.store.useLink(s, KeySigner.generate().keyId()), "ok");
-  } finally { f.cleanup(); }
-});
-
-test("links: a use that cannot be written fails (PersistError) and the link stays spent; a link that cannot be written does not exist", async () => {
-  const f = await fresh();
-  try {
-    const { secret } = await f.store.createLink(mintHumanApproval(HUMAN, "invite-link", "link", f.now())!);
-    const unblock = blockLinks(f.dir);
-    const k = KeySigner.generate().keyId();
-    await assert.rejects(f.store.useLink(secret, k), PersistError);
-    assert.equal(await f.store.useLink(secret, KeySigner.generate().keyId()), "used", "spent in memory although the write failed");
-    await assert.rejects(f.store.createLink(mintHumanApproval(HUMAN, "invite-link", "link", f.now())!), PersistError);
-    assert.equal(f.store.openLinks().length, 0, "the link that was not written does not exist");
-    unblock();
-  } finally { f.cleanup(); }
-});
-
-test("links: a sealed store reads only links with a valid seal (a hash written by hand is dropped)", async () => {
-  const f = await fresh();
-  try {
-    const sealer = { seal: async (l: LinkRecord) => `ok:${l.id}:${l.hash}`, check: (l: LinkRecord) => l.seal === `ok:${l.id}:${l.hash}` };
-    f.store.linkSealer = sealer;
-    const { secret } = await f.store.createLink(mintHumanApproval(HUMAN, "invite-link", "link", f.now())!);
-    const forged = "F".repeat(43);
-    const raw = JSON.parse(readFileSync(LINKS(f.dir), "utf8"));
-    raw.links.push({ ...raw.links[0], id: "lnk_00000000000000ff", hash: createHash("sha256").update(forged).digest("hex") });
-    writeFileSync(LINKS(f.dir), JSON.stringify(raw), { mode: 0o600 });
-    const again = new FileTrustStore(f.dir, f.now);
-    again.linkSealer = sealer;
-    await again.load();
-    assert.equal(await again.useLink(forged, KeySigner.generate().keyId()), "invalid");
-    assert.equal(await again.useLink(secret, KeySigner.generate().keyId()), "ok");
-  } finally { f.cleanup(); }
-});
-
-test("joined by a link: active without the code comparison only when the answer carries the key the link named", async () => {
-  const f = await fresh();
-  const join_ = async (addr: string, expect: string | null, viaLink = true) => {
+  const join_ = async (addr: string, expect: string | null, viaTailnet = true) => {
     const ch = f.store.planInvite(mintHumanApproval(HUMAN, "invite", addr, f.now())!, { address: addr, displayName: "A" });
-    if (viaLink) ch.next.viaLink = true;
+    if (viaTailnet) Object.assign(ch.next, { viaTailnet: true, tsLogin: loginAt(addr) });
     const p = f.store.apply(ch);
     if (expect) await f.store.expectKey(p.peerId, expect);
     return p;
@@ -402,18 +296,14 @@ test("joined by a link: active without the code comparison only when the answer 
     const ok = await join_("https://a.example.ts.net:8443", kA.keyId());
     const r1 = f.store.completeOutgoing(ok.peerId, "a@example.test", kA.publicJwk(), ok.inviteId!);
     assert.equal(r1.state, "active");
-    assert.equal(r1.linkKeyMismatch, undefined);
     assert.equal(r1.expectKeyId, undefined, "the expectation ends with the answer");
     assert.equal(f.store.expectedKey(ok.peerId), null);
     const bad = await join_("https://x.example.ts.net:8443", kA.keyId());
     const r2 = f.store.completeOutgoing(bad.peerId, "x@example.test", kX.publicJwk(), bad.inviteId!);
-    assert.equal(r2.state, "unconfirmed", "another key than the link named waits for the code");
-    assert.equal(r2.linkKeyMismatch, true);
-    // The comparison of the code clears the mark.
+    assert.equal(r2.state, "unconfirmed", "another key than the one proved waits for the code");
     const c = f.store.apply(f.store.planConfirmPair(mintHumanApproval(HUMAN, "confirm-pair", bad.peerId, f.now())!, bad.peerId, kX.keyId()));
     assert.equal(c.state, "active");
-    assert.equal(c.linkKeyMismatch, undefined);
-    // An ordinary invite (no link) takes no expectation at all.
+    // An ordinary invite (no identity) takes no expectation at all.
     const kY = KeySigner.generate();
     const plain = await join_("https://y.example.ts.net:8443", null, false);
     await assert.rejects(f.store.expectKey(plain.peerId, kY.keyId()), /bad-state/);
@@ -426,13 +316,13 @@ function expectSealerOf(signer: KeySigner) {
   return { seal: (e: ExpectSubject) => sealExpect(signer, e, 1), check: (e: ExpectSubject, s: ExpectSeal | null | undefined) => expectSealValid(signer, e, s) };
 }
 
-test("joined by a link: the expected key is on disk under the installation key's seal and survives a restart; a file edit is dropped", async () => {
+test("invited by the Tailscale identity: the expected key is on disk under the installation key's seal and survives a restart; a file edit is dropped", async () => {
   const f = await fresh();
   const install = KeySigner.generate();
   f.store.expectSealer = expectSealerOf(install);
   const join_ = async (addr: string, keyId: string) => {
     const ch = f.store.planInvite(mintHumanApproval(HUMAN, "invite", addr, f.now())!, { address: addr, displayName: "A" });
-    ch.next.viaLink = true;
+    Object.assign(ch.next, { viaTailnet: true, tsLogin: loginAt(addr) });
     const p = await f.store.commit(ch);
     await f.store.expectKey(p.peerId, keyId);
     return p;
@@ -454,7 +344,7 @@ test("joined by a link: the expected key is on disk under the installation key's
     const onDisk = JSON.parse(readFileSync(join(f.dir, "peers.json"), "utf8")).peers.find((p: { peerId: string }) => p.peerId === z.peerId);
     assert.equal(onDisk.expectKeyId, kZ.keyId(), "on disk before expectKey resolves");
     assert.equal(onDisk.expectSeal.v, 1);
-    // The service restarts before the accept arrives: the pair still becomes active with the key the link named.
+    // The service restarts before the accept arrives: the pair still becomes active with the key proved before.
     const again = await reload();
     assert.equal(again.expectedKey(z.peerId), kZ.keyId());
     const rz = again.completeOutgoing(z.peerId, "z@example.test", kZ.publicJwk(), z.inviteId!);
@@ -470,7 +360,6 @@ test("joined by a link: the expected key is on disk under the installation key's
     assert.equal(edited.byId(w.peerId)!.expectKeyId, undefined, "both fields leave the record");
     const rw = edited.completeOutgoing(w.peerId, "w@example.test", kW.publicJwk(), w.inviteId!);
     assert.equal(rw.state, "unconfirmed");
-    assert.equal(rw.linkKeyMismatch, undefined, "no expectation, no mismatch mark: the ordinary code comparison");
     // A seal edited (or copied from another pair), and a seal made by another installation key: dropped too.
     const v = await join_("https://v.example.ts.net:8443", kZ.keyId());
     edit((rec) => { if (rec.peerId === v.peerId) (rec.expectSeal as { sig: string }).sig = `${"A".repeat(85)}B`; });

@@ -1,43 +1,42 @@
 # modularOS for agents
 
 modularOS is a Mac app that shows your agents as dots next to the camera, in the notch.
-The superagent is the + next to the dots and the Superagent session: by default the + sends what the person types to the Superagent, and with another project picked it starts an agent there at once, in auto mode, after the person clicks Start; the Superagent is a normal Claude Code session in ~/modularOS-guide, one per work day in Terminal.app, opened only when the person clicks (Open Superagent… in the menu bar, the owl, Ask my agent in People), that reads the file "What your superagent knows" (~/modularOS-guide/superagent.md; modularos get agents.superagent-file says only its state, never its text) at the start of each day, asks other people with the ask skill only after Claude Code shows the person the question, and keeps the part Where questions go in that file up to date itself.
-The modularos command reads and changes modularOS settings; the app makes every change itself.
-Run modularos status first: it says whether the app answers and whether agents may change it.
-Use modularos list to see the keys of one page and modularos get KEY to read a value.
-Change settings with modularos set KEY=VALUE, up to five pairs at once; all of them apply or none.
+The superagent is a Claude Code or Codex conversation that the person opens with /superagent, or with the + next to the dots: it brings questions from other people into that conversation, drafts the answers and keeps the person's knowledge base.
+This command is only for the app and its settings; asking people, answering them and sending them files happen with /ask, /superagent and /send-file, never here.
+The modularos-app command reads and changes modularOS settings; the app makes every change itself.
+Run modularos-app status first: it says whether the app answers and whether agents may change it.
+Use modularos-app list to see the keys of one page and modularos-app get KEY to read a value.
+Change settings with modularos-app set KEY=VALUE, up to five pairs at once; all of them apply or none.
 After a change the command prints an undo line; run it if the person wants the old value back.
-Some changes open modularOS to other people or devices; for those the app asks the person at the top of the screen.
+Some changes open modularOS to other devices or programs; for those the app asks the person at the top of the screen.
 Such a change goes alone in its own set command, and the command waits up to 120 seconds for the click; if the person clicks Not now, do not ask again for the same change in this conversation.
-Some settings only the person can change; modularos show SCREEN opens the right place for them.
-In the Superagent's session Claude Code asks the person before every change to modularOS, every report, every question to another person and every agent it starts, even in auto mode, and changes that open the Mac also ask the person at the top of the screen; the Superagent hands work over with modularos start PROJECT [--engine claude|codex], the first message on stdin (modularos start PROJECT <<'P' … P), the project name as modularOS shows it (with spaces in single quotes, with an apostrophe in double quotes), and never starts claude, codex or npx itself; it prints started: PROJECT, and the new agent works in that project in auto mode.
-Keys, passwords, invite links and tokens are never printed; the command only says whether they are set.
-The person's name is personal: only modularos get owner.name prints it, and you never ask for it.
-modularos log lists the recent changes made by agents on this Mac.
+Some settings only the person can change; modularos-app show SCREEN opens the right place for them.
+The superagent hands work over with modularos-app start PROJECT [--engine claude|codex], the first message on stdin (modularos-app start PROJECT <<'P' … P), the project name as modularOS shows it (with spaces in single quotes, with an apostrophe in double quotes), and never starts claude, codex or npx itself; it prints started: PROJECT, and the new agent works in that project in auto mode.
+Keys, passwords and tokens are never printed; the command only says whether they are set.
+The person's name is personal: only modularos-app get owner.name prints it, and you never ask for it.
+modularos-app log lists the recent changes made by agents on this Mac.
 session.* keys act only on the session that runs the command: pin it, show it again, or read where it is on the list and why; list.clear-finished and list.show-hidden act on the whole list.
-modularos list this-mac says which apps from a fixed list are on this Mac and how many sessions run where, never the paths or names of folders, projects or sessions.
-After the person says they are done with Tailscale, run modularos get multiplayer.tailscale; if it has not changed, run it once more.
-The person sees their paired Macs and people in Settings, under Plugins > Multiplayer, where a request to pair waits until they compare the code; with the widget hidden, Open People… and Open Session are in the menu bar, and Your agent in Multiplayer offers Answers and drafts and Install /ask for Codex ($ask) or Claude Code (/ask); with Other Macs on (plugins.other-macs), their paired Macs also show as signs next to the dots, and a click on one opens the list of its agents; modularos list multiplayer gives you only counts and states, never names, logins, addresses or codes.
-The command never starts modularOS or its service, and only modularos start, from the Superagent's own session, starts an agent; if modularOS is not running, ask the person to open it from Applications.
+The mac.* keys on the general page say which apps from a fixed list are on this Mac and how many sessions run where, never the paths or names of folders, projects or sessions.
+After the person says they are done with Tailscale, run modularos-app get multiplayer.tailscale; if it has not changed, run it once more.
+The person pairs their own Macs in Settings, under Plugins > Other Macs, and compares the code there; paired Macs show as signs next to the dots, and a click on one opens the list of its agents; modularos-app list other-macs gives you only counts and states, never names, logins, addresses or codes.
+The command never starts modularOS or its service, and only modularos-app start, from the superagent's own conversation, starts an agent; if modularOS is not running, ask the person to open it from Applications.
 If agents may not change modularOS, tell the person where to turn it on and stop.
-Prompts from a phone, another Mac or another person cannot use this command, and it never sends prompts to the person's other Macs: the person writes those in the app, where Ask for context next to an agent of the other Mac fills in a ready prompt that leaves only when they click Send.
-modularos report --kind problem, with the text as one quoted argument, sends a short report to the modularOS team only after you showed the person the text and they said yes: write what you tried, what happened and what you expected, never prompts, names of people, sessions, projects or folders, paths or secrets; it works while usage and error reports are on, which they are from the first launch unless the person turned them off in Settings, under About, and then never ask them to turn reports on: they send it themselves with Report a problem… (right-click the dots at the top of the screen); a build that sends nothing, or modularOS not ready yet, is a different refusal with its own next: line, not reports being off.
-modularos mark STEP notes a step of the guide's conversation from the fixed list in modularos guide and carries no text.
+Prompts from a phone, another Mac or another person cannot use this command, and it never sends prompts to the person's other Macs: the person writes those in the app.
+modularos-app report --kind problem, with the text as one quoted argument, sends a short report to the modularOS team only after you showed the person the text and they said yes: write what you tried, what happened and what you expected, never prompts, names of people, sessions, projects or folders, paths or secrets; if it is refused, follow its next: line and never ask the person to turn reports on.
 Use the command only when the person asks about modularOS or its settings.
-Glauka, an owl, is an add-on that the person turns on themselves in Settings, under Plugins; the superagent works without her.
+The owl is an add-on that the person turns on themselves in Settings, under Plugins; the superagent works without it.
 
 ## Commands
 
-modularos status: whether modularOS answers and whether agents may change it.
-modularos list [PAGE]: keys and current values, all pages or one.
-modularos get KEY...: the value of each key.
-modularos set KEY=VALUE...: change up to five keys at once, all or none.
-modularos do ACTION: run one action.
-modularos show SCREEN: open a screen for the person.
-modularos log: recent changes by agents, and reports they sent.
-modularos report [--kind problem|idea|setup-note] "TEXT": send a report to the modularOS team, only after the person said yes to the text you showed them. Prints the report number, never the text.
-modularos mark STEP: note a step of the guide's conversation; STEP is one of the list below. Sends only the step name, and only when usage reports are on.
-modularos guide: this text.
+modularos-app status: whether modularOS answers and whether agents may change it.
+modularos-app list [PAGE]: keys and current values, all pages or one.
+modularos-app get KEY...: the value of each key.
+modularos-app set KEY=VALUE...: change up to five keys at once, all or none.
+modularos-app do ACTION: run one action.
+modularos-app show SCREEN: open a screen for the person.
+modularos-app log: recent changes by agents, and reports they sent.
+modularos-app report [--kind problem|idea|setup-note] "TEXT": send a report to the modularOS team, only after the person said yes to the text you showed them. Prints the report number, never the text.
+modularos-app guide: this text.
 
 ## Exit codes
 
@@ -47,7 +46,7 @@ modularos guide: this text.
 
 - notch.widget (set): on | off. "widget in the notch". The dots next to the camera. Questions from modularOS and Allow cards show there. The app asks the person first when set to off.
 - notch.dots (set): auto | obsidian-tabs | projects | agents. "dots show". What each dot next to the camera stands for.
-- notch.layout (set): dots-following | following-dots. "layout". Which side of the camera the dots and the pinned agents sit on. Not in the Settings window. Only an agent changes it, with modularos set notch.layout.
+- notch.layout (set): dots-following | following-dots. "sides of the notch". Which side of the camera the dots and the pinned agents sit on. Not in the Settings window. Only an agent changes it, with modularos-app set notch.layout.
 - notch.unpin-all (do): action. "Pinned agents". Unpins every pinned agent.
 
 ## Settings… > Notifications (page notifications)
@@ -67,138 +66,107 @@ modularos guide: this text.
 
 ## Notch > + (page plus)
 
-- plus.add-folder (read only): none | waiting | added | cancelled | failed. "Choose folder…". The result of the last folder picker opened with modularos show add-folder: waiting while it is open, added when the person picked a folder, cancelled when they closed it. Only the person changes it: modularos show add-folder.
+- plus.add-folder (read only): none | waiting | added | cancelled | failed. "Choose folder…". The result of the last folder picker opened with modularos-app show add-folder: waiting while it is open, added when the person picked a folder, cancelled when they closed it. Only the person changes it: modularos-app show add-folder.
 
 ## Settings… > Agents (page agents)
 
 - agents.may-change (set): on | off. "Let agents change modularOS". Whether agents may change modularOS with this command. An agent may only set off.
-- agents.setup (read only): installed | not installed. "Set up…". Whether the modularos command and its note for Claude are installed. Only the person installs them. Only the person changes it: modularos show agents. The row is shown when the modularos command is not set up yet.
-- agents.past-prompts (read only): allowed | not allowed. "Your prompts". Whether modularOS may read past prompts. Only the person allows it, in the modularOS window. Only the person changes it: modularos show past-prompts.
-- agents.superagent-file (read only): missing | empty | has notes | skipped. "What your superagent knows". The file of notes about the person that the Superagent reads at the start of each day, and that the agent answering people in Multiplayer reads; after each answer the person sends, the service adds one line about where such questions go. Only its state: missing, empty (the template), has notes, or skipped (a link, too large or not plain text). Never its text. The person opens the file from its row on the Agents page; in the guide's folder, read superagent.md directly. Only the person changes it: modularos show agents.
-- agents.superagent-file-kb (read only): number from 0. "What your superagent knows". The size of the file What your superagent knows in KB, rounded up; 0 when it is missing.
-- agents.superagent-file-days (read only): number from 0. "What your superagent knows". How many days ago the file What your superagent knows last changed; 0 is today. No value when it is missing.
-- agents.hooks (read only): connected | outdated | not installed. "Hooks". Whether the hooks that report sessions to the widget are installed. Only the person changes it: modularos show connect.
-- agents.terminal-app (set): on | off. "Type into Terminal.app windows". modularOS can add prompts to sessions that already run in Terminal.app windows, for example from the superagent or from your other Mac. The app asks the person first when set to on.
-- models.conversation-model (set): haiku | sonnet | opus. "conversation model". The Claude model of the agent that answers other people's questions in Multiplayer. All three run on your Claude account, so nothing goes to anyone new. The row is shown when the Glauka plugin is on.
-- models.conversation-effort (set): low | medium | high. "conversation effort". How hard the agent that answers other people thinks. The row is shown when the Glauka plugin is on.
-- models.reading-model (set): haiku | sonnet | opus. "reading model". The Claude model Glauka uses for reading. All three run on your Claude account, so nothing goes to anyone new. The row is shown when the Glauka plugin is on.
-- models.reading-effort (set): low | medium | high. "reading effort". How hard the reading model thinks. The row is shown when the Glauka plugin is on.
-- models.calls-today (read only): number. "calls today". Model calls the superagent made since 05:00, of the daily budget. The row is shown when the Glauka plugin is on.
-
-## Repair modularOS > This Mac (page this-mac)
-
-- mac.claude-code (read only): installed | not installed. "Claude Code". Whether Claude Code is installed on this Mac. modularOS looks in the usual install places and never runs it.
-- mac.codex (read only): installed | not installed. "Codex". Whether Codex is set up on this Mac.
-- mac.obsidian (read only): installed | not installed. "Obsidian". Whether the Obsidian app is installed on this Mac.
-- mac.obsidian-plugin (read only): connected | not connected. "Obsidian plugin". Whether the modularOS plugin in Obsidian is connected right now.
-- mac.terminal-control (read only): allowed | not allowed | not asked. "Jump to terminal". Whether macOS lets modularOS bring an agent's Terminal tab forward when the person clicks the agent. macOS asks the person the first time. Reading it never asks; while Terminal is not running the value is unknown. Only the person changes it: modularos show this-mac.
-- mac.terminal (read only): installed | not installed. "Terminal". Whether the Terminal app is installed on this Mac. Only this fixed list of apps is checked.
-- mac.iterm (read only): installed | not installed. "iTerm". Whether the iTerm app is installed on this Mac. Only this fixed list of apps is checked.
-- mac.warp (read only): installed | not installed. "Warp". Whether the Warp app is installed on this Mac. Only this fixed list of apps is checked.
-- mac.ghostty (read only): installed | not installed. "Ghostty". Whether the Ghostty app is installed on this Mac. Only this fixed list of apps is checked.
-- mac.vscode (read only): installed | not installed. "VS Code". Whether the VS Code app is installed on this Mac. Only this fixed list of apps is checked.
-- mac.cursor (read only): installed | not installed. "Cursor". Whether the Cursor app is installed on this Mac. Only this fixed list of apps is checked.
-- mac.claude-app (read only): installed | not installed. "Claude app". Whether the Claude app app is installed on this Mac. Only this fixed list of apps is checked.
-- mac.codex-app (read only): installed | not installed. "Codex app". Whether the Codex app app is installed on this Mac. Only this fixed list of apps is checked.
-- mac.sessions.terminal (read only): number from 0. "Sessions in a terminal". How many agent sessions modularOS sees right now in a terminal window, also inside a code editor. Only the number, never names or titles.
-- mac.sessions.obsidian (read only): number from 0. "Sessions in Obsidian". How many agent sessions modularOS sees right now in Obsidian. Only the number, never names or titles.
-- mac.sessions.claude-app (read only): number from 0. "Sessions in the Claude app". How many agent sessions modularOS sees right now in the Claude app. Only the number, never names or titles.
-- mac.sessions.codex-app (read only): number from 0. "Sessions in the Codex app". How many agent sessions modularOS sees right now in the Codex app. Only the number, never names or titles.
-- mac.sessions.other (read only): number from 0. "Other sessions". How many agent sessions modularOS sees right now anywhere else, for example in the background. Only the number, never names or titles.
+- agents.hooks (read only): connected | outdated | not installed. "Hooks". Whether the hooks that show Claude Code and Codex sessions at the notch are installed. The person connects them on this page. Only the person changes it: modularos-app show agents.
+- agents.terminal-app (set): on | off. "Type into Terminal.app windows". modularOS can add prompts to sessions that already run in Terminal.app windows, for example from the owl or from your other Mac. The app asks the person first when set to on.
+- models.reading-model (set): haiku | sonnet | opus. "reading model". The Claude model that reads your agents' sessions for their short cards. All three run on your Claude account, so nothing goes to anyone new. The row is shown when the Owl plugin is on.
+- models.reading-effort (set): low | medium | high. "reading effort". How hard the reading model thinks. The row is shown when the Owl plugin is on.
+- models.calls-today (read only): number. "calls today". Model calls modularOS made since 05:00, of the daily budget. The row is shown when the Owl plugin is on.
 
 ## Settings… > Plugins (page plugins)
 
-- plugins.codex (set): on | off. "Codex". Shows Codex agents next to Claude Code. Codex hooks are set up in Connect.
-- plugins.multiplayer (set): on | off. "Multiplayer". Ask people you trust, right from a session. Turning it on brings back saved pairs. The app asks the person first when set to on.
+- plugins.codex (set): on | off. "Codex". Shows Codex agents next to Claude Code. Codex hooks are connected on the Agents page.
 - plugins.phone (set): on | off. "Phone". Reach this Mac from your phone over a private VPN. Turning it on brings back saved remote access. The app asks the person first when set to on.
-- plugins.other-macs (set): on | off. "Other Macs". Show your other Macs next to the dots; click one to see its agents. Works between your own Macs paired in Multiplayer. Off hides them and stops reading them.
+- plugins.other-macs (set): on | off. "Other Macs". Your other Macs next to the dots, and the page where you pair them. Click one to see its agents. Off hides them and stops reading them.
 - plugins.voice (set): on | off. "Voice". Hear what your agents need. With the cloud voice chosen, the text goes to ElevenLabs.
 - plugins.dictation (set): on | off. "Dictation". Speak your answers instead of typing.
-- plugins.gallery (set): on | off. "Agent Gallery". Shows Agent Gallery in the menu. Turning it on changes nothing else.
-- plugins.obsidian (set): on | off. "Obsidian". Shows the Obsidian step in Repair modularOS. Turning it on installs nothing.
+- plugins.obsidian (set): on | off. "Obsidian". Shows the Obsidian plugin in Settings. Turning it on installs nothing.
 - plugins.secrets (set): on | off. "Secrets". Starts the helper that lets agents use your keys without seeing them. The keys stay in the keychain. The app asks the person first when set to on.
-- plugins.glauka (set): on | off. "Glauka". An owl that speaks for the superagent. What you write to her goes to your Superagent session of the day, on your Claude account. The app asks the person first when set to on.
+- plugins.glauka (set): on | off. "Owl". An owl on your desktop that passes what you say to your superagent. The app asks the person first when set to on.
 
-## Settings… > Plugins > Glauka (page glauka; shown when the Glauka plugin is on)
+## Settings… > Plugins > Owl (page glauka; shown when the Owl plugin is on)
 
 - glauka.show-shortcut (set): default | off. "Show and hide shortcut". The show and hide shortcut: the default keys or off.
 - glauka.write-shortcut (set): default | off. "Write shortcut". The write shortcut: the default keys or off.
-- glauka.never-send-images (set): on | off. "never send images". Look gives your Superagent session only the text read on this Mac. Off also gives it a picture of the screen. The app asks the person first when set to off.
-- glauka.hide-from-sharing (set): on | off. "hide from screen sharing". Glauka stays out of screen sharing and recordings. The app asks the person first when set to off.
+- glauka.never-send-images (set): on | off. "never send images". Look gives your superagent only the text read on this Mac. Off also gives it a picture of the screen. The app asks the person first when set to off.
+- glauka.hide-from-sharing (set): on | off. "hide from screen sharing". The owl stays out of screen sharing and recordings. The app asks the person first when set to off.
 - glauka.comments (set): on | off. "comments after events". A few words when your watched agent finishes, fails or needs you.
 
 ## Settings… > Plugins > Voice (page voice; shown when the Voice plugin is on)
 
-- voice.read-aloud (set): on | off. "read replies aloud". Glauka reads her replies aloud. With the cloud voice chosen, the text goes to ElevenLabs.
-- voice.remarks (set): on | off. "read the superagent's remarks aloud". Glauka also reads her short remarks aloud. With the cloud voice chosen, the text goes to ElevenLabs.
-- voice.voice (set): cloud | mac | off. "Superagent's voice". Who speaks Glauka's replies: ElevenLabs, this Mac or no one. The app asks the person first when set to cloud.
+- voice.voice (set): cloud | mac | off. "The owl's voice". Who speaks for the owl: ElevenLabs, this Mac or no one. The app asks the person first when set to cloud.
 - voice.key (read only): set | not set. "ElevenLabs key". Whether an ElevenLabs key is saved. Only the person pastes or removes it. Only set or not set is shown.
-- voice.key-superagent (set): on | off. "let superagent use this key". The superagent may speak with your ElevenLabs key without seeing it. The app asks the person first when set to on. The row is shown when ElevenLabs is the voice and its key is saved.
 - voice.keep-listening (set): on | off. "keep listening after a reply". The microphone stays on for your answer after a reply.
-- voice.journal (set): on | off. "keep a work journal". Local text files about your work. When you ask Glauka about it, the entries she needs go to your model. The app asks the person first when set to off.
+- voice.journal (set): on | off. "keep a work journal". Local text files about your work, kept on this Mac. The app asks the person first when set to off.
 - voice.speech-model (do): action. "speech model". Downloads the speech model for voice input, one time. Recordings stay on this Mac.
-- voice.test (do): action. "test voice". Says one short sentence in Glauka's voice.
+- voice.test (do): action. "test voice". Says one short sentence in the chosen voice.
 
 ## Settings… > Plugins > Phone (page phone; shown when the Phone plugin is on)
 
 - remote.access (set): on | off. "remote access". A second door to modularOS for your phone over your private network. The app asks the person first when set to on.
 - remote.push (set): on | off. "phone notifications". Your phone gets a notification when an agent needs you. The app asks the person first when set to on. The row is shown when remote access is on.
 - remote.private-network-only (set): on | off. "private network only". Only your private network may open the sign-in page. The app asks the person first when set to off. The row is shown when remote access is on.
-- remote.password (read only): set | not set. "password". Whether the sign-in password is set. Only the person sets it. Only the person changes it: modularos show phone. The row is shown when remote access is on.
-- remote.address (read only): set | not set. "address". Whether this Mac's private address is saved. Only the person types or detects it. Only the person changes it: modularos show phone. The row is shown when remote access is on.
+- remote.password (read only): set | not set. "password". Whether the sign-in password is set. Only the person sets it. Only the person changes it: modularos-app show phone. The row is shown when remote access is on.
+- remote.address (read only): set | not set. "address". Whether this Mac's private address is saved. Only the person types or detects it. Only the person changes it: modularos-app show phone. The row is shown when remote access is on.
 - remote.unlock (do): action. "sign-in locked". Lifts the lock after too many wrong passwords. The app asks the person first. The row is shown when remote access is on and sign-in is locked after wrong passwords.
-- remote.approve-device (read only): waiting | none. "allow". Whether a phone waits to be allowed. Only the person compares the words and allows it. Only the person changes it: modularos show phone.
-- remote.reset (read only): available | none. "reset remote access…". Whether remote access can be reset. Only the person resets it. Only the person changes it: modularos show phone.
+- remote.approve-device (read only): waiting | none. "allow". Whether a phone waits to be allowed. Only the person compares the words and allows it. Only the person changes it: modularos-app show phone.
+- remote.reset (read only): available | none. "reset remote access…". Whether remote access can be reset. Only the person resets it. Only the person changes it: modularos-app show phone.
 - remote.status (read only): on | off. "Status". Whether remote access listens for your phone.
 
-## Settings… > Plugins > Multiplayer (page multiplayer; shown when the Multiplayer plugin is on)
+## Settings… > Plugins > Other Macs (page other-macs; shown when the Other Macs plugin is on)
 
-- multiplayer.on (set): on | off. "Turn on Multiplayer". This Mac listens for people you trust over Tailscale. The app asks the person first when set to on.
-- multiplayer.invite (do): action. "Copy invite link". Makes an invite link for one person and puts it on the clipboard. Turns on Multiplayer if it is off; the app then keeps this Mac reachable. The command never shows the link. Macs on the same Tailscale network need no link: the person clicks + Invite on the Multiplayer page. The app asks the person first.
-- multiplayer.invite-link (read only): set | not set. "Copy invite link". Whether an invite link waits to be sent. Only the person copies it. Only set or not set is shown.
+- multiplayer.on (set): on | off. "Turn on". This Mac listens for your other Macs over Tailscale. Turning it on brings back saved pairs. The app asks the person first when set to on.
 - multiplayer.own-control (set): on | off. "Prompts from your Macs". Prompts from your Macs that have a role are typed straight into your agents here. The app asks the person first when set to on.
-- multiplayer.accept-requests (set): on | off. "Questions from people". People you paired with may send questions and requests to this Mac. Part of the one Multiplayer switch, with no row of its own: off shows a paused line with Resume. The app asks the person first when set to on.
-- multiplayer.reach (set): on | off. "Reachable". Keeps this Mac's Multiplayer entrance open over Tailscale while Multiplayer is on; off closes it. Part of the one Multiplayer switch, with no row of its own: turning Multiplayer on opens it. The app asks the person first when set to on.
-- multiplayer.tailscale (read only): not installed | installed | needs sign-in | connected. "Tailscale". Whether Tailscale, the private network Multiplayer works over, is on this Mac and signed in. installed means it waits to be opened or for the VPN to be allowed. The person installs it and signs in: modularos show tailscale.
-- multiplayer.listening (read only): listening | no address | off. "Listening". Whether Multiplayer on this Mac listens for people. no address means Tailscale is off or signed out.
+- multiplayer.accept-requests (set): on | off. "New Macs can ask to pair". Whether another Mac of yours may ask to pair with this one. Macs already paired work either way. The app asks the person first when set to on.
+- multiplayer.reach (set): on | off. "Reachable". Keeps this Mac reachable for your other Macs over Tailscale while Other Macs listens; off closes it. It has no row of its own: turning on opens it. The app asks the person first when set to on.
+- multiplayer.tailscale (read only): not installed | installed | needs sign-in | connected. "Tailscale". Whether Tailscale, the private network between your Macs, is on this Mac and signed in. installed means it waits to be opened or for the VPN to be allowed. The person installs it and signs in: modularos-app show tailscale.
+- multiplayer.listening (read only): listening | no address | off. "Listening". Whether this Mac listens for your other Macs. no address means Tailscale is off or signed out.
 - multiplayer.macs.paired (read only): number from 0. "Your other Macs". How many of the person's other Macs paired with this Mac. Only a number: never names, logins, addresses or codes.
 - multiplayer.macs.waiting-for-you (read only): number from 0. "Your other Macs". How many of the person's other Macs that ask to pair and wait for the person here. Only a number: never names, logins, addresses or codes.
 - multiplayer.macs.compare-code (read only): number from 0. "Your other Macs". How many of the person's other Macs that wait for the person here to compare their code. Only a number: never names, logins, addresses or codes.
 - multiplayer.macs.waiting-for-them (read only): number from 0. "Your other Macs". How many of the person's other Macs this Mac invited that have not accepted yet. Only a number: never names, logins, addresses or codes.
 - multiplayer.macs.paused (read only): number from 0. "Your other Macs". How many of the person's other Macs paused here. Only a number: never names, logins, addresses or codes.
-- multiplayer.people.paired (read only): number from 0. "People". How many people paired with this Mac. Only a number: never names, logins, addresses or codes.
-- multiplayer.people.waiting-for-you (read only): number from 0. "People". How many people that ask to pair and wait for the person here. Only a number: never names, logins, addresses or codes.
-- multiplayer.people.compare-code (read only): number from 0. "People". How many people that wait for the person here to compare their code. Only a number: never names, logins, addresses or codes.
-- multiplayer.people.waiting-for-them (read only): number from 0. "People". How many people this Mac invited that have not accepted yet. Only a number: never names, logins, addresses or codes.
-- multiplayer.people.paused (read only): number from 0. "People". How many people paused here. Only a number: never names, logins, addresses or codes.
-- multiplayer.people.always-allow (read only): number from 0. "Always allow". How many people have Always allow: their questions go to the agent that answers here without an Allow click. Its answers wait for Send here, unless the person turned on Send without asking for that person. Only a number: never names. Only the person turns it on, on a request card.
-- multiplayer.agent-answers.day (read only): number from 0. "Answered today". How many answers the agent that answers people sent in the last 24 hours to people with Always allow. Answers wait for Send here, unless the person turned on Send without asking for that person. Only a number.
-- multiplayer.always-allow.revoke-all (do): action. "Turn off Always allow for everyone". Turns off Always allow for every person: their next questions wait on a card again, and the agent's answers to them that are still running stop. Not in the Settings window. Turn off Always allow in each person’s Options menu in People, or modularos do multiplayer.always-allow.revoke-all.
-- multiplayer.hold-answers.all-on (do): action. "Review answers for everyone". The agent's answers to every person wait for the person here to click Send again: Send without asking goes off for everyone. Only the person turns review off, for one person at a time: Send without asking in their Options menu in People, only in the app.
-- multiplayer.join (do): action. "Have a link? Paste it here". Joins with an invite link the person copied. modularOS reads the clipboard only after the person clicks Paste link, shows the name and Mac from the link, and connects after the person clicks Connect; it also turns on Multiplayer if it is off. The command never shows the name, the Mac or the link. A modularos:// link opened on this Mac shows the same card. The app asks the person first.
-- multiplayer.pair (read only): waiting | none. "Invite someone". Whether an invite this Mac sent waits for the other Mac or person to accept. Only the person types an address or sends a link. Only the person changes it: modularos show multiplayer.
-- multiplayer.confirm (read only): waiting | none. "code". Whether a request to pair or a code waits for the person to compare the code and decide. Only the person compares it. Only the person changes it: modularos show multiplayer.
-- multiplayer.reset (read only): none. "reset key". A new key for this Mac. Only the person resets it. Only the person changes it: modularos show multiplayer.
-- multiplayer.nearby (read only): number from 0. "+ Invite". How many Macs on the person's Tailscale network answered as modularOS the last time + Invite looked. Only a number: never names, logins or addresses. No value until the page looked once.
-- multiplayer.new-key (read only): waiting | none. "key changed". Whether a paired Mac or person set up modularOS again and its new key waits for Trust new key on this Mac.
-- multiplayer.trust-new-key (read only): waiting | none. "Trust new key". Trust new key on the Multiplayer page. Only the person clicks it, once per Mac set up again; with Tailscale identity on, Tailscale confirms the account first. Only the person changes it: modularos show multiplayer.
-- multiplayer.tailscale-identity (set): on | off. "Confirm with Tailscale". Trust new key and pairing use the account Tailscale confirms for that Mac instead of reading codes aloud. The person still clicks each one. The app asks the person first when set to on. Not in the Settings window. Only an agent changes it, with modularos set multiplayer.tailscale-identity; the person sees its effect on Trust new key and on pairing.
-- multiplayer.setup (read only): get tailscale | sign in | turn on | starting | invite | done. "Multiplayer". The step of the guided first start under the notch: get Tailscale, sign in, turn on, starting, invite someone, or done.
-- ask.install (do): action. "Install /ask". Installs /ask for the agents set up on this Mac and turns on questions from agents. In Codex, use $ask NAME question and click Send in People. A verified question typed with /ask in Claude Code, or one the person allowed in Claude Code's own window, can go out without a click. Undo with modularos do ask.uninstall. The app asks the person first.
-- ask.uninstall (do): action. "Remove /ask". Removes /ask from Claude Code and Codex on this Mac (both skills and the hook) and turns off questions from agents here. Claude Code's settings file goes back to how it was, unless something else changed it since.
-- ask.command (read only): installed | partial | not installed. "/ask". Installation status of /ask on this Mac. For a read-only check inside the asking session, use modularos ask --check. With the widget hidden, open People from the menu bar and manage /ask in Settings under Multiplayer.
+- multiplayer.pair (read only): waiting | none. "Pair a Mac". Whether an invite this Mac sent waits for the person's other Mac to accept. Only the person picks the Mac or types its address. Only the person changes it: modularos-app show other-macs.
+- multiplayer.confirm (read only): waiting | none. "code". Whether a request to pair or a code waits for the person to compare the code and decide. Only the person compares it. Only the person changes it: modularos-app show other-macs.
+- multiplayer.reset (read only): none. "reset key". A new key for this Mac. Only the person resets it. Only the person changes it: modularos-app show other-macs.
+- multiplayer.nearby (read only): number from 0. "Pair a Mac". How many Macs on the person's Tailscale network answered as modularOS the last time the page looked. Only a number: never names, logins or addresses. No value until the page looked once.
+- multiplayer.new-key (read only): waiting | none. "key changed". Whether a paired Mac set up modularOS again and its new key waits for Trust new key on this Mac.
+- multiplayer.trust-new-key (read only): waiting | none. "Trust new key". Trust new key on the Other Macs page. Only the person clicks it, once per Mac set up again; with Tailscale identity on, Tailscale confirms the account first. Only the person changes it: modularos-app show other-macs.
+- multiplayer.tailscale-identity (set): on | off. "Confirm with Tailscale". Trust new key and pairing use the account Tailscale confirms for that Mac instead of reading codes aloud. The person still clicks each one. The app asks the person first when set to on. Not in the Settings window. Only an agent changes it, with modularos-app set multiplayer.tailscale-identity; the person sees its effect on Trust new key and on pairing.
 
 ## Settings… > General (page general)
 
+- mac.claude-code (read only): installed | not installed. "Claude Code". Whether Claude Code is installed on this Mac. modularOS looks in the usual install places and never runs it.
+- mac.codex (read only): installed | not installed. "Codex". Whether Codex is set up on this Mac.
+- mac.obsidian (read only): installed | not installed. "Obsidian". Whether the Obsidian app is installed on this Mac.
+- mac.obsidian-plugin (read only): connected | not connected. "Obsidian plugin". Whether the modularOS plugin in Obsidian is connected right now.
+- mac.terminal-control (read only): allowed | not allowed | not asked. "Jump to terminal". Whether macOS lets modularOS bring an agent's Terminal tab forward when the person clicks the agent. macOS asks the person the first time. Reading it never asks; while Terminal is not running the value is unknown. Only the person changes it: modularos-app show general.
+- mac.terminal (read only): installed | not installed. "Terminal". Whether the Terminal app is installed on this Mac. Only this fixed list of apps is checked.
+- mac.iterm (read only): installed | not installed. "iTerm". Whether the iTerm app is installed on this Mac. Only this fixed list of apps is checked.
+- mac.warp (read only): installed | not installed. "Warp". Whether the Warp app is installed on this Mac. Only this fixed list of apps is checked.
+- mac.ghostty (read only): installed | not installed. "Ghostty". Whether the Ghostty app is installed on this Mac. Only this fixed list of apps is checked.
+- mac.vscode (read only): installed | not installed. "VS Code". Whether the VS Code app is installed on this Mac. Only this fixed list of apps is checked.
+- mac.cursor (read only): installed | not installed. "Cursor". Whether the Cursor app is installed on this Mac. Only this fixed list of apps is checked.
+- mac.claude-app (read only): installed | not installed. "Claude app". Whether the Claude app is installed on this Mac. Only this fixed list of apps is checked.
+- mac.codex-app (read only): installed | not installed. "Codex app". Whether the Codex app is installed on this Mac. Only this fixed list of apps is checked.
+- mac.sessions.terminal (read only): number from 0. "Sessions in a terminal". How many agent sessions modularOS sees right now in a terminal window, also inside a code editor. Only the number, never names or titles.
+- mac.sessions.obsidian (read only): number from 0. "Sessions in Obsidian". How many agent sessions modularOS sees right now in Obsidian. Only the number, never names or titles.
+- mac.sessions.claude-app (read only): number from 0. "Sessions in the Claude app". How many agent sessions modularOS sees right now in the Claude app. Only the number, never names or titles.
+- mac.sessions.codex-app (read only): number from 0. "Sessions in the Codex app". How many agent sessions modularOS sees right now in the Codex app. Only the number, never names or titles.
+- mac.sessions.other (read only): number from 0. "Other sessions". How many agent sessions modularOS sees right now anywhere else, for example in the background. Only the number, never names or titles.
 - general.open-at-login (set): on | off. "open at login". Start modularOS when you log in.
-- general.language (set): en | pl. "language". The language Glauka and the board speak.
-- owner.name (set): text up to 30 characters. "your name". The name Glauka uses when she talks to you.
+- general.language (set): en | pl. "language". The language the owl and the board speak.
+- owner.name (set): text up to 30 characters. "your name". The name modularOS uses when it talks to you.
 - general.keyboard-hints (set): on | off. "show keyboard hints". Show which keys do what. Shortcuts work either way.
 - general.mode (set): notch | device | board. "mode". Notch only, the moduleONE device or the test board. Switching to or from the device needs a restart. The app asks the person first. The row is shown when modularOS runs with the moduleONE device.
 - general.restart (do): action. "restart to apply". Restarts modularOS so a new mode starts. The app asks the person first. The row is shown when modularOS runs with the moduleONE device and the mode was just changed.
 - device.connected (read only): connected | not connected. "moduleONE". Whether the moduleONE device is plugged in. The row is shown when modularOS runs with the moduleONE device.
-- device.driver (read only): installed | not installed. "Display driver". Whether the display driver is installed. It needs the Mac password. Only the person changes it: modularos show general. The row is shown when modularOS runs with the moduleONE device.
-- device.input-monitoring (read only): allowed | not allowed. "Input Monitoring". Whether macOS allows Input Monitoring. Only the person allows it. Only the person changes it: modularos show general. The row is shown when modularOS runs with the moduleONE device.
+- device.driver (read only): installed | not installed. "Display driver". Whether the display driver is installed. It needs the Mac password. Only the person changes it: modularos-app show general. The row is shown when modularOS runs with the moduleONE device.
+- device.input-monitoring (read only): allowed | not allowed. "Input Monitoring". Whether macOS allows Input Monitoring. Only the person allows it. Only the person changes it: modularos-app show general. The row is shown when modularOS runs with the moduleONE device.
 - device.disconnect (do): action. "disconnect moduleONE". Stops using the moduleONE device. The row is shown when modularOS runs with the moduleONE device and moduleONE is connected.
 
 ## Settings… > About (page about)
@@ -206,18 +174,11 @@ modularos guide: this text.
 - update.check (do): action. "updates". Checks for a new modularOS. The downloaded app checks with Check for Updates… in the modularOS menu. The row is shown when modularOS updates itself from source.
 - update.install (do): action. "updates". Installs the update that is ready. modularOS asks before it restarts. The app asks the person first. The row is shown when modularOS updates itself from source.
 - update.background (set): on | off. "Prepare updates in the background". Downloads updates while you work. The row is shown when modularOS updates itself from source.
-- update.previous (read only): available | none. "previous version". Whether an earlier version can come back. Only the person goes back. Only the person changes it: modularos show about. The row is shown when modularOS updates itself from source.
+- update.previous (read only): available | none. "previous version". Whether an earlier version can come back. Only the person goes back. Only the person changes it: modularos-app show about. The row is shown when modularOS updates itself from source.
 - reports (set): on | off. "send usage and error reports". Usage and error reports to the authors of modularOS, tied to a random installation ID. The app asks the person first when set to on.
 - reports.install-id (read only): set | not set. "installation ID". Whether an installation ID exists. Its value never leaves the window. Only set or not set is shown.
 - reports.reset-id (do): action. "installation ID". Replaces the installation ID with a new random one. The row is shown when an installation ID exists.
-- about.report (read only): none. "report a problem…". The form for a problem report the person writes and sends. An agent sends its own report with modularos report, only after the person said yes. Only the person changes it: modularos show report.
-
-## Repair modularOS (page sources)
-
-- sources.files (read only): allowed | not allowed. "Folders I choose". Whether modularOS may read the folders the person picks on this Mac. Only the person changes it: modularos show sources.
-- sources.gmail (set): on | off. "Gmail". Whether modularOS may read Gmail on this Mac. The app asks the person first when set to on.
-- sources.calendar (set): on | off. "Google Calendar". Whether modularOS may read Google Calendar on this Mac. The app asks the person first when set to on.
-- sources.whatsapp (set): on | off. "WhatsApp". Whether modularOS may read WhatsApp on this Mac. The app asks the person first when set to on.
+- about.report (read only): none. "report a problem…". The form for a problem report the person writes and sends. An agent sends its own report with modularos-app report, only after the person said yes. Only the person changes it: modularos-app show report.
 
 ## Screens
 
@@ -225,23 +186,12 @@ modularos guide: this text.
 - notifications: Opens Settings… > Notifications.
 - agents: Opens Settings… > Agents.
 - plugins: Opens Settings… > Plugins.
-- glauka: Opens Settings… > Plugins > Glauka. When Glauka is off, it opens Settings… > Plugins instead.
+- glauka: Opens Settings… > Plugins > Owl. When the owl is off, it opens Settings… > Plugins instead.
 - voice: Opens Settings… > Plugins > Voice. When Voice is off, it opens Settings… > Plugins instead.
 - phone: Opens Settings… > Plugins > Phone. When Phone is off, it opens Settings… > Plugins instead.
-- multiplayer: Opens Settings… > Plugins > Multiplayer. When Multiplayer is off, it opens Settings… > Plugins instead.
+- other-macs: Opens Settings… > Plugins > Other Macs, where the person pairs their own Macs. When Other Macs is off, it opens Settings… > Plugins instead.
 - general: Opens Settings… > General.
-- superagent: Opens Settings… > Agents, where the file What your superagent knows is. The superagent has no settings page of its own.
 - about: Opens Settings… > About.
-- sources: Opens Repair modularOS on the page with the data source switches.
-- past-prompts: Opens the window where the person may allow reading past prompts.
-- connect: Opens Connect, where the person installs or removes hooks.
-- installed: Opens Installed by modularOS, where the person removes what modularOS added.
-- this-mac: Opens This Mac in Repair modularOS: permissions and what needs fixing.
-- tailscale: Opens the Tailscale step in Get started, with its Install button. The person installs Tailscale and signs in.
+- tailscale: Opens the Tailscale step in Settings… > Plugins > Other Macs, with its Install button. The person installs Tailscale and signs in.
 - add-folder: Opens the macOS folder picker. The folder the person picks becomes a project in the list; the agent never gets its path.
 - report: Opens the problem report form. Only the person sends it.
-- tour: Opens How modularOS works: a short show of the dots, Allow cards, +, pins, people and the superagent. Nothing to change.
-
-## Guide steps
-
-first-setup-started, scan-asked, scan-yes, scan-no, context-on, where-found, multiplayer-asked, multiplayer-yes, multiplayer-no, invite-made, setup-done, report-offered, report-sent, report-declined, menu-started, menu-setup, menu-setting, menu-people, menu-report, check-ok, check-fixed, check-failed, options-shown, path-superagent, path-multiplayer.

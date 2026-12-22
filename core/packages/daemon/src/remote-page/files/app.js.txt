@@ -327,7 +327,6 @@
         }
         // Furtka po restarcie odrzuca koperty sprzed otwarcia (409 replay): jedno ponowienie z nowym seq i ts (szlif 6).
         if (code === "replay" && !opts.retried) return call(kind, body, { signal: opts.signal, retried: true });
-        // „no-session” wylogowuje tylko jako 401 furtki; 409 „no-session” z `glauka.ask` = sesja dnia nie jest otwarta na Macu.
         if ((code === "no-session" && res.status === 401) || code === "device-revoked" || code === "unknown-device" || code === "wrong-mac" || code === "bad-signature") {
           signedOut(code);
         }
@@ -692,8 +691,6 @@
       setLink("online");
       if (b && b.state) {
         S.state = b.state; kset("state", b.state);
-        withdrawPeerNotices(b.state);
-        if (GL) GL.state(b.state);
         refresh();
       } else if (!wasOnline) refresh();
       settle();
@@ -779,35 +776,6 @@
   }
   /*END-SENTENCE*/
 
-  /* ── Prośba od osoby (Multiplayer): jedno zdanie nad listą, bez przycisków. Na prośbę odpowiada się na Macu; ta strona
-     nie ma żadnej drogi do zgody, odmowy ani odpowiedzi. Czysta funkcja stanu. Test: remote-page.static.test.ts ── */
-  /*PEOPLE*/
-  function peopleLine(st, macNow) {
-    var list = (st && st.people) || [];
-    for (var i = 0; i < list.length; i++) {
-      var p = list[i];
-      if (!p || (p.kind !== "agent" && p.kind !== "question") || typeof p.expiresAt !== "number") continue;
-      var left = p.expiresAt - macNow;
-      if (!(left > 0)) continue;
-      var name = typeof p.name === "string" && p.name ? p.name : "Someone";
-      return { text: name + (p.kind === "agent" ? " asks your agent." : " asks you."), sub: "Answer on your Mac.",
-        expires: "expires in " + Math.max(1, Math.ceil(left / 60000)) + " min", left: left };
-    }
-    return null;
-  }
-  /*END-PEOPLE*/
-  /** Powiadomienia o osobach, od których nic już nie czeka, znikają z ekranu telefonu (tylko przy świeżym stanie). */
-  function withdrawPeerNotices(st) {
-    if (!st || !navigator.serviceWorker || !window.isSecureContext) return;
-    var keep = {};
-    ((st && st.people) || []).forEach(function (p) { if (p && typeof p.peerId === "string") keep["peer-" + p.peerId] = true; });
-    try {
-      navigator.serviceWorker.getRegistration().then(function (reg) { return reg && reg.getNotifications ? reg.getNotifications() : []; })
-        .then(function (list) { (list || []).forEach(function (n) { var t = n.tag || ""; if (t.indexOf("peer-") === 0 && !keep[t]) n.close(); }); })
-        .catch(function () {});
-    } catch (e) {}
-  }
-
   /** Przegląd pod zdaniem (kontrakt §2.4): czekający + pas widgetu, kolejność stanu, najwyżej 7. */
   function overview(st) {
     var agents = (st && st.agents) || [];
@@ -873,14 +841,10 @@
     if (stale()) app.className = "stale";
     var st = S.state ? shownState(S.state) : S.state;
     var sen = sentence(st, S.link, S.lastOkAt);
-    // Prośba od osoby tylko przy świeżym stanie: stan sprzed uśpienia Maca mógłby mówić o prośbie, która już nie czeka.
-    var pl = st && online() ? peopleLine(st, now() + S.skew) : null;
-    clearTimeout(S.peopleTimer); S.peopleTimer = null;
-    if (pl) S.peopleTimer = setTimeout(function () { var hh = location.hash || "#/"; if (hh === "#/") refresh(); }, Math.min(60000, (pl.left % 60000 || 60000) + 50));
     var mini = button("mini", null, function () { var sc = $(".scroll"); if (sc) sc.scrollTop = 0; });
     mini.id = "mini"; mini.hidden = !S.miniShow;
     if (S.pet) mini.appendChild(glauka("sm"));
-    add(mini, el("span", null, pl ? pl.text : st ? sen.text : "Loading your agents…"));
+    add(mini, el("span", null, st ? sen.text : "Loading your agents…"));
     topBar(app, mini);
     var sc = el("div", "scroll"); sc.id = "home";
     var banner = staleBanner(); if (banner) sc.appendChild(banner);
@@ -893,16 +857,13 @@
     // Duża sowa, gdy nic nie czeka; gdy ktoś czeka: mniejsza sowa z bursztynową poświatą, karty niżej w wątku.
     var waiting = !!st && agents.some(function (a) { return a.group === "needs"; });
     loadPet();
-    var hero = el("section", "hero" + (waiting && !pl ? "" : " big") + (waiting && !pl && !stale() ? " glow" : "") + (S.pet ? " pet" : "") + (pl ? " person" : ""));
+    var hero = el("section", "hero" + (waiting ? "" : " big") + (waiting && !stale() ? " glow" : "") + (S.pet ? " pet" : ""));
     hero.id = "hero";
-    var h1 = el("h1", null, pl ? pl.text : st ? sen.text : "Loading your agents…"); h1.id = "sentence";
+    var h1 = el("h1", null, st ? sen.text : "Loading your agents…"); h1.id = "sentence";
     h1.setAttribute("aria-live", "polite");
     if (S.pet) hero.appendChild(glauka());
     hero.appendChild(h1);
-    if (pl) {
-      var ps = el("p", "ps", pl.sub); ps.id = "person-sub"; hero.appendChild(ps);
-      var pe = el("p", "m", pl.expires); pe.id = "person-expires"; hero.appendChild(pe);
-    } else if (st && sen.sub) { var sub = el("p", "m", sen.sub); sub.id = "sentence-sub"; hero.appendChild(sub); }
+    if (st && sen.sub) { var sub = el("p", "m", sen.sub); sub.id = "sentence-sub"; hero.appendChild(sub); }
     if (GL && st) GL.brief(hero);
     sc.appendChild(hero);
     if (st) {
@@ -1064,7 +1025,6 @@
       if (!a.ask) return;
       th.appendChild(card(a, false));
     });
-    if (GL) GL.thread(th);
     return th;
   }
 
@@ -1408,8 +1368,7 @@
 
   /* ── Pigułka wejścia: plus (adresat), znaczek adresata, pole, wysyłka ── */
   function addressee() {
-    var a = S.to && S.to !== "glauka" ? rowById(S.to) : null;
-    return a || (GL && GL.on() ? GL.who() : null);
+    return S.to ? rowById(S.to) : null;
   }
   function setAddressee(id, mode, focus) {
     S.to = id; S.toMode = mode || "prompt";
@@ -1428,7 +1387,7 @@
     var a = fixed || addressee();
     function say(text, id) { var p = add(el("div", "pill say"), el("p", "pht", text)); if (id) p.id = id; w.appendChild(p); return w; }
     if (stale()) return say("Waiting for your Mac…", "pill-wait");
-    if (!fixed && S.state && !agents.length && !(a && a.glauka)) return say("Start an agent on your Mac to talk to it.", "pill-empty");
+    if (!fixed && S.state && !agents.length) return say("Start an agent on your Mac to talk to it.", "pill-empty");
     if (fixed && fixed.ask === "permission") return say("Allow or deny the request above.", "pill-perm");
     if (fixed && fixed.prompt === "no" && fixed.ask !== "question" && fixed.promptReason !== "pending") {
       var cr = add(el("div", "pill say"), el("p", "pht", reasonText(fixed.promptReason))); cr.id = "cant-reach";
@@ -1452,7 +1411,7 @@
     var chip = fixed ? el("span", "chip") : button("chip", null, function () { openSheet(); });
     chip.id = "to";
     if (!fixed) chip.setAttribute("aria-label", "Talking to " + (a.name || "agent") + ". Change");
-    add(chip, a.glauka ? GL.mark() : dot(a.group), el("b", null, a.name || "Agent"));
+    add(chip, dot(a.group), el("b", null, a.name || "Agent"));
     if (!fixed) chip.appendChild(icon("down"));
     var input = composeInput(a.id);
     input.placeholder = mode === "answer" ? "Your answer" : "Message";
@@ -1522,7 +1481,6 @@
   function submitCompose(a, input, send, mode) {
     var text = input.value.trim();
     if (!text || busyGuard()) return;
-    if (a.glauka) return GL.ask(input, send);
     var row = rowById(a.id) || a;
     if (mode === "answer") {
       var c = S.cards[a.id], ag = c && c.agent && c.agent.question ? c.agent : S.detail && S.detail.agent && S.detail.agent.question ? S.detail.agent : null;
@@ -1602,7 +1560,6 @@
       else if (old) host.removeChild(old);
       else if (fresh) host.insertBefore(fresh, host.querySelector(".card"));
     }
-    if (GL && !S.detail) GL.partial();
     if (S.toBottom) { var sc = $(".scroll"); if (sc) { S.toBottom = false; sc.scrollTop = sc.scrollHeight; } }
     var t = composeEl;
     if (t && t.__send) { t.__send.disabled = !online() || !t.value.trim(); t.__send.className = "send" + (t.value.trim() ? " on" : ""); }
@@ -1741,7 +1698,6 @@
     s.appendChild(h);
     var sc = el("div", "dsc");
     var agents = agentsOf();
-    if (GL) GL.sheetRow(sc);
     if (!agents.length) sc.appendChild(el("p", "dempty", "No agents are open on your Mac."));
     agents.forEach(function (a) {
       var why, ok = true, mode = "prompt";
@@ -2796,7 +2752,7 @@
     if (sc && bottom) sc.scrollTop = sc.scrollHeight;
   }
 
-  /* ── Glauka (glauka.js): brief i pytanie do sesji dnia Superagenta; app.js daje tylko wąskie wejścia ── */
+  /* ── Glauka (glauka.js): brief i karta agenta; app.js daje tylko wąskie wejścia ── */
   var GL = window.moGlauka ? window.moGlauka({ S: S, call: call, el: el, add: add, button: button, glauka: glauka, icon: icon, toast: toast,
     errorText: errorText, errors: ERRORS, refreshNow: refreshNow, online: online, hhmm: hhmm, grow: grow, kget: kget, kset: kset,
     setAddressee: setAddressee, pollNow: pollNow, arm: arm, armed: armed }) : null;

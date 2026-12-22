@@ -92,7 +92,7 @@ import Testing
     var a = GlaukaLookSession()
     _ = a.trigger(serviceLook: "image")
     _ = a.shotReady(name: "n2", text: fake, frontApp: nil)
-    #expect(a.answerSecret(.anyway) == [.submit(GlaukaLookPayload(shot: "n2", text: fake, frontApp: nil, noImage: false, secretOk: true))])
+    #expect(a.answerSecret(.anyway) == [.submit(GlaukaLookPayload(shot: "n2", text: fake, frontApp: nil, noImage: false))])
     var c = GlaukaLookSession()
     _ = c.trigger(serviceLook: "image")
     _ = c.shotReady(name: "n3", text: fake, frontApp: nil)
@@ -168,15 +168,6 @@ import Testing
     #expect(GlaukaLookPolicy.secrets(in: "commit \(hash)").isEmpty)
     #expect(GlaukaLookPolicy.mask("commit \(hash)") == "commit [hidden]")
     #expect(GlaukaLookPolicy.mask("DB_PASSWORD=Fake-pass-2030") == "DB_PASSWORD=[hidden]")
-  }
-
-  @Test func secretOkOnlyForSendAnyway() {
-    let any = GlaukaLookPayload.make(shot: "s1", text: "DB_PASSWORD=x123", frontApp: nil, noImage: false, choice: .anyway)
-    #expect(any?.secretOk == true && any?.json["secretOk"] as? Bool == true)
-    let plain = GlaukaLookPayload.make(shot: "s1", text: "FAIL", frontApp: nil, noImage: false)
-    #expect(plain?.secretOk == false && plain?.json["secretOk"] == nil)
-    let only = GlaukaLookPayload.make(shot: "s1", text: "DB_PASSWORD=x123", frontApp: nil, noImage: false, choice: .textOnly)
-    #expect(only?.secretOk == false && only?.shot == nil)
   }
 
 }

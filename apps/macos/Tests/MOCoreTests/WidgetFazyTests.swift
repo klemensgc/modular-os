@@ -58,7 +58,7 @@ private func decoded(_ json: String) throws -> WidgetModel {
       shown.append(l.fraction ?? -1)
       labels.append(l.label)
     }
-    #expect(labels == ["2/3", "3/3"])
+    #expect(labels == ["4/5", "5/9"])
     #expect(abs(shown[0] - 0.5) < 1e-9 && abs(shown[1] - 2.0 / 3.0) < 1e-9)
     // Między fazami (nikt nie pracuje): domknięte fazy, bez udziału.
     let miedzy = WidgetWorkflow(total: 5, done: 5, phases: [ph(3, 3, 0), ph(2, 2, 0), ph(0, 0, 0)])
@@ -95,7 +95,7 @@ private func decoded(_ json: String) throws -> WidgetModel {
     // Sesja skończyła własną turę („Workflow started…”), przebieg biegnie w tle: linia, nie ptaszek (jak tarcza).
     let wf = WidgetWorkflow(total: 9, done: 4, phases: [ph(3, 3, 0), ph(4, 1, 2), ph(2, 0, 0)], id: "wf_1")
     let alarms = [WidgetAlarm(id: "acc", kind: "done", at: 900)]
-    #expect(line(motif(model([row("done", workflow: wf)], alarms: alarms)))?.label == "2/3")
+    #expect(line(motif(model([row("done", workflow: wf)], alarms: alarms)))?.label == "4/9")
     #expect(line(motif(model([row("idle", workflow: wf)])))?.source == .workflow)
     // Pytanie agenta ma pierwszeństwo.
     #expect(motif(model([row("needs", workflow: wf, detail: "asked")])) == .waiting(hue: .amber, alarmKey: nil, sending: false))
@@ -144,13 +144,13 @@ private func decoded(_ json: String) throws -> WidgetModel {
     let m = try decoded(json)
     #expect(m.focus?.workflow == nil)
     #expect(motif(m) == .finished(alarmKey: "acc@990000", sending: false))
-    // Biegnący przebieg starego demona (bez `id`): linia jak dawniej, liczba = faza.
+    // Biegnący przebieg starego demona (bez `id`): linia jak dawniej, liczba = agenci.
     let run = try decoded("""
     {"now":1,"watched":["acc"],"agents":[{"id":"acc","group":"working","inPlugin":true,"workflows":[
       {"state":"running","total":5,"done":4,"phases":[{"title":"A","total":3,"done":3,"running":0},{"title":"B","total":2,"done":1,"running":1}]}]}]}
     """)
     let l = try #require(line(motif(run)))
-    #expect(l.label == "2/2" && abs((l.fraction ?? -1) - 0.75) < 1e-9)
+    #expect(l.label == "4/5" && abs((l.fraction ?? -1) - 0.75) < 1e-9)
     #expect(run.focus?.workflow?.id == nil && run.focus?.workflow?.state == .running)
   }
 

@@ -102,13 +102,6 @@ struct WidgetWingView: View {
         )
         .accessibilityElement()
         .accessibilityAddTraits(.isButton)
-    case let .personAsk(_, metal, count, questionId):
-      PersonAskMark(metal: metal, count: count)
-        .contentShape(Rectangle())
-        .onTapGesture { actions.personAsk(questionId) }
-        .accessibilityElement()
-        .accessibilityLabel(count > 1 ? "\(count) questions from people" : "A question from a person")
-        .accessibilityAddTraits(.isButton)
     case let .macs(w):
       MacWingView(wing: w, animate: animate, tapMac: { actions.macSign($0) }, tapPerson: { actions.personAsk($0) },
                   tapMore: { actions.macMore($0) })
@@ -204,7 +197,7 @@ struct FollowRowsView: View {
         .contentShape(Rectangle())
         .onTapGesture { actions.leftTarget(l.kind == .agent ? .agent(l.id) : .group(l.id)) }
         .accessibilityElement()
-        .accessibilityLabel("\(WidgetFollowCopy.following): \(l.name.isEmpty ? "Agent" : l.name)"
+        .accessibilityLabel((l.live ? "" : "\(WidgetFollowCopy.following): ") + (l.name.isEmpty ? "Agent" : l.name)
           + (l.segments.map { ", \($0.count + (l.more ?? 0)) workflows" } ?? (l.label.map { ", \($0)" } ?? "")))
         .accessibilityAddTraits(.isButton)
         .modifier(DismissAction(sign: l.sign, actions: actions))
@@ -503,13 +496,13 @@ struct GlaukaBandHead: View {
   var animate = true
   var mirrored = false
   let actions: WidgetActions
-  /// Most obserwowany także po to, by twarz przerysowała się po wczytaniu arkusza (`owlRevision`).
+  /// Most obserwowany także po to, by twarz przerysowała się po wczytaniu arkusza (`owlFace`).
   @ObservedObject private var bridge = WidgetR3Bridge.shared
 
   var body: some View {
     let cell = SurfaceTokens.macCell
     let head = Group {
-      if bridge.owlRevision >= 0, let img = GlaukaAdvisorLook.owl.flatMap(GlaukaBandFace.crop) {
+      if let img = bridge.owlFace.flatMap(GlaukaBandFace.crop) {
         Image(decorative: img, scale: 1).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
       } else {
         Color.clear
@@ -522,14 +515,14 @@ struct GlaukaBandHead: View {
     .overlay(alignment: .topTrailing) {
       if bridge.glaukaHidden && bridge.glaukaPending {
         Circle().fill(WidgetUI.amber).frame(width: 5, height: 5).offset(x: 2, y: -1)
-          .accessibilityLabel("Glauka has something for you")
+          .accessibilityLabel("The owl has something for you")
       }
     }
     if bridge.glaukaHidden, let show = bridge.showGlauka {
       head.contentShape(Rectangle()).onTapGesture { show() }
-        .help("Show Glauka")
+        .help("Show the owl")
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Show Glauka")
+        .accessibilityLabel("Show the owl")
         .accessibilityAddTraits(.isButton)
     } else {
       head

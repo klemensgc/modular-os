@@ -66,17 +66,8 @@ public struct GlaukaPetSnapshot: Equatable, Sendable {
   public var awaySince: Double?
   /// `settings.glauka`: false = Glauka wyłączona w Ustawieniach.
   public var glauka: Bool?
-  /// Stany prac odpowiadającego nad prośbami osób (`mpRuns[].state`: `queued|working|review|needs-owner`,
-  /// WP-SUPERAGENT-CC §10.4). Tylko stany: imię i krok nie są sowie potrzebne.
-  public var mpRuns: [String] = []
-
-  /// Odpowiadający czyta (prośba osoby w `queued` albo `working`): sowa pracuje (§1.4).
-  public var answering: Bool { mpRuns.contains { $0 == "queued" || $0 == "working" } }
-
   public init(now: Double? = nil, rows: [Row] = [], mineVisible: [String]? = nil, ends: [End] = [], focusTabs: Int = 0,
-              awayState: String? = nil, awaySince: Double? = nil, glauka: Bool? = nil,
-              mpRuns: [String] = []) {
-    self.mpRuns = mpRuns
+              awayState: String? = nil, awaySince: Double? = nil, glauka: Bool? = nil) {
     self.now = now
     self.rows = rows
     self.mineVisible = mineVisible
@@ -114,7 +105,6 @@ public struct GlaukaPetSnapshot: Equatable, Sendable {
       s.awaySince = jsonDouble(a["since"])
     }
     if let st = o["settings"] as? [String: Any] { s.glauka = jsonBool(st["glauka"]) }
-    s.mpRuns = (o["mpRuns"] as? [Any] ?? []).compactMap { ($0 as? [String: Any])?["state"] as? String }
     return s
   }
 
@@ -125,7 +115,6 @@ public struct GlaukaPetSnapshot: Equatable, Sendable {
     return rows.filter { set.contains($0.id) }
   }
 
-  public func tabOf(_ rowId: String) -> String? { rows.first { $0.id == rowId }?.tabId }
   public func row(_ id: String) -> Row? { rows.first { $0.id == id } }
 }
 
@@ -138,8 +127,6 @@ public enum GlaukaPetTiming {
   public static let outMs: Double = 4_000
   /// Wychylenie głowy przy mniejszej chwili (MINIMAL-A §5: było 4 s).
   public static let peekMs: Double = 2_000
-  /// Ruch: wysunięcie w dół 0,35 s easeOut, schowanie 0,3 s easeIn.
-  public static let slideOut = 0.35
   public static let slideIn = 0.30
   /// Nieobecność dłuższa niż tyle = sen.
   public static let awaySleepMs: Double = 30 * 60_000
@@ -203,12 +190,9 @@ public struct GlaukaPetModel: Equatable, Sendable {
     focusSnapshot = s.focusTabs > 0
 
     // Bazowy nastrój.
-    // Odpowiadający czyta dla osoby (`mpRuns` queued|working): sowa pracuje jak przy agencie w toku, także nocą
-    // i przy nieobecności (pracuje naprawdę, §1.4); przy czekającym agencie pierwszeństwo ma „looking”.
-    let answering = s.answering
-    let night = (hour >= 23 || hour < 7) && working == 0 && waiting.isEmpty && !answering
-    let longAway = s.awayState == "away" && s.awaySince.map { (s.now ?? now) - $0 > GlaukaPetTiming.awaySleepMs } == true && !answering
-    baseMood = night || longAway ? .sleeping : !waiting.isEmpty ? .looking : working > 0 || answering ? .working : .calm
+    let night = (hour >= 23 || hour < 7) && working == 0 && waiting.isEmpty
+    let longAway = s.awayState == "away" && s.awaySince.map { (s.now ?? now) - $0 > GlaukaPetTiming.awaySleepMs } == true
+    baseMood = night || longAway ? .sleeping : !waiting.isEmpty ? .looking : working > 0 ? .working : .calm
 
     var events: [GlaukaPetEvent] = []
     let unseenEnds = s.ends.filter { $0.seenAt == nil }
@@ -266,20 +250,12 @@ public struct GlaukaPetModel: Equatable, Sendable {
     resolve(now: now)
   }
 
-  /// Jawne wywołanie („Talk”, przycisk Glauki w widgecie, klik w głowę w pasie): sowa wraca na pulpit.
-  public mutating func summon(now: Double) {
-    setHidden(false, now: now)
-  }
-
   /// Schowanie / powrót (Hide, upuszczenie na wcięcie, menu, klik w głowę). Powrót gasi kropkę oczekiwania.
   public mutating func setHidden(_ on: Bool, now: Double) {
     userHidden = on
     if !on { pending = false }
     resolve(now: now)
   }
-
-  /// Coś czeka na właściciela (szkic, odpowiedź). Liczy się tylko przy schowanej sowie.
-  public mutating func setPending(_ on: Bool) { pending = on && userHidden }
 
   /// Jedno zdanie Glauki bez rozmowy (wynik akcji, odmowa trasy, „Show all”): dymek na `ms`; przy schowanej sowie
   /// zamiast dymku bursztynowa kropka przy głowie (sowa sama nie wyskakuje, projekt §3).
@@ -299,9 +275,6 @@ public struct GlaukaPetModel: Equatable, Sendable {
     resolve(now: now)
     return before.0 != visibility || before.1 != mood(now: now) || before.2 != bubble
   }
-
-  /// Runda 3 (K3): raz machanie (wiersz 3) po wyborze perspektywy z menu.
-  public mutating func waveOnce(now: Double) { play(.waving, now: now) }
 
   // MARK: wewnętrzne
 

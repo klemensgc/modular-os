@@ -1,8 +1,7 @@
 // Proces potomny z wyjściem na żywo (WP-ENABLER §9 E2) na nieszkodliwych skryptach w `/private/tmp/mo-enabler-e2-<pid>/`:
 // kawałki przychodzą przed końcem procesu, kod wyjścia, anulowanie (SIGTERM), SIGKILL po czasie łaski, gdy skrypt
 // ignoruje SIGTERM, limit czasu, wnuk w tej samej grupie procesów też ginie, limit rozmiaru, brak pliku, katalog
-// roboczy i środowisko tylko z podanych zmiennych. Potem `SetupEngineClient` z atrapą silnika, która drukuje wzorcowy
-// strumień: zdarzenia, reguła `end.exit` i rozjazd kodu. Prawdziwy `modularos-setup` nie jest uruchamiany nigdy.
+// roboczy i środowisko tylko z podanych zmiennych.
 import Darwin
 import Foundation
 @testable import MOCore
@@ -58,6 +57,18 @@ private func spawn(_ exe: String, _ args: [String] = [], cwd: String, env: [Stri
 private func alive(_ pid: Int32) -> Bool { pid > 1 && Darwin.kill(pid, 0) == 0 }
 
 /// Czeka (do `s` sekund), aż plik istnieje i ma treść.
+private func setupTempDir(_ tag: String) -> URL {
+  let d = URL(fileURLWithPath: "/private/tmp/mo-streaming-\(getpid())")
+    .appendingPathComponent("\(tag)-\(UUID().uuidString.prefix(8))")
+  try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+  return d
+}
+
+private func removeTempDir(_ d: URL) {
+  guard d.path.hasPrefix("/private/tmp/mo-streaming-") else { return }
+  try? FileManager.default.removeItem(at: d)
+}
+
 private func waitForFile(_ path: String, _ s: Double = 5) -> String? {
   let end = Date().addingTimeInterval(s)
   while Date() < end {
@@ -171,101 +182,3 @@ func czekajAz(_ s: Double = 5, _ cond: () -> Bool) -> Bool {
 }
 
 // MARK: - klient silnika z atrapą
-
-@Suite(.serialized) struct SetupEngineClientTests {
-  private func client(_ exe: String, _ dir: URL) -> SetupEngineClient {
-    SetupEngineClient(executable: exe,
-                      environment: SetupEngineLocator.environment(from: ["HOME": dir.path, "MO_SETUP_ASSUME_TTY": "1",
-                                                                         "MO_SETUP_SANDBOX_ONLY": "1",
-                                                                         "MO_SETUP_ROOT": dir.path]),
-                      cwd: dir.path, runner: StreamingProcess())
-  }
-
-  @Test func atrapaDrukujeA1() throws {
-    let dir = setupTempDir("eng")
-    defer { removeTempDir(dir) }
-    let exe = try writeFakeEngine(in: dir, stream: SetupGolden.a1CheckBootstrap, exit: 3)
-    let call = EngineCall()
-    client(exe, dir).start(.check(.bootstrap, only: [.mac, .clt, .brew]), onEvent: { call.onEvent($0) },
-                           completion: { call.finish($0, $1) })
-    #expect(call.wait())
-    #expect(call.events == SetupTranscript(output: SetupGolden.a1CheckBootstrap).events)
-    guard case let .finished(end)? = call.outcome else { Issue.record("outcome \(String(describing: call.outcome))"); return }
-    #expect(end.exit == 3)
-    let argv = try String(contentsOf: dir.appendingPathComponent("argv"), encoding: .utf8)
-    #expect(argv == "check\n--json\n--phase\nbootstrap\n--only\nmac,clt,brew\n")
-    let env = try String(contentsOf: dir.appendingPathComponent("env"), encoding: .utf8)
-    #expect(!env.contains("MO_SETUP_ASSUME_TTY"))
-    #expect(env.contains("MO_SETUP_SANDBOX_ONLY=1"))
-  }
-
-  @Test func kodProcesuMusiRownacSieEndExit() throws {
-    let dir = setupTempDir("eng")
-    defer { removeTempDir(dir) }
-    let exe = try writeFakeEngine(in: dir, stream: SetupGolden.a3FixClaudeLoginNoTTY, exit: 0)
-    let call = EngineCall()
-    client(exe, dir).start(.fix([.claudeLogin], dryRun: false), onEvent: { call.onEvent($0) },
-                           completion: { call.finish($0, $1) })
-    #expect(call.wait())
-    #expect(call.outcome == .contract(.exitMismatch(json: 10, process: 0)))
-    #expect(call.events.count == 6)
-  }
-
-  @Test func urwanyStrumienIZleWejscie() throws {
-    let dir = setupTempDir("eng")
-    defer { removeTempDir(dir) }
-    let urwany = SetupGolden.a2FixBrewPathDry.split(separator: "\n").prefix(2).joined(separator: "\n") + "\n"
-    let exe = try writeFakeEngine(in: dir, stream: urwany, exit: 0)
-    let call = EngineCall()
-    client(exe, dir).start(.fix([.brewPath], dryRun: true), onEvent: { call.onEvent($0) }, completion: { call.finish($0, $1) })
-    #expect(call.wait())
-    #expect(call.outcome == .contract(.missingEnd))
-    let bad = EngineCall()
-    let h = client(exe, dir).start(.fix([], dryRun: false), onEvent: { bad.onEvent($0) }, completion: { bad.finish($0, $1) })
-    #expect(h == nil)
-    #expect(bad.wait())
-    #expect(bad.outcome == .invalid(.noSteps))
-  }
-
-  @Test func wywolanieBezJSON() throws {
-    let dir = setupTempDir("eng")
-    defer { removeTempDir(dir) }
-    let exe = try writeFakeEngine(in: dir, stream: "1.0.0\n", exit: 0)
-    let call = EngineCall()
-    client(exe, dir).start(.version, onEvent: { call.onEvent($0) }, completion: { call.finish($0, $1) })
-    #expect(call.wait())
-    #expect(call.outcome == .plain(exit: 0, stdout: "1.0.0\n"))
-  }
-
-  @Test func atrapaWykonawcyBezProcesow() throws {
-    // Wstrzykiwany wykonawca: zdarzenia z kawałków, wynik po nich.
-    struct Fake: SetupProcessRunning {
-      final class H: StreamingProcessHandle, @unchecked Sendable { func cancel() {}; var pid: Int32 { 0 } }
-      func start(_ spec: StreamingProcessSpec, queue: DispatchQueue, onChunk: @escaping @Sendable (StreamingChunk) -> Void,
-                 completion: @escaping @Sendable (StreamingProcessResult) -> Void) -> StreamingProcessHandle {
-        let bytes = Array(SetupGolden.a2FixBrewPathDry.utf8)
-        queue.async {
-          var i = 0
-          while i < bytes.count { onChunk(.stdout(Data(bytes[i..<min(i + 7, bytes.count)]))); i += 7 }
-          onChunk(.stderr(Data("noise\n".utf8)))
-          completion(StreamingProcessResult(termination: .exited(0), elapsedMs: 1, killed: false))
-        }
-        return H()
-      }
-    }
-    let call = EngineCall()
-    SetupEngineClient(executable: "/x", environment: [:], cwd: "/", runner: Fake())
-      .start(.fix([.brewPath], dryRun: true), onEvent: { call.onEvent($0) }, completion: { call.finish($0, $1) })
-    #expect(call.wait())
-    #expect(call.events.count == 5)
-    guard case let .finished(e)? = call.outcome else { Issue.record("outcome"); return }
-    #expect(e.exit == 0)
-    #expect(call.transcript.events == call.events)
-  }
-
-  @Test func limityCzasuWywolan() throws {
-    #expect(SetupEngineClient.timeoutMs(.fix([.packages], dryRun: false)) == 3_600_000)
-    #expect(SetupEngineClient.timeoutMs(.fix([.packages], dryRun: true)) == 60_000)
-    #expect(SetupEngineClient.timeoutMs(.check(.all, only: [])) == 60_000)
-  }
-}

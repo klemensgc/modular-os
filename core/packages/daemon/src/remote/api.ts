@@ -20,10 +20,9 @@ import { BadCursor, historyPage, historyRows } from "./history";
 import { CLOSE_ACTIONS_PER_MIN, CLOSE_DONE_MAX, UNDO_ACTIONS_PER_MIN, KeyedWindows, TRANSCRIPT_BUSY_RETRY_MS, TRANSCRIPT_CONCURRENT_DEVICE, TRANSCRIPT_CONCURRENT_GATE, TRANSCRIPT_EXISTS_CACHE_MS,
   TRANSCRIPT_PER_MIN } from "./limits";
 import { maskSecrets } from "./secret-mask";
-import { phonePeople, readPeople, type PeopleSource } from "./people";
 import { PAGE_BYTES_MAX, PAGE_LIMIT_MAX, readItem, readPage, readToolResult, TOOL_USE_ID_RE, type Item } from "./transcript";
 import { TranscriptIndex } from "./transcript-index";
-import { glaukaState, installGlaukaPhone, phoneCardView } from "./glauka-phone";
+import { installGlaukaPhone, phoneCardView } from "./glauka-phone";
 import { hasHiddenChars } from "../core/hidden-chars";
 import { CursorStale, newBudget, TranscriptFile, TranscriptUnavailable } from "./transcript-reader";
 import { AGENT_TURNS } from "../core/agent-verdict";
@@ -39,8 +38,6 @@ export interface RemoteApiOptions {
   gate: RemoteGate;
   authority: RemoteAuthority;
   core: () => RemoteCoreApi | null;
-  /** Prośby od osób (Multiplayer), które czekają na tym Macu; tylko do pokazania, żaden rodzaj koperty ich nie rozstrzyga. */
-  people?: PeopleSource;
   audit?: RemoteAudit | null;
   log?: LogFn;
   now?: () => number;
@@ -84,8 +81,7 @@ export function installRemoteApi(o: RemoteApiOptions): RemoteApi {
     if (!c || !s) return null;
     const body = c.agents();
     return buildSlimState({ body, mac: { id: s.mac.id, name: s.mac.name }, queue: queue.items(), deviceId,
-      inputStatus: (id) => c.inputStatus(id), historyCount: closedOf(c).length, closeInfo: closeInfoOf(c),
-      people: phonePeople(readPeople(o.people), body.now), glauka: glaukaState(c) });
+      inputStatus: (id) => c.inputStatus(id), historyCount: closedOf(c).length, closeInfo: closeInfoOf(c) });
   };
   feed = new RemoteFeed({ compute, lease: (viewerId) => core()?.viewerLease(viewerId, true), now, tickMs: o.feedTickMs });
 
@@ -459,7 +455,7 @@ export function installRemoteApi(o: RemoteApiOptions): RemoteApi {
   });
 
   // Glauka na telefonie: brief, rozmowa, szkic (W11, II-6 „brief i rozmowa”).
-  const glaukaPhone = installGlaukaPhone({ gate: o.gate, core, poke: () => feed.poke(), audit: o.audit, log, now });
+  const glaukaPhone = installGlaukaPhone({ gate: o.gate, core, audit: o.audit, log, now });
 
   // Cykl życia: zamknięcie furtki kasuje wszystko; odwołanie / wylogowanie urządzenia — jego wpisy i odpytania.
   const offClose = o.gate.onClose(() => { feed.closeAll(); queue.clear(); index.clear(); exists.clear(); glaukaPhone.close(); for (const d of [...running.keys()]) abortDevice(d); });

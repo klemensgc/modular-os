@@ -190,7 +190,6 @@ private func plikStrings() throws -> [String: String] {
     // WP-ONBOARDING2 M6: szczegóły Health Check i wiersz aktualizacji po angielsku (okno przy angielskim menu).
     #expect(plik["updates.status.adhoc"] == "ad hoc signature — updates off")
     #expect(plik["updates.status.noKey"] == "public key not set (G1)")
-    #expect(plik["status.fix.installUpdate"] == "Install now")
     let src = ekranik.appendingPathComponent("Sources")
     let pliki = FileManager.default.enumerator(at: src, includingPropertiesForKeys: nil)?
       .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" } ?? []

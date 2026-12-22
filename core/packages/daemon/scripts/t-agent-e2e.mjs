@@ -1,4 +1,4 @@
-// Test od końca do końca polecenia `modularos` (kontrakt N17): prawdziwy bundel polecenia (konfiguracja MODULAROS_BUILD,
+// Test od końca do końca polecenia `modularos-app` (kontrakt N17): prawdziwy bundel polecenia (konfiguracja MODULAROS_BUILD,
 // ta sama co dist/modularos.cjs) w osobnym procesie → odnajdywanie przez dockd.lock w katalogu tymczasowym (MC_DOCK_DIR)
 // → prawdziwy serwer usługi (startDockServer, trasy /api/agent/*, werdykt R1-R6) na losowym porcie 47960-47999
 // → prawdziwy rejestr hostów i gniazdo host.sock w katalogu tymczasowym → atrapa hosta `moduleone`, która odpowiada na
@@ -13,7 +13,7 @@
 //
 // Scenariusze: status; zwykła zmiana z linią `undo:`, która wklejona jako polecenie cofa zmianę w atrapie; zmiana `exposes` z odpowiedzią applied, declined i timeout (kody 0, 5, 4);
 // przełącznik wyłączony (kod 3, `status` działa, `show` odmówione); wołający inny niż polecenie z pakietu (kod 3);
-// `do multiplayer.invite` bez linku na wyjściu; sekret, imię i link z odpowiedzi hosta nie trafiają na stdout ani stderr
+// `do remote.unlock` bez linku na wyjściu; sekret, imię i link z odpowiedzi hosta nie trafiają na stdout ani stderr
 // (`status`, `list`, `get`, `log`, `set`); druga atrapa hosta (`no-app`); host z `unsupported` (`old-app`); proces
 // z drzewa usługi (R4). Na końcu mutacje: wyłączenie R3 i R6 w usłudze musi zmienić wynik swojego scenariusza.
 //
@@ -218,7 +218,7 @@ function appValue(key) {
   if (appState.has(key)) return appState.get(key);
   if (key === 'voice.key' || key === 'reports.install-id' || key === 'remote.password') return SECRET;
   if (key === 'owner.name') return NAME;
-  if (key === 'multiplayer.invite-link' || key === 'remote.address') return LINK;
+  if (key === 'remote.address') return LINK;
   const op = opByKey.get(key);
   if (op?.type === 'enum') return op.values?.[0] ?? '';
   if (op?.type === 'int') return String(op.min ?? 0);
@@ -284,7 +284,7 @@ function defaultValue(cmd) {
         { at, agent: 'claude', key: 'owner.name', value: NAME, result: 'applied' },
         { at, agent: 'terminal', key: 'notch.sound', value: 'on', result: 'applied' },
         { at, agent: 'codex', key: 'voice.key', value: SECRET, result: 'applied' },
-        { at, agent: 'claude', key: 'multiplayer.invite', value: LINK, result: 'applied' },
+        { at, agent: 'claude', key: 'remote.unlock', value: LINK, result: 'applied' },
       ] };
     }
     case 'app.show': return { result: 'shown' };
@@ -301,7 +301,7 @@ function applied(cmd) {
     if (op?.kind !== 'set') return { key: c.key, result: 'applied' };
     const before = appValue(c.key);
     appState.set(c.key, c.value);
-    return { key: c.key, result: 'applied', ...(op.value === 'plain' && before !== c.value ? { undo: `modularos set ${c.key}=${before}` } : {}) };
+    return { key: c.key, result: 'applied', ...(op.value === 'plain' && before !== c.value ? { undo: `modularos-app set ${c.key}=${before}` } : {}) };
   }) };
 }
 
@@ -361,9 +361,9 @@ try {
     const r = await cli(['status']);
     check('status: kod 0 i pierwsza linia z wersją', r.code === 0 && r.out.startsWith('modularOS 1.1.0-beta.4 (build 412)\n'), leakDetail(r));
     // Zwykłe klucze jedną ramką, klucze nowsze niż pierwsza aplikacja z `app.*` (środowisko, „+”, Tailscale, liczby par
-    // Multiplayera, `/ask` z etapu 4) drugą.
+    // własnych Maków) drugą.
     const late = (k) => k.startsWith('mac.') || k.startsWith('plus.') || k.startsWith('multiplayer.macs.')
-      || k.startsWith('multiplayer.people.') || k.startsWith('ask.') || k === 'multiplayer.tailscale' || k === 'multiplayer.listening';
+      || k === 'multiplayer.tailscale' || k === 'multiplayer.listening';
     const fs = framesSince(n);
     check('status: odczyt przez dwie ramki app.read (zwykłe klucze, osobno nowsze)', fs.length === 2 && fs.every((f) => f.op === 'app.read')
       && !fs[0].args.keys.some(late) && fs[1].args.keys.length > 0 && fs[1].args.keys.every(late));
@@ -382,10 +382,10 @@ try {
       JSON.stringify(f?.args));
     check('zwykła zmiana: bez linii asked:', !r.out.includes('asked:'));
     const undoLine = r.out.split('\n').find((l) => l.startsWith('undo: '));
-    check('zwykła zmiana: linia undo: z poprzednimi wartościami', undoLine === 'undo: modularos set notch.sound=off notch.dots=auto', leakDetail(r));
+    check('zwykła zmiana: linia undo: z poprzednimi wartościami', undoLine === 'undo: modularos-app set notch.sound=off notch.dots=auto', leakDetail(r));
     check('zwykła zmiana: stan atrapy po zmianie', appState.get('notch.sound') === 'on' && appState.get('notch.dots') === 'projects');
     // Linia `undo:` wklejona jako polecenie: ta sama droga co zmiana, a stan wraca do wartości sprzed niej.
-    const argv = (undoLine ?? '').slice('undo: modularos '.length).split(' ').filter(Boolean);
+    const argv = (undoLine ?? '').slice('undo: modularos-app '.length).split(' ').filter(Boolean);
     const m = host.frames.length;
     const u = await cli(argv);
     const g = lastDo();
@@ -420,7 +420,7 @@ try {
   {
     const base = await scenarioSwitchOff();
     check('przełącznik wyłączony: set kończy się kodem 3 bez ramki do aplikacji', base.r.code === 3 && base.frames.length === 0, leakDetail(base.r));
-    check('przełącznik wyłączony: zdanie o przełączniku na stderr', base.r.err.includes('modularos: ') && /Let agents change modularOS/.test(base.r.err), base.r.err);
+    check('przełącznik wyłączony: zdanie o przełączniku na stderr', base.r.err.includes('modularos-app: ') && /Let agents change modularOS/.test(base.r.err), base.r.err);
     state.switchOn = false;
     try {
       const st = await cli(['status']);
@@ -440,7 +440,7 @@ try {
   {
     const base = await scenarioOtherCaller();
     check('obcy wołający: set kończy się kodem 3 bez ramki do aplikacji', base.r.code === 3 && base.frames.length === 0, leakDetail(base.r));
-    check('obcy wołający: zdanie use-command na stderr', base.r.err.includes('only from the modularos command'), base.r.err);
+    check('obcy wołający: zdanie use-command na stderr', base.r.err.includes('only from the modularos-app command'), base.r.err);
     const n = host.frames.length;
     const st = await cli(['status'], { own: false });
     check('obcy wołający: także odczyt status odmówiony (kod 3)', st.code === 3 && framesSince(n).length === 0, leakDetail(st));
@@ -451,17 +451,17 @@ try {
     } finally { state.disabled.delete('R3'); }
   }
 
-  // do multiplayer.invite: link z odpowiedzi hosta nie wychodzi
+  // do remote.unlock: link z odpowiedzi hosta nie wychodzi
   {
     host.answer = (cmd) => cmd.op === 'app.do'
-      ? { delayMs: 1100, frame: { ok: true, value: { result: 'applied', link: LINK, results: [{ key: 'multiplayer.invite', result: 'applied', undo: LINK, value: LINK, link: LINK }] } } }
+      ? { delayMs: 1100, frame: { ok: true, value: { result: 'applied', link: LINK, results: [{ key: 'remote.unlock', result: 'applied', undo: LINK, value: LINK, link: LINK }] } } }
       : { frame: { ok: true, value: defaultValue(cmd) } };
-    const r = await cli(['do', 'multiplayer.invite']);
+    const r = await cli(['do', 'remote.unlock']);
     const f = lastDo();
-    check('do multiplayer.invite: kod 0 i applied', r.code === 0 && r.out.includes('applied: multiplayer.invite\n'), leakDetail(r));
-    check('do multiplayer.invite: ramka app.do z ask=true i pustą wartością', f?.args.ask === true
-      && JSON.stringify(f?.args.changes) === JSON.stringify([{ key: 'multiplayer.invite', value: '' }]), JSON.stringify(f?.args));
-    check('do multiplayer.invite: link nie trafia na stdout ani stderr', noLeak(r), leakDetail(r));
+    check('do remote.unlock: kod 0 i applied', r.code === 0 && r.out.includes('applied: remote.unlock\n'), leakDetail(r));
+    check('do remote.unlock: ramka app.do z ask=true i pustą wartością', f?.args.ask === true
+      && JSON.stringify(f?.args.changes) === JSON.stringify([{ key: 'remote.unlock', value: '' }]), JSON.stringify(f?.args));
+    check('do remote.unlock: link nie trafia na stdout ani stderr', noLeak(r), leakDetail(r));
     host.answer = (cmd) => ({ frame: { ok: true, value: defaultValue(cmd) } });
   }
 
@@ -469,12 +469,12 @@ try {
   {
     const list = await cli(['list']);
     check('list: kod 0, bez sekretu, imienia i linku', list.code === 0 && noLeak(list), leakDetail(list));
-    const get = await cli(['get', 'voice.key', 'multiplayer.invite-link', 'remote.password']);
+    const get = await cli(['get', 'voice.key', 'remote.address', 'remote.password']);
     check('get kluczy secret: kod 0, tylko set / not set', get.code === 0 && noLeak(get), leakDetail(get));
     const log = await cli(['log']);
     check('log: kod 0, bez sekretu, imienia i linku', log.code === 0 && noLeak(log), leakDetail(log));
     host.answer = (cmd) => cmd.op === 'app.do'
-      ? { frame: { ok: true, value: { result: 'applied', results: [{ key: 'notch.sound', result: 'applied', undo: `modularos set notch.sound=${SECRET}` }, { key: 'owner.name', result: 'applied', undo: `modularos set owner.name=${NAME}` }] } } }
+      ? { frame: { ok: true, value: { result: 'applied', results: [{ key: 'notch.sound', result: 'applied', undo: `modularos-app set notch.sound=${SECRET}` }, { key: 'owner.name', result: 'applied', undo: `modularos-app set owner.name=${NAME}` }] } } }
       : { frame: { ok: true, value: defaultValue(cmd) } };
     const set = await cli(['set', 'notch.sound=on', 'owner.name=Sam']);
     check('set z sekretem i imieniem w undo hosta: kod 0, nic z tego na wyjściu', set.code === 0 && noLeak(set), leakDetail(set));

@@ -1336,7 +1336,7 @@ class TerminalView extends ItemView {
   inlineLayout: FullscreenLayout = "single";
   customSkills: SkillDef[] = [];
   standbyEl!: HTMLElement;
-  // --- External tab (Multiplayer "Your Macs"): agents on other Macs of this person, in-memory only ---
+  // --- External tab (your other Macs): agents on other Macs of this person, in-memory only ---
   /** The service has Multiplayer on and at least one own Mac (no entry otherwise). */
   externalAvailable = false;
   /** External is the current tab (local tabs keep their own `currentTab`). */
@@ -1513,7 +1513,7 @@ class TerminalView extends ItemView {
     // Smart restore picker: if saveData has snapshots, let user choose which
     // to restore. Otherwise (first run / cleared data) create a default shell.
     await this.handleRestoreFlow();
-    // External tab: one check at start (Multiplayer off or no service = no entry, panel as before).
+    // External tab: one check at start (other Macs off or no service = no entry, panel as before).
     void this.refreshExternal();
 
     // Sidebar timers — render only when dirty, poll every 5s
@@ -2820,10 +2820,10 @@ class TerminalView extends ItemView {
     }
   }
 
-  // --- External tab (Multiplayer "Your Macs") ------------------------------------------------
-  // The last chip of the tabs row, shown only when the service has Multiplayer on and an own Mac. Its cards are the
-  // agents of the other Macs (same card classes), grouped by Mac; a click opens the agent in the ordinary terminal
-  // view (stand-in process from src/remote-term.ts). Nothing is saved; no polling in the background.
+  // --- External tab (your other Macs) ------------------------------------------------
+  // The last chip of the tabs row, shown only when the service knows another Mac of this person. Its cards are the
+  // agents of the other Macs (same card classes), grouped by Mac; a click shows the agent in the ordinary terminal
+  // view, for viewing only (stand-in process from src/remote-term.ts). Nothing is saved; no polling in the background.
 
   private mpHttp(): MpHttp {
     const plugin = ((this as any).plugin ?? (this.app as any).plugins?.plugins?.["modular-context"]) as TerminalPlugin | undefined;
@@ -2962,9 +2962,8 @@ class TerminalView extends ItemView {
     const key = remoteKey(a);
     let session = this.externalSessions.get(key);
     if (!session || session.destroyed) {
-      const http = this.mpHttp();
       session = new TerminalSession(this.parkingEl, this.externalNextId--, "", this.app, {
-        source: () => new RemotePty(http, a) as unknown as ChildProcess,
+        source: () => new RemotePty(a) as unknown as ChildProcess,
       });
       session.name = externalCardName(a);
       this.externalSessions.set(key, session);

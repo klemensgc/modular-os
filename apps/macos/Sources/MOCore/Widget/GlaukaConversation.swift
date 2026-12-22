@@ -1,18 +1,13 @@
-// Rozmowa z sową w widgecie (R3 W2, G1; WP-GLAUKA-ROZMOWA §6, §7, §9; WP-SUPERAGENT-CC §3.1, §16.2): klik w sowę
-// albo w garb widgetu → obok sowy kapsuła z ołówkiem (pole tekstowe, Enter wysyła, Esc zamyka) i falą (klik zaczyna
-// nagrywanie, drugi klik kończy i wysyła). Wiadomość (pisana albo rozpoznana z mowy) idzie do sesji dnia Superagenta
-// (`.superagent` → `POST /api/superagent/session {from:"owl", text, voice}`). Dymek: „Sent to your Superagent.”
-// z pigułką „Open”; koniec tury sesji (`superagentSession.lastReply` w migawce) zastępuje to zdanie pierwszą linią
-// odpowiedzi, czytaną głosem tylko wtedy, gdy pytanie padło głosem. Odmowa trasy = zdanie w szarej linii, tekst wraca
-// do pola (nic nie ginie). Wątek (≤ 8 wymian, 20 min bez wymiany = nowy) trwa po zamknięciu dymku; „‹ 2/3”
-// przegląda poprzednie wymiany. Po odpowiedzi: mowa → koniec mowy + 400 ms → nasłuch 6 s (FOLLOW) → mowa = kolejna
-// wiadomość; bezpieczniki pętli w `GlaukaLoopGuard`, halucynacje rozpoznawania w `WhisperNoise`.
-// Autopilot etap 1 (projekt §2, §4): klik w sowę od razu otwiera mikrofon i pole tekstowe (`tapOwl(listen:)`);
-// pierwszy znak z klawiatury w trakcie nagrania kasuje nagranie i przechodzi w pisanie (`typedWhileRecording`);
-// klik w inne okno w trakcie nagrania, rozpoznawania i myślenia nie zamyka rozmowy (zamyka Esc i ×); 3 s bez mowy =
-// „I can't hear you” z nazwą mikrofonu; przełącznik PL/EN (`inputLang`) idzie do nagrania.
-// 2.10.0 (§16.3): bez planu z personą Glauki, trybu celu, propozycji wysyłki i próśb o odczyt pliku — tryb celu
-// („Goal for Docs?”) to zwykła wiadomość sowy.
+// Rozmowa z sową w widgecie: klik w sowę albo w garb widgetu → pole (Enter wysyła, Esc zamyka) i fala (klik zaczyna
+// nagrywanie, drugi klik kończy i wysyła). Wiadomość pisana albo rozpoznana z mowy idzie do superagenta poleceniem
+// silnika (`.superagent` → `modularos app say`, WP-3.0 §7). Dymek: „Sent to your superagent.” z pigułką „Open”; zdanie
+// superagenta (`said` w `app.json`, to samo id) zastępuje je i jest czytane głosem tylko wtedy, gdy pytanie padło
+// głosem. Odmowa = zdanie w szarej linii, tekst wraca do pola (nic nie ginie). Wątek (≤ 8 wymian, 20 min bez wymiany =
+// nowy) trwa po zamknięciu dymku; „‹ 2/3” przegląda poprzednie wymiany. Po odpowiedzi: mowa → koniec mowy + 400 ms →
+// nasłuch 6 s (FOLLOW) → mowa = kolejna wiadomość; bezpieczniki pętli w `GlaukaLoopGuard`, halucynacje rozpoznawania
+// w `WhisperNoise`. Pierwszy znak z klawiatury w trakcie nagrania kasuje nagranie i przechodzi w pisanie; klik w inne
+// okno w trakcie nagrania, rozpoznawania i czekania nie zamyka rozmowy (zamyka Esc i ×); 3 s bez mowy = „I can't hear
+// you” z nazwą mikrofonu; przełącznik PL/EN (`inputLang`) idzie do nagrania.
 // Maszyna bez AppKit: wejścia (z zegarem ms) → stan + efekty do wykonania przez aplikację.
 import Foundation
 
@@ -27,7 +22,7 @@ public enum GlaukaCapsulePhase: String, Equatable, Sendable {
   case recording
   /// Nagranie skończone, czeka na tekst z rozpoznawania.
   case transcribing
-  /// Czeka na plan albo na ustawienie celu.
+  /// Czeka, aż silnik przyjmie wiadomość.
   case thinking
   /// Odpowiedź w dymku (kapsuła zostaje do dalszej rozmowy).
   case reply
@@ -39,10 +34,8 @@ public enum GlaukaCapsuleEffect: Equatable, Sendable {
   case startRecording
   case stopRecording
   case cancelRecording
-  /// Wiadomość do sesji dnia Superagenta (`from:"owl"`); `voice` = pytanie padło głosem.
+  /// Wiadomość do superagenta; `voice` = padła głosem.
   case superagent(text: String, voice: Bool)
-  /// Przerwij oczekiwanie na wynik wiadomości (odpowiedź z innym numerem jest pomijana).
-  case cancelPlan
   /// Pole tekstowe dostaje klawiaturę (panel staje się kluczowy).
   case focusText
   /// Klawiatura oddana (panel przestaje być kluczowy).
@@ -53,8 +46,8 @@ public enum GlaukaCapsuleEffect: Equatable, Sendable {
   case stopSpeaking
   /// Po końcu mowy + 400 ms otwórz nasłuch FOLLOW (aplikacja odmierza ogon i woła `followOpened`).
   case openFollowMic
-  /// Pigułka pod odpowiedzią (dziś tylko „Open” sesji dnia).
-  case runSuggestion(GlaukaSuggestion)
+  /// „Open” pod wiadomością: rozmowa superagenta.
+  case openSuperagent
 }
 
 /// Wątek rozmowy (§4): identyfikator `c_` + 12 hex, 8 wymian, 20 min bez wymiany = nowy wątek.
@@ -76,15 +69,20 @@ public enum GlaukaThread {
   }
 }
 
-/// Jedna wymiana wątku: wiadomość właściciela i pierwsza linia odpowiedzi Superagenta.
+/// Jedna wymiana wątku: wiadomość człowieka i zdanie superagenta.
 public struct GlaukaExchange: Equatable, Sendable {
   public var you: String
   /// Chwila odpowiedzi (ms).
   public var at: Double
-  /// „Sent to your Superagent.”, potem pierwsza linia odpowiedzi sesji.
+  /// „Sent to your superagent.”, potem jego zdanie.
   public var say: String?
   public var lang: String
-  public var suggestions: [GlaukaSuggestion] = []
+  /// Id wypowiedzi, na której zdanie czekamy; nil = nic nie wróci albo już wróciło.
+  public var sayId: String?
+  /// Padła głosem: zdanie superagenta też jest czytane.
+  public var voice = false
+  /// Pigułka „Open” (wiadomość poszła do działającej rozmowy).
+  public var opens = false
 
   public init(you: String, at: Double, say: String?, lang: String) {
     self.you = you
@@ -95,9 +93,6 @@ public struct GlaukaExchange: Equatable, Sendable {
 }
 
 public struct GlaukaConversation: Equatable, Sendable {
-  /// Linia odpowiedzi w dymku (≤ 600).
-  public static let maxReply = 600
-
   public private(set) var phase: GlaukaCapsulePhase = .closed
   public var draft = ""
   /// Wątek (§4).
@@ -109,12 +104,10 @@ public struct GlaukaConversation: Equatable, Sendable {
   public private(set) var thinkingSince: Double = 0
   /// Przeglądana wymiana (indeks w `exchanges`); nil = najnowsza.
   public private(set) var viewing: Int?
-  /// Akcja w trakcie (id pigułki).
-  public private(set) var busyProposal: String?
+  /// „Open” kliknięte: rozmowa się otwiera.
+  public private(set) var opening = false
   /// Jedna szara linia: błąd albo wynik akcji („Sent to Invoices.”).
   public private(set) var note: String?
-  /// Odliczanie po zgodzie słowem.
-  public private(set) var countdown: GlaukaCountdown?
   /// Głośnik w dymku: cisza do końca wątku.
   public private(set) var muted = false
   /// Bezpieczniki nasłuchu po odpowiedzi.
@@ -136,16 +129,6 @@ public struct GlaukaConversation: Equatable, Sendable {
   /// Numer pytania w drodze: rośnie przy każdym pytaniu i przy jego przerwaniu. Odpowiedź, która wraca z innym numerem,
   /// należy do przerwanego pytania i aplikacja ją pomija.
   public private(set) var ticket = 0
-  /// Chwila wysłania wiadomości do Superagenta, na której odpowiedź (koniec tury) czeka dymek; nil = nic nie czeka.
-  public private(set) var superagentSentAt: Double?
-  /// Ta wiadomość padła głosem (odpowiedź czytana tylko wtedy).
-  public private(set) var superagentVoice = false
-  /// Id pigułki „Open” pod wiadomością do Superagenta (aplikacja otwiera sesję dnia trasą `from:"menu"`).
-  public static let superagentOpenId = "superagent-open"
-  /// Pigułka „Open” (klik, nigdy zgoda słowem).
-  public static let superagentOpen = GlaukaSuggestion(id: superagentOpenId, kind: .open, agentName: AgentGuideSkill.agentName, label: SuperagentSessionCopy.open,
-                                                      run: .tap)
-
   public init(conversationId: String = GlaukaThread.newId(), inputLang: String = "en") {
     self.conversationId = GlaukaThread.isConversationId(conversationId) ? conversationId : GlaukaThread.newId()
     self.inputLang = GlaukaConversation.validLang(inputLang)
@@ -153,9 +136,6 @@ public struct GlaukaConversation: Equatable, Sendable {
 
   /// `pl` albo `en` (wszystko inne → `en`).
   public static func validLang(_ l: String) -> String { l.lowercased().hasPrefix("pl") ? "pl" : "en" }
-
-  /// Etykieta przełącznika w polu.
-  public var inputLangLabel: String { inputLang == "pl" ? "PL" : "EN" }
 
   /// Przełącznik PL/EN. W trakcie nagrania nowy język obowiązuje od następnego nagrania (bieżące trwa).
   public mutating func toggleLang() {
@@ -172,12 +152,6 @@ public struct GlaukaConversation: Equatable, Sendable {
   /// którą pokazuje odpowiedź z akcjami. Rozmowa w widżecie przewija je w jednym widoku.
   public var history: [GlaukaExchange] {
     phase == .thinking || pending != nil ? exchanges : Array(exchanges.dropLast())
-  }
-
-  /// Indeks pokazanej wymiany w `exchanges` (przeglądana albo najnowsza).
-  public var shownIndex: Int? {
-    if let v = viewing, exchanges.indices.contains(v) { return v }
-    return exchanges.isEmpty ? nil : exchanges.count - 1
   }
 
   /// Wymiana w dymku (przeglądana albo najnowsza).
@@ -200,16 +174,13 @@ public struct GlaukaConversation: Equatable, Sendable {
   public var you: String? { pending ?? (phase == .thinking ? nil : shown?.you) }
   /// Odpowiedź w dymku.
   public var reply: String? { phase == .thinking ? nil : shown?.say }
-  /// Pigułki najnowszej wymiany (przeglądanie starszej = bez akcji).
-  public var suggestions: [GlaukaSuggestion] {
-    guard phase != .thinking, !browsing else { return [] }
-    return exchanges.last?.suggestions ?? []
-  }
+  /// „Open” pod najnowszą wymianą (przeglądanie starszej = bez akcji).
+  public var canOpen: Bool { phase != .thinking && !browsing && exchanges.last?.opens == true }
   /// Język rozmowy (ostatniej odpowiedzi).
   public var lang: String { exchanges.last?.lang ?? "en" }
 
   /// Podpowiedź w polu / nagłówek kapsuły.
-  public var prompt: String { "Ask Glauka" }
+  public var prompt: String { "Ask your superagent" }
 
   // MARK: otwieranie
 
@@ -271,7 +242,6 @@ public struct GlaukaConversation: Equatable, Sendable {
   public mutating func newChat(id: String = GlaukaThread.newId()) -> [GlaukaCapsuleEffect] {
     var fx: [GlaukaCapsuleEffect] = []
     if holdsMic { fx.append(.cancelRecording) }
-    if phase == .thinking { fx.append(.cancelPlan) }
     fx.append(.stopSpeaking)
     let open = phase != .closed
     let next = ticket + 1
@@ -310,7 +280,6 @@ public struct GlaukaConversation: Equatable, Sendable {
       autoTake = false
       note = nil
       hearWarning = nil
-      countdown = nil
       return (wasTyping ? [.releaseText] : []) + [.stopSpeaking, .startRecording]
     case .follow:
       // Klik w trakcie nasłuchu: to samo nagranie trwa jako zwykłe (koniec drugim klikiem albo ciszą).
@@ -327,7 +296,7 @@ public struct GlaukaConversation: Equatable, Sendable {
   }
 
   /// Klik w okno widgetu (skorupa, garb) przy otwartej rozmowie NIE zamyka jej (§9, P0 klik-stop): garb sam prowadzi
-  /// nagranie. Klik gdzie indziej poza sową i dymkiem — zamyka (jak Esc), chyba że trwa odliczanie zgody.
+  /// nagranie. Klik gdzie indziej poza sową i dymkiem — zamyka (jak Esc).
   /// Autopilot etap 1 (projekt §4 w. 3): w trakcie nagrania, nasłuchu, rozpoznawania i myślenia klik w inne okno
   /// nie zamyka rozmowy — zamyka Esc i ×.
   public mutating func outsideClick(inWidget: Bool) -> [GlaukaCapsuleEffect] {
@@ -350,7 +319,7 @@ public struct GlaukaConversation: Equatable, Sendable {
     micOffByTyping = false
     loop.touched()
     askedByVoice = false
-    return [.releaseText] + utterance(text, now: now)
+    return [.releaseText] + send(text, now: now)
   }
 
   /// Tekst z rozpoznawania mowy (po drugim kliku fali, ciszy albo z FOLLOW).
@@ -365,7 +334,7 @@ public struct GlaukaConversation: Equatable, Sendable {
         phase = exchanges.isEmpty ? .choose : .reply
         return []
       }
-      if GlaukaConfirm.classify(t) == .none { loop.autoQuestion() }
+      loop.autoQuestion()
     }
     guard !t.isEmpty else {
       phase = exchanges.isEmpty ? .choose : .reply
@@ -374,7 +343,7 @@ public struct GlaukaConversation: Equatable, Sendable {
     }
     askedByVoice = true
     hearWarning = nil
-    return utterance(t, now: now)
+    return send(t, now: now)
   }
 
   /// Nagranie się nie udało (brak zgody, brak mowy, błąd silnika): jedno zdanie, kapsuła zostaje. Z FOLLOW — cicho.
@@ -387,37 +356,12 @@ public struct GlaukaConversation: Equatable, Sendable {
     if quiet { loop.emptyWindow() } else { note = sentence }
   }
 
-  /// Wypowiedź właściciela: zgoda / odmowa dla jedynej sugestii `confirm` albo nowa wiadomość do Glauki.
-  private mutating func utterance(_ text: String, now: Double) -> [GlaukaCapsuleEffect] {
-    if !browsing, let last = exchanges.last,
-       let target = GlaukaConfirm.target(last.suggestions, answeredAt: last.at, now: now) {
-      switch GlaukaConfirm.classify(text) {
-      case .confirm:
-        guard busyProposal == nil else { break }
-        let label = target.confirmText ?? (lang == "pl" ? "Wykonuję" : "Doing it")
-        countdown = GlaukaCountdown(suggestionId: target.id, text: label, endsAt: now + GlaukaConfirm.countdownMs)
-        note = nil
-        phase = .reply
-        return [.stopSpeaking]
-      case .deny:
-        exchanges[exchanges.count - 1].suggestions.removeAll { $0.run == .confirm }
-        note = lang == "pl" ? "Dobrze, nic nie wysyłam." : "Okay, nothing sent."
-        phase = .reply
-        return [.stopSpeaking]
-      case .none:
-        break
-      }
-    }
-    return send(text, now: now)
-  }
-
   private mutating func send(_ text: String, now: Double) -> [GlaukaCapsuleEffect] {
     expireIfStale(now: now)
     ticket += 1
     pending = text
     thinkingSince = now
     note = nil
-    countdown = nil
     viewing = nil
     phase = .thinking
     return [.superagent(text: text, voice: askedByVoice)]
@@ -427,82 +371,56 @@ public struct GlaukaConversation: Equatable, Sendable {
     guard !exchanges.isEmpty, now > 0, lastAt > 0, now - lastAt > GlaukaThread.ttlMs else { return }
     conversationId = GlaukaThread.newId()
     exchanges = []
-    superagentSentAt = nil
     viewing = nil
     muted = false
   }
 
   // MARK: odpowiedzi
 
-  /// Wiadomość przyjęta przez trasę sesji: wymiana z „Sent to your Superagent.” i pigułką „Open”; dymek czeka na koniec
-  /// tury (`superagentReply`).
-  @discardableResult
-  public mutating func superagentSent(_ r: SuperagentSessionReply, now: Double = 0) -> [GlaukaCapsuleEffect] {
-    guard phase == .thinking else { return [] }
+  /// Los wiadomości: przyjęta (do działającej albo nowej rozmowy) = wymiana z jednym zdaniem; odmowa = zdanie w szarej
+  /// linii, a pytanie wraca do pola (chyba że stoi w nim już nowy tekst). Pole NIE przejmuje wtedy klawiatury: człowiek
+  /// może już pisać gdzie indziej. Ponowienie to klik w pole i `↵`.
+  public mutating func superagent(_ r: SuperagentSay, now: Double = 0) {
+    guard phase == .thinking else { return }
     let you = pending ?? ""
     pending = nil
-    var ex = GlaukaExchange(you: you, at: now, say: SuperagentSessionCopy.sent + ".",
-                            lang: SpeechLanguage.detect(you, fallback: inputLang))
-    ex.suggestions = [GlaukaConversation.superagentOpen]
+    note = nil
+    if case let .refused(sentence) = r {
+      if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft = you }
+      note = sentence
+      phase = .typing
+      return
+    }
+    var ex = GlaukaExchange(you: you, at: now, say: r.sentence, lang: SpeechLanguage.detect(you, fallback: inputLang))
+    if case let .running(id) = r { ex.sayId = id; ex.opens = true }
+    ex.voice = askedByVoice
     exchanges.append(ex)
     if exchanges.count > GlaukaThread.maxExchanges { exchanges.removeFirst(exchanges.count - GlaukaThread.maxExchanges) }
-    superagentSentAt = now
-    superagentVoice = askedByVoice
     lastAt = now
     viewing = nil
-    note = nil
     phase = .reply
-    return []
   }
 
-  /// WP-SUPERAGENT-CC §16.2: pytanie do doradcy (`from:"advisor"`, „Ask an advisor ›” w menu sowy) — ta sama wymiana
-  /// co rozmowa z sową: „Thinking”, potem `superagentSent`/`superagentFailed` pod zwróconym numerem. Bez opinii,
-  /// bez karty doradcy. Zamknięta rozmowa otwiera się, żeby wynik miał gdzie stanąć.
-  public mutating func advisorSending(_ text: String, now: Double = 0) -> Int {
-    expireIfStale(now: now)
-    ticket += 1
-    pending = text
-    thinkingSince = now
-    note = nil
-    countdown = nil
-    viewing = nil
-    phase = .thinking
+  /// Look: ta sama wymiana co wiadomość z pola, bez treści człowieka. Numer dla `superagent`.
+  public mutating func lookSending(now: Double = 0) -> Int {
+    askedByVoice = false
+    _ = send("", now: now)
     return ticket
   }
 
-  /// Trasa sesji odmówiła (zajęta, czeka na człowieka, tryb bez pytania, brak Claude Code, limit): zdanie w szarej
-  /// linii, tekst wraca do pola, nic nie zostało wpisane.
-  @discardableResult
-  public mutating func superagentFailed(_ sentence: String) -> [GlaukaCapsuleEffect] { planFailed(sentence) }
+  /// Jakieś zdanie superagenta jeszcze nie wróciło.
+  public var awaitsSaid: Bool { exchanges.contains { $0.sayId != nil } }
 
-  /// Migawka sesji dnia: odpowiedź nowsza niż wysłana wiadomość zastępuje „Sent to your Superagent.” pierwszą linią
-  /// (≤ 200 znaków, już maskowaną przez usługę). Głos tylko przy pytaniu głosem i bez wyciszenia.
-  @discardableResult
-  public mutating func superagentReply(_ v: SuperagentSessionView?, now: Double = 0) -> [GlaukaCapsuleEffect] {
-    guard let sent = superagentSentAt, let v, let at = v.lastReplyAt, at > sent,
-          let line = v.lastReply?.trimmingCharacters(in: .whitespacesAndNewlines), !line.isEmpty else { return [] }
-    superagentSentAt = nil
-    guard let i = exchanges.lastIndex(where: { $0.suggestions.contains { $0.id == GlaukaConversation.superagentOpenId } })
-    else { return [] }
-    let text = GlaukaConversation.clip(line)
-    exchanges[i].say = text
-    exchanges[i].lang = SpeechLanguage.detect(text, fallback: exchanges[i].lang)
+  /// Zdanie superagenta zastępuje „Sent to your superagent.” przy swojej wiadomości (raz). Głos tylko przy pytaniu
+  /// głosem i bez wyciszenia.
+  public mutating func said(_ s: EngineState.Said?, now: Double = 0) -> [GlaukaCapsuleEffect] {
+    guard let s, let i = exchanges.firstIndex(where: { $0.sayId == s.id }) else { return [] }
+    exchanges[i].sayId = nil
+    exchanges[i].say = s.text
+    exchanges[i].lang = SpeechLanguage.detect(s.text, fallback: exchanges[i].lang)
     lastAt = max(lastAt, now)
-    guard superagentVoice, !muted, phase != .closed else { return [] }
-    return [.speak(text: text, lang: exchanges[i].lang)]
-  }
-
-  /// Wiadomość nie przeszła: zdanie w szarej linii, a pytanie wraca do pola (chyba że w polu stoi już nowy tekst).
-  /// Pole NIE przejmuje klawiatury: odpowiedź przychodzi z opóźnieniem, a właściciel może już pisać gdzie indziej
-  /// (klawisze nie mogą trafić do Glauki bez jego gestu). Ponowienie: klik w pole albo ✎ i `↵`, bez przepisywania.
-  @discardableResult
-  public mutating func planFailed(_ sentence: String) -> [GlaukaCapsuleEffect] {
-    guard phase == .thinking else { return [] }
-    if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let p = pending { draft = p }
-    pending = nil
-    note = sentence
-    phase = .typing
-    return []
+    guard exchanges[i].voice, !muted, phase != .closed else { return [] }
+    return [.speak(text: s.text, lang: exchanges[i].lang)]
   }
 
   /// „esc stop” w trakcie myślenia: czekanie przerwane (odpowiedź trasy zostanie pominięta), prośba wraca do pola,
@@ -512,13 +430,13 @@ public struct GlaukaConversation: Equatable, Sendable {
     ticket += 1
     if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let p = pending { draft = p }
     pending = nil
-    note = lang == "pl" ? "Przerwane. Nic nie wysłano." : "Stopped. Nothing was sent."
+    note = lang == "pl" ? "Przerwane. Superagent mógł już to dostać." : "Stopped. Your superagent may already have it."
     phase = .typing
     loop.touched()
-    return [.cancelPlan]
+    return []
   }
 
-  /// Linia czekania: „Thinking…”, a po 8 s z sekundami („Thinking… 23 s”) — widać, że Glauka nadal pracuje.
+  /// Linia czekania: „Thinking…”, a po 8 s z sekundami („Thinking… 23 s”) — widać, że wysyłka trwa.
   public func thinkingLine(now: Double) -> String {
     guard phase == .thinking, thinkingSince > 0, now - thinkingSince >= 8_000 else { return "Thinking…" }
     return "Thinking… \(Int((now - thinkingSince) / 1000)) s"
@@ -526,17 +444,15 @@ public struct GlaukaConversation: Equatable, Sendable {
 
   // MARK: mowa i nasłuch
 
-  /// Mowa odpowiedzi skończyła się sama (nie przerwana): FOLLOW, gdy wolno (`keepListening`, bezpieczniki, nic nie
-  /// czeka na zgodę ani odliczanie). Aplikacja odmierza 400 ms ogona i woła `followOpened`.
+  /// Mowa odpowiedzi skończyła się sama (nie przerwana): FOLLOW, gdy wolno (`keepListening`, bezpieczniki). Aplikacja odmierza 400 ms ogona i woła `followOpened`.
   public mutating func speechFinished(keepListening: Bool) -> [GlaukaCapsuleEffect] {
-    guard phase == .reply, keepListening, loop.allowsFollow, countdown == nil, busyProposal == nil,
-          !browsing else { return [] }
+    guard phase == .reply, keepListening, loop.allowsFollow, !opening, !browsing else { return [] }
     return [.openFollowMic]
   }
 
   /// Ogon minął: mikrofon się otwiera (nagranie z `auto`). false = stan się zmienił, nie otwierać.
   public mutating func followOpened() -> Bool {
-    guard phase == .reply, loop.allowsFollow, countdown == nil else { return false }
+    guard phase == .reply, loop.allowsFollow else { return false }
     phase = .follow
     autoTake = true
     return true
@@ -592,41 +508,19 @@ public struct GlaukaConversation: Equatable, Sendable {
 
   // MARK: akcje
 
-  /// Klik w pigułkę: klik = wykonanie; `ask` = pytanie jako kolejna wiadomość.
-  public mutating func tapSuggestion(_ id: String, now: Double = 0) -> [GlaukaCapsuleEffect] {
+  /// Klik w „Open”.
+  public mutating func tapOpen() -> [GlaukaCapsuleEffect] {
     loop.touched()
-    guard busyProposal == nil, let s = suggestions.first(where: { $0.id == id }) else { return [] }
-    countdown = nil
-    if s.kind == .ask, let t = s.text {
-      askedByVoice = false
-      return send(t, now: now)
-    }
-    busyProposal = id
+    guard !opening, canOpen else { return [] }
+    opening = true
     note = nil
-    return [.stopSpeaking, .runSuggestion(s)]
+    return [.stopSpeaking, .openSuperagent]
   }
 
-  /// Takt zegara: koniec odliczania = wykonanie sugestii.
-  public mutating func tick(now: Double) -> [GlaukaCapsuleEffect] {
-    guard let c = countdown, now >= c.endsAt else { return [] }
-    countdown = nil
-    guard busyProposal == nil, let s = suggestions.first(where: { $0.id == c.suggestionId }) else { return [] }
-    busyProposal = s.id
-    return [.runSuggestion(s)]
-  }
-
-  /// „Cancel” odliczania.
-  public mutating func cancelCountdown() {
-    guard countdown != nil else { return }
-    countdown = nil
-    loop.touched()
-  }
-
-  /// Wynik pigułki: zdanie w szarej linii (pusty = bez zdania).
-  public mutating func suggestionDone(_ id: String, ok: Bool, sentence: String?) {
-    guard busyProposal == id else { return }
-    busyProposal = nil
-    if let t = sentence, !t.isEmpty { note = t }
+  /// Wynik „Open”: zdanie w szarej linii (nil = otwarte).
+  public mutating func opened(_ sentence: String?) {
+    opening = false
+    note = sentence
   }
 
   /// Esc, „×”, klik poza albo drugi klik w sowę. Wątek zostaje (20 min), dymek znika. Pole z kursorem (pisanie
@@ -640,10 +534,8 @@ public struct GlaukaConversation: Equatable, Sendable {
     if phase == .thinking {
       pending = nil
       ticket += 1
-      fx.append(.cancelPlan)
     }
     phase = .closed
-    countdown = nil
     note = nil
     viewing = nil
     autoTake = false
@@ -651,21 +543,15 @@ public struct GlaukaConversation: Equatable, Sendable {
     draft = ""
     return fx
   }
-
-  static func clip(_ s: String) -> String {
-    let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard t.count > maxReply else { return t }
-    return String(t.prefix(maxReply - 1)) + "…"
-  }
 }
 
-/// Kiedy dymek rozmowy gaśnie sam (§9): nigdy, dopóki trwa mowa, nasłuch, nagranie, myślenie albo odliczanie; poza
+/// Kiedy dymek rozmowy gaśnie sam (§9): nigdy, dopóki trwa mowa, nasłuch, nagranie, czekanie; poza
 /// tym po 2 min bez kursora nad dymkiem.
 public enum GlaukaBubbleLife {
   public static let idleMs: Double = 120_000
 
   public static func shouldClose(_ c: GlaukaConversation, speaking: Bool, lastHoverAt: Double, now: Double) -> Bool {
-    guard c.isOpen, !speaking, c.countdown == nil, c.busyProposal == nil else { return false }
+    guard c.isOpen, !speaking, !c.opening else { return false }
     switch c.phase {
     case .recording, .transcribing, .thinking, .follow, .typing: return false
     default: return now - lastHoverAt >= idleMs

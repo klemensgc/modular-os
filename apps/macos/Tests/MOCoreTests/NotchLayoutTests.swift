@@ -20,7 +20,7 @@ struct NotchLayoutTests {
     #expect(l.agents == .both && l.order == .newest && l.quiet == .fold && l.plus == .superagent && l.plusEngine == .claude)
     #expect(l.row == NotchLayout.Row(logo: true, project: true, task: true, status: false, age: true, question: true))
     let st = NotchLayoutStore(storage: Defaults().d)
-    #expect(st.value == .default && !st.onboarded)
+    #expect(st.value == .default)
     // Brak klucza = domyślne; magazyn bez `UserDefaults` też.
     #expect(NotchLayoutStore(storage: nil).value == .default)
   }
@@ -58,9 +58,8 @@ struct NotchLayoutTests {
     let want = NotchLayout(agents: .codex, order: .needs, quiet: .keep, plus: .project, plusEngine: .codex,
                            row: NotchLayout.Row(logo: false, project: true, task: false, status: true, age: false, question: false))
     a.set(want)
-    a.setOnboarded()
     let b = NotchLayoutStore(storage: fx.d)
-    #expect(b.value == want && b.onboarded)
+    #expect(b.value == want)
     // JSON v1 z kluczem wersji.
     let raw = fx.d.string(forKey: NotchLayoutStore.layoutKey) ?? ""
     #expect(raw.contains("\"v\":1") && raw.contains("\"agents\":\"codex\"") && raw.contains("\"plusEngine\":\"codex\""))
@@ -69,7 +68,6 @@ struct NotchLayoutTests {
   @Test func obserwatorTylkoPrzyZmianieIResetBezVisibleInTheNotch() {
     let fx = Defaults()
     fx.d.set(["peer_0000000000000011"], forKey: NotchVisibilityStore.macsKey)
-    fx.d.set(true, forKey: NotchVisibilityStore.peopleKey)
     let st = NotchLayoutStore(storage: fx.d)
     var calls = 0
     let id = st.observe { calls += 1 }
@@ -84,7 +82,7 @@ struct NotchLayoutTests {
     #expect(calls == 2)
     // Klucze „Visible in the notch” nietknięte (ta sama domena, NotchVisibilityStore czyta je jak dotąd).
     let v = NotchVisibilityStore(storage: fx.d).value
-    #expect(v.hiddenMacs == ["peer_0000000000000011"] && v.peopleHidden)
+    #expect(v.hiddenMacs == ["peer_0000000000000011"])
   }
 
   @Test func filtrSilnikaWUstawieniach() {

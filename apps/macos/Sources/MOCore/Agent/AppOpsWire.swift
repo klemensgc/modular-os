@@ -126,10 +126,6 @@ public enum AppOpsCause: String, Equatable, Sendable, CaseIterable, Codable {
   case noReading = "no-reading"
   /// Minął termin wywołania; zastosowane pozycje wróciły.
   case deadline = "deadline"
-  /// `multiplayer.join`: w schowku nie było linku, którego da się użyć (pusty, zły, wygasły, zużyty); nic nie wyszło.
-  case noLink = "no-link"
-  /// Multiplayer nie jest gotowy na tym Macu (Tailscale, usługa nie słucha, przełącznik nie wszedł); nic nie wyszło.
-  case notReady = "not-ready"
 }
 
 extension AppOpsWire {

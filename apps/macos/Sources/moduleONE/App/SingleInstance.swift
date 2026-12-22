@@ -18,8 +18,6 @@ enum SingleInstance {
 
   private static var fd: Int32 = -1
 
-  static var isHeld: Bool { fd >= 0 }
-
   static func acquire(path: String = AppConfig.paths.appLock) -> Outcome {
     if fd >= 0 { return .acquired }
     let dir = (path as NSString).deletingLastPathComponent

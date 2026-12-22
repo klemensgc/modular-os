@@ -21,12 +21,9 @@ const LITERAL = /(?<!System )\bSettings(?:…)? ?[›>] ?(?=[A-Za-z“"(])(?!"\s
 
 /** Literały spoza paczki (pliki bez zmian w tej paczce), do poprawy osobno: plik → fragment linii i powód. */
 const KNOWN: ReadonlyArray<{ file: string; text: string; why: string }> = [
-  { file: "apps/macos/Sources/MOCore/Agent/AgentCopy.swift", text: "Download it in Settings › Plugins › Voice", why: "TESTING.md cytuje to zdanie dosłownie (docs.test.ts), droga jest prawdziwa" },
-  { file: "apps/macos/Sources/MOCore/Setup/SetupCopy.swift", text: "turned off in Settings › About", why: "zgoda w Get started, prawdziwa strona; plik poza paczką" },
-  { file: "apps/macos/Sources/MOCore/Telemetry/TelemetryAbout.swift", text: "\"Settings › About\"", why: "przycisk informacji o raportach, prawdziwa strona; plik poza paczką" },
-  { file: "apps/macos/Sources/MOCore/Hub/HubCopy.swift", text: "off in Settings › Plugins", why: "Get started, prawdziwa strona; plik poza paczką" },
-  { file: "apps/macos/Sources/MOCore/Onboarding/ConnectFlow.swift", text: "in Settings › Agents.", why: "trzy zdania kroku Connect, prawdziwa strona; plik poza paczką" },
+  { file: "apps/macos/Sources/MOCore/Agent/AgentCopy.swift", text: "Download it in Settings › Plugins › Voice", why: "prawdziwa strona; plik poza paczką" },
   { file: "apps/macos/Sources/MOCore/Updates/GitUpdate.swift", text: "Settings › Community plugins", why: "ustawienia Obsidiana, nie modularOS" },
+  { file: "apps/macos/Sources/MOCore/App/StatusMenuLayout.swift", text: "Opens Settings › Agents.", why: "wiersz menu paska, prawdziwa strona; plik poza paczką" },
   { file: "core/packages/daemon/src/telemetry-cli.ts", text: "(Settings › About)", why: "pomoc polecenia raportów, prawdziwa strona; plik poza paczką" },
   { file: "core/packages/daemon/src/core/agent-routes.ts", text: "Settings… > Agents > \\\"Let agents change modularOS\\\"", why: "zdanie odmowy usługi; polecenie drukuje własne (messages.ts); plik poza paczką" },
   { file: "core/packages/daemon/src/core/agent-routes.ts", text: "Settings… > Notch.", why: "zdanie odmowy usługi; polecenie drukuje własne (messages.ts); plik poza paczką" },

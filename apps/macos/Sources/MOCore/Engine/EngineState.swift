@@ -1,0 +1,223 @@
+// Stan silnika z `app.json` (WP-3.0 §2): jedyny plik, który aplikacja czyta od silnika. Tu czysta logika: dekoder
+// i reguła świeżości. Tekst od innych osób to zawsze dane: jedna linia, bez znaków sterujących. Nieznane pola, rodzaje
+// i stany są pomijane. Plik na dysku obserwuje `EngineWatch`, wiersze przy wcięciu liczy `EngineRows`.
+import Foundation
+
+public struct EngineState: Equatable, Sendable {
+  public struct Person: Equatable, Sendable {
+    public var slug: String
+    public var name: String
+    public var device: String?
+
+    /// „Ann Lee · Ann's MacBook”: kto i na którym Macu.
+    public var full: String { device.map { "\(name) · \($0)" } ?? name }
+
+    /// „Ann” z „Ann Lee”.
+    public var first: String { name.split(separator: " ").first.map(String.init) ?? name }
+  }
+
+  /// Pytanie, odpowiedź albo plik: czekające na człowieka (`waiting`) albo wysłane przez niego (`sent`).
+  public struct Item: Equatable, Sendable, Identifiable {
+    public enum Kind: String, Sendable { case question, answer, file }
+    public enum Stage: String, Sendable {
+      case waiting, later, opened, approved, delivered, answered, closed, undelivered, withdrawn
+    }
+    /// Dlaczego rzecz jeszcze nie doszła (`hold`).
+    public enum Hold: String, Sendable { case offline, silent, accept, busy, own = "self" }
+    public var id: String
+    public var kind: Kind
+    public var person: Person
+    public var text: String
+    public var at: Date?
+    public var stage: Stage
+    public var canResend = false
+    /// Odpowiedź wysłana bez czytania (zaufana osoba).
+    public var auto = false
+    /// Odpowiedź (albo to, że pytanie zamknięto) już stoi w rozmowie, która pytała.
+    public var told = false
+    /// Tylko przy `approved` i `undelivered`; nil = nie wiadomo (także wartość, której aplikacja nie zna).
+    public var hold: Hold?
+    /// Powód wycofania jednym zdaniem silnika, bez kropki na końcu; tylko przy `withdrawn`.
+    public var note: String?
+    /// Tamta osoba skończyła z pytaniem: odpowiedziała albo zamknęła je bez odpowiedzi.
+    public var settled: Bool { stage == .answered || stage == .closed }
+  }
+
+  /// Osoba, która wróciła do sieci, i rzeczy, których wcześniej nie dostała.
+  public struct Back: Equatable, Sendable {
+    public var person: Person
+    public var ids: [String]
+  }
+
+  public struct Superagent: Equatable, Sendable {
+    public var open = false
+    public var client: String?
+    public var session: String?
+  }
+
+  public struct Said: Equatable, Sendable {
+    public var id: String
+    public var text: String
+    public var at: Date?
+  }
+
+  public struct Update: Equatable, Sendable {
+    public var version: String
+    public var state: String
+  }
+
+  public var engine: String
+  public var at: Date
+  /// `ok` · `no-tailscale` · `signed-out`.
+  public var network: String
+  /// `alert` · `banner` · `none`; nil = brak helpera albo zgody.
+  public var alertStyle: String?
+  public var superagent = Superagent()
+  public var waiting: [Item] = []
+  public var sent: [Item] = []
+  public var back: [Back] = []
+  /// Identyfikatory („ann-lee”); dla człowieka `trustedNames`.
+  public var trusted: [String] = []
+  public var said: Said?
+  public var people = 0
+  public var nodes = 0
+  public var update: Update?
+
+  /// Nazwa zaufanej osoby z rzeczy, które silnik właśnie o niej mówi, a bez nich z identyfikatora: „ann-lee” → „Ann Lee”.
+  public var trustedNames: [String] {
+    let known = (waiting + sent).map(\.person) + back.map(\.person)
+    return trusted.map { slug in
+      known.first { $0.slug == slug }?.name ?? slug.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
+    }
+  }
+
+  public static let version = 1
+
+  public enum Decoded: Equatable, Sendable {
+    case state(EngineState)
+    /// `v` nowsze niż zna aplikacja.
+    case newer
+  }
+
+  /// nil = to nie jest plik silnika.
+  public static func decode(_ data: Data) -> Decoded? {
+    guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let v = o["v"] as? Int else { return nil }
+    if v > version { return .newer }
+    guard v == version, let engine = line(o["engine"], 32), let at = date(o["at"]) else { return nil }
+    var s = EngineState(engine: engine, at: at, network: line(o["network"], 32) ?? "ok")
+    s.alertStyle = line(o["alertStyle"], 16)
+    if let a = o["superagent"] as? [String: Any] {
+      s.superagent = Superagent(open: a["open"] as? Bool ?? false, client: line(a["client"], 16), session: line(a["session"], 80))
+    }
+    s.waiting = items(o["waiting"], who: "from", stages: [.waiting, .later, .opened])
+    s.sent = items(o["sent"], who: "to", stages: [.approved, .delivered, .opened, .answered, .closed, .undelivered, .withdrawn])
+    s.back = (o["back"] as? [[String: Any]] ?? []).compactMap { b in
+      let ids = (b["ids"] as? [String] ?? []).filter(safeId)
+      guard let p = person(b), !ids.isEmpty else { return nil }
+      return Back(person: p, ids: ids)
+    }
+    s.trusted = (o["trusted"] as? [Any] ?? []).compactMap { line($0, 80) }
+    if let t = o["said"] as? [String: Any], let id = t["id"] as? String, let text = line(t["text"], textMax) {
+      s.said = Said(id: id, text: text, at: date(t["at"]))
+    }
+    s.people = o["people"] as? Int ?? 0
+    s.nodes = (o["base"] as? [String: Any])?["nodes"] as? Int ?? 0
+    if let u = o["update"] as? [String: Any], let version = line(u["version"], 32), let state = line(u["state"], 16) {
+      s.update = Update(version: version, state: state)
+    }
+    return .state(s)
+  }
+
+  static let textMax = 200
+
+  /// Identyfikator trafia do polecenia silnika jako argument, więc nigdy nie zaczyna się od `-`.
+  public static func safeId(_ s: String) -> Bool { s.range(of: "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", options: .regularExpression) != nil }
+
+  private static func items(_ raw: Any?, who: String, stages: Set<Item.Stage>) -> [Item] {
+    (raw as? [[String: Any]] ?? []).compactMap { o in
+      guard let id = o["id"] as? String, safeId(id), let kind = (o["kind"] as? String).flatMap(Item.Kind.init),
+            let stage = (o["state"] as? String).flatMap(Item.Stage.init), stages.contains(stage),
+            let p = (o[who] as? [String: Any]).flatMap(person) else { return nil }
+      var i = Item(id: id, kind: kind, person: p, text: line(o["text"], textMax) ?? "", at: date(o["at"]), stage: stage,
+                   canResend: o["canResend"] as? Bool ?? false, auto: o["auto"] as? Bool ?? false, told: o["told"] as? Bool ?? false)
+      if stage == .approved || stage == .undelivered { i.hold = (o["hold"] as? String).flatMap(Item.Hold.init) }
+      if stage == .withdrawn, let n = line(o["note"], textMax) { i.note = n.hasSuffix(".") ? String(n.dropLast()) : n }
+      return i
+    }
+  }
+
+  private static func person(_ o: [String: Any]) -> Person? {
+    guard let slug = line(o["slug"], 80), let name = line(o["name"], 40) else { return nil }
+    return Person(slug: slug, name: name, device: line(o["device"], 60))
+  }
+
+  /// Jedna linia tekstu do `max` znaków; nil = brak albo pusty.
+  private static func line(_ raw: Any?, _ max: Int) -> String? {
+    guard let s = raw as? String else { return nil }
+    let c = MultiplayerPane.clean(s).trimmingCharacters(in: .whitespaces)
+    return c.isEmpty ? nil : (c.count <= max ? c : String(c.prefix(max - 1)) + "…")
+  }
+
+  private static func date(_ raw: Any?) -> Date? {
+    guard let s = raw as? String else { return nil }
+    return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(s)) ?? (try? Date.ISO8601FormatStyle().parse(s))
+  }
+}
+
+public enum EngineStatus: Equatable, Sendable {
+  /// Brak katalogu, pliku albo zły JSON: silnika nie ma.
+  case absent
+  /// Plik jest stary, a to dopiero pierwszy taki odczyt: silnik mógł jeszcze nie ruszyć.
+  case checking
+  case running(EngineState)
+  /// Silnik jest, ale nie działa.
+  case stopped
+  /// Silnik nowszy niż aplikacja: „Update the app”.
+  case newer
+}
+
+/// Kolejne odczyty pliku → stan silnika. `at` starsze niż 90 s w dwóch odczytach odległych o ≥ 30 s = nie działa;
+/// jeden taki odczyt to za mało, bo świeżo wybudzony Mac ma przez chwilę stary plik.
+public struct EngineReader: Sendable {
+  public static let staleAfter: TimeInterval = 90
+  public static let confirmAfter: TimeInterval = 30
+
+  public private(set) var status = EngineStatus.absent
+  private var staleSince: Date?
+
+  public init() {}
+
+  @discardableResult
+  public mutating func read(_ data: Data?, now: Date) -> EngineStatus {
+    switch data.flatMap(EngineState.decode) {
+    case nil:
+      staleSince = nil
+      status = .absent
+    case .newer?:
+      staleSince = nil
+      status = .newer
+    case let .state(s)? where Self.fresh(s, now: now):
+      staleSince = nil
+      status = .running(s)
+    case let .state(s)?:
+      let since = staleSince ?? now
+      staleSince = since
+      if abs(now.timeIntervalSince(since)) >= Self.confirmAfter {
+        status = .stopped
+      } else if case .running = status {
+        status = .running(s)
+      } else if status != .stopped {
+        status = .checking
+      }
+    }
+    return status
+  }
+
+  public var state: EngineState? { if case let .running(s) = status { return s }; return nil }
+
+  /// Polecenia silnika wolno wołać tylko przy świeżym pliku.
+  public func callable(now: Date) -> Bool { state.map { Self.fresh($0, now: now) } ?? false }
+
+  /// Data z przyszłości (przestawiony zegar) też nie jest świeża, bo inaczej nigdy by się nie zestarzała.
+  static func fresh(_ s: EngineState, now: Date) -> Bool { abs(now.timeIntervalSince(s.at)) <= staleAfter }
+}

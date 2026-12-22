@@ -1,4 +1,4 @@
-// `modularos do ACTION` przez prawdziwą trasę usługi: polecenie (run z main.ts) → atrapa odnajdywania (lock w katalogu
+// `modularos-app do ACTION` przez prawdziwą trasę usługi: polecenie (run z main.ts) → atrapa odnajdywania (lock w katalogu
 // tymczasowym, `/api/health`) → prawdziwy serwer tablicy z trasami `/api/agent/*` (parseDo / parseAgentChange) →
 // atrapa aplikacji. Postać wysyłana przez polecenie (`{key: ACTION, value: DO_VALUE}`) musi przejść walidację usługi
 // i dojść do aplikacji jako jedna ramka `app.do`. Porty losowe na 127.0.0.1, nigdy 47823-47825.

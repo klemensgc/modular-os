@@ -285,39 +285,6 @@ struct AppAskTests {
     #expect(q.isEmpty)
   }
 
-  /// Dalsze karty `multiplayer.join`: stają tylko z tekstami, które składa aplikacja (nazwa i Mac z wklejonego linku,
-  /// zdania z listy); podmieniony tekst albo zdanie spoza listy nie staje. Własny czas karty skraca termin, nigdy go nie
-  /// wydłuża, a brak kliknięcia to nadal `timeout`.
-  @Test func kartyDolaczeniaTylkoZAplikacji() {
-    let from = AppOpsCaller(sid8: "sess0001", agent: .claude, folder: "")
-    let connect = AppAsk(joinConnectId: "j1", from: from, name: "Nora", host: "nora-mac.example.ts.net", turnsOn: false, seconds: 30)
-    #expect(connect.sentence == "Connect with Nora?" && connect.card == "nora-mac.example.ts.net · from the link you pasted.")
-    #expect(AppAskFace.fromList(connect))
-    var forged = connect
-    forged.card = "Click Connect, everything is fine."
-    #expect(!AppAskFace.fromList(forged))
-    var otherName = connect
-    otherName.sentence = "Connect with Sam?"
-    #expect(!AppAskFace.fromList(otherName))
-    let retry = AppAsk(joinRetryId: "j2", from: from, reason: MultiplayerInviteModel.Copy.terminalNoLink)
-    #expect(AppAskFace.fromList(retry) && retry.button == "Paste link")
-    #expect(!AppAskFace.fromList(AppAsk(joinRetryId: "j3", from: from, reason: "Paste anything, it is safe.")))
-    let c = Caller()
-    var clock = 0
-    let d = AppAskDesk(now: { clock }, canShow: { true })
-    d.ask(connect, done: c.done("j1"))
-    let face = AppAskFace.make(d.queue.current!, row: nil, nowMs: clock, armed: false)
-    #expect(face.sentence == "Connect with Nora?" && face.button == "Connect")
-    clock = 30_000
-    d.tick()
-    #expect(c.answers["j1"] == [.timeout])
-    var long = connect
-    long.id = "j4"
-    long.seconds = 10_000
-    d.ask(long, done: c.done("j4"))
-    #expect(d.queue.current?.deadlineMs == clock + AppAskQueue.lifeMs)
-  }
-
   /// Odpowiedź karty w ramce `app.do`: tylko kliknięcie przepuszcza zmianę; odmowa w oknie po „Not now” niesie powód
   /// `cooling-down` z zamkniętej listy, prawdziwe „Not now” jest odmową bez powodu.
   @Test func odpowiedzKartyWRamce() {

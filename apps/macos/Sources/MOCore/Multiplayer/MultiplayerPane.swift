@@ -1,32 +1,17 @@
-// Settings › Multiplayer jako dane: wiersz tytułu ze stanem, wiersze treści (klucz–wartość, komenda, Maki, pole
-// dodania Maca), linia klawiszy dla wiersza z fokusem albo jedno zdanie stanu w jej miejscu. Forma jednej kolumny
-// 360 pt (krój mono, wartość po prawej, zero ramek) rysuje `MultiplayerSettingsView`; tu nie ma AppKit ani SwiftUI.
+// Settings › Plugins › Other Macs jako dane: stan, wiersze (klucz–wartość, komenda, Maki, pole dodania Maca) i pozycje
+// wiersza z fokusem. Rysuje je `MultiplayerSettingsView`; tu nie ma AppKit ani SwiftUI.
 //
 // Zasady, które ten plik pilnuje (testy w `MultiplayerPaneTests`):
-//   · przełącznik Multiplayera to gest w panelu: zapisuje `switch-v1` w pęku kluczy przez `MultiplayerController`
-//     (nie trasa usługi); bez niego usługa dostaje wyłącznie `enabled:false`;
-//   · usuwanie, odmowa i cofnięcie dostępu (`remove`, `decline`, `cancel invite`, `reset key…`) są zawsze wypisane
-//     w linii klawiszy i klikalne; `⌘⌫` jest skrótem obok, nigdy jedyną drogą; `remove` potwierdza okno systemowe;
-//     `reset key…` stoi też w zwykłym stanie włączonym (wiersz tytułu), bo to hamulec po utracie innego Maca;
-//   · parowanie, nadanie roli, włączenie promptów z własnych Maków (`ownControl`), potwierdzenie nowego klucza i reset
-//     klucza nie przyjmują samego Entera ani spacji:
-//     spacja tylko uzbraja, zatwierdza `⌘↵` albo klik; nadanie roli ma oba gesty także jako wiersze do kliknięcia
-//     (`allow prompts from <Mac>…` uzbraja, osobny wiersz niżej zatwierdza), nigdy w tym samym miejscu;
-//   · adres tego Maca, który człowiek przenosi na drugiego Maca, stoi cały z portem (zawijany, bez wielokropka)
-//     z klikalnym `copy` (kopiuje dokładnie to, co widać);
-//   · kod porównawczy to pole `words` usługi pokazane bez przekształceń; porównuje się cały kod (słowa i cyfry);
-//     przy zmianie klucza dotychczasowy kod jest wyraźnie opisany jako nieważny, a do porównania jest nowy;
-//   · zdjęcie roli i wyłączenie przełącznika działają od razu (obniżenie zaufania); gdy usługa nie zapisała zmiany
-//     (503 `not-saved`), panel mówi to wprost i daje `retry`, nigdy nie udaje zapisu;
-//   · włączenie i nasłuch po stronie usługi panel bierze z `GET status`; stan pęku kluczy (w tym niezapisane
-//     wyłączenie) pokazuje osobno;
-//   · błąd to jedna linia w miejscu linii klawiszy; obok niej zostają `retry` i wycofania wiersza (`decline`,
-//     `remove`, `cancel invite`) jako przyciski (`MultiplayerPaneModel.visibleKeys`);
-//   · pary innego loginu stoją w osobnej liście „people” (`MultiplayerPeople.swift`); wyłączony Multiplayer nie
-//     pokazuje niczego od osób;
-//   · pod polem `add a Mac` i `add a person` stoją kroki na drugim Macu, gdy pole ma fokus albo jego lista jest
-//     pusta; przy Makach i osobach na liście pole bez fokusu ich nie pokazuje.
+//   · włączenie to gest w panelu: zapisuje `switch-v1` w pęku kluczy przez `MultiplayerController` (nie trasa usługi);
+//   · usuwanie, odmowa i cofnięcie dostępu są zawsze wypisane i klikalne;
+//   · parowanie, nadanie roli, prompty z własnych Maków, nowy klucz i reset klucza zatwierdza wyłącznie kliknięcie;
+//   · kod porównawczy to pole `words` usługi bez przekształceń; porównuje się cały kod (słowa i cyfry);
+//   · zdjęcie roli i wyłączenie działają od razu; gdy usługa nie zapisała zmiany (503 `not-saved`), panel mówi to
+//     wprost i daje `retry`;
+//   · stoją tu tylko Twoje Maki (ten sam login Tailscale); prośba z cudzego loginu nie jest rysowana, a para z cudzym
+//     loginem ma wyłącznie „Remove”.
 import Foundation
+
 
 public enum MPTone: String, Equatable, Sendable { case tx, tx2, dim, amber, red, copper }
 
@@ -36,35 +21,11 @@ public enum MPFocus: Hashable, Sendable {
   case ownControl
   case mac(String)
   case field
-  /// Wiersz tytułu „people” (wyłącznik `acceptRequests`).
-  case peopleSwitch
-  case person(String)
-  /// Pole `› add a person`.
-  case personField
-  /// Nazwa nowej osoby (po `⇥` z poprawnym adresem).
-  case personName
-  /// Ekran pytania od osoby (jedno pole: odpowiedź albo powód odmowy).
-  case question
-  /// Ekran osoby: pole pytania i wiersz wysłanego pytania.
-  case askField
-  case asked(String)
-  /// Karta prośby do agenta: wiersz „who answers” (`sid` sesji albo `MultiplayerAgentRequestPane.codexRow`), wiersze
-  /// `project` i `access` pod wierszem Codexa, wiersz wyboru w krokach `project?` i `access?`.
-  case answerer(String)
-  case codexProject
-  case codexAccess
-  case choice(String)
 }
 
 /// Klawisz naciśnięty w panelu (widok tłumaczy zdarzenia klawiatury na te wartości).
 public enum MPStroke: String, Equatable, Sendable {
   case space, enter, cmdEnter, cmdDelete, esc, up, down, cmdC, cmdR, cmdG, tab
-  /// `⌘E`: „Edit” szkicu odpowiedzi agenta (WP-MP6).
-  case cmdE
-  /// `⇧↵`: nowy wiersz w polu odpowiedzi.
-  case shiftEnter
-  /// `⌘.`: zatrzymanie pracy agenta (hamulec w wierszu tytułu; nie stoi w linii klawiszy).
-  case cmdPeriod
   /// Tylko klik (WP-SUPERAGENT-CC §7.2, D10): pozycja bez klawisza. `MPKeyRoute` nigdy jej nie daje, więc zgoda,
   /// wysyłka, odmowa i włączenie z taką pozycją nie reagują na Enter, spację, ⌘↵ ani ⌘G.
   case click
@@ -102,60 +63,19 @@ public enum MPAction: Equatable, Sendable {
   case remove(String)
   /// Fokus o wiersz w górę (-1) albo w dół (1).
   case move(Int)
-  /// Zaproszenie osoby z pola `add a person`.
-  case invitePerson
-  /// `⇥`: z pola adresu do nazwy nowej osoby i z powrotem.
-  case editName, editAddress
-  /// Pauza pary osoby (obniżenie zaufania, od razu) i wznowienie (tylko z procesu aplikacji).
+  /// Pauza pary (obniżenie zaufania, od razu) i wznowienie (tylko z procesu aplikacji).
   case pause(String)
   case resume(String)
-  /// Jedyny wyłącznik próśb od osób (`settings {acceptRequests}`).
+  /// Czy nowe Maki mogą prosić o parę (`settings {acceptRequests}`).
   case acceptRequests(Bool)
-  /// Ekran pytania od osoby (`↵ answer` na wierszu osoby, klik w znak w pasie albo w powiadomienie).
-  case openQuestion(String)
-  /// Ekran pytania: wysłanie odpowiedzi (`↵`), wysłanie zamaskowanego tekstu po drugiej zgodzie (`⌘↵` albo klik),
-  /// krok powodu odmowy (`decline`), odmowa z tego kroku, powrót do pisania, wyjście do sekcji i kopiowanie.
-  case sendAnswer, sendAsShown, armDecline, sendDecline, back, later, copyAnswer, copyText
-  /// Ekran osoby (`↵ ask` na wierszu osoby) i wyjście z niego do sekcji.
-  case ask(String)
-  case leavePerson
-  /// Pytanie do osoby: podgląd „co wyjdzie” (`↵`), wysyłka pokazanego tekstu (`⌘↵` albo klik), wysyłka tekstu
-  /// z maską po drugiej zgodzie (`⌘↵` albo klik), powrót do pisania (kasuje podgląd).
-  case previewQuestion, sendQuestion, sendQuestionAsShown, editQuestion
-  /// Wycofanie własnego pytania (klik albo `⌘⌫`) i przeniesienie jego tekstu do pola (niczego nie wysyła).
-  case cancelQuestion(String)
-  case askAgain(String)
-  /// Prośba do agenta: zgoda na wybór pod fokusem (tylko `⌘↵` albo klik), krok projektu, krok trybu, wybór projektu,
-  /// powrót do trybu tylko do odczytu, zgoda na zapis (tylko `⌘↵` albo klik) i zatrzymanie pracy (hamulec, `⌘.`).
-  case allowAgent, openProject, openAccess
-  case chooseProject(String)
-  case keepReadOnly, allowChanges, stopWork
-  /// Ekran prośby do agenta osoby (`⇥ ask <imię>’s agent` na wierszu osoby) i zmiana sesji, do której wróci odpowiedź
-  /// (`⇥ answer to`; kasuje podgląd).
-  case askAgent(String)
-  case cycleReturn
-  /// Etap 1: Reconnect pary w miejscu jednym kliknięciem (`peers/reconnect`, bez kodów i okna) i prośba o aktualizację
-  /// do drugiej osoby (zwykłe pytanie ze stałym zdaniem i `note: "update"`).
+  /// Reconnect pary w miejscu jednym kliknięciem (`peers/reconnect`, bez kodów i okna).
   case reconnect(String)
-  case askUpdate(String)
-  /// Odpowiadający (WP-SUPERAGENT-CC §6): „Let my agent answer” i „Always for <imię>” (wyłącznie klik).
-  case allowSuperagent, alwaysAllowSuperagent
-  /// Wysyłka szkicu odpowiadającego (`review`, wyłącznie klik).
-  case sendHeldAnswer
-  /// WP-MP6: „Edit” przy szkicu odpowiedzi — pole z tekstem szkicu; „Send” wysyła wersję człowieka (`send {text}`).
-  case editHeldAnswer
-  /// „Nie wiem” (`needs-owner`): pole „Answer yourself” i wysyłka własnego tekstu (`inbox/{id}/answer`, klik).
-  case armSelfAnswer, sendSelfAnswer
-  /// „Don’t send” przy szkicu albo „nie wiem” (`inbox/{id}/decline`, klik).
-  case dontSend
 
   /// Akcje, które zgadzają się, wysyłają albo włączają (§7.2): nigdy na klawiszu z `MPStroke.neverConsent`.
   public var consents: Bool {
     switch self {
     case .turnOn, .accept, .grantRole, .ownControl(true), .confirmKey, .confirmPair, .resume, .acceptRequests(true), .invite,
-         .invitePerson, .sendAnswer, .sendAsShown, .sendDecline, .decline, .sendQuestion, .sendQuestionAsShown, .askAgain,
-         .allowAgent, .chooseProject, .keepReadOnly, .allowChanges, .reconnect, .askUpdate, .allowSuperagent,
-         .alwaysAllowSuperagent, .sendHeldAnswer, .sendSelfAnswer, .dontSend:
+         .decline, .reconnect:
       return true
     default:
       return false
@@ -163,7 +83,7 @@ public enum MPAction: Equatable, Sendable {
   }
 }
 
-/// Tekst po prawej stronie linii klawiszy bez klawisza (`expires 8:42`).
+/// Tekst z kolorem.
 public struct MPSide: Equatable, Sendable {
   public var text: String
   public var tone: MPTone
@@ -202,7 +122,7 @@ public struct MPKey: Equatable, Sendable {
   /// Wycofanie z wiersza (`decline`, `remove`, `cancel invite`): stoi w linii także obok zdania stanu.
   public var withdraws: Bool {
     switch action {
-    case .decline, .remove, .cancelInvite, .armDecline, .sendDecline, .cancelQuestion, .stopWork: return true
+    case .decline, .remove, .cancelInvite: return true
     default: return false
     }
   }
@@ -216,57 +136,6 @@ public struct MPMacRow: Equatable, Sendable {
   public var tone: MPTone
   public var focused: Bool
   public var dimmed: Bool
-}
-
-/// Kropka sesji na liście „who answers”: bezczynna, pracuje, skończyła (zielona; zostaje zielona).
-public enum MPDotState: Equatable, Sendable { case idle, working, done }
-
-/// Znak w kolumnie kropki: sesja albo `+` nowego zadania Codexa.
-public enum MPAnswererSign: Equatable, Sendable {
-  case dot(MPDotState)
-  case plus
-}
-
-/// Wiersz listy „who answers” (22 pt): znak, nazwa, projekt, stan po prawej.
-public struct MPAnswererRow: Equatable, Sendable {
-  public var id: String
-  public var sign: MPAnswererSign
-  public var name: String
-  public var detail: String
-  public var state: String
-  public var stateTone: MPTone
-  public var focused: Bool
-  public var dimmed: Bool
-
-  public init(id: String, sign: MPAnswererSign, name: String, detail: String, state: String, stateTone: MPTone, focused: Bool,
-              dimmed: Bool) {
-    self.id = id; self.sign = sign; self.name = name; self.detail = detail; self.state = state; self.stateTone = stateTone
-    self.focused = focused; self.dimmed = dimmed
-  }
-}
-
-/// Wiersz wyboru: z etykietą (`project`, `access`) to wiersz z wartością pod wierszem Codexa (17 pt, wcięty 14 pt);
-/// bez etykiety to wiersz kroku `project?` / `access?` (22 pt, nazwa i wartość po prawej).
-public struct MPChoiceRow: Equatable, Sendable {
-  public var id: String
-  public var label: String?
-  public var name: String
-  public var value: String
-  public var tone: MPTone
-  public var focused: Bool
-
-  public init(id: String, label: String?, name: String, value: String, tone: MPTone, focused: Bool) {
-    self.id = id; self.label = label; self.name = name; self.value = value; self.tone = tone; self.focused = focused
-  }
-}
-
-/// Hamulec w wierszu tytułu za stanem: mała ikona stopu (kwadrat 8 × 8 pt), klik albo `⌘.`; nieczynny = przygaszony.
-public struct MPBrake: Equatable, Sendable {
-  public var enabled: Bool
-  public var help: String
-  public var action: MPAction
-
-  public init(enabled: Bool, help: String, action: MPAction) { self.enabled = enabled; self.help = help; self.action = action }
 }
 
 public enum MPLine: Equatable, Sendable {
@@ -285,35 +154,8 @@ public enum MPLine: Equatable, Sendable {
   case sub(String, right: String?, tone: MPTone, strong: Bool)
   /// Pole `› add a Mac`.
   case field(String, focused: Bool)
-  /// Wiersz osoby z głową (lista „people”).
-  case person(MPPersonRow)
-  /// Wiersz pod wierszem osoby z etykietą w kolumnie 86 pt (`old`/`new`: 36 pt); `struck` = kod nieważny.
-  case labeled(String, String, right: String?, tone: MPTone, strong: Bool, struck: Bool = false)
-  /// Ostrzeżenie pod wierszem: trójkąt i tekst w bursztynie.
-  case warning(String)
-  /// Pole tekstu z tekstem zastępczym (`› add a person`); `focus` = wiersz, który stawia klik.
-  case input(String, placeholder: String, focused: Bool, focus: MPFocus)
-  /// Tarcza i tekst (`verified by Tailscale · <login>`).
-  case shield(String)
-  /// Pytanie od osoby: znak `?` (bursztyn) i tekst `tx`; po decyzji znak `dim`, tekst `tx2`. Najwyżej 9 wierszy widać
-  /// naraz, reszta się przewija.
-  case quote(String, done: Bool)
-  /// Wiersz treści ze znakiem w kolumnie znaku (`✓` odpowiedź, `✗` powód odmowy, `›` niewysłany tekst, `→` co wyjdzie).
+  /// Krok ze znakiem w kolumnie znaku.
   case signed(String, String, sign: MPTone, tone: MPTone)
-  /// Pole odpowiedzi albo powodu: znak `›`, tekst wielowierszowy (najwyżej 6 wierszy), kursor blokowy.
-  case answerField(String, placeholder: String, focused: Bool)
-  /// Wiersz wysłanego pytania (ekran osoby).
-  case asked(MPAskedRow)
-  /// Pole pytania do osoby: znak `›` (miedź przy fokusie), kursor tylko przy pisaniu, wartości zamaskowane przez
-  /// usługę podkreślone (`markTone`: bursztyn przy masce, czerwień przy silnym sekrecie).
-  case draft(String, placeholder: String, focused: Bool, cursor: Bool, marks: [MPSpan], markTone: MPTone)
-  /// Wiersz listy „who answers” na karcie prośby do agenta.
-  case answerer(MPAnswererRow)
-  /// Wiersz wyboru (wartość pod wierszem Codexa albo wiersz kroku `project?` / `access?`).
-  case choice(MPChoiceRow)
-  /// Wiersz z wartością pod polem (`answer goes to` … `api-refactor`): tekst `tx2`, wartość `tx` dosunięta do prawej;
-  /// `detail` (projekt sesji) stoi przy wartości jako osobna przygaszona etykieta (nil = bez niej).
-  case valueRow(String, value: String, detail: String? = nil)
   /// Adres, który człowiek przenosi na drugiego Maca: klucz w kolumnie 72 pt, wartość cała (zawijana w kolumnie, bez
   /// wielokropka) i klikalne `copy` po prawej (`MPAction.copyAddress`).
   case address(key: String, value: String)
@@ -332,48 +174,22 @@ public struct MultiplayerPaneModel: Equatable, Sendable {
   public var focusOrder: [MPFocus]
   /// Wiersz z fokusem (kopia wejścia, dla widoku).
   public var focus: MPFocus = .title
-  /// Tekst po prawej stronie linii klawiszy bez klawisza (`expires 8:42`).
-  public var side: MPSide?
-  /// Stan w tytule w całości w kolorze stanu (ekran pytania); inaczej pierwsze słowo `tx2`.
-  public var stateWhole = false
-  /// Pozycje obok zdania stanu, gdy ekran wybiera je sam (ekran osoby: `retry`, `preview again`, `esc`).
-  public var sentenceKeys: [MPKey]?
-  /// Hamulec za stanem w wierszu tytułu (praca agenta nad prośbą); nil = bez ikony.
-  public var brake: MPBrake?
-  /// Miedziana kropka przed stanem w tytule (coś trwa).
-  public var stateDot = false
   /// Pary i przełączniki dla strony okna klasycznego (`MultiplayerSettingsClassic`); nil = Multiplayer nie nasłuchuje.
   public var classic: MPClassicLists?
-  /// Indeksy wierszy `lines`, które dalej ciągną zdanie wiersza wyżej (łamanie na szerokość kolumny); okno klasyczne
-  /// skleja je z powrotem w jedno zdanie, które zawija układ.
-  public var joins: Set<Int> = []
-  /// Całe zdanie wiersza, od którego zaczyna się łamany akapit (indeks pierwszego wiersza); okno klasyczne pokazuje je
-  /// zamiast sklejonych wierszy, bo łamanie gubi separatory na granicy wierszy.
-  public var whole: [Int: String] = [:]
-
   /// Pozycje, które widać w linii klawiszy. Bez zdania: wszystkie. Przy zdaniu: obok niego `retry` i wycofania
   /// wiersza z fokusem (`decline`, `remove`, `cancel invite`), które nigdy nie ustępują; gdy nie ma żadnej, `esc`
   /// (jeśli zdanie zostawia na nie miejsce). Pozostałe pozycje działają dalej z klawiatury.
   public var visibleKeys: [MPKey] {
     guard let s = sentence else { return keys }
-    if let k = sentenceKeys { return k }
     let beside = keys.filter { $0.action == .retry || $0.withdraws }
     if !beside.isEmpty { return beside }
     return s.text.count <= 44 ? [MPKey(.esc, "esc", "", .cancel)] : []
   }
 
-  /// Drugi klik w wiersz wyboru z fokusem robi to, co pierwsza pozycja linii klawiszy, ale nigdy zgodę, wysyłkę,
-  /// włączenie (`consents`, pozycje tylko do kliknięcia) ani `esc`: te idą wyłącznie z kliku w samą pozycję.
-  public var rowTapAction: MPAction? {
-    guard let k = keys.first, k.stroke != .esc, k.stroke != .cmdEnter, k.stroke != .click, !k.action.consents else { return nil }
-    return k.action
-  }
-
   public static func == (a: Self, b: Self) -> Bool {
     a.title == b.title && a.state == b.state && a.stateTone == b.stateTone && a.lines == b.lines && a.keys == b.keys
       && a.sentence?.text == b.sentence?.text && a.sentence?.tone == b.sentence?.tone && a.focusOrder == b.focusOrder
-      && a.focus == b.focus && a.side == b.side && a.stateWhole == b.stateWhole && a.sentenceKeys == b.sentenceKeys
-      && a.brake == b.brake && a.stateDot == b.stateDot && a.classic == b.classic && a.joins == b.joins && a.whole == b.whole
+      && a.focus == b.focus && a.classic == b.classic
   }
 }
 
@@ -413,31 +229,9 @@ public struct MultiplayerPaneInput: Equatable, Sendable {
   public var retry: Bool = false
   /// Wiersz, na którym stał fokus, gdy padło wywołanie do powtórzenia: `retry` stoi tylko na nim i tylko przy zdaniu.
   public var retryFocus: MPFocus?
-  /// Pole `add a person` i nazwa nowej osoby (pusta = pierwszy człon adresu).
-  public var personField: String = ""
-  public var personName: String = ""
-  /// Zamiar zaproszenia zapamiętany przez aplikację: `mac` albo `person` (para bez loginu stoi według niego).
-  public var intents: [String: String] = [:]
-  /// Barwa głowy osoby (przydział aplikacji).
-  public var metals: [String: String] = [:]
-  /// Wersja tej aplikacji (`1.0.0-beta.5+123`), do porównania z wersją drugiej strony.
-  public var selfVersion: String?
   /// Zaproszenie albo przyjęcie, którego tamten Mac nie dostał (`clock-skew` albo `unreachable`); trzymane, dopóki
   /// para nie zmieni stanu albo panel się nie zamknie.
   public var undelivered: [String: String] = [:]
-  /// `GET inbox` (pytania od osób) i chwila odczytu (ms); `now` = chwila rysowania (odliczanie).
-  public var inbox: [MultiplayerInboxRow] = []
-  public var inboxAt: Double = 0
-  public var now: Double = 0
-  /// Otwarty ekran pytania od osoby; nil = sekcja.
-  public var question: MPQuestionState?
-  /// Użytkownik nie dał zgody na powiadomienia systemowe (zostaje sam znak w pasie).
-  public var notificationsOff = false
-  /// Otwarty ekran osoby (pytanie do niej i wysłane pytania); nil = sekcja.
-  public var person: MPAskState?
-  /// Otwarty ekran prośby do agenta od osoby; nil = sekcja.
-  public var agent: MPAgentRequestState?
-
   public init(vault: MultiplayerVaultState, gate: KeyGateDecision? = nil, serviceTooOld: Bool = false,
               status: MultiplayerStatus? = nil, peers: [MultiplayerPeer] = [], command: String, thisMac: String,
               focus: MPFocus = .title, resetArmed: Bool = false, roleArmed: String? = nil, saveFailed: Bool = false,
@@ -461,7 +255,7 @@ public struct MultiplayerPaneInput: Equatable, Sendable {
 }
 
 public enum MultiplayerPane {
-  public static let title = "Multiplayer"
+  public static let title = "Other Macs"
   public static let placeholder = "add a Mac · name.tailnet.ts.net:8443"
 
   /// `tailscale serve` dla wejścia Multiplayera; `name` = `TailscaleProbe.commandName` (reszta stała).
@@ -531,14 +325,30 @@ public enum MultiplayerPane {
     return String(h.split(separator: ".").first ?? Substring(h))
   }
 
+  /// Tekst z drugiego Maca jako dane: bez znaków sterujących (C0, C1) i znaków zmiany kierunku pisma, w jednej linii.
+  public static func clean(_ s: String) -> String {
+    var out = String.UnicodeScalarView()
+    for u in s.unicodeScalars {
+      let v = u.value
+      if v == 0x0A || v == 0x0D || v == 0x09 { out.append(" "); continue }
+      if v < 0x20 || (0x7F...0x9F).contains(v) || v == 0x061C || (0x200B...0x200F).contains(v)
+        || (0x2028...0x202E).contains(v) || (0x2060...0x2069).contains(v) || v == 0xFEFF || (0xE0000...0xE007F).contains(v) {
+        continue
+      }
+      out.append(u)
+    }
+    return String(out)
+  }
+
+  /// Wiersz pod wierszem mieści 40 znaków: zdanie z nazwą, a gdy nazwa jest za długa, to samo bez niej.
+  static func fit(_ named: String, _ plain: String, max: Int = 40) -> String { named.count <= max ? named : plain }
+
   // MARK: odmowy usługi → jedna linia
 
   /// Tekst odmowy (W6b, jedna linia); nil = bez interfejsu (tylko dziennik: `app-only`, `agent-caller`).
-  public static func refusalText(status: Int?, code: String?, name: String = "that Mac", person: Bool = false) -> (String, MPTone)? {
+  public static func refusalText(status: Int?, code: String?, name: String = "that Mac") -> (String, MPTone)? {
     guard let status else { return ("the service didn’t answer · try again", .amber) }
     switch code {
-    case "duplicate" where person: return ("already in people", .dim)
-    case "not found" where person, "unknown-peer" where person, "not-paired" where person: return ("\(name) is no longer in people", .dim)
     case "not-in-beta": return ("not in this beta", .dim)
     case "own-needs-stage-2": return ("this Mac’s key is not in the Keychain yet", .amber)
     case "not-own-login": return ("can’t confirm both Macs use your login", .amber)
@@ -555,7 +365,7 @@ public enum MultiplayerPane {
     case "identity-unconfirmed": return ("Tailscale didn’t confirm \(name) · compare the code", .amber)
     case "app-only", "agent-caller", "unidentified-caller": return nil
     case "bad-request": return ("not a Tailscale address · name.tailnet.ts.net:8443", .red)
-    case "not found", "unknown-peer": return ("\(name) is no longer in your Macs", .dim)
+    case "not found", "unknown-peer", "not-paired": return ("\(name) is no longer in your Macs", .dim)
     default: return ("refused by the service · \(code ?? String(status))", .amber)
     }
   }
@@ -564,22 +374,18 @@ public enum MultiplayerPane {
 
   public static func focusOrder(_ i: MultiplayerPaneInput) -> [MPFocus] {
     guard isOn(i), let st = i.status, !["no-address", "port-busy", "no-port"].contains(st.gate) else { return [.title] }
-    let (macs, people) = split(i)
-    var order: [MPFocus] = [.title, .ownControl] + macs.map { .mac($0.peerId) } + [.field]
-    order += [.peopleSwitch] + people.map { .person($0.peerId) } + [.personField]
-    if normalizeAddress(i.personField) != nil { order.append(.personName) }
+    let order: [MPFocus] = [.title, .ownControl] + shown(i).map { .mac($0.peerId) } + [.field]
     return order
   }
 
-  /// Pary na dwie listy: „your Macs” (ten sam login albo zamiar „Mac” bez znanego loginu) i „people”; zaproszenie od
-  /// osoby przy wyłączonym przyjmowaniu nie trafia do żadnej (`isHeld`).
-  public static func split(_ i: MultiplayerPaneInput) -> (macs: [MultiplayerPeer], people: [MultiplayerPeer]) {
-    var macs: [MultiplayerPeer] = [], people: [MultiplayerPeer] = []
-    for p in i.peers where !isHeld(p, i) { if isPerson(p, intents: i.intents) { people.append(p) } else { macs.append(p) } }
-    return (macs, people)
+  /// Własny Mac: to samo konto Tailscale albo para z rolą własnego Maka.
+  public static func isOwn(_ p: MultiplayerPeer) -> Bool { p.sameLogin || p.role == "own" }
+
+  /// Pary, które strona pokazuje: bez próśb z cudzego loginu (obcy Mac nie jest Twoim Makiem).
+  public static func shown(_ i: MultiplayerPaneInput) -> [MultiplayerPeer] {
+    i.peers.filter { !($0.state == "invited-in" && $0.login != nil && !$0.sameLogin) }
   }
 
-  /// Przełącznik zapisany w pęku kluczy i włączony.
   /// Przełącznik zapisany w pęku kluczy, włączony i bez niezapisanego wyłączenia.
   public static func isOn(_ i: MultiplayerPaneInput) -> Bool { i.vault.switchedOn && !i.disablePending }
 
@@ -682,12 +488,12 @@ public enum MultiplayerPane {
       m.focusOrder = [.title]
       return withRefusal(m, i)
     }
-    let (macs, people) = split(i)
+    let macs = shown(i)
     lines += [.kv(key: "this Mac", value: i.thisMac, strong: false),
               carried(st.selfAddress).map { .address(key: "address", value: $0) } ?? .kv(key: "address", value: "—", strong: false),
               .kv(key: "login", value: st.selfLogin ?? "—", strong: false),
               .kv(key: "code", value: st.words ?? "—",
-                  strong: (macs + people).contains { $0.state == "invited-out" || $0.state == "invited-in" })]
+                  strong: macs.contains { $0.state == "invited-out" || $0.state == "invited-in" })]
     if i.newKey, !i.peers.isEmpty {
       lines += [.text("this Mac has a new key · paired Macs will", .amber), .text("ask you to compare the code again", .tx2)]
     }
@@ -714,18 +520,10 @@ public enum MultiplayerPane {
       if focused { lines += sub; keys = k }
     }
     lines.append(.field(i.field, focused: i.focus == .field))
-    // Kroki na drugim Macu pod polem dodawania; zdanie o braku sekcji raz, pod ostatnimi widocznymi krokami.
-    let peopleHelp = showsPersonHelp(i, people: people)
-    if showsMacHelp(i, macs: macs) {
-      lines += macSteps
-      if !peopleHelp { lines += needsFlag }
-    }
-    let (pl, pk) = peopleLines(i, st, people: people)
-    lines += pl
-    if peopleHelp { lines += needsFlag }
-    if let pk { keys = pk }
+    // Kroki na drugim Macu pod polem dodawania.
+    if i.focus == .field || macs.isEmpty { lines += macSteps }
     m.lines = lines
-    m.classic = MultiplayerSettingsClassic.lists(i, st, macs: macs, people: people)
+    m.classic = MultiplayerSettingsClassic.lists(i, st, macs: macs)
 
     switch i.focus {
     case .title:
@@ -746,12 +544,7 @@ public enum MultiplayerPane {
       if !i.field.isEmpty, normalizeAddress(i.field) == nil {
         m.sentence = ("not a Tailscale address · name.tailnet.ts.net:8443", .red)
       }
-    case .peopleSwitch, .personField, .personName:
-      keys = peopleKeys(i, st, people: people)
-      if i.focus == .personField, !i.personField.isEmpty, normalizeAddress(i.personField) == nil {
-        m.sentence = ("not a Tailscale address · name.tailnet.ts.net:8443", .red)
-      }
-    case .mac, .person, .question, .askField, .asked, .answerer, .codexProject, .codexAccess, .choice: break
+    case .mac: break
     }
     m.keys = keys
     return withRefusal(m, i)
@@ -777,49 +570,16 @@ public enum MultiplayerPane {
 
   static let notSaved = "not saved · nothing changed"
 
-  // MARK: kroki na drugim Macu przy polach dodawania
-
-  /// Kroki pod polem `add a Mac`: gdy pole ma fokus albo lista Maków jest pusta. Wiersz zaproszenia w toku ma własne
-  /// zdania pod sobą, więc przy nim (bez fokusu w polu) kroki nie wydłużają panelu.
-  static func showsMacHelp(_ i: MultiplayerPaneInput, macs: [MultiplayerPeer]) -> Bool {
-    i.focus == .field || macs.isEmpty
-  }
-
-  /// Kroki pod polem `add a person`: gdy pole (adres albo nazwa) ma fokus albo lista osób jest pusta.
-  static func showsPersonHelp(_ i: MultiplayerPaneInput, people: [MultiplayerPeer]) -> Bool {
-    i.focus == .personField || i.focus == .personName || people.isEmpty
-  }
-
-  /// Co zrobić na drugim własnym Macu. Ten sam login Tailscale: inaczej para trafia do „people” i nie dostaje roli.
+  /// Co zrobić na drugim własnym Macu. Ten sam login Tailscale: inaczej para nie powstaje.
   /// Tamten Mac pokazuje polecenie `serve` (z `⌘C`), dopóki nie ma par; kod pod `asks to pair` to kod tego Maca.
   /// Ten sam login nie zastępuje porównania kodu: po przyjęciu tam ten Mac pokazuje `compare code` i też potwierdza `⌘↵`.
   static let macSteps: [MPLine] = [
     .text("on your other Mac, same Tailscale login:", .dim),
-    .signed("1", AgentCopy.settingsPath(.plugins, .multiplayer) + " · turn on", sign: .dim, tone: .tx2),
+    .signed("1", AgentCopy.settingsPath(.plugins, .otherMacs) + " · turn on", sign: .dim, tone: .tx2),
     .signed("2", "in Terminal, run the command it shows", sign: .dim, tone: .tx2),
     .signed("3", "type its address row here · ↵ invite", sign: .dim, tone: .tx2),
     .signed("4", "code there = code above, all of it:", sign: .dim, tone: .tx2),
     .signed("", "there, then here: ⌘↵ code matches · pair", sign: .dim, tone: .tx2),
-  ]
-
-  /// Co zrobić z drugą osobą. Dwie sieci Tailscale widzą się dopiero po udostępnieniu Maków w obie strony (zaproszenie
-  /// idzie do niej, potwierdzenie wraca tutaj). Kody czyta się przez telefon; parę zawiera najpierw ona
-  /// (`asks to pair`), potem ta strona (`compare code`), za każdym razem `⌘↵ codes match · pair`.
-  static let personSteps: [MPLine] = [
-    .text("share your Mac with them in Tailscale and", .dim),
-    .text("have them share theirs, then on theirs:", .dim),
-    .signed("1", AgentCopy.settingsPath(.plugins, .multiplayer) + " · turn on", sign: .dim, tone: .tx2),
-    .signed("2", "in Terminal, run the command it shows", sign: .dim, tone: .tx2),
-    .signed("3", "type their address row here · ↵ invite", sign: .dim, tone: .tx2),
-    .signed("4", "call them · read codes both ways, in full", sign: .dim, tone: .tx2),
-    .signed("5", "they, then you: ⌘↵ codes match · pair", sign: .dim, tone: .tx2),
-  ]
-
-  /// Jedno zdanie, gdy tamten Mac nie ma sekcji (brak modularOS albo flagi); raz, pod ostatnimi widocznymi krokami.
-  static let needsFlag: [MPLine] = [
-    .gap,
-    .text("no Multiplayer in Settings there? install", .dim),
-    .text("modularOS, set experimental.multiplayer", .dim),
   ]
 
   /// Szerokość linii klawiszy w znakach kroju 11 pt (332 pt = 50 znaków): zdanie, pozycje (klawisz, odstęp 6 pt
@@ -848,16 +608,7 @@ public enum MultiplayerPane {
              .sub("\(n) shows this Mac’s code · all of it,", right: nil, tone: .dim, strong: false),
              .sub("words and digits, must match the code above", right: nil, tone: .dim, strong: false)]
       keys = [MPKey(.cmdDelete, "⌘⌫", "cancel invite", .cancelInvite(p.peerId), keeps: true), MPKey(.down, "↑↓", "Mac", .move(1))]
-    case "invited-in" where p.viaLink == true:
-      // Twój drugi Mac otworzył link z tego Maca: link przypiął klucz, więc zgoda to samo „Connect” co przy osobie,
-      // bez kroku porównania kodu (kod zostaje w szczegółach pary).
-      row.state = "opened your invite"; row.tone = .amber
-      sub = [.sub("same Tailscale login · \(p.login ?? "—")", right: nil, tone: .tx2, strong: false),
-             .labeled("its code", words, right: nil, tone: .tx2, strong: false)]
-      keys = [MPKey.click("connect", .accept(p.peerId)),
-              MPKey(.cmdDelete, "⌘⌫", "decline", .decline(p.peerId), keeps: true)]
     case "invited-in":
-      // Zaproszenie innego loginu stoi w liście „people” (`personRow`); tu tylko własny Mac.
       row.state = "asks to pair"
       do {
         row.tone = .tx
@@ -886,7 +637,7 @@ public enum MultiplayerPane {
         if p.untrustedBy == "update" { head.append(.sub("then allow its prompts here again", right: nil, tone: .tx2, strong: false)) }
         sub.insert(contentsOf: head + addressSubRows(p.address), at: 0)
       }
-      keys = [MPKey.click("code matches · pair", .confirmPair(p.peerId)), remove]
+      keys = p.sameLogin ? [MPKey.click("code matches · pair", .confirmPair(p.peerId)), remove] : [remove]
     case "key-changed":
       row.state = "key changed"; row.tone = .amber
       sub = [.sub("old  \(words)", right: "don’t compare", tone: .dim, strong: false),

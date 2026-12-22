@@ -82,10 +82,4 @@ struct GlaukaFloatPanelGeometry: Equatable {
     let px = round(origin.x - owlLeft), py = round(origin.y - (height - top - oh))
     return GlaukaFloatPanelGeometry(panel: CGRect(x: px, y: py, width: width, height: height), owlTop: top)
   }
-
-  /// Lewy dolny róg sowy (punkty ekranu) z ramki panelu.
-  func owlOrigin() -> CGPoint {
-    CGPoint(x: panel.minX + GlaukaFloatPanelGeometry.owlLeft,
-            y: panel.minY + GlaukaFloatPanelGeometry.height - owlTop - GlaukaPetLayout.owl.height)
-  }
 }

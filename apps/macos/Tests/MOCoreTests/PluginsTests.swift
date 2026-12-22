@@ -36,13 +36,13 @@ private func katalog() -> String {
     defer { try? FileManager.default.removeItem(atPath: dir) }
     let store = WidgetSettingsStore(path: WidgetSettingsStore.path(inDockDir: dir))
     let bez = Plugins(storage: MagazynFlag(), widget: store, codexDetected: { false })
-    // Multiplayer i Other Macs włączone od razu (sama flaga: nasłuch i klucz dopiero po geście w panelu), reszta
+    // Other Macs włączone od razu (sama flaga: nasłuch i klucz dopiero po geście w panelu), reszta
     // wyłączona.
-    #expect(bez.isOn(.multiplayer) && bez.isOn(.otherMacs))
-    for id in PluginID.allCases where id != .multiplayer && id != .otherMacs { #expect(!bez.isOn(id), "\(id)") }
+    #expect(bez.isOn(.otherMacs))
+    for id in PluginID.allCases where id != .otherMacs { #expect(!bez.isOn(id), "\(id)") }
     let zCodexem = Plugins(storage: MagazynFlag(), widget: store, codexDetected: { true })
-    #expect(zCodexem.isOn(.codex) && zCodexem.isOn(.multiplayer) && zCodexem.isOn(.otherMacs))
-    for id in PluginID.allCases where ![.codex, .multiplayer, .otherMacs].contains(id) {
+    #expect(zCodexem.isOn(.codex) && zCodexem.isOn(.otherMacs))
+    for id in PluginID.allCases where ![.codex, .otherMacs].contains(id) {
       #expect(!zCodexem.isOn(id), "\(id)")
     }
     #expect(!WidgetSettings.defaults.glaukaCharacter)
@@ -51,10 +51,8 @@ private func katalog() -> String {
 
   @Test func fasadaCzytaIstniejaceMagazynyBezMigracji() {
     let m = MagazynFlag()
-    m.values["experimental.multiplayer"] = true
     m.values["experimental.remote"] = "yes"
     let p = Plugins(storage: m)
-    #expect(p.isOn(.multiplayer))
     #expect(p.isOn(.phone))
     p.set(.secrets, true)
     #expect(m.values["plugins.secrets"] as? Bool == true)
@@ -75,17 +73,16 @@ private func katalog() -> String {
     try JSONSerialization.data(withJSONObject: beta9).write(to: URL(fileURLWithPath: path))
     let m = MagazynFlag()
     m.values = ["experimental.multiplayer": true, "experimental.remote": true, "experimental.pulpit": true,
-                "experimental.pulpitDictation": true, ConnectKeys.codexSelected: true]
+                "experimental.pulpitDictation": true, CodexChoice.key: true]
     let store = WidgetSettingsStore(path: path)
     let p = Plugins(storage: m, widget: store, codexDetected: { true })
 
     #expect(p.disableAllOnce())
-    for id in PluginID.allCases where ![.codex, .multiplayer, .otherMacs].contains(id) { #expect(!p.isOn(id), "\(id)") }
+    for id in PluginID.allCases where ![.codex, .otherMacs].contains(id) { #expect(!p.isOn(id), "\(id)") }
     #expect(p.isOn(.codex))                                   // Codex = wykrycie, nie dodatek do wyłączenia
-    #expect(p.isOn(.multiplayer))                             // Multiplayer włączony od razu, wyłączenie go pomija
-    #expect(p.isOn(.otherMacs))                               // Other Macs tak samo
+    #expect(p.isOn(.otherMacs))                               // Other Macs włączone od razu, wyłączenie je pomija
     #expect(m.values["experimental.multiplayer"] as? Bool == true)
-    #expect(m.values[ConnectKeys.codexSelected] as? Bool == true)
+    #expect(m.values[CodexChoice.key] as? Bool == true)
     #expect(m.removed.isEmpty)                                // nic nie jest kasowane, tylko przełączane
     #expect(m.values["experimental.pulpit"] as? Bool == true) // flagi spoza rejestru nietknięte
     // Pola widgetu ustawione przez człowieka zostają; układ pasa z pliku v4 to dawna domyślna, więc nowy układ.
@@ -114,51 +111,30 @@ private func katalog() -> String {
     #expect(m.values[Plugins.resetMarkerKey] as? Bool == true)
   }
 
-  /// Instalacja po wersji, której jednorazowe wyłączenie zapisało Multiplayerowi `false` (znacznik wyłączenia już
-  /// stoi): pierwszy start tej wersji przywraca wartość domyślną (włączony), drugi niczego nie zmienia, a ręczne
-  /// wyłączenie po tym starcie zostaje. Pęk kluczy nie dostaje ani jednego wywołania, `switch-v1` zostaje.
-  @Test func poWersjiZWylaczeniemMultiplayerWracaRazNieWiecej() {
-    let pek = LicznikPeku()
-    pek.items = ["switch-v1": Data("off".utf8)]
-    let przed = pek.items
-    let m = MagazynFlag()
-    m.values = ["experimental.multiplayer": false, "experimental.remote": false, "plugins.secrets": false,
-                Plugins.resetMarkerKey: true]
-    let p = Plugins(storage: m)
-    #expect(!p.disableAllOnce())                              // wyłączenie było w poprzedniej wersji
-    #expect(p.isOn(.multiplayer))
-    #expect(m.removed == ["experimental.multiplayer"])        // tylko flaga wraca do domyślnej
-    #expect(!p.isOn(.phone) && !p.isOn(.secrets))             // reszta jak była
-    #expect(m.values[Plugins.multiplayerMarkerKey] as? Bool == true)
-    #expect(pek.calls == 0 && pek.items == przed)
-
-    // Ręczne wyłączenie po aktualizacji przeżywa kolejne starty.
-    p.set(.multiplayer, false)
-    #expect(!Plugins(storage: m).disableAllOnce())
-    #expect(!Plugins(storage: m).isOn(.multiplayer))
-  }
-
-  /// Świeża instalacja: znacznik przywrócenia stoi od pierwszego startu, więc ręczne wyłączenie Multiplayera nigdy nie
-  /// jest cofane przez kolejny start.
-  @Test func swiezaInstalacjaReczneWylaczenieMultiplayeraZostaje() {
-    let m = MagazynFlag()
-    let p = Plugins(storage: m)
-    #expect(p.disableAllOnce())
-    #expect(p.isOn(.multiplayer))
-    p.set(.multiplayer, false)
-    #expect(!Plugins(storage: m).disableAllOnce())
-    #expect(!Plugins(storage: m).isOn(.multiplayer))
-    #expect(m.removed.isEmpty)
-  }
-
-  /// Beta 9 z flagą Multiplayera wpisaną ręcznie jako `false` (bez znacznika wyłączenia, bo tamta wersja nie miała
-  /// rejestru): to wybór człowieka, więc zostaje.
-  @Test func betaDziewiecZRecznymFalseZostajeWylaczony() {
+  /// Dawny wyłączony Multiplayer wyłącza Other Macs raz: późniejsze ręczne włączenie zostaje.
+  @Test func dawnyWylaczonyMultiplayerWylaczaOtherMacsRaz() {
     let m = MagazynFlag()
     m.values = ["experimental.multiplayer": false]
-    #expect(Plugins(storage: m).disableAllOnce())
-    #expect(!Plugins(storage: m).isOn(.multiplayer))
-    #expect(m.removed.isEmpty)
+    let p = Plugins(storage: m)
+    _ = p.disableAllOnce()
+    #expect(!p.isOn(.otherMacs))
+    p.set(.otherMacs, true)
+    _ = Plugins(storage: m).disableAllOnce()
+    #expect(Plugins(storage: m).isOn(.otherMacs))
+  }
+
+  /// „Ask your team from Claude” dostaje tylko Mac, na którym działała wersja 2; krzyżyk zamyka je na zawsze.
+  @Test func podpowiedzOPytaniachTylkoPoWersjiDrugiej() {
+    let nowy = MagazynFlag()
+    for _ in 0..<2 { _ = Plugins(storage: nowy).disableAllOnce() }
+    #expect(!NotchSetup.askTeamPending(nowy), "świeża instalacja 3.0, także przy drugim starcie")
+    let m = MagazynFlag()
+    m.values = [Plugins.resetMarkerKey: true]
+    _ = Plugins(storage: m).disableAllOnce()
+    #expect(NotchSetup.askTeamPending(m))
+    NotchSetup.closeAskTeam(m)
+    _ = Plugins(storage: m).disableAllOnce()
+    #expect(!NotchSetup.askTeamPending(m))
   }
 
   /// Instalacja po wersji, w której Other Macs był niedostępny, a jednorazowe wyłączenie zapisało mu `false`: pierwszy
@@ -168,7 +144,7 @@ private func katalog() -> String {
     let m = MagazynFlag()
     m.values = ["experimental.multiplayer": true, "experimental.remote": false, "plugins.otherMacs": false,
                 "plugins.secrets": true, "plugins.voice": false, "experimental.pulpit": true,
-                Plugins.resetMarkerKey: true, Plugins.multiplayerMarkerKey: true]
+                Plugins.resetMarkerKey: true, Plugins.multiplayerMergedKey: true]
     var przed = m.values
     let p = Plugins(storage: m)
     #expect(!p.disableAllOnce())                              // wyłączenie było w poprzedniej wersji
@@ -196,8 +172,7 @@ private func katalog() -> String {
 
   @Test func tekstyWierszyIKolejnosc() {
     #expect(PluginID.allCases.map { Plugins.info($0).title } == [
-      "Codex", "Multiplayer", "Phone", "Other Macs", "Voice", "Dictation", "Agent Gallery", "Obsidian", "Secrets",
-      "Glauka",
+      "Codex", "Phone", "Other Macs", "Voice", "Dictation", "Obsidian", "Secrets", "Owl",
     ])
     #expect(PluginID.allCases.filter { Plugins.info($0).beta } == [.voice, .dictation])
     #expect(Plugins.info(.otherMacs).available)
@@ -208,14 +183,14 @@ private func katalog() -> String {
 
   @Test func sekcjeUstawienDodatkowZnikajaPoWylaczeniu() {
     let off = Dictionary(uniqueKeysWithValues: PluginID.allCases.map { ($0, false) })
-    let s = SettingsSection.visible(remote: true, multiplayer: true, plugins: off)
+    let s = SettingsSection.visible(remote: true, plugins: off)
     #expect(!s.contains(.glauka) && !s.contains(.models) && !s.contains(.voice) && !s.contains(.remote)
-      && !s.contains(.multiplayer))
+      && !s.contains(.otherMacs))
     #expect(s.contains(.plugins))
     #expect(Array(SettingsSection.allCases.suffix(2)) == [.plugins, .about])    // przedostatnia
     #expect(TelemetryMapping.settingsSection(.plugins) == "general")             // zamknięta lista schematu bez zmian
     // Bez filtra dodatków podpis i wynik jak dotąd.
-    #expect(SettingsSection.visible(remote: true, multiplayer: true) == SettingsSection.allCases)
+    #expect(SettingsSection.visible(remote: true) == SettingsSection.allCases)
     #expect(SettingsPage.sidebar.map(\.title) == ["Notch", "Notifications", "Agents", "Plugins", "General", "About"])
     #expect(SettingsSection.customize.page == .notch)
     #expect(Set(SettingsPage.allCases.flatMap(\.sections)) == Set(SettingsSection.allCases))

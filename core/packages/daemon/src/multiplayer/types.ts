@@ -65,12 +65,8 @@ export interface PeerRecord {
   /** A pairing message we still owe the other Mac, retried until this time (survives a restart). */
   owedAcceptUntil?: number | null;
   owedInviteUntil?: number | null;
-  /** The pair started from an invite link (display only, never trust): here the link was made and spent by the
-   *  other Mac's request, or this Mac joined with a link of the other one. */
+  /** The pair started from an invite link of 2.x (read from an old file only; `retirePeople` takes such pairs away). */
   viaLink?: boolean;
-  /** Joined by a link, but the other Mac answered with another key than the link named: the pair waits for the code
-   *  comparison (display only). */
-  linkKeyMismatch?: boolean;
   /** Protocol number the other Mac last said (unsigned header of a request or answer that verified; 1 = no header):
    *  a hint for wording and for what may be sent, never for trust. Absent = nothing said yet. */
   peerProtocol?: number;
@@ -111,12 +107,17 @@ export type PeerRole = "person" | "own";
 export type PauseReason = "update" | "check";
 
 /** `ownControl`: this Mac takes prompts from pairs with the role `own` (stage 1c; off by default, separate from `acceptRequests`). */
-export interface MpConfig { v: 1; acceptRequests: boolean; reviewAnswers: boolean; ownControl: boolean;
+export interface MpConfig { v: 1; acceptRequests: boolean; ownControl: boolean;
   /** Seal of `ownControl:true` made by the installation key (only the state "on" is sealed; see `own-seal.ts`). */
   ownControlSeal?: OwnControlSeal | null;
   /** Etap 2: the one-time lowering of `alwaysOpenQuestions` from before etap 2 happened (see `PeerRecord`). */
-  agentV?: 1 }
-export const DEFAULT_CONFIG: MpConfig = Object.freeze({ v: 1, acceptRequests: true, reviewAnswers: false, ownControl: false }) as MpConfig;
+  agentV?: 1;
+  /** 3.0: pairs with other people were taken away here (a copy is in `archive-2.x`); Settings says so once. */
+  peopleRetired?: true;
+  /** 3.0: no Mac of this person was left after that, so the entrance stays closed until the person turns Multiplayer
+   *  off and on, or invites a Mac. */
+  entranceHeld?: true }
+export const DEFAULT_CONFIG: MpConfig = Object.freeze({ v: 1, acceptRequests: true, ownControl: false }) as MpConfig;
 
 export interface AttachmentRecord { filename: string; mediaType: string; bytes: number; sha256: string; text: string }
 
@@ -146,7 +147,6 @@ export type SessionPermissions = "asks" | "unknown";
 
 /** Sandbox of a new Codex task: read-only unless the person picked writing on the card. No other value exists. */
 export type CodexMode = "read-only" | "workspace-write";
-export const CODEX_MODES: readonly CodexMode[] = Object.freeze(["read-only", "workspace-write"]);
 
 /** Who answers an approved request, as the person chose it on the card. A Claude Code session keeps its id in
  *  `agentSid`; a new Codex task records the real path of the project, the name the card showed for it (`projectName`:

@@ -6,9 +6,9 @@
 // Zasady, których pilnuje (testy w `OwnDraftTests`):
 //   · podgląd (`own/preview`) pobiera się raz, po `↵`; pisanie nie woła usługi; zmiana tekstu kasuje podgląd i token;
 //   · żaden klawisz nie wysyła szkicu (D10 z 14.12: żadnych `↵`/`⌘↵` na kartach zgody i wysyłki): `send`, `try again`
-//     i `send as shown` to wyłącznie kliknięcia (pozycje linii bez klawisza, `GlaukaReplyRows.ownAction`; przyciski
+//     i `send as shown` to wyłącznie kliknięcia (pozycje linii bez klawisza, `OwnDraftKeys.ownAction`; przyciski
 //     po prawej, `RightDraft.route` połyka `↵` i `⌘↵`). Silny sekret nie ma żadnej akcji wysyłki, a zamaskowana
-//     wartość wychodzi tylko po kliku, najwcześniej `MultiplayerQuestionPane.reconfirmPauseMs` po pokazaniu maski,
+//     wartość wychodzi tylko po kliku, najwcześniej `OwnFormat.reconfirmPauseMs` po pokazaniu maski,
 //     z `confirm` podglądu; maska pokazana na nowo (powrót fokusu do szkicu, pokazanie schowanej postaci) liczy
 //     przerwę od nowa, a przy schowanej postaci druga zgoda nic nie wysyła;
 //   · powtórzenie przytrzymanego klawisza nie jest gestem: `esc` działa raz, jak w panelu (`MPKeyRoute`);
@@ -182,7 +182,7 @@ public struct OwnDraft: Equatable, Sendable {
   public static let maxText = 4_000
   /// Linia pod promptem przy masce.
   public static let enterAlone = "Keys won’t send a changed text · click send as shown"
-  /// Słowa pozycji wysyłki w linii klawiszy: bez klawisza, tylko klik (`GlaukaReplyRows.ownAction`).
+  /// Słowa pozycji wysyłki w linii klawiszy: bez klawisza, tylko klik (`OwnDraftKeys.ownAction`).
   public static let sendAsShownWord = "send as shown"
   public static let tryAgainWord = "try again"
   /// Koniec słowa pozycji `send` (`enterWord`), po którym trasa rozpoznaje klik.
@@ -289,7 +289,7 @@ public struct OwnDraft: Equatable, Sendable {
     case .unknown, .idle, .working, .pending:
       var left = [K("", enterWord)]
       if let c = counter { left.append(K("↑↓", c)) }
-      return GlaukaKeyLine(left + [K("⇥", "Glauka"), K("⌘C", "copy"), esc], [K("⌘D", "speak")])
+      return GlaukaKeyLine(left + [K("⇥", "owl"), K("⌘C", "copy"), esc], [K("⌘D", "speak")])
     }
   }
 
@@ -335,7 +335,7 @@ public struct OwnDraft: Equatable, Sendable {
   /// klawisza) i najwcześniej po przerwie od jej pokazania.
   mutating func sendAsShown(now: Double, isRepeat: Bool) -> [OwnDraftEffect] {
     guard !isRepeat, inView, onScreen, phase == .masked, let t = token, let c = confirm,
-          now - maskShownAt >= MultiplayerQuestionPane.reconfirmPauseMs else { return [] }
+          now - maskShownAt >= OwnFormat.reconfirmPauseMs else { return [] }
     approvedExact = exact
     phase = .checking
     sending = true
@@ -367,7 +367,7 @@ public struct OwnDraft: Equatable, Sendable {
       hits = shown?.hits ?? 1
       token = t
       confirm = c
-      spans = MultiplayerPersonPane.maskedSpans(original: text, masked: d.exactText ?? "")
+      spans = OwnFormat.maskedSpans(original: text, masked: d.exactText ?? "")
       if let a = approvedExact, a == d.exactText, retriedExpired {
         sending = true
         sentAt = now
@@ -380,7 +380,7 @@ public struct OwnDraft: Equatable, Sendable {
     if let s = shown, s.blocked {
       phase = .blocked
       exact = s.exact
-      spans = MultiplayerPersonPane.maskedSpans(original: text, masked: s.exact)
+      spans = OwnFormat.maskedSpans(original: text, masked: s.exact)
       return []
     }
     if case let .refused(status, code) = r, status == 403 || code == "own-off" {

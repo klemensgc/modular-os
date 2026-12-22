@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HostCmdValue } from "@mc/shared";
 import {
-  attachCommand, classifyOsa, osaArgs, parseTabList, resumeCommand, resumeOrStartCommand, spawnCommand, SCRIPTS, screenEditorShows, screenHasEmptyPrompt, screenLines, screenPromptState, shq,
+  attachCommand, classifyOsa, osaArgs, parseTabList, resumeCommand, spawnCommand, SCRIPTS, screenEditorShows, screenHasEmptyPrompt, screenLines, screenPromptState, shq,
   TERMINAL_APP_SUBMIT_TEXT, TerminalApp, OSA_LIMIT, OSA_NO_HOST, OSA_TIMEOUT_MS, type OsaResult,
 } from "./terminal-app";
 import { hostOsaRunner } from "./host-osa";
@@ -412,25 +412,6 @@ test("skrypty kompilują się (osacompile, bez uruchamiania; tylko macOS z Termi
   }
 });
 
-test("WP-SUPERAGENT-CC §2.3: resumeCommand z trybem manual albo auto (§21), profilem, nazwą i linią; resumeOrStartCommand = -r || --session-id w grupie", () => {
-  const sid = "6f1c2a9e-8d43-4b7e-9a51-0c2f6e7d1b10";
-  const opts = { prompt: "[from the owl] hi", name: "Superagent · 14.12", mode: "manual" as const, settings: "/Users/x/.modular-context/superagent/settings.json" };
-  assert.equal(resumeCommand("/Users/x/modularOS-guide", "/bin/claude", sid, opts),
-    `cd '/Users/x/modularOS-guide' && '/bin/claude' -r ${sid} --permission-mode manual --settings '/Users/x/.modular-context/superagent/settings.json' -n 'Superagent · 14.12' '[from the owl] hi'`);
-  const both = resumeOrStartCommand("/Users/x/modularOS-guide", "/bin/claude", sid, opts)!;
-  assert.equal(both, `cd '/Users/x/modularOS-guide' && { '/bin/claude' -r ${sid} --permission-mode manual --settings '/Users/x/.modular-context/superagent/settings.json' -n 'Superagent · 14.12' '[from the owl] hi' || '/bin/claude' --session-id ${sid} --permission-mode manual --settings '/Users/x/.modular-context/superagent/settings.json' -n 'Superagent · 14.12' '[from the owl] hi'; }`);
-  // Oba człony z tym samym sid; bez bypass i bez dontAsk w żadnej postaci.
-  assert.equal(both.split(sid).length - 1, 2);
-  assert.ok(!/bypass|dontAsk|dangerously|auto/.test(both));
-  // §21: auto przy Claude Code z tym trybem (sesja dnia Superagenta).
-  assert.equal(resumeCommand("/tmp", "/bin/claude", sid, { mode: "auto" }), `cd '/tmp' && '/bin/claude' -r ${sid} --permission-mode auto`);
-  // Złe dane: prompt z „-” na początku, znak sterujący, ścieżka profilu względna, tryb inny niż manual.
-  assert.equal(resumeCommand("/tmp", "/bin/claude", sid, { prompt: "-p x" }), null);
-  assert.equal(resumeCommand("/tmp", "/bin/claude", sid, { name: "a\nb" }), null);
-  assert.equal(resumeCommand("/tmp", "/bin/claude", sid, { settings: "rel/settings.json" }), null);
-  for (const m of ["bypassPermissions", "dontAsk", "acceptEdits", "AUTO", "plan"]) assert.equal(resumeCommand("/tmp", "/bin/claude", sid, { mode: m as never }), null, m);
-  assert.equal(resumeOrStartCommand("/tmp", "/bin/claude", "not-a-uuid", opts), null);
-  // spawnCommand: codex nigdy z trybem ani profilem.
+test("spawnCommand: codex nigdy z trybem manual", () => {
   assert.equal(spawnCommand("/tmp", "/bin/codex", "codex", null, "x", null, "manual"), null);
-  assert.equal(spawnCommand("/tmp", "/bin/codex", "codex", null, "x", null, null, "/tmp/s.json"), null);
 });

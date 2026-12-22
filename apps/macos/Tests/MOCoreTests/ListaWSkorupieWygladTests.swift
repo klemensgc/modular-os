@@ -98,9 +98,9 @@ struct ListaWSkorupieWygladTests {
     #expect(l1?.fullName == nil)
   }
 
-  /// Workflow: faza tekstem w zdaniu, bez mini-paska.
+  /// Workflow: liczba agentów tekstem w zdaniu, bez mini-paska.
   @Test func fazaJakoTekst() {
-    #expect(WidgetLineProgress(label: "2/4", fraction: 0.5, name: "ci-matrix", phases: true).text == "ci-matrix · phase 2 of 4")
+    #expect(WidgetLineProgress(label: "2/4", fraction: 0.5, name: "ci-matrix", agents: true).text == "ci-matrix · 2/4 agents")
     #expect(WidgetLineProgress(label: "3/5", fraction: 0.6).text == "3 of 5 tasks")
     #expect(WidgetLineProgress(label: "1/3", fraction: 0.3, times: 2, name: "build").text == "2 workflows")
     var a = agent("t")

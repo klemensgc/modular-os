@@ -66,9 +66,7 @@ final class WidgetScreenWatcher {
   func refresh() {
     guard started else { return }
     let screens = WidgetScreenWatcher.snapshot()
-    var metrics = NotchMetrics()
-    metrics.fitToNotch = NotchVisibilityStore.shared.keepMenuBarClear
-    let g = NotchScreenPick.choose(screens, metrics: metrics)
+    let g = WidgetScreenWatcher.geometry(screens)
     lastAbsence = NotchScreenPick.absence(screens)
     guard g != current else { return }
     current = g
@@ -77,6 +75,14 @@ final class WidgetScreenWatcher {
 
   /// Dlaczego nie ma prawdziwego wcięcia (pas zastępczy) z ostatniego przeliczenia (do logu klasowego).
   private(set) var lastAbsence: NotchScreenPick.Absence?
+
+  /// Ekrany i ustawienia w geometrię (testy: te same dane bez `NSScreen`).
+  static func geometry(_ screens: [NotchScreenInfo], store: NotchVisibilityStore = .shared) -> NotchGeometry? {
+    var metrics = NotchMetrics()
+    metrics.fitToNotch = store.keepMenuBarClear
+    metrics.blackNotch = store.blackNotch
+    return NotchScreenPick.choose(screens, metrics: metrics)
+  }
 
   /// Jest ekran z fizycznym wcięciem (ta sama zasada co geometria widgetu: `NotchScreenPick.chooseNotch`). Bez niego
   /// „Fit to notch” nie ma czego dopasować: ustawienie znika ze strony Notch i z prawego kliku (jak w „Customize your

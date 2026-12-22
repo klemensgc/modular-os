@@ -1,8 +1,7 @@
-// „+” przy kropkach (WP-SUPERAGENT-CC §21, 2.11.0), czysty automat `WidgetPlus`: jedno pole z wyborem celu. Domyślny
-// cel przy KAŻDYM otwarciu to „Superagent”: „Send” i Enter wysyłają tekst do sesji dnia (`.askSuperagent`), narzędzia
-// nie widać i nic nie startuje. Cel = folder: „Start” (tylko kliknięcie, `start()`) uruchamia agenta od razu z dosłownym
-// tekstem i `from:"plus"`; Enter przy folderze nic nie robi. Pola wyboru „Add context…”, „Prepare” i karty nie ma.
-// „+” w pasie nie przesuwa kropek, przypiętego ani sowy People.
+// „+” przy kropkach, czysty automat `WidgetPlus`: jedno pole z wyborem celu. Domyślny cel przy KAŻDYM otwarciu to
+// „Superagent”: puste pole ma „Open” (sama rozmowa), z tekstem „Send” i Enter (`.askSuperagent`); silnika nie widać
+// i nic nie startuje. Cel = folder: „Start” (tylko kliknięcie, `start()`) uruchamia agenta od razu z dosłownym tekstem
+// i `from:"plus"`; Enter przy folderze nic nie robi. „+” w pasie nie przesuwa kropek ani przypiętego.
 import Foundation
 import Testing
 @testable import MOCore
@@ -37,68 +36,21 @@ struct WidgetPlusTests {
     var p = WidgetPlus()
     p.update(folders: [site, notes], defaultId: site.id, codex: true, opensTerminal: true)
     _ = p.toggle()
-    #expect(p.toSuperagent && p.primary == .send && p.primary.title == "Send")
+    #expect(p.toSuperagent && p.primary == .open && p.primary.title == "Open" && p.primaryEnabled)
     #expect(p.targetLabel == WidgetPlusCopy.superagent && p.placeholder == WidgetPlusCopy.placeholderSuperagent)
-    // Decyzja 5 (2.13.0): przy Superagencie pigułka „Claude Code” z menu silników (Codex „Soon”), nawet z Codexem.
-    #expect(p.showsProvider && p.showsProviderMenu && p.shownProvider == .claude)
+    #expect(!p.showsProvider && !p.showsProviderMenu)
     // Wybór folderu: „Start”, narzędzie widoczne, podpowiedź nowego agenta.
     p.pickFolder(notes.id)
     #expect(!p.toSuperagent && p.primary == .start && p.folder == notes && p.targetLabel == notes.label)
     #expect(p.showsProvider && p.showsProviderMenu && p.placeholder == WidgetPlusCopy.placeholder)
     // Powrót do „Superagent” z menu.
     p.pickSuperagent()
-    #expect(p.toSuperagent && p.primary == .send && p.showsProvider && p.shownProvider == .claude)
+    #expect(p.toSuperagent && p.primary == .open && !p.showsProvider)
     // Zamknięcie i ponowne otwarcie: znowu „Superagent”, choć wcześniej wybrano folder.
     p.pickFolder(notes.id)
     _ = p.cancel()
     _ = p.toggle()
-    #expect(p.toSuperagent && p.primary == .send)
-    // Wyjątek: „Show me” (ścieżka bez Claude Code) otwiera z domyślnym folderem; następne „+” znowu z „Superagent”.
-    _ = p.cancel()
-    _ = p.openExample("Write a README")
-    #expect(p.open && !p.toSuperagent && p.folder == notes && p.example && p.primary == .start, "ostatni folder z listy")
-    _ = p.cancel()
-    _ = p.toggle()
-    #expect(p.toSuperagent)
-  }
-
-  // MARK: decyzja 5 (2.13.0) — silnik Superagenta: Claude Code, Codex „Soon”
-
-  @Test func superagentMaPigulkeSilnika() {
-    for codex in [false, true] {
-      var p = opened(codex: codex)
-      #expect(p.toSuperagent && p.showsProvider && p.showsProviderMenu)
-      #expect(p.shownProvider == .claude && p.shownProvider.title == "Claude Code")
-      // Folder z Codexem wybranym jako silnik, potem powrót do Superagenta: pigułka dalej „Claude Code”.
-      if codex {
-        p.pickFolder(notes.id)
-        p.pickProvider(.codex)
-        #expect(p.provider == .codex && p.shownProvider == .codex)
-        p.pickSuperagent()
-        #expect(p.shownProvider == .claude && p.providerNotice == nil)
-      }
-    }
-  }
-
-  @Test func codexSoonNiewybieralny() throws {
-    #expect(WidgetPlusCopy.soon == "Soon")
-    #expect(WidgetPlus.superagentEngines == [WidgetPlusEngineItem(.claude, enabled: true), WidgetPlusEngineItem(.codex, enabled: false)])
-    // Codex na liście zawsze (zapowiedź), także bez Codexa na Macu; przy folderze lista dostępnych, wszystkie wybieralne.
-    for codex in [false, true] {
-      var p = opened(codex: codex)
-      #expect(p.engineMenu == WidgetPlus.superagentEngines)
-      // Wybór Codexa przy Superagencie nic nie zmienia; wysyłka idzie do sesji dnia jak dotąd.
-      let before = p.provider
-      p.pickProvider(.codex)
-      #expect(p.provider == before && p.shownProvider == .claude)
-      let a = try #require(asks(p.submit()).first)
-      #expect(a.text == "Write the changelog entry for the new pricing")
-      var f = opened(folder: notes, codex: codex)
-      #expect(f.engineMenu == (codex ? [WidgetPlusEngineItem(.claude, enabled: true), WidgetPlusEngineItem(.codex, enabled: true)]
-                                     : [WidgetPlusEngineItem(.claude, enabled: true)]))
-      f.pickProvider(.codex)
-      #expect(f.provider == (codex ? .codex : .claude))
-    }
+    #expect(p.toSuperagent && p.primary == .open)
   }
 
   @Test func enterISendWysylajaDoSuperagentaINigdyNieUruchamiaja() throws {
@@ -110,21 +62,20 @@ struct WidgetPlusTests {
     #expect(p.phase == .starting)
     #expect(p.submit().isEmpty && p.send().isEmpty && p.cancel().isEmpty, "w trakcie wysyłki nic więcej")
     // Spóźniony wynik o innym tokenie: pominięty.
-    #expect(p.sent(token: a.token + 7, .success(.init(result: .sent))).isEmpty && p.open)
-    let done = p.sent(token: a.token, .success(.init(result: .started, sid: "s", day: "2026-12-16")))
-    #expect(spawns(done).isEmpty && !p.open && p.draft.isEmpty)
+    #expect(p.sent(token: a.token + 7, .new).isEmpty && p.open)
+    let done = p.sent(token: a.token, .new)
+    #expect(spawns(done).isEmpty && done.contains(.say(SuperagentSay.sentNew)) && !p.open && p.draft.isEmpty)
     // Kliknięcie „Send” = to samo co Enter.
     var q = opened("Summarise my day")
     #expect(asks(q.send()).map(\.text) == ["Summarise my day"])
   }
 
   @Test func odmowaSuperagentaZostawiaTekstZJednymZdaniem() throws {
-    for f in [SuperagentSessionFailure.busy, .needsYou, .draftWaiting, .screenUnknown, .unsafeMode, .modeUnknown, .noClaude,
-              .rateLimit(retryAfterMs: 3_000), .hostError, .tcc, .offline, .unavailable, .badRequest(field: "text")] {
+    for sentence in [SuperagentSay.noClient, SuperagentSay.tooMany, SuperagentSay.failed, WidgetPlusCopy.setUpFirst] {
       var p = opened()
       let t = try #require(asks(p.submit()).first?.token)
-      #expect(spawns(p.sent(token: t, .failure(f))).isEmpty)
-      #expect(p.open && p.phase == .compose && p.notice == SuperagentSessionClient.sentence(f), "\(f)")
+      #expect(spawns(p.sent(token: t, .refused(sentence))).isEmpty)
+      #expect(p.open && p.phase == .compose && p.notice == sentence)
       #expect(p.draft == "Write the changelog entry for the new pricing", "tekst zostaje")
       // Pisanie gasi zdanie; ponowne „Send” wolno.
       p.type("Write the changelog entry for the new pricing!")
@@ -132,15 +83,22 @@ struct WidgetPlusTests {
     }
   }
 
-  @Test func pustyNietknietyIZaDlugiTekstNicNieWysylaja() {
-    var p = WidgetPlus()
-    p.update(folders: [site], defaultId: site.id, codex: false, opensTerminal: false)
-    _ = p.toggle()
-    #expect(p.submit().isEmpty && p.send().isEmpty, "pusty tekst")
-    _ = p.openExample("Write a README for this folder")
-    #expect(p.submit().isEmpty, "nietknięty przykład z „Show me”: Enter nic nie robi")
-    var long = opened(String(repeating: "a", count: SuperagentSessionClient.maxText + 1))
-    #expect(long.send().isEmpty && long.notice == SuperagentSessionCopy.tooLong && long.phase == .compose)
+  /// „Open” w pustym polu: sama rozmowa; po otwarciu pole znika, odmowa zostaje pod polem.
+  @Test func pustePoleOtwieraRozmowe() throws {
+    var p = opened("   ")
+    #expect(p.primary == .open && p.submit().isEmpty, "Enter w pustym polu nic nie robi")
+    func token(_ e: [WidgetPlusEffect]) -> Int? { e.compactMap { if case let .openSuperagent(t) = $0 { return t }; return nil }.first }
+    let t = try #require(token(p.send()))
+    #expect(p.phase == .starting && !p.primaryEnabled)
+    p.opened(token: t, SuperagentSay.failed)
+    #expect(p.open && p.notice == SuperagentSay.failed && p.primaryEnabled)
+    p.opened(token: try #require(token(p.send())), nil)
+    #expect(!p.open)
+  }
+
+  @Test func zaDlugiTekstNieWychodzi() {
+    var long = opened(String(repeating: "a", count: SuperagentSay.maxText + 1))
+    #expect(long.send().isEmpty && long.notice == SuperagentSay.tooLong && long.phase == .compose)
   }
 
   // MARK: cel = folder
@@ -172,7 +130,7 @@ struct WidgetPlusTests {
     p.type("Do the thing")
     all += p.submit()
     let t = try #require(asks(all).first?.token)
-    all += p.sent(token: t, .failure(.busy))
+    all += p.sent(token: t, .refused(SuperagentSay.failed))
     p.pickFolder(site.id)
     all += p.submit()
     p.pickProvider(.codex)
@@ -182,7 +140,6 @@ struct WidgetPlusTests {
     p.pickSuperagent()
     all += p.start()
     all += p.cancel()
-    all += p.openExample("Example")
     all += p.submit()
     all += p.linkLost()
     #expect(spawns(all).isEmpty)
@@ -191,7 +148,7 @@ struct WidgetPlusTests {
   @Test func bladStartuWracaDoPolaJednymZdaniem() throws {
     for (f, text) in [(CommanderFailure.rateLimited(retryAfterMs: 12_000), "Too many new agents. Try again in 12 s."),
                       (.conflict("provider-unavailable"), "That agent isn't installed on this Mac."),
-                      (.noPermission("agent-caller"), BubbleModel.spawnText(.noPermission("agent-caller")))] {
+                      (.noPermission("agent-caller"), CommanderFailure.noPermission("agent-caller").spawnText)] {
       var p = opened("Write the docs", folder: site)
       let tok = try #require(p.start().compactMap { if case let .spawn(t, _) = $0 { return t }; return nil }.first)
       #expect(spawns(p.started(token: tok, .failure(f))).isEmpty)
@@ -243,16 +200,6 @@ struct WidgetPlusTests {
     p.pickProvider(.claude)
     #expect(p.providerNotice == nil && p.providerAvailable)
     #expect(spawns(p.start()).map(\.provider) == ["claude"])
-  }
-
-  @Test func folderPrzewodnikaNieStoiNaLiscie() {
-    var p = WidgetPlus()
-    let guide = WidgetPlusFolder(id: "p_99999999", label: "~/modularOS-guide")
-    p.update(folders: [guide, site], defaultId: guide.id, codex: false, opensTerminal: false, guideFolders: [guide.id])
-    #expect(p.folders == [site] && p.folder == site)
-    _ = p.toggle()
-    p.pickFolder(guide.id)
-    #expect(p.toSuperagent, "folderu przewodnika nie da się wybrać jako celu")
   }
 
   @Test func domyslnyFolderToProjektNajswiezszegoWlasnegoAgenta() {
@@ -342,7 +289,7 @@ struct WidgetPlusBandTests {
       s.right = followOnLeft ? dots : pinned
       s.leftWing = WidgetBandLayout.width(s.left)
       s.rightWing = WidgetBandLayout.width(s.right)
-      let base = s.withOwl(MacWingOwl())
+      let base = s
       let plus = base.withPlus(true, visible: true)
       // Spoczynek: miejsce zarezerwowane, znak niewidoczny — ramki wszystkiego identyczne jak po najechaniu.
       let resting = base.withPlus(true, visible: false)
@@ -351,7 +298,7 @@ struct WidgetPlusBandTests {
       #expect(resting.leftWing == plus.leftWing && resting.rightWing == plus.rightWing)
       let (b, p) = (frames(base, g), frames(plus, g))
       let onRight = followOnLeft
-      // Kropki, przypięty i sowa People w tych samych punktach ekranu; „+” na zewnątrz po stronie kropek.
+      // Kropki, przypięty w tych samych punktach ekranu; „+” na zewnątrz po stronie kropek.
       if onRight {
         #expect(Array(p.right.prefix(b.right.count)) == b.right)
         #expect(p.left == b.left)

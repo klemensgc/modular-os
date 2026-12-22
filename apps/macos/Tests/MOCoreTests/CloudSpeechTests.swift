@@ -190,24 +190,6 @@ struct CloudSpeechTests {
 }
 
 struct VoicePaneTests {
-  @Test func bramkaBetterVoice() {
-    #expect(BetterVoiceGate.shouldShow(from: .microphone, to: .hooks, seen: false, keyPresent: false))
-    #expect(!BetterVoiceGate.shouldShow(from: .microphone, to: .hooks, seen: true, keyPresent: false))
-    #expect(!BetterVoiceGate.shouldShow(from: .microphone, to: .hooks, seen: false, keyPresent: true))
-    #expect(!BetterVoiceGate.shouldShow(from: .hooks, to: .microphone, seen: false, keyPresent: false))
-    #expect(!BetterVoiceGate.shouldShow(from: .hooks, to: .hooks, seen: false, keyPresent: false))
-  }
-
-  @Test func ekranBetterVoice() {
-    let none = OnboardingScreen.betterVoice(VoiceKeyPane())
-    #expect(none.title == "Better voice (optional)")
-    #expect(none.progress == 3 && none.canGoBack)                       // v2: ekran 3 z 10 (jak test mikrofonu)
-    #expect(!none.primary.enabled && none.primary.action == .betterVoice(.done))
-    #expect(none.link == OnbButton("Skip", style: .secondary, action: .betterVoice(.skip)))
-    let has = OnboardingScreen.betterVoice(VoiceKeyPane(key: .stored(masked: "sk_…••••", superagent: false)))
-    #expect(has.primary.enabled && has.link == nil)
-    if case let .betterVoice(p) = has.body { #expect(p.usesCloud && !p.key.superagent) } else { Issue.record("body") }
-  }
 
   @Test func teksty() {
     var p = VoiceKeyPane()

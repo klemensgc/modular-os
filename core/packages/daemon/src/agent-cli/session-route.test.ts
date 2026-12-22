@@ -1,4 +1,4 @@
-// Stan na żywo wołającej sesji przez polecenie: `modularos set session.pinned=on|off`, `get session.place`,
+// Stan na żywo wołającej sesji przez polecenie: `modularos-app set session.pinned=on|off`, `get session.place`,
 // `set session.hidden=off`, `do list.clear-finished`, `do list.show-hidden` → atrapa odnajdywania (lock w katalogu
 // tymczasowym, `/api/health`) → prawdziwy serwer tablicy z trasami `/api/agent/*` i werdyktem → atrapa aplikacji, która
 // trzyma stan list per sesja i odpowiada na ramki `app.*` tak jak wykonawca w aplikacji. Cel zmiany pochodzi z sesji
@@ -32,7 +32,7 @@ const PS = [
   "  100     1 ??       S    10:00 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
   "  101   100 ttys001  Ss   10:00 -zsh",
   `  200   101 ttys001  S+   09:00 claude --session-id ${SID}`,
-  "  201   200 ttys001  S    00:01 /bin/zsh -c modularos",
+  "  201   200 ttys001  S    00:01 /bin/zsh -c modularos-app",
   `  ${AGENT_CLIENT}   201 ttys001  S    00:01 ${NODE} ${CLI} get session.place`,
   `  ${HUMAN_CLIENT}   101 ttys001  S    00:01 ${NODE} ${CLI} get session.place`,
   `  ${SELF}     1 ??       S    10:00 ${NODE} ${PKG}/Contents/Resources/daemon/dockd.cjs`,
@@ -86,7 +86,7 @@ class ListApp implements AppHost {
         if (c.value === "on" && this.pinLimit) return reply({ result: "failed", results: [], reason: "pin-limit" });
         const before = this.pinned.get(sid!) ? "on" : "off";
         this.pinned.set(sid!, c.value === "on");
-        results.push({ key: c.key, result: "applied", ...(before !== c.value ? { undo: `modularos set session.pinned=${before}` } : {}) });
+        results.push({ key: c.key, result: "applied", ...(before !== c.value ? { undo: `modularos-app set session.pinned=${before}` } : {}) });
       } else if (c.key === "session.hidden") {
         this.hidden.set(sid!, c.value === "on");
         results.push({ key: c.key, result: "applied" });
@@ -178,13 +178,13 @@ test("stan na żywo wołającej sesji: pin, place, hidden=off i akcje zbiorcze p
   const show = await r.cmd("set", "session.hidden=off");
   assert.deepEqual([show.code, show.out], [0, "applied: session.hidden=off\n"]);
   const pin = await r.cmd("set", "session.pinned=on");
-  assert.deepEqual([pin.code, pin.out], [0, "applied: session.pinned=on\nundo: modularos set session.pinned=off\n"]);
+  assert.deepEqual([pin.code, pin.out], [0, "applied: session.pinned=on\nundo: modularos-app set session.pinned=off\n"]);
   assert.equal(r.app.pinned.get(SID), true, "przypięta sesja wołającego");
   const got = await r.cmd("get", "session.place", "session.pinned", "session.hidden");
   assert.equal(got.out, "session.place: on-list\nsession.pinned: on\nsession.hidden: off\n");
   // Linia undo: wklejona jako polecenie cofa przypięcie.
-  const undo = await r.cmd(...pin.out.split("\n")[1].replace("undo: modularos ", "").split(" "));
-  assert.deepEqual([undo.code, undo.out], [0, "applied: session.pinned=off\nundo: modularos set session.pinned=on\n"]);
+  const undo = await r.cmd(...pin.out.split("\n")[1].replace("undo: modularos-app ", "").split(" "));
+  assert.deepEqual([undo.code, undo.out], [0, "applied: session.pinned=off\nundo: modularos-app set session.pinned=on\n"]);
   assert.equal(r.app.pinned.get(SID), false);
   assert.deepEqual([(await r.cmd("do", "list.clear-finished")).out, (await r.cmd("do", "list.show-hidden")).out],
     ["applied: list.clear-finished\n", "applied: list.show-hidden\n"]);
@@ -202,17 +202,17 @@ test("agent nie ukrywa sesji; pełny limit przypięć i człowiek bez sesji dost
   const r = await rig(t);
   const hide = await r.cmd("set", "session.hidden=on");
   assert.equal(hide.code, 2);
-  assert.match(hide.err, /^modularos: an agent may only set session\.hidden to off\.\nnext: the person changes it in Notch > "Hide"\.\n$/);
+  assert.match(hide.err, /^modularos-app: an agent may only set session\.hidden to off\.\nnext: the person changes it in Notch > "Hide"\.\n$/);
   r.app.pinLimit = true;
   const full = await r.cmd("set", "session.pinned=on");
   assert.equal(full.code, 3);
-  assert.match(full.err, /^modularos: the pinned list is full, so this session was not pinned\.\n/);
+  assert.match(full.err, /^modularos-app: the pinned list is full, so this session was not pinned\.\n/);
   assert.equal(r.app.pinned.get(SID), undefined);
   r.client.pid = HUMAN_CLIENT;
   for (const argv of [["get", "session.place"], ["set", "session.pinned=on"], ["set", "session.hidden=off"]]) {
     const x = await r.cmd(...argv);
     assert.equal(x.code, 3, argv.join(" "));
-    assert.match(x.err, /^modularos: session keys act only on the agent session that runs the command/, argv.join(" "));
+    assert.match(x.err, /^modularos-app: session keys act only on the agent session that runs the command/, argv.join(" "));
     noNames(x, argv.join(" "));
   }
   // Akcje zbiorcze nie potrzebują sesji.

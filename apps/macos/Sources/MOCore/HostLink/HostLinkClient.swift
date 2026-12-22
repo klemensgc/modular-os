@@ -86,12 +86,6 @@ public protocol OsaExecuting: AnyObject {
   func killAll()
 }
 
-/// Wykonawca `keys.use` (w aplikacji `KeysUseBridge`): odpowiada `value` wyniku (`KeysUse.doneValue`/`deniedValue`)
-/// dokładnie raz, z dowolnego wątku. Klucz nigdy nie wychodzi do demona.
-public protocol KeysUseHandling: AnyObject {
-  func handle(_ request: KeysUseRequest, reply: @escaping ([String: Any]) -> Void)
-}
-
 /// Odpowiedź wykonawcy `app.*`: `value` wyniku albo błąd (`bad-args:<pole>`, `unsupported`).
 public enum AppOpsReply {
   case value([String: Any])
@@ -146,7 +140,6 @@ public final class HostLinkClient: @unchecked Sendable {
   private let snapLock = NSLock()
   private var _state: HostLinkState = .idle
   private var _onStateChange: ((HostLinkState) -> Void)?
-  private weak var _keysHandler: KeysUseHandling?
   private weak var _appOpsHandler: AppOpsHandling?
 
   public init(config: Config, expectedPeerPID: @escaping () -> Int32?, executor: OsaExecuting,
@@ -163,12 +156,6 @@ public final class HostLinkClient: @unchecked Sendable {
   public var onStateChange: ((HostLinkState) -> Void)? {
     get { snapLock.lock(); defer { snapLock.unlock() }; return _onStateChange }
     set { snapLock.lock(); _onStateChange = newValue; snapLock.unlock() }
-  }
-
-  /// Wykonawca `keys.use` (nil = `unsupported`, jak każde nieznane `op`).
-  public var keysHandler: KeysUseHandling? {
-    get { snapLock.lock(); defer { snapLock.unlock() }; return _keysHandler }
-    set { snapLock.lock(); _keysHandler = newValue; snapLock.unlock() }
   }
 
   /// Wykonawca `app.*` (nil = `unsupported`; usługa odpowiada wtedy poleceniu `old-app`).
@@ -378,27 +365,10 @@ public final class HostLinkClient: @unchecked Sendable {
     if let reply = HostWire.immediateReply(reqId: reqId, command: command) {
       switch command {
       case let .badOsa(p): log("host.cmd osa odrzucone (\(p.rawValue))")
-      case let .badKeys(p): log("host.cmd keys.use odrzucone (\(p.rawValue))")
       case .openTerminal: log("host.cmd open → 404")
       default: log("host.cmd unsupported")
       }
       _ = send(reply, on: c)
-      return
-    }
-    if case let .keysUse(req) = command {
-      guard let h = keysHandler else {
-        log("host.cmd keys.use unsupported")
-        _ = send(HostWire.failureLine(reqId: reqId, error: "unsupported"), on: c)
-        return
-      }
-      log("host.cmd keys.use \(req.provider.rawValue) \(req.op.rawValue)")
-      h.handle(req) { [weak self, weak c] value in
-        guard let self else { return }
-        self.q.async {
-          guard let c, !c.closed, self.conn === c else { return }
-          _ = self.send(HostWire.resultLine(reqId: reqId, value: value), on: c)
-        }
-      }
       return
     }
     if case let .app(frame) = command {

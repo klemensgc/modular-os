@@ -1,6 +1,6 @@
-/** Test harness for two people: nodes built like the real service (installation key given as the app's frame, seals,
- *  the beta scope), local routes over real HTTP with a switchable caller (the app process, another human, an agent,
- *  an unidentified caller), and small readers of the journal. Logins differ per node (`<name>@example.test`). */
+/** Test harness for two people: nodes built like the real service (installation key given as the app's frame, seals),
+ *  local routes over real HTTP with a switchable caller (the app process, another human, an agent,
+ *  an unidentified caller), and small readers of the journal. */
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { createServer, request, type Server } from "node:http";
@@ -9,6 +9,7 @@ import type { PeerInfo } from "../../core/peer-guard";
 import { MultiplayerCore } from "../core";
 import { LocalRoutes } from "../local-routes";
 import { APP, startFlowRig, type FlowNode, type FlowRig } from "./flow-rig";
+export { peerAt } from "./flow-rig";
 import { listenLocal, type RigOptions } from "./harness";
 
 export type Jwk = Record<string, string>;
@@ -25,11 +26,11 @@ export const UNKNOWN: PeerInfo = { pid: null, kind: "unknown", reason: "no-match
 
 export interface PeopleRig extends FlowRig { keys: Record<string, Jwk> }
 
-/** Nodes with an installation key from the app and the beta scope (unless `opts` says otherwise). */
+/** Nodes with an installation key from the app. */
 export async function startPeopleRig(names: string[], opts: RigOptions = {}): Promise<PeopleRig> {
   const appKeys: Record<string, Jwk> = {};
   for (const n of names) appKeys[n] = appJwk();
-  return Object.assign(await startFlowRig(names, undefined, { appKeys, beta: true, ...opts }), { keys: appKeys });
+  return Object.assign(await startFlowRig(names, undefined, { appKeys, ...opts }), { keys: appKeys });
 }
 
 /** The node's service started again on the same directory with the same installation key (a restart). The old core
@@ -37,7 +38,7 @@ export async function startPeopleRig(names: string[], opts: RigOptions = {}): Pr
 export async function restartCore(r: PeopleRig, node: FlowNode): Promise<MultiplayerCore> {
   const names = Object.keys(r.n);
   const core = new MultiplayerCore({ dir: node.dir, peerPort: 0, sandbox: false, keyPolicy: "supervisor-only", version: "0.0.0-test", now: r.clock.now,
-    tickMs: 0, beta: true, agentRequests: true, connect: (a) => {
+    tickMs: 0, connect: (a) => {
       const to = names.find((x) => r.n[x].address === a);
       return { protocol: "http:", host: "127.0.0.1", port: to ? r.rig.serve(node.name, to).port : 1 };
     } });
@@ -103,5 +104,3 @@ export async function journalOf(node: FlowNode): Promise<Record<string, any>[]> 
   return readdirSync(node.dir).filter((f) => f.startsWith("log-")).flatMap((f) => readFileSync(join(node.dir, f), "utf8").split("\n").filter(Boolean))
     .map((l) => JSON.parse(l) as Record<string, any>);
 }
-
-export const peerAt = (on: FlowNode, of: FlowNode) => on.core.trust.list().find((p) => p.address === of.address)!;

@@ -129,60 +129,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     DesktopWiring.shared.install()
     lifecycleLog("widget", "wpięty")
 
-    // 11. Onboarding v2 (WP-ONBOARDING2 §5.2): przy pierwszym uruchomieniu pełny (10 ekranów), po v1 raz sam przewodnik
-    //     (7 ekranów); ponownie z Ustawień: „Run setup again” → `openWizard` (pełny), „Show Guide” z menu i z Ustawień →
-    //     `GuideBridge.showGuide` (przewodnik bez zapisu). Inaczej okno tablicy na Macu, jeśli było otwarte przy
-    //     poprzednim wyjściu (`window.board.wasOpen`, WP2-08).
-    AppActions.shared.openWizard = { [weak self] in self?.showOnboarding(mode: .full) }
-    GuideBridge.showGuide = { [weak self] in self?.showGuide() }
-    // 11a. Okno „Set Up This Mac”: tylko z menu, Health Check, Settings i okna Connect — przy
-    //      pierwszym uruchomieniu już się samo nie otwiera.
-    // 11b. Pierwsze uruchomienie: okno „Connect your agents” zamiast Set Up i zamiast
-    //      pełnego przewodnika; hooki już aktualne = żadnego okna. Decyzja czeka na pierwszy werdykt `HooksMonitor`
-    //      (najdłużej `firstRunWaitS`), bo „aktualne” znamy dopiero z `hooks status`. Po v1 raz sam przewodnik.
-    AppActions.shared.openSetup = { page in SetupWindow.show(page: page) }
-    // 11d. Okno Set Up i okno „Get started” nigdy naraz (`FirstRunWindows`): decyzja o oknie startowym czeka na stan
-    //      gotowej aplikacji (migawka w kroku 5a), na gest „Start” i na zamknięcie okna Set Up.
-    SetupWindow.onOpenChange = { [weak self] open in
-      guard let self else { return }
-      if open {
-        self.firstRunWindows.setUpShown()
-        // Gest w trakcie „Fix everything” zamyka okno dopiero po końcu kolejki (dalsze kroki zostają widoczne).
-        SetupController.shared.onQueueEnded = { [weak self] clean in
-          guard let self else { return }
-          self.runFirstRun(self.firstRunWindows.queueEnded(clean: clean))
-        }
-      } else {
-        self.runFirstRun(self.firstRunWindows.setUpClosed())
-      }
-    }
-    // Krok Connect przed gestem: wiersz usługi mówi „not started” (nie „Starting”); po nieudanym starcie — dlaczego.
-    ConnectScreen.serviceWaitsForStart = { !ReadyAppWiring.shared.start.startsService }
-    ConnectScreen.serviceFailure = {
-      if case let .failed(m) = HubController.liveService(healthRunning: false) { return m }
-      return nil
-    }
-    // 11e. Gotowa aplikacja przed gestem: JEDNO okno „Get started” od razu, zanim skończy się sonda powłoki i migawka
-    //      (`FirstLaunchWindow`); stan „Checking this Mac…”, potem lista. Okno Set Up nie otwiera się samo nigdy.
-    //      Zamknięcie okna, gdy ta kopia nie ma uruchomić usługi (wybór wobec budowy ze źródeł albo „keep the source
-    //      build”), kończy kopię jak zamknięcie okna Set Up: inaczej blokada jednej instancji zatrzymałaby budowę ze źródeł.
-    HubWindow.onOpenChange = { [weak self] open in
-      guard let self else { return }
-      if open { self.firstLaunch.shown(); return }
-      self.runFirstLaunch(self.firstLaunch.closed(start: ReadyAppWiring.shared.start,
-                                                  choosing: ReadyAppWiring.shared.flow.busy,
-                                                  setUpOpen: SetupWindow.isOpen))
-    }
-    WindowRegistry.shared.raising(launchCause, source: .launch) { runFirstLaunch(firstLaunch.launched()) }
-    // 11c. Onboarding 2 (`HubStart`): Connect w oknie „Set Up” przy pierwszym uruchomieniu albo raz „What's new” po
-    //      aktualizacji z nowościami; wiersz menu paska z postępem Learn (`HubMenuState`, status bez dotykania sesji).
-    let storage = UserDefaults.standard
-    HubMenuState.shared.start()
-    if FirstRun.needsHooksVerdict(storage: storage) {
-      waitForFirstRunVerdict()
-    } else if HubStart.decide(storage: storage, hooks: nil) != .none {
-      hubStart(HubStart.decide(storage: storage, hooks: nil))
-    } else if MacBoardWindow.wasOpen, AppModeWiring.shared.current.showsBoardWindow {
+    // 11. Żadne okno nie otwiera się samo: aplikację prowadzi wcięcie i Settings. Wyjątkiem jest okno tablicy w trybie
+    //     testowym, jeśli było otwarte przy poprzednim wyjściu (`window.board.wasOpen`).
+    if MacBoardWindow.wasOpen, AppModeWiring.shared.current.showsBoardWindow {
       // Odtworzenie okna przy starcie bez gestu (np. po cichej aktualizacji): bez kradzieży klawiatury. Start z Findera
       // albo Docka i tak aktywuje aplikację (LaunchServices), wtedy okno wychodzi zwykłą drogą.
       WindowRegistry.shared.raising(.programmatic, source: .launch) { MacBoardWindow.show() }
@@ -217,11 +166,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private func startDaemon(loginEnv env: LoginShellResult, start: ReadyAppStart = .normal) {
     loginEnv = env
     guard !terminating else { lifecycleLog("daemon", "pominięty — zamykanie w toku"); return }
-    // Stan gotowej aplikacji ustalony: odłożona decyzja o oknie startowym może przyjść (o ile usługa nie czeka na gest).
-    WindowRegistry.shared.raising(launchCause, source: .launch) {
-      runFirstRun(firstRunWindows.settle(gated: !start.startsService))
-      runFirstLaunch(firstLaunch.probeDone(start, setUpOpen: SetupWindow.isOpen))
-    }
     let daemon: DaemonLocation
     if Bundle.main.bundleURL.pathExtension.lowercased() == "app" {
       daemon = .bundle(Bundle.main.bundlePath)
@@ -253,27 +197,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       BoardBridge.shared.childPID = { [weak sup] in sup?.childPID }
       sup.onStateChange = { [weak self] s in DispatchQueue.main.async { self?.daemonStateChanged(s) } }
       ReadyAppWiring.shared.attach(sup)
-      // Gotowa aplikacja przed gestem: gestem jest wyłącznie „Start modularOS” w oknie „Get started” albo „Start”
-      // w oknie Set Up (ta sama droga: zgoda gestem, potem start usługi przez `onServiceAllowed`); menu paska,
-      // Settings i menu główne otwierają wtedy „Get started” (reguła i skutek: ServiceStartEffect w MOCore; tu tylko
-      // akcje, każda robi jedną rzecz).
-      let requestStart: (ServiceStartSource) -> Void = { [weak sup] source in
+      // Usługa rusza razem z aplikacją. Wyjątek: na tym Macu jest też budowa ze źródeł i nikt nie wybrał tej kopii
+      // (`ReadyAppStart.chooseFirst`): wtedy każde „uruchom” prowadzi do wiersza „Use this app” w Settings › General.
+      AppActions.shared.retryDaemon = { [weak sup] in
         guard let sup else { return }
-        let stopped: Bool = { if case .stopped = sup.state { return true }; return false }()
-        ServiceStartEffect.request(ReadyAppWiring.shared.start, source: source, supervisorStopped: stopped,
-                                   actions: .init(allowByGesture: { ReadyAppWiring.shared.allowServiceByGesture() },
-                                                  showGetStarted: { HubWindow.show(nil) },
-                                                  start: { sup.start() },
-                                                  retry: { sup.retry() }))
+        guard ReadyAppWiring.shared.start.startsService else { SettingsWindow.show(section: .general); return }
+        if case .stopped = sup.state { sup.start() } else { sup.retry() }
       }
-      AppActions.shared.retryDaemon = { requestStart(.elsewhere) }
-      AppActions.shared.startDaemonFromSetUp = { requestStart(.setUpWindow) }
-      HubController.sources.startService = { requestStart(.getStartedWindow) }
-      ReadyAppWiring.shared.onServiceAllowed = { [weak self] in
-        guard let self else { return }
-        self.firstLaunch.serviceAllowed()
-        self.runFirstRun(self.firstRunWindows.serviceAllowed(queueRunning: SetupController.shared.queueActive))
-        HubWindow.serviceChanged()
+      ReadyAppWiring.shared.onServiceAllowed = { [weak sup] in
+        sup?.start()
+        lifecycleLog("daemon", "usługa po wyborze tej kopii")
       }
       // Praca w toku liczy się tylko u własnego demona: obcy (`foreign`, `portConflict`) nie kończy się z aplikacją.
       Relaunch.busyProbe = { [weak sup] done in
@@ -283,11 +216,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       StatusMenu.shared.startPolling(port: sup.paths.port)
       scheduleDaemonReadyFallback()
       guard start.startsService else {
-        // Gotowa aplikacja: przy samym uruchomieniu nic się nie zakłada (usługa po geście, przy instalacji ze źródeł
-        // najpierw wybór). Prowadzi okno „Get started” (krok 1); okno Set Up otwiera się tylko na żądanie.
         StatusMenu.shared.daemonRow = .stopped
-        HubWindow.serviceChanged()
-        lifecycleLog("daemon", "gotowa aplikacja: usługa czeka (\(start))")
+        lifecycleLog("daemon", "obok budowa ze źródeł: usługa czeka na wybór")
         return
       }
       sup.start()
@@ -302,10 +232,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   private func daemonStateChanged(_ s: SupervisorState) {
     supervisorHistory.observe(s)
-    HubWindow.serviceChanged()                           // krok 1 „Get started”: Starting / Running / błąd
     TelemetryWiring.shared.supervisorChanged(s)
     StatusMenu.shared.daemonRow = StatusMenu.row(for: s)
-    if case .running = s { DesktopWiring.shared.daemonRunning = true } else { DesktopWiring.shared.daemonRunning = false }
     // 7. Host `host.sock` (WP2-09, D3 §4.7): przy każdym `running` klient gniazda tego dziecka (peer pid = dziecko),
     //    przy każdym innym stanie rozłączenie — także po restarcie demona, nie tylko przy pierwszym `running`.
     if let sup = supervisor { HostLink.shared.follow(s, supervisor: sup) }
@@ -344,12 +272,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     refreshAgentLink()
   }
 
-  /// Polecenie `modularos` zainstalowane gestem wskazuje ten pakiet (aplikacja mogła zmienić miejsce): raz przy
-  /// starcie, w tle, `dockd agent-link refresh`. Usługa przepisuje tylko własny skrypt, niczego nie zakłada i nie
-  /// rusza znacznika gestu; tu też nic go nie zmienia.
+  /// Polecenie `modularos-app` wskazuje ten pakiet (aplikacja mogła zmienić miejsce): raz przy starcie, w tle,
+  /// `dockd agent-link refresh`. Usługa przepisuje tylko własny skrypt i niczego nie zakłada.
   private func refreshAgentLink() {
     let app = Bundle.main.bundlePath
-    guard AgentLinkRefresh.shouldRun(installedByGesture: AgentSwitch.standard.installedByGesture, appPath: app),
+    guard AgentLinkRefresh.shouldRun(appPath: app),
           let cli = HooksMonitor.shared.cli else { return }
     DispatchQueue.global(qos: .utility).async {
       switch cli.agentLinkRefresh(app: app) {
@@ -366,8 +293,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Wiersz modułu liczy `StatusMenu.liveModuleRow()` sam (WP2-24, K0-32b) — bez podmiany źródła tutaj.
     // Okno tablicy na Macu (WP2-08): menu Okno → Tablica ⌘1, menu statusu, ponowne otwarcie aplikacji — od UX1 P1/P2
     // wyłącznie w trybie z tablicą testową; `AppActions.openBoard` ustawia `AppModeWiring` (krok 9).
-    // „Stan…” w menu statusu (WP2-16, D3 §3.2/§6.1): okno Stanu na ekranie głównym (`WindowRegistry`, K0-30).
-    AppActions.shared.openStatus = { StatusWindow.show() }
     // „Settings…” ⌘, (WP-DESKTOP DT-19): minimalne Ustawienia (General, Voice, Claude Code, moduleONE).
     AppActions.shared.openSettings = { _ = SettingsWindow.show() }
     // „Moduł: brak sterownika — napraw…” (wiersz tylko przy podłączonym module i Compat w `fault(.driver*)`):
@@ -492,101 +417,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  // MARK: onboarding (WP-DESKTOP DT-17/DT-18)
-
-  /// Okno onboardingu w trybie `mode` (albo przywołanie otwartego); „Done” pozwala pokazać widget.
-  private func showOnboarding(mode: OnboardingMode, persistent: Bool = true) {
-    OnboardingWindow.show(context: OnboardingController.defaultContext(ownNode: supervisor?.location.node), mode: mode,
-                          persistent: persistent) { c in
-      c.onPreviewWidget = { DesktopWiring.shared.previewWidget() }
-      c.onFinish = { DesktopWiring.shared.onboardingFinished() }
-      c.onConfigured = { DesktopWiring.shared.onboardingFinished() }
-    }
-  }
-
-  // MARK: pierwsze uruchomienie
-
-  private static let firstRunWaitS: TimeInterval = 20
-  private var firstRunObserver: UUID?
-  private var firstRunDecided = false
-
-  /// Czeka na pierwszy werdykt hooków (`done` albo `unavailable`), najdłużej `firstRunWaitS`, potem decyduje raz.
-  private func waitForFirstRunVerdict() {
-    firstRunObserver = HooksMonitor.shared.observe { [weak self] snap in
-      switch snap.phase {
-      case .done, .unavailable: DispatchQueue.main.async { self?.decideFirstRun(hooks: snap.verdict?.state) }
-      case .idle, .checking: break
-      }
-    }
-    DispatchQueue.main.asyncAfter(deadline: .now() + AppDelegate.firstRunWaitS) { [weak self] in
-      self?.decideFirstRun(hooks: nil)
-    }
-  }
-
-  private func decideFirstRun(hooks: HooksState?) {
-    guard !firstRunDecided else { return }
-    firstRunDecided = true
-    if let o = firstRunObserver { HooksMonitor.shared.removeObserver(o) }
-    firstRunObserver = nil
-    hubStart(HubStart.decide(storage: UserDefaults.standard, hooks: hooks))
-  }
-
-  /// Onboarding 2: `HubStart` (już zapisał poziom nowości i `connectDone` przy hookach aktualnych). Okno przychodzi
-  /// przez `FirstRunWindows`: po ustaleniu stanu gotowej aplikacji, po geście w oknie Set Up i po jego zamknięciu.
-  private func hubStart(_ start: HubStart) {
-    // Decyzja startowa (od razu albo po pierwszym werdykcie hooków): okno startowe.
-    WindowRegistry.shared.raising(launchCause, source: .launch) { runFirstRun(firstRunWindows.decided(start)) }
-  }
-
-  /// Kolejność okien pierwszego uruchomienia (Set Up i „Get started” nigdy naraz).
-  private var firstRunWindows = FirstRunWindows(settled: ReadyAppWiring.mode != .readyApp)
-
-  /// Okno „Get started” gotowej aplikacji przed gestem (od razu przy starcie, bez okna Set Up).
-  private var firstLaunch = FirstLaunchWindow(mode: ReadyAppWiring.mode,
-                                              accepted: ReadyAppGate.accepted(storage: UserDefaults.standard))
-
-  private func runFirstLaunch(_ fx: [FirstLaunchWindow.Effect]) {
-    for e in fx {
-      switch e {
-      case .showGetStarted:
-        HubWindow.show(nil)
-        lifecycleLog("connect", "gotowa aplikacja — okno Get started")
-      case .refresh: HubWindow.serviceChanged()
-      case .quitCopy:
-        lifecycleLog("connect", "okno Get started zamknięte bez usługi w tej kopii — koniec tej kopii")
-        DispatchQueue.main.async { NSApp.terminate(nil) }
-      }
-    }
-  }
-
-  private func runFirstRun(_ fx: [FirstRunWindows.Effect]) {
-    for e in fx {
-      switch e {
-      case .startService:
-        supervisor?.start()
-        lifecycleLog("daemon", "gotowa aplikacja: usługa po geście w oknie Set Up")
-      case .closeSetUp:
-        // Po bieżącym zdarzeniu (gest przyszedł z wnętrza okna); „Get started” wraca przez `onOpenChange(false)`.
-        DispatchQueue.main.async { SetupWindow.close() }
-      case .showHub(.connect):
-        // Okno pierwszego uruchomienia już stoi: tylko na wierzch (bez cofania z kroku, w którym jest człowiek).
-        if HubWindow.isOpen, HubWindow.classic() { HubWindow.front() } else { HubWindow.show(HubWindow.classic() ? nil : .connect) }
-        lifecycleLog("connect", "pierwsze uruchomienie — okno Set Up na Connect")
-      case .showHub(.whatsNew):
-        HubWindow.show(.whatsNew)
-        lifecycleLog("connect", "po aktualizacji — okno Set Up na What's new")
-      case .showHub(.none), .reevaluateWidget:
-        DesktopWiring.shared.reevaluateWidget()
-      }
-    }
-  }
-
-  /// „Show Guide” (menu paska, Settings › Notifications, Settings › Claude Code): sam przewodnik od powitania, bez
-  /// zapisu ekranu i bez zmiany `completedVersion`; otwarte okno onboardingu tylko wychodzi na wierzch.
-  func showGuide() {
-    showOnboarding(mode: .guide, persistent: false)
-  }
-
   // MARK: zamknięcie
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -656,7 +486,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     MultiplayerWiring.shared.close()
     // Przy zamykaniu bez ponawiania demona: wiersz „błąd — uruchom ponownie” (stan `stopping`/`stopped`) wyszarzony.
     AppActions.shared.retryDaemon = nil
-    AppActions.shared.startDaemonFromSetUp = nil
     stopModule {
       // Host przed demonem: rozłączenie i SIGKILL trwających `osascript`; późniejsze stany nadzorcy go nie wznowią.
       HostLink.shared.close()
@@ -699,8 +528,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
-    // Etap 3: „Remove” czekające na koniec okna „Undo” wychodzi od razu (zapis zostaje do potwierdzenia przy starcie).
-    RightSurfaceStore.shared.undo.flush()
     SingleInstance.release()
     lifecycleLog("exit", "koniec")
   }
@@ -722,19 +549,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
-  /// Etap 5 Multiplayera: `modularos://join#v1.…` otwarty z przeglądarki albo wiadomości. Link staje się kartą
-  /// „Connect with” na stronie Multiplayera; nic się nie łączy, nie włącza i nie trafia do schowka bez kliknięcia
-  /// człowieka. Każdy inny adres `modularos://` (i link nie do odczytania) zostaje w dzienniku jako klasa, bez treści.
-  func application(_ application: NSApplication, open urls: [URL]) {
-    for url in urls {
-      guard let link = MultiplayerURLOpen.link(url) else { log("mp.url refused"); continue }
-      DispatchQueue.main.async { MultiplayerURLOpening.show(link) }
-    }
-  }
-
   /// Ponowne otwarcie (Finder, Dock, druga kopia) → okno tablicy na Macu (WP2-08), w trybie „Przenieś” — to okno.
-  /// Przy oknie pierwszego uruchomienia (Set Up albo „Get started”) to okno wychodzi na wierzch; zanim gotowa aplikacja
-  /// pokaże pierwsze okno, nic nowego się nie otwiera.
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     var handled = false
     WindowRegistry.shared.noteInput(.reopen)
@@ -745,17 +560,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// Ponowne otwarcie (gest człowieka): które okno wychodzi na wierzch.
   private func reopen() -> Bool {
     if case let .mustMove(problem) = location { AppLocation.showMoveScreen(problem); return false }
-    let r = firstRunWindows.reopen(hubOpen: HubWindow.isOpen)
-    switch r {
-    case .frontSetUp: SetupWindow.bringToFront(); return false
-    case .frontHub:
-      if HubWindow.isOpen { HubWindow.front() }
-      return false
-    case .wait, .usual:
-      // Usługa czeka na „Start modularOS”: ponowne otwarcie zawsze wraca do „Get started”.
-      if firstLaunch.reopen() != nil { runFirstLaunch([.showGetStarted]); return false }
-      if r == .wait { return false }
-    }
     // UX1 P2: okno tablicy tylko w trybie testowym; w pozostałych ponowne otwarcie pokazuje Ustawienia.
     if let board = AppActions.shared.openBoard { board() } else { AppActions.shared.openSettings?() }
     return false

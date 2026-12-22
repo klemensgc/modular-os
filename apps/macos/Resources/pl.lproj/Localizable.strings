@@ -37,7 +37,7 @@
 
 /* Ekran „Przenieś modularOS do Aplikacji” (K0-02, D3 v2 §3.1 pkt 3) */
 "move.action" = "Przenieś do Aplikacji";
-"move.body" = "Tablica, hooki agentów i aktualizacje działają tylko z folderu Aplikacje. Kreator ruszy po przeniesieniu.";
+"move.body" = "Agenci i aktualizacje działają tylko z folderu Aplikacje.";
 "move.destination" = "Cel: %@";
 "move.failed.body" = "Przeciągnij modularOS do folderu Aplikacje w Finderze i otwórz go stamtąd.";
 "move.failed.title" = "Nie udało się przenieść modularOS";
@@ -76,10 +76,6 @@
 /* Ekran „Stan” i raport diagnostyczny (D3 v2 §6.1–6.2, K0-08a, K0-16, K0-31; WP2-16, WP2-wpiecie-3). Kody ostrzeżeń
    hooków są technicznymi nazwami demona (1:1 z CLI); etykiety sond `dockd doctor` tłumaczą klucze doctor.* niżej,
    a ich opisy przychodzą z MOCore/demona. */
-"status.action.copyReport" = "Copy Report";
-"status.action.logs" = "Show Logs";
-"status.action.mail" = "Email Support";
-"status.action.saveReport" = "Save Report…";
 "status.backend.compat" = "UsbDisplay (Compat)";
 "status.backend.direct" = "USB (DirectUSB)";
 "status.bundle.daemonSilent" = "the service reports no version or dockd checksum";
@@ -90,46 +86,15 @@
 "status.bundle.unreachable" = "the service doesn't answer";
 "status.calibration.default" = "default";
 "status.calibration.file" = "from file";
-"status.card.close" = "Close";
-"status.card.install" = "Install";
-"status.card.installTitle" = "Install hooks";
-"status.card.previewing" = "Preparing a preview of the changes…";
-"status.card.refreshPreview" = "Refresh preview";
-"status.card.restartSessions" = "Restart open Claude Code sessions so they pick up the new hooks.";
-"status.card.retry" = "Try again";
-"status.card.update" = "Update";
-"status.card.updateTitle" = "Update hooks";
-"status.card.writing" = "Saving…";
 "status.claude.available" = "board tasks work · Claude Code %@";
 "status.claude.detail" = "%@ · version %@";
-"status.claude.noClaude" = "Not on this Mac. Your Superagent, the owl and the advisors need it; agent cards can use Codex.";
+"status.claude.noClaude" = "Not on this Mac. Your superagent needs Claude Code or Codex.";
 "status.claude.notLoggedIn" = "Claude Code isn't signed in — run claude in Terminal and sign in";
 "status.claude.protocol" = "this Claude Code version isn't supported yet";
 "status.claude.tooOld" = "older than required: update it (claude update)";
 "status.claude.unavailable" = "tasks unavailable (%@)";
 "status.fallback.detail" = "%@ (%@)";
-"status.fix.calibrate" = "Calibrate again";
-"status.fix.confirmImage" = "I see the board";
-"status.fix.downloadSpeechModel" = "Download speech model";
-"status.fix.installDriver" = "Install";
-"status.fix.installHooks" = "Install hooks…";
-"status.fix.installUpdate" = "Install now";
-"status.fix.openSettings" = "Open Settings";
-"status.fix.recheckHooks" = "Check again";
-"status.fix.retryDaemon" = "Restart";
-"status.fix.retryDirect" = "Try DirectUSB again";
-"status.fix.retryTransport" = "Try again";
-"status.fix.updateHooks" = "Update hooks…";
-"status.group.app" = "App";
-"status.group.claude" = "Claude Code";
-"status.group.daemon" = "Agents service";
-"status.group.hooks" = "Hooks";
-"status.group.module" = "moduleONE device";
-"status.group.permissions" = "Permissions";
-"status.group.routines" = "Routines";
-"status.group.settings" = "Settings";
 "status.hooks.checking" = "checking…";
-"status.hooks.cliFailed" = "The hooks command didn't work (%@).";
 "status.hooks.contract" = "contract error with the agents service — update modularOS";
 "status.hooks.current" = "up to date";
 "status.hooks.failed" = "hooks check failed";
@@ -183,8 +148,6 @@
 "status.proposals.few" = "%ld proposals";
 "status.proposals.many" = "%ld proposals";
 "status.proposals.one" = "%ld proposal";
-"status.report.mailBody" = "The modularOS diagnostic report is attached.";
-"status.report.mailSubject" = "modularOS — diagnostic report";
 "status.routines.detail" = "Routines: %@ · %@ · %@ · detector: %@";
 "status.routines.due" = "due: %ld";
 "status.routines.error" = "last error: %@";

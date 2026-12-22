@@ -44,7 +44,6 @@ enum WidgetUI {
   static let medallionRing = Color.white.opacity(WidgetTokens.medallionRingAlpha)
   static let micRing = Color.white.opacity(WidgetTokens.micRingAlpha)
   static let micFill = Color.white.opacity(WidgetTokens.micFillAlpha)
-  static let micHalo = WidgetTokens.cu.color.opacity(WidgetTokens.micHaloAlpha)
   // R2: karta i lista.
   static let card = WidgetTokens.card.color
   static let cardLine = WidgetTokens.cardLine.color

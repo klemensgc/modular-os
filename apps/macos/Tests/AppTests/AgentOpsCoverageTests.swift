@@ -20,10 +20,9 @@ import Testing
     .deletingLastPathComponent()
   static let repo = macos.deletingLastPathComponent().deletingLastPathComponent()
   static let settingsDir = macos.appendingPathComponent("Sources/moduleONE/Settings")
-  /// Także grupa „Your agent” strony Multiplayer (`MultiplayerAgentAnswerView`: co wie agent, przegląd, wiersz „/ask”).
-  static let views = ["AboutSettingsView", "AutoApproveReadsRow", "CustomizeSettingsView", "ModelsSettingsView",
-                      "MultiplayerAgentAnswerView", "MultiplayerClassicView", "MultiplayerSettingsView",
-                      "NotificationsSettingsView", "VoiceKeyViews"]
+  static let views = ["AboutSettingsView", "CustomizeSettingsView", "ModelsSettingsView",
+                      "MultiplayerClassicView", "MultiplayerSettingsView",
+                      "NotificationsSettingsView"]
 
   struct Op { var key: String; var cls: String; var rows: [String] }
 
@@ -113,7 +112,6 @@ import Testing
     for v in views {
       let t = try source("Sources/moduleONE/Settings/\(v).swift")
       var found = actionFields(t)
-      if v == "AutoApproveReadsRow" { found.insert("AutoApproveReadsRow/\(AutoApproveReadsRow.id)") }
       if v == "MultiplayerClassicView" {
         for m in matches(#"\b(invite|serve|entrance)\.(\w+)\("#, t) { found.insert("MultiplayerClassicView/\(m.groups[0]).\(m.groups[1])") }
       }
@@ -124,6 +122,9 @@ import Testing
     for r in AboutRow.allCases { rows["AboutRow.\(r.rawValue)"] = "AboutPane.swift" }
     for c in enumCases("AboutAction", about) { rows[c] = "AboutPane.swift" }
     for m in matches(#"AboutClassicRow\(id: "(\w+)""#, about) { rows["AboutClassicRow/\(m.groups[0])"] = "AboutPane.swift" }
+    for r in actionFields(try source("Sources/moduleONE/Settings/SettingsView.swift")) where r.hasPrefix("VoiceKeyActions.") {
+      rows[r] = "SettingsView.swift"
+    }
     for c in enumCases("MPAction", try source("Sources/MOCore/Multiplayer/MultiplayerPane.swift")) { rows[c] = "MultiplayerPane.swift" }
     for m in matches(#"(?:Onb)?Row\(id: "([^"\\]+)""#, try source("Sources/MOCore/Config/SettingsPanes.swift")) {
       rows["SettingsPanes/\(m.groups[0])"] = "SettingsPanes.swift"
@@ -131,7 +132,6 @@ import Testing
     let remote = try source("Sources/MOCore/Remote/RemotePane.swift")
     for m in matches(#"OnbRow\(id: "(\w+)""#, remote) { rows["RemotePane/\(m.groups[0])"] = "RemotePane.swift" }
     for m in matches(#"OnbRow\(id: "(\w+):\\\("#, remote) { rows["RemotePane/\(m.groups[0]):*"] = "RemotePane.swift" }
-    for c in SetupConsentID.allCases { rows["SetupConsentID.\(c)"] = "SetupContract.swift" }
     return (rows, sr.trust, perView)
   }
 
@@ -148,9 +148,8 @@ import Testing
     for v in Self.views { #expect((perView[v] ?? 0) > 0, "\(v): skan nic nie znalazł") }
     // Kotwice: wiersze, które dziś stoją w kodzie (gdyby skan przestał je widzieć, test pokrycia byłby pusty).
     for r in ["SettingsRows.general/name", "SettingsRows.plugins/plugin:*", "SettingsRows.remote/pending:*",
-              "SettingsRows.notificationRules/sounds", "MPAction.grantRole", "AboutRow.reports", "SetupConsentID.gmail",
-              "CustomizeActions.setDots", "VoiceKeyActions.save", "MultiplayerClassicView/invite.createAndCopy",
-              "MultiplayerAgentAnswerActions.askInstall", "MultiplayerAgentAnswerActions.askUninstall"] {
+              "SettingsRows.notificationRules/sounds", "MPAction.grantRole", "AboutRow.reports",
+              "CustomizeActions.setDots", "VoiceKeyActions.save", "MultiplayerClassicView/entrance.hold"] {
       #expect(rows[r] != nil, "\(r) nie znaleziony w źródłach")
     }
     for r in ["SettingsRows.remote/remote", "SettingsRows.remote/tailnet", "SettingsRows.remote/lock",
@@ -180,41 +179,16 @@ import Testing
     }
   }
 
-  /// Każdy ekran z listy otwiera w aplikacji coś, co jest w obu rodzajach budowy. Strony okna Repair modularOS stoją
-  /// w pasku bocznym gotowej aplikacji i budowy ze źródeł, a `sources` w obu trafia na stronę z przełącznikami źródeł
-  /// (w gotowej aplikacji „Your vault”, przy budowie ze źródeł „What modularOS may do”).
-  @MainActor @Test func ekranyListyIstniejaWObuRodzajachBudowy() throws {
-    for id in AgentOperations.screens {
-      let screen = try #require(AppScreen(id: id), "\(id): ekran spoza aplikacji")
-      guard let page = screen.setupPage else { continue }
-      #expect(SetupController.showScreen(page) == id, "\(id): zdanie o wołającym nie trafi na stronę")
-      for ready in [true, false] {
-        let shown = try #require(screen.shownSetupPage(readyApp: ready))
-        #expect(SetupPage.sidebar(readyApp: ready).contains(shown), "\(id), readyApp \(ready): \(shown)")
-      }
-    }
-    var s = SetupViewState()
-    var p = SetupPermissionsVM()
-    p.data = [.init(id: .files, title: "Folders I choose", body: "Reads folders.", on: true, doneInTerminal: false,
-                    advanced: false),
-              .init(id: .gmail, title: "Gmail", body: "Reads mail.", on: false, doneInTerminal: false, advanced: false)]
-    s.permissions = p
-    for ready in [true, false] {
-      s.page = try #require(AppScreen.sources.shownSetupPage(readyApp: ready))
-      let actions = SetupClassicPages.toggles(s, readyApp: ready).map(\.action)
-      #expect(actions.contains(.toggleConsent(.gmail, true)), "readyApp \(ready): \(s.page) bez przełącznika Gmail")
-    }
+  /// Każdy ekran z listy otwiera coś, co jest w aplikacji.
+  @Test func ekranyListyIstnieja() {
+    for id in AgentOperations.screens { #expect(AppScreen(id: id) != nil, "\(id): ekran spoza aplikacji") }
   }
 
   /// Drogi z listy (`pages`) i zdania dla Claude nie podają strony, której osoba w gotowej aplikacji nie zobaczy:
-  /// po „Repair modularOS” tylko strony obecne w obu rodzajach budowy, po „Settings…” strona paska bocznego okna
+  /// po „Settings…” strona paska bocznego okna
   /// Ustawień i dodatek z zakładki Plugins. Strona spoza paska bocznego nie ma drogi od „Settings…”: ma tytuł strony
   /// i ekran `opens`, który ją otwiera.
   @Test func drogiListyWskazujaStronyGotowejAplikacji() throws {
-    let repair = SetupCopy.Classic.windowTitle
-    let both = Set(SetupPage.sidebar(readyApp: true)).intersection(SetupPage.sidebar(readyApp: false)).map(\.title)
-    let missing = SetupPage.allCases.filter { !SetupPage.sidebar(readyApp: true).contains($0) }.map(\.title)
-    #expect(!missing.isEmpty)
     let plugins = PluginID.allCases.map { Plugins.info($0).title }
     let sidebar = SettingsPage.sidebar.map(\.title)
     let url = Self.repo.appendingPathComponent("core/packages/shared/agent/operations.json")
@@ -232,8 +206,6 @@ import Testing
         continue
       }
       switch path.first {
-      case repair:
-        for n in path.dropFirst() { #expect(both.contains(n), "\(id): \"\(n)\" nie ma w obu rodzajach budowy") }
       case "Settings…":
         #expect(path.count >= 2 && sidebar.contains(path[1]), "\(id): \(path)")
         if path.count >= 3 { #expect(path[1] == SettingsPage.plugins.title && plugins.contains(path[2]), "\(id): \(path)") }
@@ -245,14 +217,6 @@ import Testing
         Issue.record("\(id): droga spoza okien aplikacji \(path)")
       }
     }
-    var texts: [String] = []
-    for part in ["screens", "operations", "notOperations"] {
-      for e in doc[part] as? [[String: Any]] ?? [] {
-        for f in ["what", "card", "why"] { if let v = e[f] as? String { texts.append(v) } }
-      }
-    }
-    #expect(texts.count > 100)
-    for t in texts { for m in missing { #expect(!t.contains(m), "\"\(t)\" podaje stronę \"\(m)\"") } }
   }
 
   /// Pomocnik Sejfu pozwala agentom prosić o klucze z pęku: włączenie czeka na pytanie aplikacji, wyłączenie nie.

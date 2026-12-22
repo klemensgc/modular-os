@@ -125,25 +125,6 @@ test("removing the pair while its own-prompt works ends the task and interrupts 
   } finally { await r.close(); }
 });
 
-test("a person's request of a pair with a waiting key change is allowed only when the pair was active before it", async () => {
-  const r = await ownRig();
-  try {
-    const { a, d } = r.n;
-    const pa = peerAt(d, a);
-    const task = { peerId: pa.peerId, kind: "ask-person" } as Parameters<typeof d.core.inboundPermitted>[0];
-    assert.equal(d.core.inboundPermitted(task), true);
-    d.core.trust.markKeyChanged(pa.peerId, KeySigner.generate().publicJwk());
-    assert.deepEqual([peerAt(d, a).state, peerAt(d, a).keyChangedFrom], ["key-changed", "active"]);
-    assert.equal(d.core.inboundPermitted(task), true, "an offered key alone does not stop an active pair's request");
-    await d.core.trust.dropKeyCandidate(pa.peerId);
-    d.core.trust.setState(mintHumanApproval(HUMAN, "pause", pa.peerId, r.clock.now())!, pa.peerId, "paused");
-    assert.equal(d.core.inboundPermitted(task), false);
-    d.core.trust.markKeyChanged(pa.peerId, KeySigner.generate().publicJwk());
-    assert.deepEqual([peerAt(d, a).state, peerAt(d, a).keyChangedFrom], ["key-changed", "paused"]);
-    assert.equal(d.core.inboundPermitted(task), false, "a key offered to a paused pair does not lift the pause");
-  } finally { await r.close(); }
-});
-
 test("trust taken back right before the prompt is typed (no sweep in between): the task ends with the reason of the lost trust", async () => {
   for (const [lose, reason] of [["remove", "pair-removed"], ["key", "key-changed"], ["pause", "agent-unavailable"]] as const) {
     const r = await ownRig();

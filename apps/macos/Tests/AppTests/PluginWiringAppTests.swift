@@ -12,7 +12,7 @@ import Testing
 private final class MemFlags: FlagStorage {
   /// Multiplayer is on by default; these tests keep it off so the window never builds the app's Multiplayer panel,
   /// which reads the real keychain.
-  var d: [String: Any] = ["experimental.multiplayer": false]
+  var d: [String: Any] = ["experimental.otherMacs": false]
   func object(forKey k: String) -> Any? { d[k] }
   func set(_ v: Any?, forKey k: String) { d[k] = v }
   func removeObject(forKey k: String) { d[k] = nil }
@@ -91,8 +91,8 @@ private func body(_ src: String, _ signature: String) -> String {
 
   @Test func pluginSwitchReachesTheWiringAtOnce() {
     let flags = MemFlags()
-    flags.d = ["experimental.remote": true, "experimental.multiplayer": true]
-    let c = SettingsController(store: tempStore(), plugins: Plugins(storage: flags), classic: true)
+    flags.d = ["experimental.remote": true, "experimental.otherMacs": true]
+    let c = SettingsController(store: tempStore(), plugins: Plugins(storage: flags))
     var wired: [PluginID] = []
     c.pluginWiring = { wired.append($0) }
     var s = c.state
@@ -106,11 +106,11 @@ private func body(_ src: String, _ signature: String) -> String {
     row(.phone)?.set?(false)
     #expect(wired == [.phone])
     #expect(!Plugins(storage: flags).isOn(.phone))
-    row(.multiplayer)?.set?(false)
-    #expect(wired == [.phone, .multiplayer])
-    #expect(!Plugins(storage: flags).isOn(.multiplayer))
+    row(.otherMacs)?.set?(false)
+    #expect(wired == [.phone, .otherMacs])
+    #expect(!Plugins(storage: flags).isOn(.otherMacs))
     row(.secrets)?.set?(true)
-    #expect(wired == [.phone, .multiplayer, .secrets])
+    #expect(wired == [.phone, .otherMacs, .secrets])
   }
 
   /// A new install has the Glauka row in Plugins with the switch off, a short description and her owl; the person
@@ -119,7 +119,7 @@ private func body(_ src: String, _ signature: String) -> String {
   @MainActor @Test func glaukaRowIsAlwaysThereAndTheClickTurnsHerOn() throws {
     let store = tempStore()
     let reg = Plugins(storage: MemFlags(), widget: store)
-    let c = SettingsController(store: store, plugins: reg, classic: true)
+    let c = SettingsController(store: store, plugins: reg)
     var wired: [PluginID] = []
     c.pluginWiring = { wired.append($0) }
     c.actions.selectPage(.plugins)
@@ -128,7 +128,7 @@ private func body(_ src: String, _ signature: String) -> String {
     }
     #expect(!store.value.glaukaCharacter, "a new install starts without Glauka")
     let off = try row()
-    #expect(off.label == "Glauka" && off.owl && off.enabled)
+    #expect(off.label == "Owl" && off.owl && off.enabled)
     #expect(off.control == .toggle(false))
     #expect(off.help.map(\.text) == [Plugins.info(.glauka).help])
     #expect(off.detail == nil, "no Settings button while she is off")
@@ -148,7 +148,7 @@ private func body(_ src: String, _ signature: String) -> String {
     let src = try source("Settings/SettingsWindow.swift")
     let w = body(src, "static func wirePlugin(")
     #expect(w.contains("case .phone: RemoteWiring.shared.pluginChanged()"))
-    #expect(w.contains("case .multiplayer: MultiplayerWiring.shared.pluginChanged()"))
+    #expect(w.contains("case .otherMacs: MultiplayerWiring.shared.pluginChanged()"))
     #expect(w.contains("case .secrets: VaultWiring.shared.pluginChanged()"))
     #expect(body(src, "private func setPlugin(").contains("pluginWiring(id)"))
   }
@@ -184,18 +184,6 @@ private func body(_ src: String, _ signature: String) -> String {
 
   // MARK: Voice key
 
-  @Test func superagentNeverReadsTheVoiceKeyWithoutVoice() async {
-    let bridge = KeysUseBridge()
-    var reads = 0
-    bridge.voiceOn = { false }
-    bridge.access = { _ in reads += 1; return .denied(.notAllowed) }
-    let req = KeysUseRequest(provider: .elevenlabs, op: .speak, text: "Build finished.")
-    let v: [String: Any] = await withCheckedContinuation { c in bridge.handle(req) { c.resume(returning: $0) } }
-    #expect(reads == 0)
-    #expect(v["ok"] as? Bool == false)
-    #expect(v["error"] as? String == KeysUseDenial.speechOff.rawValue)
-  }
-
   @Test func elevenLabsChoiceWithMacVoiceSpeaksAndCountsAsMac() {
     var s = WidgetSettings()
     s.replyVoice = .cloud
@@ -207,39 +195,10 @@ private func body(_ src: String, _ signature: String) -> String {
     #expect(WidgetVoice.replyVoice(s, hasKey: true) == .off)
   }
 
-  // MARK: Settings › Agents
-
-  @Test func agentsPageSwitchForFileReadsIsOffAndSavesThroughTheHumanRoute() throws {
-    let c = SettingsController(store: tempStore(), plugins: Plugins(storage: MemFlags()), classic: true)
-    var posts: [(String, Data)] = []
-    var answer: (Int?, Data) = (200, Data(#"{"agents":{"autoApproveReads":true}}"#.utf8))
-    c.poster = { path, body, done in posts.append((path, body)); done(answer.0, answer.1) }
-    var s = c.state
-    s.section = .claude
-    s.page = .agents
-    // The row is off the Agents page (the service does not take the setting yet); its code and route stay.
-    #expect(SettingsRows.model(s, c.actions).items.first { $0.id == AutoApproveReadsRow.id } == nil)
-    let row = AutoApproveReadsRow.item(on: c.state.autoApproveReads) { c.actions.setAutoApproveReads($0) }
-    #expect(!row.on, "off by default")
-    row.tap(c.actions)
-    #expect(posts.count == 1)
-    #expect(posts.first?.0 == "/api/config")
-    let sent = try #require(posts.first.flatMap { try? JSONSerialization.jsonObject(with: $0.1) } as? [String: Any])
-    #expect((sent["agents"] as? [String: Any])?["autoApproveReads"] as? Bool == true)
-    #expect(sent.count == 1, "nothing else goes with the switch")
-    #expect(c.state.autoApproveReads)
-
-    // The service refuses: the switch goes back.
-    answer = (403, Data())
-    AutoApproveReadsRow.item(on: c.state.autoApproveReads) { c.actions.setAutoApproveReads($0) }.tap(c.actions)
-    #expect(c.state.autoApproveReads)
-    #expect(SettingsController.autoApproveReads(fromConfig: Data(#"{"language":"en"}"#.utf8)) == false)
-  }
-
   // MARK: window
 
   @MainActor @Test func firstClickOnInactiveSettingsOnlyActivatesTheWindow() {
-    let c = SettingsController(store: tempStore(), plugins: Plugins(storage: MemFlags()), classic: true)
+    let c = SettingsController(store: tempStore(), plugins: Plugins(storage: MemFlags()))
     let host = SettingsClassicHost(rootView: SettingsRoot(controller: c))
     #expect(!host.acceptsFirstMouse(for: nil))
   }

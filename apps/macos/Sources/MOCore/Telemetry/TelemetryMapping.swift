@@ -21,7 +21,8 @@ public enum TelemetryMapping {
   public static func settingsSection(_ s: SettingsSection) -> String {
     switch s {
     case .models: return SettingsSection.glauka.rawValue
-    case .plugins: return SettingsSection.general.rawValue
+    case .plugins, .thisMac: return SettingsSection.general.rawValue
+    case .otherMacs: return "multiplayer"
     default: return s.rawValue
     }
   }

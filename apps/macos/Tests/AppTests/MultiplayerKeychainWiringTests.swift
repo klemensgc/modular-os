@@ -60,8 +60,7 @@ private final class Rig {
   let secrets = HoldingSecrets()
   let mem = Mem()
   lazy var wiring = MultiplayerWiring(MultiplayerWiringDeps(
-    secrets: secrets, memory: mem, isOn: { true }, detect: { _ in nil },
-    delivered: { done in done([]) }, withdrawAll: {}, wake: NotificationCenter(), watches: false))
+    secrets: secrets, memory: mem, isOn: { true }, detect: { _ in nil },  wake: NotificationCenter(), watches: false))
 
   init() { mem.d[MultiplayerArming.gestureKey] = true }   // Multiplayer used on this Mac before
 

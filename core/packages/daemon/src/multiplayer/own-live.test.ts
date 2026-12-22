@@ -123,7 +123,7 @@ const typedIn = (d: FlowNode, text: string) => d.host.sends.filter((x) => x.resu
 async function restartNode(r: FlowRig, node: FlowNode): Promise<void> {
   const names = Object.keys(r.n);
   const core = new MultiplayerCore({ dir: node.dir, peerPort: 0, sandbox: true, version: "0.0.0-test", now: r.clock.now, tickMs: 0,
-    liveView: true, liveTimings: TIMINGS, beta: false, agentRequests: false, connect: (addr) => {
+    liveView: true, liveTimings: TIMINGS, connect: (addr) => {
       const to = names.find((x) => r.n[x].address === addr);
       return { protocol: "http:", host: "127.0.0.1", port: to ? r.rig.serve(node.name, to).port : 1 };
     } });

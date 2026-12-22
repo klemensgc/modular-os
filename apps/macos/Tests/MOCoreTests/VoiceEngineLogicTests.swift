@@ -272,7 +272,6 @@ private let capsNoWav = #"{"ok":true,"commander":{"transcriptionWav":false,"voic
     #expect(engine.contains("state == .installed ? await VoiceAssets.reserve(locale) : nil"))
     #expect(engine.contains("if let refused {"))
     let stan = try zrodlo("Sources/moduleONE/Status/StatusModel.swift")
-    #expect(stan.contains("case .downloadSpeechModel: VoiceAssets.shared.install(VoiceLocale(language: BoardWebConfig.language))"))
     #expect(stan.contains("StatusRules.speechModel(osMajor: os, asset: asset, download: download, modelMissing: missing)"))
   }
 }

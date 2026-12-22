@@ -155,8 +155,8 @@ public enum AgentCardSurface {
   /// Zdanie pod tytułem karty z samych faktów (znak `–`).
   public static func factsLine(_ c: AgentCardData) -> String? {
     switch c.state {
-    case .secret: return "This session contains a secret. Glauka kept the facts only."
-    case .private: return "Private project. Glauka keeps the facts only."
+    case .secret: return "This session contains a secret. modularOS kept the facts only."
+    case .private: return "Private project. modularOS keeps the facts only."
     default: return nil
     }
   }
@@ -216,9 +216,9 @@ public enum AgentCardSurface {
     case .reading:
       return TimeLine(sign: .dot, text: c.behind > 0 ? "reading \(c.behind) new \(c.behind == 1 ? "turn" : "turns")…" : "reading…", tone: .value)
     case .empty:
-      return TimeLine(sign: .middot, text: "Nothing read yet. Glauka reads \(agent) when its first turn ends.", tone: .value)
+      return TimeLine(sign: .middot, text: "Nothing read yet. modularOS reads \(agent) when its first turn ends.", tone: .value)
     case .codex:
-      return TimeLine(sign: .middot, text: "Glauka does not read Codex sessions yet.", tone: .value)
+      return TimeLine(sign: .middot, text: "modularOS does not read Codex sessions yet.", tone: .value)
     case .needsClaude:
       return TimeLine(sign: .middot, text: NeedsClaude.codexCard, tone: .value)
     case .limit:
@@ -227,9 +227,9 @@ public enum AgentCardSurface {
       switch c.limit {
       // 2.10.2: karta nie zna liczby wywołań, a samoczynne czytanie staje już przy połowie godziny i 80% dnia — więc
       // „paused”, nie „used” (Settings › Agents › Details mówi „30 of 60”).
-      case "day": text = "Glauka paused reading agents for today. Reading resumes at \(at)."
-      case "session": text = "Glauka read \(agent) often today. Reading resumes at \(at)."
-      default: text = "Glauka paused reading agents for this hour. Reading resumes at \(at)."
+      case "day": text = "modularOS paused reading agents for today. Reading resumes at \(at)."
+      case "session": text = "modularOS read \(agent) often today. Reading resumes at \(at)."
+      default: text = "modularOS paused reading agents for this hour. Reading resumes at \(at)."
       }
       return TimeLine(sign: .question, text: text, tone: .text)
     }

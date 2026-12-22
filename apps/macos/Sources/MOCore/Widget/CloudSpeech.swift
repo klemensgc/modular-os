@@ -17,8 +17,6 @@ public enum ElevenLabsTTS {
   public static let model = "eleven_v4_turbo"
   /// „Veda Sky – Warm Healthcare Customer Care” (`0fbdXLXuDBZXm2IHek4L`), głos Glauki dla PL i EN.
   public static let glaukaVoiceID = "0fbdXLXuDBZXm2IHek4L"
-  /// „Natural Conversations” — głos na `eleven_v4_turbo` (sprawdzony po polsku).
-  public static let alternateVoiceID = "XcXEQzuLXRU9RcfWzEJt"
   public static let outputFormat = "pcm_24000"
   public static let sampleRate = 24_000
   public static let host = "api.elevenlabs.io"

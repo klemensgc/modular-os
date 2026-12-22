@@ -24,8 +24,6 @@ enum GlaukaCapsuleStyle {
   /// Fala pola: sześć kresek 2 pt, odstęp 2 pt, do 16 pt.
   static let waveBars = 6
   static var waveWidth: CGFloat { CGFloat(waveBars) * 2 + CGFloat(waveBars - 1) * 2 }
-  /// Wybór ołówek | fala: dwa pola 38 pt (kreska 1 pt nakładką) = 76 pt.
-  static var choiceWidth: CGFloat { 2 * button }
   /// Początek tekstu w polu „mów albo pisz”: margines 12 + fala 22 + odstęp 6 (linia podpowiedzi równa do tego, Z11e).
   static var textInset: CGFloat { 12 + waveWidth + 6 }
   /// Tło i obrys kapsuły jednym konturem (szlif Z9): `Capsule()` daje pionowe kreski przy rysowaniu poza ekranem.
@@ -52,8 +50,6 @@ struct GlaukaInputCapsule: View {
   @FocusState private var focused: Bool
 
   private var listening: Bool { conversation.phase == .recording }
-  /// Stały kształt przygaszonej fali w pisaniu (makieta 02 „Piszesz”).
-  static let restWave: [Double] = [0.2, 0.35, 0.55, 0.8, 0.5, 0.3, 0.6, 0.9, 0.55, 0.35, 0.7, 0.45, 0.25, 0.5, 0.75, 0.4, 0.3, 0.2]
 
   /// Podpowiedź pola w nagraniu: „I can't hear you…”, słowa na żywo albo „Listening… or type” (logika: MOCore).
   static func hint(_ c: GlaukaConversation, heard: String?) -> String {
@@ -332,29 +328,8 @@ struct GlaukaReplyBubble: View {
   // MARK: akcje
 
   @ViewBuilder private var actionsRow: some View {
-    if let cd = c.countdown {
-      HStack(spacing: 10) {
-        Text(verbatim: "\(cd.text)… \(cd.secondsLeft(now: now))")
-          .font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx)
-          .lineLimit(1)
-        Button(action: actions.cancelCountdown) { Text("Cancel").lineLimit(1) }
-          .moButton(.secondary, size: .small)
-      }
-    } else if !c.suggestions.isEmpty {
-      GlaukaPillFlow(spacing: 6) {
-        ForEach(c.suggestions) { s in
-          // odpowiedź agentowi (confirm) odróżniona kolorem tekstu jak na module; obrys bez zmian
-          // Adresat musi być widać: za długa nazwa traci środek, pełna etykieta jest w podpowiedzi.
-          Button(action: { actions.tapSuggestion(s.id) }) {
-            Text(verbatim: s.fullLabel).lineLimit(1).truncationMode(.middle).foregroundStyle(s.run == .confirm ? WidgetUI.cu : WidgetUI.tx)
-          }
-            .moButton(.secondary, size: .small)
-            .disabled(c.busyProposal != nil)
-            .opacity(c.busyProposal == nil || c.busyProposal == s.id ? 1 : 0.4)
-            .help(s.kind == .send ? "Sends the prompt above" : s.fullLabel)
-            .accessibilityLabel(s.fullLabel)
-        }
-      }
+    if c.canOpen {
+      Button("Open", action: actions.openSuperagent).moButton(.secondary, size: .small).disabled(c.opening)
     }
   }
 }
@@ -388,35 +363,6 @@ struct GlaukaExchangeRows: View {
 private struct GlaukaBubbleBodyKey: PreferenceKey {
   static var defaultValue: CGFloat = 0
   static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
-}
-
-/// Pigułki akcji w wierszach (zawijane, gdy trzy etykiety nie mieszczą się w jednym wierszu).
-struct GlaukaPillFlow: Layout {
-  var spacing: CGFloat = 6
-
-  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-    let width = proposal.width ?? 272
-    var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0, maxX: CGFloat = 0
-    for v in subviews {
-      let s = v.sizeThatFits(.unspecified)
-      if x > 0 && x + s.width > width { x = 0; y += row + spacing; row = 0 }
-      x += s.width + spacing
-      maxX = max(maxX, x - spacing)
-      row = max(row, s.height)
-    }
-    return CGSize(width: min(width, maxX), height: y + row)
-  }
-
-  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-    var x = bounds.minX, y = bounds.minY, row: CGFloat = 0
-    for v in subviews {
-      let s = v.sizeThatFits(.unspecified)
-      if x > bounds.minX && x + s.width > bounds.maxX { x = bounds.minX; y += row + spacing; row = 0 }
-      v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
-      x += s.width + spacing
-      row = max(row, s.height)
-    }
-  }
 }
 
 /// Głośnik (mówi / cisza), rysowany ścieżką.

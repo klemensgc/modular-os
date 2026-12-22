@@ -183,7 +183,7 @@ struct GitUpdateLayout: Equatable {
     case let .restart(p):
       var parts: [GitUpdatePart] = [.title(p.title), .lead(p.lead), .note(p.agents)]
       if p.kind == .update, !changes.isEmpty {
-        parts += [.gap, .note(UpdateCardContent.whatChanged.prefix(1).uppercased() + UpdateCardContent.whatChanged.dropFirst())]
+        parts += [.gap, .note("What changed")]
         parts += changeParts(changes).dropFirst()
       }
       let rows = [UpdateRow(.restartNow, p.confirm, deliberate: true), UpdateRow(.later, p.cancel)]

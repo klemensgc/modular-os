@@ -1,15 +1,15 @@
-// Wszystkie zdania polecenia `modularos` (jedyne miejsce tekstów, na wzór src/mo/messages.ts). Pisane do agenta:
-// każde zdanie na stderr to `modularos: <zdanie>` i `next: <krok>`. Zdania niosą wyłącznie klucze, ekrany i ścieżki
+// Wszystkie zdania polecenia `modularos-app` (jedyne miejsce tekstów, na wzór src/mo/messages.ts). Pisane do agenta:
+// każde zdanie na stderr to `modularos-app: <zdanie>` i `next: <krok>`. Zdania niosą wyłącznie klucze, ekrany i ścieżki
 // Settings z listy operacji; nigdy wartości, nazw projektów, imion ani argumentów spoza listy.
 import { findOp, OPS } from "../agent-ops/ops";
 import { pagePath as listPagePath, rowPath } from "../agent-ops/render";
-import type { AgentCause, AgentOp, AgentOpsList, AgentRefusal } from "../agent-ops/wire";
+import { AGENT_REPORTS_PER_DAY, AGENT_REPORTS_PER_HOUR, type AgentCause, type AgentOp, type AgentOpsList, type AgentRefusal } from "../agent-ops/wire";
 
 export interface Say { sentence: string; next: string }
 
 /** Dwie linie stderr. */
 export function said(s: Say): string {
-  return `modularos: ${s.sentence}\nnext: ${s.next}\n`;
+  return `modularos-app: ${s.sentence}\nnext: ${s.next}\n`;
 }
 
 const SAFE_ARG_RE = /^[a-z][a-z0-9.-]{0,63}$/;
@@ -50,25 +50,25 @@ export const M = {
   asked: () => `asked: modularOS shows a question at the top of the screen. Waiting up to ${ASK_SECONDS} s.`,
 
   // ── użycie (kod 2) ──
-  usage: (): Say => ({ sentence: "this is not a modularos command.", next: "run modularos guide." }),
-  unknownCommand: (cmd: string): Say => ({ sentence: `there is no command named ${arg(cmd, "like that")}.`, next: "run modularos guide." }),
-  needKeys: (): Say => ({ sentence: "name at least one key.", next: "run modularos list to see the keys." }),
+  usage: (): Say => ({ sentence: "this is not a modularos-app command.", next: "run modularos-app guide." }),
+  unknownCommand: (cmd: string): Say => ({ sentence: `there is no command named ${arg(cmd, "like that")}.`, next: "run modularos-app guide." }),
+  needKeys: (): Say => ({ sentence: "name at least one key.", next: "run modularos-app list to see the keys." }),
   tooManyKeys: (n: number): Say => ({ sentence: `get reads up to ${n} keys at once.`, next: "split the keys into several get commands." }),
-  unknownPage: (page: string): Say => ({ sentence: `there is no page named ${arg(page, "like that")}.`, next: "run modularos guide to see the pages." }),
-  unknownKey: (key?: string): Say => ({ sentence: `there is no setting named ${arg(key)}.`, next: "run modularos list to see the keys." }),
-  unknownAction: (key: string): Say => ({ sentence: `there is no action named ${arg(key, "like that")}.`, next: "run modularos guide to see the actions." }),
-  unknownScreen: (screen: string): Say => ({ sentence: `there is no screen named ${arg(screen, "like that")}.`, next: "run modularos guide to see the screens." }),
+  unknownPage: (page: string): Say => ({ sentence: `there is no page named ${arg(page, "like that")}.`, next: "run modularos-app guide to see the pages." }),
+  unknownKey: (key?: string): Say => ({ sentence: `there is no setting named ${arg(key)}.`, next: "run modularos-app list to see the keys." }),
+  unknownAction: (key: string): Say => ({ sentence: `there is no action named ${arg(key, "like that")}.`, next: "run modularos-app guide to see the actions." }),
+  unknownScreen: (screen: string): Say => ({ sentence: `there is no screen named ${arg(screen, "like that")}.`, next: "run modularos-app guide to see the screens." }),
   /** `show add-folder` z czymkolwiek po nazwie ekranu: folder wybiera człowiek w oknie, ścieżki polecenie nie przyjmuje. */
   addFolderTakesNoPath: (): Say => ({
     sentence: "the person picks the folder in the macOS window, so show add-folder takes no path.",
-    next: "run modularos show add-folder.",
+    next: "run modularos-app show add-folder.",
   }),
-  badPairs: (): Say => ({ sentence: "set takes KEY=VALUE pairs.", next: "run modularos set KEY=VALUE, for example modularos set notch.sound=off." }),
+  badPairs: (): Say => ({ sentence: "set takes KEY=VALUE pairs.", next: "run modularos-app set KEY=VALUE, for example modularos-app set notch.sound=off." }),
   pairCount: (max: number): Say => ({ sentence: `set takes one to ${max} KEY=VALUE pairs, each key once.`, next: "split the changes into several set commands." }),
-  isAction: (key: string): Say => ({ sentence: `${key} is an action, not a setting.`, next: `run modularos do ${key}.` }),
-  notAction: (key: string): Say => ({ sentence: `${key} is a setting, not an action.`, next: `run modularos set ${key}=VALUE.` }),
+  isAction: (key: string): Say => ({ sentence: `${key} is an action, not a setting.`, next: `run modularos-app do ${key}.` }),
+  notAction: (key: string): Say => ({ sentence: `${key} is a setting, not an action.`, next: `run modularos-app set ${key}=VALUE.` }),
   personOnly: (key: string, screen: string): Say => ({
-    sentence: `only the person can change ${key}.`, next: `run modularos show ${screen} and tell the person what to change.`,
+    sentence: `only the person can change ${key}.`, next: `run modularos-app show ${screen} and tell the person what to change.`,
   }),
   secret: (list: AgentOpsList, op: AgentOp): Say => ({
     sentence: `${op.key} is secret, so the command only says whether it is set.`, next: personChanges(list, op),
@@ -80,7 +80,7 @@ export const M = {
     : { sentence: "an agent may not set that value.", next: "tell the person which setting to change in modularOS." },
   oneExposes: (key?: string, value?: string): Say => ({
     sentence: `${arg(key, "one of these changes")} needs the person's click in modularOS, so it goes alone.`,
-    next: `run modularos set ${arg(key, "KEY")}=${value !== undefined ? arg(value, "VALUE") : "VALUE"} by itself, then set the rest.`,
+    next: `run modularos-app set ${arg(key, "KEY")}=${value !== undefined ? arg(value, "VALUE") : "VALUE"} by itself, then set the rest.`,
   }),
 
   // ── odmowy usługi (kod 3, 2 albo 6) ──
@@ -105,54 +105,43 @@ export const M = {
   failedBecause: (cause: AgentCause, list: AgentOpsList, op?: AgentOp): Say => CAUSES[cause](list, op),
   showDeclined: (): Say => ({ sentence: "modularOS did not open the screen.", next: "tell the person where to find it in modularOS." }),
   /** Linia `next:` pod wartością z wcześniejszego sprawdzenia (`checked: earlier`). */
-  checkAgain: (key: string): string => `wait a few seconds, then run modularos get ${key} again.`,
-  /** `show past-prompts`, gdy aplikacja otworzyła to okno mniej niż 10 minut temu: człowiek mógł jeszcze nie zdecydować. */
-  pastPromptsOpenedRecently: (): Say => ({
-    sentence: "modularOS opened this window a few minutes ago; the person may still be deciding.",
-    next: "wait for the person, then run modularos get agents.past-prompts.",
-  }),
+  checkAgain: (key: string): string => `wait a few seconds, then run modularos-app get ${key} again.`,
   /** `show` ponad limit usługi (trzy ekrany na minutę, wszyscy wołający razem). */
   showPerMinute: (): Say => ({
     sentence: "agents asked modularOS to open three screens in the last minute, so it did not open another one.",
     next: "wait a minute, then run the command once more.",
   }),
-  /** `show past-prompts` po „Not now” człowieka w oknie (aplikacja odmawia wtedy przez 7 dni): decyzja, nie błąd. */
-  pastPromptsNotNow: (): Say => ({
-    sentence: "the person chose Not now; do not bring it up again.",
-    next: "carry on without past prompts.",
-  }),
   noReply: (): Say => ({
     sentence: "modularOS did not answer in time.",
-    next: "run modularos log to see whether anything changed, and ask the person before trying again.",
+    next: "run modularos-app log to see whether anything changed, and ask the person before trying again.",
   }),
 
-  // ── `report` i `mark` ──
+  // ── `report` ──
   reportUsage: (): Say => ({
     sentence: "report takes --kind problem, idea or setup-note and the text on stdin or as one quoted argument.",
-    next: "run modularos report --kind problem \"what you tried, what happened, what you expected\".",
+    next: "run modularos-app report --kind problem \"what you tried, what happened, what you expected\".",
   }),
   reportEmpty: (): Say => ({ sentence: "the report has no text.", next: "write what you tried, what happened and what you expected, then run it again." }),
   reportTooLong: (max: number): Say => ({ sentence: `a report has at most ${max} characters.`, next: "shorten it to the steps and the result, then run it again." }),
-  startUsage: (): Say => ({ sentence: "start takes a project name and an optional --engine claude or codex.", next: "write the first message on stdin: modularos start PROJECT <<'P' … P." }),
-  startEmpty: (): Say => ({ sentence: "the first message is empty.", next: "write the first message on stdin: modularos start PROJECT <<'P' … P." }),
-  unknownStep: (step: string): Say => ({ sentence: `there is no guide step named ${arg(step, "like that")}.`, next: "run modularos guide to see the steps." }),
+  startUsage: (): Say => ({ sentence: "start takes a project name and an optional --engine claude or codex.", next: "write the first message on stdin: modularos-app start PROJECT <<'P' … P." }),
+  startEmpty: (): Say => ({ sentence: "the first message is empty.", next: "write the first message on stdin: modularos-app start PROJECT <<'P' … P." }),
   reportNotSent: (): Say => ({ sentence: "modularOS did not send the report.", next: "tell the person; they can send it themselves with \"Report a problem…\" in modularOS." }),
 
   // ── usługa albo aplikacja niedostępna (kod 6) ──
   notRunning: (): Say => ({ sentence: "modularOS is not running.", next: "ask the person to open modularOS from Applications." }),
-  starting: (): Say => ({ sentence: "modularOS is starting or does not answer.", next: "wait a few seconds, then run modularos status once." }),
+  starting: (): Say => ({ sentence: "modularOS is starting or does not answer.", next: "wait a few seconds, then run modularos-app status once." }),
   foreign: (): Say => ({
     sentence: "the modularOS service on this Mac does not belong to this modularOS.",
     next: "ask the person to click Quit in the modularOS menu, then open modularOS from Applications.",
   }),
   // Usługa bez tras `/api/agent/*` (starsza od polecenia) albo z odmową spoza listy klas: inna wersja niż polecenie.
   needsRestart: (): Say => ({
-    sentence: "modularOS needs a restart or an update for the modularos command.",
+    sentence: "modularOS needs a restart or an update for the modularos-app command.",
     next: "ask the person to click Quit in the modularOS menu, then open modularOS from Applications.",
   }),
   sandboxed: (): Say => ({
     sentence: "Codex's sandbox blocked the connection to modularOS.",
-    next: "ask the person to approve running modularos outside the sandbox, then run the same command again.",
+    next: "ask the person to approve running modularos-app outside the sandbox, then run the same command again.",
   }),
 
   // ── inne (kod 1) ──
@@ -166,7 +155,7 @@ export const M = {
 const REFUSALS: Record<AgentRefusal, Say> = {
   "remote": { sentence: "this request did not come from this Mac, so modularOS did not change anything.", next: "ask the person to type the request on this Mac." },
   "unknown-caller": { sentence: "modularOS could not tell who is asking.", next: "open the Terminal app and run it there, or ask your agent to run it." },
-  "use-command": { sentence: "modularOS accepts this only from the modularos command that came with it.", next: "run modularos by its name, as modularos guide says." },
+  "use-command": { sentence: "modularOS accepts this only from the modularos-app command that came with it.", next: "run modularos-app by its name, as modularos-app guide says." },
   "service-spawned": { sentence: "agents that modularOS started itself cannot use this command.", next: "tell the person to ask in their own Claude or Codex session." },
   "foreign-turn": {
     sentence: "this request came from a phone, another Mac or another person's message, so modularOS did not change anything.",
@@ -177,8 +166,8 @@ const REFUSALS: Record<AgentRefusal, Say> = {
     next: `the person can turn it on in ${rowOf("agents.may-change")}.`,
   },
   "agent-value": { sentence: "an agent may not set that value.", next: "tell the person which setting to change in modularOS." },
-  "bad-key": { sentence: "modularOS does not know that key.", next: "run modularos list to see the keys." },
-  "bad-value": { sentence: "modularOS does not accept that value.", next: "run modularos guide to see the allowed values." },
+  "bad-key": { sentence: "modularOS does not know that key.", next: "run modularos-app list to see the keys." },
+  "bad-value": { sentence: "modularOS does not accept that value.", next: "run modularos-app guide to see the allowed values." },
   "one-exposes": { sentence: "a change that needs the person's click goes alone.", next: "run that change in its own set command, then set the rest." },
   "cooling-down": { sentence: "the person clicked Not now a few minutes ago. Do not ask again for 10 minutes.", next: "carry on without this change." },
   "busy": { sentence: "modularOS is already asking the person something.", next: "wait until the person answers, then run the command once more." },
@@ -187,7 +176,7 @@ const REFUSALS: Record<AgentRefusal, Say> = {
     next: `the person turns on the widget in ${pagePath("notch")}.`,
   },
   "no-app": { sentence: "modularOS is not open, so nothing can be read or changed.", next: "ask the person to open modularOS from Applications." },
-  "old-app": { sentence: "this modularOS is too old for the modularos command.", next: `ask the person to update modularOS in ${pagePath("about")}.` },
+  "old-app": { sentence: "this modularOS is too old for the modularos-app command.", next: `ask the person to update modularOS in ${pagePath("about")}.` },
   "no-session": {
     sentence: "session keys act only on the agent session that runs the command, and modularOS found none here.",
     next: "run the command from your Claude or Codex session; the person changes the list in modularOS.",
@@ -206,10 +195,10 @@ const REFUSALS: Record<AgentRefusal, Say> = {
     next: "try again in a moment. If it is refused again, the person can send it themselves: right-click the dots at the top of the screen and choose \"Report a problem…\".",
   },
   "report-limit": {
-    sentence: "agents already sent 3 reports this hour or 10 today from this Mac.",
+    sentence: `agents already sent ${AGENT_REPORTS_PER_HOUR} reports this hour or ${AGENT_REPORTS_PER_DAY} today from this Mac.`,
     next: "do not send it now; the person can send it themselves with \"Report a problem…\" in modularOS.",
   },
-  // WP-SUPERAGENT-CC §21: `modularos start`.
+  // WP-SUPERAGENT-CC §21: `modularos-app start`.
   "superagent-only": { sentence: "only the Superagent can start an agent in another project.", next: "tell the person to start it with + at the top of the screen." },
   "unknown-project": { sentence: "modularOS has no project with that name.", next: "ask the person for the project name exactly as modularOS shows it." },
   "ambiguous-project": { sentence: "more than one project has that name, so nothing was started.", next: "ask the person which project they mean." },
@@ -224,9 +213,9 @@ const REFUSALS: Record<AgentRefusal, Say> = {
 /** Ręczna droga dla człowieka: ekran operacji, gdy ma wiersz w aplikacji; inaczej zgłoszenie problemu. */
 function byHand(list: AgentOpsList, op?: AgentOp): string {
   if (op && !op.noRow && (op.rows ?? []).length && list.screens.some((s) => s.id === op.page)) {
-    return `run modularos show ${op.page} so the person can change "${op.label}" by hand, and offer to report the problem with modularos show report.`;
+    return `run modularos-app show ${op.page} so the person can change "${op.label}" by hand, and offer to report the problem with modularos-app show report.`;
   }
-  return "tell the person what you tried and offer to report the problem with modularos show report.";
+  return "tell the person what you tried and offer to report the problem with modularos-app show report.";
 }
 
 /** Zdanie i krok dla każdej przyczyny `failed` (`AGENT_CAUSES`). Bez wartości, nazw i ścieżek spoza listy operacji. */
@@ -238,7 +227,7 @@ const CAUSES: Readonly<Record<AgentCause, (list: AgentOpsList, op?: AgentOp) => 
   "apply-error": (l: AgentOpsList, op?: AgentOp) => ({ sentence: "modularOS hit an error while making the change, so nothing changed.", next: byHand(l, op) }),
   "keychain-waiting": (_l: AgentOpsList, op?: AgentOp) => ({
     sentence: "macOS is still waiting for the person to answer a keychain window. The change finishes after they allow it; nothing was undone.",
-    next: `ask the person to answer the macOS keychain window, then run modularos get ${op?.key ?? "multiplayer.on"}.`,
+    next: `ask the person to answer the macOS keychain window, then run modularos-app get ${op?.key ?? "multiplayer.on"}.`,
   }),
   "keychain-denied": (l: AgentOpsList, op?: AgentOp) => ({
     sentence: "macOS did not let modularOS read the keychain, so this is not on yet; it turns on once modularOS can read it.",
@@ -249,15 +238,15 @@ const CAUSES: Readonly<Record<AgentCause, (list: AgentOpsList, op?: AgentOp) => 
   }),
   "plugin-off": () => ({
     sentence: "the plugin this belongs to is off, so nothing changed.",
-    next: "run modularos show plugins and ask the person whether they want to turn the plugin on.",
+    next: "run modularos-app show plugins and ask the person whether they want to turn the plugin on.",
   }),
   "not-available": (_l: AgentOpsList, op?: AgentOp) => ({
     sentence: "this is not available on this Mac right now, so nothing changed.",
-    // Multiplayer: człowiek włącza i ustawia go na stronie Multiplayera (Tailscale, przełącznik), więc „carry on” byłoby
-    // złą wskazówką.
+    // Własne Maki: człowiek włącza je i ustawia na ich stronie (Tailscale, przełącznik), więc „carry on” byłoby złą
+    // wskazówką.
     next: op && op.key.startsWith("multiplayer.")
-      ? `run modularos show multiplayer so the person can turn on what this needs in ${pagePath("multiplayer")} (${rowOf("multiplayer.on")} and Tailscale); ask them to tell you when it is on, then run modularos get multiplayer.on.`
-      : op && op.kind === "set" ? `carry on without it; modularos get ${op.key} shows the current state.` : "carry on without it.",
+      ? `run modularos-app show other-macs so the person can turn on what this needs in ${pagePath("other-macs")} (${rowOf("multiplayer.on")} and Tailscale); ask them to tell you when it is on, then run modularos-app get multiplayer.on.`
+      : op && op.kind === "set" ? `carry on without it; modularos-app get ${op.key} shows the current state.` : "carry on without it.",
   }),
   "no-reading": () => ({
     sentence: "modularOS could not read the current settings first, so nothing changed.",
@@ -265,26 +254,15 @@ const CAUSES: Readonly<Record<AgentCause, (list: AgentOpsList, op?: AgentOp) => 
   }),
   "deadline": () => ({
     sentence: "the change did not finish in time, so nothing changed.",
-    next: "run modularos log to see what happened, and ask the person before trying again.",
-  }),
-  // `do multiplayer.join`: schowek bez linku, którego da się użyć (pusty, zły, wygasły, zużyty). Zdanie na karcie
-  // powiedziało człowiekowi, co jest nie tak; agent dostaje wyłącznie klasę.
-  "no-link": () => ({
-    sentence: "there was no invite link modularOS could use on the clipboard, so nothing was sent.",
-    next: "ask the person to copy the whole invite link again, or to ask for a new one, then run modularos do multiplayer.join once more.",
-  }),
-  "not-ready": () => ({
-    sentence: "Multiplayer is not ready on this Mac yet, so nothing was sent.",
-    next: "run modularos get multiplayer.tailscale multiplayer.listening; if Tailscale is not connected, run modularos show tailscale and wait for the person.",
+    next: "run modularos-app log to see what happened, and ask the person before trying again.",
   }),
 });
 
 /** Krok po otwartym ekranie, na którym decyduje człowiek (stderr, linia `next:`): agent czeka na jego słowo, potem czyta
  *  wynik. Wyłącznie klucze z listy operacji. */
 export const AFTER_SHOWN: Readonly<Record<string, Say["next"]>> = Object.freeze({
-  "past-prompts": "the person looks at the modularOS window. Ask them to tell you when they are done, then run modularos get agents.past-prompts.",
-  "tailscale": "the person installs Tailscale and signs in. Ask them to tell you when they are done, then run modularos get multiplayer.tailscale.",
-  "add-folder": "the person clicks Choose folder… at the top of the screen and picks a folder in the macOS window. Ask them to tell you when they are done, then run modularos get plus.add-folder.",
+  "tailscale": "the person installs Tailscale and signs in. Ask them to tell you when they are done, then run modularos-app get multiplayer.tailscale.",
+  "add-folder": "the person clicks Choose folder… at the top of the screen and picks a folder in the macOS window. Ask them to tell you when they are done, then run modularos-app get plus.add-folder.",
 });
 
 /** Krok po zastosowanej zmianie, gdy człowiek musi jeszcze coś zrobić sam (stderr, linia `next:`). */
@@ -292,35 +270,18 @@ export const AFTER_APPLIED: Record<string, Say["next"]> = {
   "remote.access=on": `the person sets a password in ${pagePath("phone")}.`,
 };
 
-/** Nazwy części strony Multiplayera i zdanie pary czekającej na drugą stronę, tak jak stoją w widoku
- *  (`MultiplayerSettingsClassic.Copy` i `personEntry` w `MultiplayerSettingsClassic.swift`); zgodność z widokiem
- *  pilnuje test w main.test.ts. */
-export const MP_PAGE = Object.freeze({
-  waiting: "Waiting for you",
-  // Etap 5: jedna lista kontaktów pod „People” (osoby, potem „Your Macs”).
-  connected: "People",
-  pending: "Waiting for …",
-});
-
-/** Krok po wykonanej akcji `do`, gdy dalej działa już tylko człowiek (stderr, linia `next:`). Link i nazwy nigdy nie
- *  trafiają do zdania: link leży w schowku człowieka, a wynik pary czyta się liczbami (`multiplayer.*.paired`). */
-export const AFTER_DONE: Readonly<Record<string, Say["next"]>> = Object.freeze({
-  "multiplayer.invite": `the invite link is on the person's clipboard, and you never see it. They send it to one person in any chat, or to their other Mac, where the modularOS guide runs modularos do multiplayer.join. Then run modularos get multiplayer.people.waiting-for-you multiplayer.macs.waiting-for-you: above 0 means the other side clicked Connect; run modularos show multiplayer so the person clicks Connect under "${MP_PAGE.waiting}". Then run modularos get multiplayer.people.paired multiplayer.macs.paired.`,
-  "multiplayer.join": "the request went to the Mac that made the link and waits for its Connect (waiting-for-them). If that Mac can't be reached yet, modularOS keeps trying while it's open. Run modularos get multiplayer.people.waiting-for-them multiplayer.macs.waiting-for-them multiplayer.people.paired multiplayer.macs.paired: paired above 0 means connected.",
-});
-
 /** Krok przy odczycie `waiting` (stderr, linia `next:`): co człowiek robi teraz. Kod i imiona zostają w oknie. */
 export const AFTER_WAITING: Readonly<Record<string, Say["next"]>> = Object.freeze({
-  "multiplayer.pair": `the other Mac or person has not accepted yet; on this Mac the pair shows under "${MP_PAGE.connected}" in ${pagePath("multiplayer")} as "${MP_PAGE.pending}". They open modularOS there and accept in ${pagePath("multiplayer")}. Then run modularos get multiplayer.confirm.`,
-  "multiplayer.confirm": `a request to pair waits for the person under "${MP_PAGE.waiting}" at the top of ${pagePath("multiplayer")}: when it came by their invite link, they click Connect there; otherwise they compare the whole code with the code on the other Mac and pair only if every word and digit matches. Run modularos show multiplayer to open the page; you never see the code.`,
-  "multiplayer.new-key": `a paired Mac or person set up modularOS again; its new key waits for the person under "${MP_PAGE.waiting}" at the top of ${pagePath("multiplayer")}, where they click Trust new key (or Compare code first, when Tailscale can't confirm it is the same person). Run modularos show multiplayer to open the page.`,
-  "multiplayer.trust-new-key": `the person clicks Trust new key under "${MP_PAGE.waiting}" at the top of ${pagePath("multiplayer")}. Run modularos show multiplayer to open the page.`,
+  "multiplayer.pair": `the other Mac has not accepted yet. The person opens modularOS there and accepts in ${pagePath("other-macs")}. Then run modularos-app get multiplayer.confirm.`,
+  "multiplayer.confirm": `a request to pair waits for the person at the top of ${pagePath("other-macs")}: they compare the whole code with the code on the other Mac and pair only if every word and digit matches. Run modularos-app show other-macs to open the page; you never see the code.`,
+  "multiplayer.new-key": `a paired Mac set up modularOS again; its new key waits for the person at the top of ${pagePath("other-macs")}, where they click Trust new key (or Compare code first, when Tailscale can't confirm the account). Run modularos-app show other-macs to open the page.`,
+  "multiplayer.trust-new-key": `the person clicks Trust new key at the top of ${pagePath("other-macs")}. Run modularos-app show other-macs to open the page.`,
 });
 
 /** Zamknięta lista problemów `status`: id → zdanie polecenia. Polecenie nie drukuje tekstu `fix` ani id od usługi:
  *  drukuje tylko id z tej listy i zawsze własne zdanie; każde inne id staje się jedną pozycją `other`. */
 export const PROBLEMS: Readonly<Record<string, string>> = Object.freeze({
-  "hooks": "ask the person to open modularOS and choose Connect.",
+  "hooks": `the person connects them in ${rowOf("agents.hooks")}.`,
   "notch-widget": `the person turns on ${rowOf("notch.widget")}.`,
   "switch": `the person can turn it on in ${rowOf("agents.may-change")}.`,
 });

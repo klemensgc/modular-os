@@ -1,7 +1,7 @@
 // Panel „Customize your notch” (WP-NOTCH-DOPASOWANIE §8.4): sekcja „Visible in the notch” wchłonęła dawne podmenu
 // i przejęła jego czyszczenie. Model trybu (bez panelu) przy wejściu z menu buduje sekcję tą samą drogą co panel
 // (`NotchMenu.build` na izolowanym magazynie): wpis ukrycia pary, której już nie ma, znika z ustawień, ukryty
-// istniejący Mac zostaje ukryty. Onboarding sekcji nie buduje i niczego nie czyści.
+// istniejący Mac zostaje ukryty.
 import Foundation
 import Testing
 @testable import MOCore
@@ -28,25 +28,20 @@ struct CustomizeWidocznoscAppTests {
     vis.setMac(pStary, hidden: true)
     let peers = try MultiplayerDecode.peers(JSONSerialization.data(withJSONObject: ["ok": true, "peers": [para(pMini, "Mini")]]))
     var builds = 0
-    func model(_ mode: CustomizeMode) -> CustomizeNotchModel {
-      let m = CustomizeNotchModel(mode: mode, store: NotchLayoutStore(storage: nil))
+    func model() -> CustomizeNotchModel {
+      let m = CustomizeNotchModel(store: NotchLayoutStore(storage: nil))
       m.buildVisibility = {
         builds += 1
-        return NotchMenu.build(multiplayerOn: true, macsPlugin: false, bandMacs: [], peers: peers, intents: [:], people: false,
+        return NotchMenu.build(multiplayerOn: true, macsPlugin: false, bandMacs: [], peers: peers,
                                store: vis)
       }
       m.toggleVisible = { vis.toggle($0) }
       return m
     }
 
-    // Onboarding: bez sekcji, bez czyszczenia.
-    let onb = model(.onboarding)
-    onb.open(.onboarding)
-    #expect(builds == 0 && onb.visibility == nil && vis.value.hiddenMacs == [pMini, pStary])
-
     // Tryb z menu: martwa para znika (także w ustawieniach), istniejący ukryty Mac zostaje ukryty.
-    let m = model(.full)
-    m.open(.full)
+    let m = model()
+    m.open()
     #expect(builds == 1)
     #expect(vis.value.hiddenMacs == [pMini])
     #expect(NotchVisibilityStore(storage: d).value.hiddenMacs == [pMini])

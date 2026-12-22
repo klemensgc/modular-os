@@ -19,7 +19,6 @@ const NAME = "Nora";
 const KEY = "sk_" + "a1b2c3d4e5f6" + "a7b8c9d0e1f2";
 const values: Record<string, string> = {
   "owner.name": NAME, "voice.key": KEY, "notch.sound": "on", "notch.dots": "auto", "remote.address": "https://" + "nora-mac.example",
-  "multiplayer.invite-link": "modularos://invite/" + "abcdef0123456789",
 };
 
 test("facts.md ma najwyżej 25 zdań i nie nazywa kroków pierwszego uruchomienia", () => {
@@ -50,14 +49,14 @@ test("node modularos.cjs guide = AGENTS.md bajt w bajt", () => {
     // Zły klucz: polecenie odmawia przed odnalezieniem usługi, więc ten test nie łączy się z żadną usługą.
     const bad = spawnSync(process.execPath, [file, "set", "notch.nope=on"], { encoding: "utf8", timeout: 60_000 });
     assert.equal(bad.status, 2);
-    assert.match(bad.stderr, /^modularos: .*\nnext: .*\n$/);
+    assert.match(bad.stderr, /^modularos-app: .*\nnext: .*\n$/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
 function clean(text: string, what: string) {
-  for (const v of [NAME, KEY, values["remote.address"], values["multiplayer.invite-link"]]) assert.ok(!text.includes(v), `${what}: ${v}`);
+  for (const v of [NAME, KEY, values["remote.address"]]) assert.ok(!text.includes(v), `${what}: ${v}`);
 }
 
 test("Z2: status, list i log nie wypisują imienia, klucza, adresu ani linku", () => {
@@ -85,7 +84,7 @@ test("Z2: applied i undo: bez wartości personal; undo z poprzednimi wartościam
   const out = renderApplied(OPS, [{ key: "owner.name", value: "Sam" }, { key: "notch.sound", value: "off" }, { key: "notch.dots", value: "projects" }], values);
   clean(out, "applied");
   assert.ok(!out.includes("Sam"));
-  assert.equal(out, "applied: owner.name\napplied: notch.sound=off\napplied: notch.dots=projects\nundo: modularos set notch.sound=on notch.dots=auto\n");
+  assert.equal(out, "applied: owner.name\napplied: notch.sound=off\napplied: notch.dots=projects\nundo: modularos-app set notch.sound=on notch.dots=auto\n");
 });
 
 test("get wypisuje personal tylko jawnie, secret nigdy", () => {

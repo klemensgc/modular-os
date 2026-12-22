@@ -83,8 +83,6 @@ private func json(_ d: Data) -> [String: Any]? { (try? JSONSerialization.jsonObj
   // MARK: Settings › Notifications (§4.2)
 
   @Test func panelNotifications() {
-    #expect(NotificationsPane.ruleTwo(minTurnMs: 60_000) == "Its turn took 1 min or more. Quick replies stay quiet.")
-    #expect(NotificationsPane.ruleTwo(minTurnMs: 0) == "Every finished turn counts, even quick replies.")
     #expect(NotificationsPane.interruptCustom(ms: 45_000) == "Currently 45 s. Pick a value to change it.")
     #expect(NotificationsPane.selected(45_000, in: NotificationRules.minTurnOptions) == "")
     #expect(NotificationsPane.selected(60_000, in: NotificationRules.minTurnOptions) == "60000")
@@ -97,11 +95,8 @@ private func json(_ d: Data) -> [String: Any]? { (try? JSONSerialization.jsonObj
             == "Main, Docs. Click the pin on a row, or drag a dot across the notch.")
     #expect(NotificationsPane.following(bells: 1, focusNames: ["Main"])
             == "1 agent, Main. Click the pin on a row, or drag a dot across the notch.")
-    #expect(NotificationsPane.ruleOne(follow: true) == "You follow it.")
-    #expect(NotificationsPane.ruleOne(follow: false) == "You follow it, or it runs a workflow.")
     #expect(NotificationsPane.saveFailed == "Couldn't save. Is the agents service running?")
     #expect(NotificationsPane.serviceDown == "Agents service isn't running, so these can't change.")
-    #expect(NotificationsPane.ruleIntro.hasSuffix("when both are true:"))
     #expect(NotificationsPaneState().shown == .defaults)
   }
 
@@ -109,9 +104,8 @@ private func json(_ d: Data) -> [String: Any]? { (try? JSONSerialization.jsonObj
   /// (sekcja „Superagent” — tryby autopilota i kronika — usunięta w 2.10.0, WP-SUPERAGENT-CC §16.4).
   @Test func listaSekcjiUstawien() {
     #expect(SettingsSection.visible().map(\.title)
-            == ["General", "Glauka", "Models", "Customize", "Notifications", "Voice", "Claude Code", "Mode & device", "Plugins", "About"])
+            == ["General", "This Mac", "Owl", "Models", "Customize", "Notifications", "Voice", "Agents", "Other Macs", "Mode & device", "Plugins", "About"])
     #expect(SettingsSection(rawValue: "superagent") == nil)
     #expect(SettingsSection(rawValue: "notifications") == .notifications)
-    #expect(ClaudePane.hooksRow(nil, skipped: false).subtitle == "Checking…")
   }
 }

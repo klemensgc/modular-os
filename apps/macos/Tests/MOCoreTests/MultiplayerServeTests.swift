@@ -110,7 +110,6 @@ private func model(_ r: Recorder, present: Set<String> = [MultiplayerServe.candi
     let c = model(slow)
     c.turnOn()
     #expect(c.state == .failed(MultiplayerServeModel.tooSlow))
-    #expect(MultiplayerServeModel.offCommand("tailscale") == "tailscale serve --https=8443 off")
   }
 
   /// A stand-in binary in its own temporary directory, run by the real process runner: it records its arguments and

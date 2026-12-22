@@ -73,12 +73,14 @@ final class WidgetController {
   var focusClient: AgentFocusClient?
   /// Ostatnie żądanie fokusu (identyfikator agenta) — diagnostyka i testy palcem.
   private(set) var lastFocusRequest: String?
+  /// Ludzie ze stanu silnika (wiersze nad agentami i głowa przy wcięciu); testy podstawiają własne łącze.
+  lazy var engine: EngineLink = .shared
+  /// Wiersze ludzi z chwili rozwinięcia: lista nie rusza się pod kursorem.
+  private var heldPeople: Set<String>?
   /// Notka po kliknięciu (§4.10; treść sprzed R2: w wierszu Glauki), znika po 4 s.
   private var note: WidgetNote?
   private var noteClear: DispatchWorkItem?
   /// Klik w mikrofon komendanta (treść sprzed R2, DT-8; K0-82: tylko klik).
-  var onMic: (() -> Void)?
-  var micAvailable = true { didSet { if micAvailable != oldValue { refresh() } } }
   /// Docelowa skorupa (układ ekranu) po każdej zmianie ramki, poszerzona do zasięgu rozwinięcia
   /// (`NotchGeometry.figureShell`); nil = widget schowany (dymek głosu, DT-22).
   var onShellFrame: ((CGRect?) -> Void)?
@@ -104,10 +106,13 @@ final class WidgetController {
   // MARK: treść kierunku A
   /// Stan interakcji (linia pod kursorem, tryb treści, wysyłki, nadpisania pinezek).
   private(set) var interaction = WidgetInteraction()
-  /// „+” przy kropkach: nowy agent z promptem przygotowanym przez superagenta (`PlusAgentDriver`).
+  /// „+” przy kropkach: tekst do superagenta albo nowy agent w folderze (`PlusAgentDriver`).
   lazy var plus: PlusAgentDriver = {
     let d = PlusAgentDriver()
     d.onChange = { [weak self] in self?.plusChanged() }
+    d.engine = { [weak self] in self?.engine ?? .shared }
+    d.openSuperagent = { [weak self] done in self?.openSuperagent(from: .plus, done: done) }
+    d.onSay = { [weak self] in self?.showNote($0) }
     return d
   }()
   /// Ostatnia migawka (przeliczenie modelu po nadpisaniu pinezki bez czekania na demona).
@@ -160,7 +165,7 @@ final class WidgetController {
   /// Wiersze zdania i treści karty zmierzone krojem (id prośby → wiersze).
   private var appAskLines: [String: (sentence: Int, card: Int)] = [:]
   /// Propozycja dźwięku i banerów po okresie używania (`UsageOffer`): licznik lokalny (UserDefaults; w testach pamięć),
-  /// zegar i kalendarz, odczyt sygnałów, „Turn on”, pole przewodnika i odłożone sprawdzenie (testy podmieniają).
+  /// zegar i kalendarz, odczyt sygnałów, „Turn on” i odłożone sprawdzenie (testy podmieniają).
   lazy var usageOffer = UsageOfferStore(storage: TestRun.isActive ? MemoryFlagStorage() : UserDefaults.standard)
   var usageNow: () -> Double = { Date().timeIntervalSince1970 }
   var usageCalendar = Calendar.current
@@ -184,10 +189,6 @@ final class WidgetController {
       DispatchQueue.main.async { done(soundOk && rules?.banners == true) }
     }
   }
-  var usageGuideAvailable: () -> Bool = { HubController.guideAvailable() }
-  /// „Set up with Claude”: pole przewodnika z tematem; agent rusza dopiero po „Start” w polu. `false` = pole się nie
-  /// otworzyło (przewodnik niedostępny, wcięcie niegotowe, pole zajęte).
-  var usageGuide: (String) -> Bool = { HubController.askClaudeAbout($0) }
   var usageSchedule: (TimeInterval, DispatchWorkItem) -> Void = { s, item in
     DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: item)
   }
@@ -245,8 +246,7 @@ final class WidgetController {
     s.observe { [weak self] in self?.layoutChanged() }
     return s
   }()
-  /// Układ, z którym wcięcie ostatnio przeliczyło listę: obserwator budzi się też po znaczniku onboardingu
-  /// (`setOnboarded`), który układu nie zmienia, a wtedy zamrożona lista pod kursorem nie może przeskoczyć.
+  /// Układ, z którym wcięcie ostatnio przeliczyło listę: zapis bez zmiany układu nie rusza zamrożonej listy pod kursorem.
   private var appliedLayout: NotchLayout?
   /// Własne nazwy sesji (ołówek przy wierszu, 2.14.1): stan lokalny, plik obok ustawień widgetu (w testach tylko
   /// w pamięci). Jedno źródło nazw dla wcięcia i menu sygnetu (`AgentsSnapshot.withNames`).
@@ -277,15 +277,8 @@ final class WidgetController {
   private var wasLine = false
   private let bridge = WidgetR3Bridge.shared
   private var bridgeSubs: [AnyCancellable] = []
-  private var lastShell: CGRect?
-  /// STYK (runda 3): wystająca pod skorupę część garbu Glauki i czy Look z kliknięcia jest na ekranie (pierwszeństwo
-  /// przed linią samoczynną, `WidgetGlaukaYield`).
-  private var lastBelow: CGFloat = 0
+  /// STYK (runda 3): Look z kliknięcia jest na ekranie (pierwszeństwo przed linią samoczynną, `WidgetGlaukaYield`).
   private var glaukaCardUp = false
-  /// Karta pytania o restart po aktualizacji stoi pod skorupą (`UpdateCardPresenter`): widget ustępuje jak karcie Glauki.
-  private var updateCardUp = false
-  /// Karta Glauki albo karta aktualizacji na ekranie.
-  private var cardUp: Bool { glaukaCardUp || updateCardUp }
   /// WIDGET-R4: Glauka słucha (przycisk Glauki): transkrypcja na żywo; nil = nie słucha.
   private var glaukaHeard: String?
 
@@ -307,7 +300,6 @@ final class WidgetController {
     let p = AgentsPoller.live(port: port)
     p.onSnapshot = { [weak self] snapshot in
       WidgetR3Bridge.shared.onSnapshot?(snapshot)
-      DispatchQueue.main.async { [session = snapshot.session] in WidgetVoice.shared.superagentSnapshot(session) }
       self?.received(snapshot.agents)
     }
     p.onLinkChange = { [weak self] l in self?.linkChanged(l) }
@@ -384,7 +376,6 @@ final class WidgetController {
     refresh()
     onShellFrame?(nil)
     onSurfaceAnchor?(nil)
-    lastShell = nil
     onHidden?()
   }
 
@@ -455,26 +446,6 @@ final class WidgetController {
     panel.show(raise: !panel.occlusionState.contains(.visible))
   }
 
-  /// Wiersz dyktowania komendanta w treści sprzed R2 (nil = zwykły wiersz Glauki) i dodatkowa wysokość. Dyktowanie
-  /// trzyma widget rozwinięty (przypięcie z kodu, zdejmowane po dyktowaniu, jeśli człowiek go nie zdjął).
-  func setDictation(_ v: AnyView?, extraHeight: CGFloat = 0) {
-    let on = v != nil
-    let was = store.dictation != nil
-    if on != was { store.dictation = v }
-    let extra = on ? extraHeight : 0
-    if store.dictationExtra != extra { store.dictationExtra = extra }
-    if on, !was, geometry != nil, !machine.isPinned {
-      autoPinned = true
-      send(.click)
-    } else if !on, was {
-      if autoPinned, machine.isPinned { send(.click) }
-      autoPinned = false
-      refresh()
-    } else {
-      refresh()
-    }
-  }
-
   /// Wiersz głosu rozłożonego pytania (MINIMAL-A §4.5 pkt 4): częściowa transkrypcja albo notka mikrofonu; nil = zdanie
   /// domyślne („Say your answer” / „Listening… click to send”). Bez dodatkowej wysokości. Dyktowanie trzyma widget
   /// otwarty (przypięcie z kodu jak dawniej).
@@ -489,15 +460,6 @@ final class WidgetController {
     }
   }
 
-  /// Stan mikrofonu z mostu głosu (nagrywa / nie).
-  func setMicActive(_ on: Bool) {
-    guard store.micActive != on else { return }
-    store.micActive = on
-  }
-
-  /// Zamiennik przycisku mikrofonu (tor głosu: `MicButton`), nil = wbudowany `WidgetMicButton`.
-  func setMicSlot(_ v: AnyView?) { store.micSlot = v }
-
   // MARK: ekran
 
   /// Testy gestów i układu. Opcjonalny panel dostaje rzeczywiste ramki bez pokazywania okna.
@@ -509,7 +471,9 @@ final class WidgetController {
 
   private func screenChanged(_ g: NotchGeometry?) {
     let had = geometry != nil
+    let blackBefore = geometry?.showsBlackNotch == true
     geometry = g
+    if had, let g, g.showsBlackNotch != blackBefore { log("widget.black-notch \(g.showsBlackNotch ? 1 : 0)") }
     guard g != nil else {
       if customize != nil { onCustomizeLost?() }
       exitCustomize()
@@ -594,7 +558,6 @@ final class WidgetController {
     a.answer = { [weak self] id, key in self?.focusAgent(id, ackKey: key) }
     a.showLog = { [weak self] id, key in self?.focusAgent(id, ackKey: key) }
     a.openBoard = { [weak self] in self?.openBoard() }
-    a.mic = { [weak self] in self?.onMic?() }
     a.nextAlarm = { [weak self] in
       self?.flow.next()
       self?.refresh()
@@ -606,10 +569,12 @@ final class WidgetController {
     a.leftTarget = { [weak self] t in self?.leftTarget(t) }
     a.dismissWorkflow = { [weak self] s in self?.dismissWorkflow(s) }
     a.endMarkClick = { [weak self] id, n in self?.endMarkClick(id, clickCount: n) }
-    // Sowa People idzie drogą kliku głowy osoby ze swoim identyfikatorem (`MacWingOwl.tapId`).
-    a.personAsk = { id in
-      if id == MacWingOwl.tapId { RightSurfaceController.shared.showPeople() } else { MultiplayerWiring.shared.openQuestion(id) }
-    }
+    a.personAsk = { [weak self] id in self?.openPerson(item: id, from: .notch) }
+    a.personRow = { [weak self] r in self?.openPerson(item: r.item, from: .card) }
+    a.setup = { [weak self] s in self?.openSetup(s) }
+    a.setupClose = { [weak self] s in self?.closeSetup(s) }
+    a.sendAgain = { [weak self] r in self?.engine.resend(r.resend) { self?.showNote($0) } }
+    a.hidePerson = { [weak self] r in self?.engine.hide(r.keys) }
     a.macSign = { c in RightSurfaceController.shared.openSign(c) }
     a.macMore = { p in RightSurfaceController.shared.showList(peerId: p, focus: true) }
     a.trail = { id in RightSurfaceController.shared.showControl(taskId: id) }
@@ -727,10 +692,14 @@ final class WidgetController {
   /// Terminal TEGO agenta (UX1 P1): ack alarmu, skok; terminal na wierzchu → zwinięcie; brak terminala albo demona →
   /// widget zostaje z notką na 4 s.
   /// `done` (rozmowa z Glauką, GLAUKA-ROZMOWA §5.3): wynik skoku do terminala — linia „Opened X.” dopiero po nim.
-  func focusAgent(_ agentId: String, ackKey: String?, done: ((Bool) -> Void)? = nil) {
+  /// `otherwise`: co zrobić zamiast notki, gdy skok się nie udał (aplikacja Claude na wierzchu to już udany skok).
+  /// `say`: dokąd idzie zdanie o skoku zamiast do notki przy wcięciu.
+  func focusAgent(_ agentId: String, ackKey: String?, otherwise: (() -> Void)? = nil, say: ((String?) -> Void)? = nil,
+                  done: ((Bool) -> Void)? = nil) {
     if let ackKey { ack(ackKey) }
     lastFocusRequest = agentId
     guard let client = focusClient else {
+      if let otherwise { return otherwise() }
       showNote(AgentFocus.unreachableText, agentId: agentId)
       done?(false)
       return
@@ -745,10 +714,13 @@ final class WidgetController {
         self.collapseAfterJump()
       case .noTerminal, .declined:
         log("widget.focus \(AgentFocus.logClass(o))")
+        if let otherwise, o != .declined(reason: "claude-app") { return otherwise() }
+        if let say { return say(AgentFocus.notice(o)) }
         self.showNote(AgentFocus.notice(o), agentId: agentId)
         done?(false)
       case .unreachable:
         log("widget.focus unreachable")
+        if let otherwise { return otherwise() }
         self.showNote(AgentFocus.notice(o), agentId: agentId)
         done?(false)
       }
@@ -760,6 +732,96 @@ final class WidgetController {
     case "obsidian", "terminal", "other", "app": return app!
     default: return "-"
     }
+  }
+
+  /// Klik w osobę przy wcięciu: pytanie, które wzięła działająca rozmowa superagenta, prowadzi do niej jak do każdego
+  /// agenta; wszystko inne (także gdy nie widać karty tej sesji) otwiera rozmowę poleceniem silnika.
+  /// `done` dostaje zdanie dla człowieka albo nil; bez niego zdanie stoi przy wcięciu.
+  func openPerson(item id: String, from: EngineOpenFrom, done: ((String?) -> Void)? = nil) {
+    let open = { [weak self] in
+      guard let self else { return }
+      self.engine.open(id, from: from) { [weak self] note in
+        log("widget.person open \(note == nil ? "ok" : "failed")")
+        if note == nil { self?.collapseAfterJump() }
+        if let done { done(note) } else if let note { self?.showNote(note) }
+      }
+    }
+    guard engine.reader.state?.waiting.contains(where: { $0.id == id }) == true else { return open() }
+    jumpToSuperagent(done: done ?? { _ in }, otherwise: open)
+  }
+
+  /// Wiersz czekających rzeczy w menu paska: pierwsza z nich, a gdy już nic nie czeka, sama rozmowa superagenta.
+  func openWaiting(done: @escaping (String?) -> Void) {
+    guard let id = engine.reader.state?.waiting.first?.id else { return openSuperagent(from: .menu, done: done) }
+    openPerson(item: id, from: .menu, done: done)
+  }
+
+  /// Rozmowa superagenta (menu paska, „+”, sowa, Settings): skok do działającej, inaczej nowa poleceniem silnika.
+  /// `done` dostaje zdanie dla człowieka albo nil.
+  func openSuperagent(from: EngineOpenFrom, done: @escaping (String?) -> Void) {
+    jumpToSuperagent(done: done) { [weak self] in
+      guard let self else { return }
+      self.engine.open(nil, from: from, done: done)
+    }
+  }
+
+  /// Agenci z usługi, gdy widżet jest wyłączony i nie ma własnej migawki; nil = usługa nie odpowiedziała (testy podmieniają).
+  var readAgents: (_ done: @escaping ([WidgetAgent]?) -> Void) -> Void = { done in
+    guard !TestRun.isActive else { return done(nil) }
+    StatusMenu.readSnapshot(port: AppConfig.paths.port) { done($0?.agents) }
+  }
+
+  /// `done` dostaje nil po skoku; zdanie o nim tylko wtedy, gdy nie ma go gdzie pokazać przy wcięciu.
+  private func jumpToSuperagent(done: @escaping (String?) -> Void, otherwise: @escaping () -> Void) {
+    guard let sid = engine.session else { return otherwise() }
+    let jump = { [weak self] (agents: [WidgetAgent]?) in
+      guard let self, let a = agents?.first(where: { $0.sessionId == sid && !$0.closed }) else { return otherwise() }
+      if self.focusClient == nil, !TestRun.isActive { self.focusClient = .live(port: { AppConfig.paths.port }) }
+      self.focusAgent(a.id, ackKey: nil, otherwise: otherwise, say: self.geometry == nil ? done : nil, done: { _ in done(nil) })
+    }
+    if let s = lastSnapshot { jump(s.agents) } else { readAgents(jump) }
+  }
+
+  /// Klik w wiersz „co jeszcze ustawić”: właściwa strona Settings, okno aktualizacji albo rozmowa instalacji silnika.
+  private func openSetup(_ s: NotchSetup) {
+    log("widget.setup \(s.rawValue)")
+    setupReadMs = 0
+    switch s {
+    case .useThisApp: SettingsWindow.show(section: .general)
+    case .connect: SettingsWindow.show(section: .claude)
+    case .reports: SettingsWindow.show(section: .about)
+    case .restart: GitUpdater.shared.showRestartPrompt()
+    case .plugin: GitUpdater.shared.showPluginOffer()
+    case .askTeam: if let note = plus.installEngine() { return showNote(note) }
+    }
+    collapseAfterJump()
+  }
+
+  /// Krzyżyk w wierszu: nie pokazuj więcej.
+  private func closeSetup(_ s: NotchSetup) {
+    guard s == .askTeam else { return }
+    NotchSetup.closeAskTeam(setupFlags)
+    setupReadMs = 0
+    refresh()
+  }
+
+  /// Gdzie stoi „nie pokazuj więcej” (testy podmieniają).
+  var setupFlags: FlagStorage = UserDefaults.standard
+
+  /// Co jeszcze ustawić (testy podmieniają); odczyt najwyżej co 2 s, bo stan raportów stoi w pliku i w pęku.
+  var setupNow: () -> NotchSetup? = {
+    guard !TestRun.isActive else { return nil }
+    return NotchSetup.pick(chooseFirst: ReadyAppWiring.shared.showsChoice, hooks: HooksMonitor.shared.snapshot.verdict?.state,
+                           restart: GitUpdater.shared.readyToRestart, plugin: GitUpdater.shared.pluginWaiting,
+                           askTeam: EngineLink.shared.absent && NotchSetup.askTeamPending(UserDefaults.standard),
+                           reports: TelemetryWiring.shared.noticeNeeded)
+  }
+  private var setupReadMs: Double = 0
+  private var setupRow: NotchSetup?
+  private func readSetupRow() -> NotchSetup? {
+    let now = Date().timeIntervalSince1970 * 1000
+    if now - setupReadMs >= 2_000 { setupReadMs = now; setupRow = setupNow() }
+    return setupRow
   }
 
   /// Aplikacja hosta na pierwszy plan (Obsidian): tylko gdy już działa (LaunchServices aktywuje ją także z panelu
@@ -802,35 +864,18 @@ final class WidgetController {
 
   // MARK: widok i ramka
 
-  /// Zmiana czekających pytań od osób (znak w pasie).
-  func multiplayerChanged() { refresh() }
+  /// Zmiana stanu silnika (ludzie przy wcięciu).
+  func peopleChanged() { refresh() }
 
   /// Zmiana śladów sterowania (wiersz pochodzenia w liście, zegar tury).
   func trailsChanged() { refresh() }
 
-  /// Znaki Twoich Maków w prawym skrzydle (puste bez Multiplayera); podaje je prawa powierzchnia.
-  /// Sowa People (nil = Multiplayer wyłączony albo bez aktywnej pary z osobą): z `RightSurfaceStore`.
-  private var peopleOwl: MacWingOwl?
-  func setPeopleOwl(_ o: MacWingOwl?) {
-    guard o != peopleOwl else { return }
-    peopleOwl = o
-    refresh()
-    // Karta osoby w „Waiting for you” liczy się do licznika na ikonie w pasku menu (także przy ukrytej sowie).
-    StatusMenu.shared.waitingChanged()
-  }
-
+  /// Znaki Twoich Maków w prawym skrzydle (puste bez dodatku Other Macs); podaje je prawa powierzchnia.
   private var macCells: [MacSignCell] = []
   func setMacCells(_ c: [MacSignCell]) {
     guard c != macCells else { return }
     macCells = c
     refresh()
-  }
-
-  /// Sowa do pasa z liczbą czekających pytań od osób (ten sam odczyt skrzynki co dawna głowa osoby).
-  private var owlNow: MacWingOwl? {
-    guard var o = peopleOwl, OwnDraftStore.multiplayerShown() else { return nil }
-    o.count = MultiplayerWiring.shared.bandAsk?.count ?? 0
-    return o
   }
 
   /// Przelicza stan widoku z modelu, maszyny i kolejki; przestawia ramkę panelu.
@@ -844,20 +889,22 @@ final class WidgetController {
       plus.cancel()
       return
     }
-    let r3 = r3Context()
+    var r3 = r3Context()
     // Lista nie skacze pod kursorem: przy rozwiniętej skorupie linie budują się z zamrożonego układu,
     // a po zwinięciu (albo przy „Keep open” bez kursora) ranking liczy się od nowa.
     let holds = model.isMine && WidgetLineFreeze.holds(expanded: machine.presentation == .expanded, keepOpen: keepOpen,
                                                        cursorOver: machine.cursorOver)
     if !holds, !interaction.freeze.isEmpty { interaction.freeze = WidgetLineFreeze() }
-    // Prawy koniec prawego skrzydła: znaki Twoich aktywnych Maków (Multiplayer i dodatek Other Macs włączone; inaczej
-    // sterownik daje pustą listę) i za nimi sowa People (włączony Multiplayer i aktywna para z osobą, z liczbą
-    // czekających pytań od osób), jedną grupą w budżecie szerokości. Reszta pasa bez zmian; głowy osoby nie ma.
+    heldPeople = holds ? (heldPeople ?? Set(r3.people.map(\.id))) : nil
+    r3.people = EngineRows.steady(r3.people, held: heldPeople)
+    // Prawy koniec prawego skrzydła: znaki Twoich aktywnych Maków (dodatek Other Macs włączony; inaczej
+    // sterownik daje pustą listę) i na końcu głowa osoby ze
+    // stanu silnika, jedną grupą w budżecie szerokości. Reszta pasa bez zmian.
     let budget = SurfaceTokens.macWingBudget(screenWidth: geometry?.screen.frame.width ?? 0)
     var s = WidgetViewState.make(model: model, reason: machine.reason, flow: flow, link: link, turns: turns,
-                                 micAvailable: micAvailable, pulse: pulse, boardAvailable: boardAvailable,
+                                 pulse: pulse, boardAvailable: boardAvailable,
                                  notice: model.isMine ? nil : note?.text, interaction: interaction, r3: r3)
-      .withPeers(macCells, owl: owlNow, budget: budget, visibility: NotchVisibilityStore.shared.value)
+      .withPeers(macCells, person: engine.mark, budget: budget, visibility: NotchVisibilityStore.shared.value)
       .withPlus(plusShown, visible: WidgetPlus.visible(expanded: machine.presentation == .expanded, open: plus.state.open))
     let plusState: WidgetPlus? = plus.state.open ? plus.state : nil
     if store.plus != plusState { store.plus = plusState }
@@ -895,7 +942,7 @@ final class WidgetController {
     let variant = glaukaVariant
     let (lw, rw) = (g.wingWidth(viewState.leftWing), g.wingWidth(viewState.rightWing))
     let rest = customize != nil ? customizeBody
-      : viewState.bodyHeight + (viewState.body?.hasGlaukaRow == true ? store.dictationExtra : 0)
+      : viewState.bodyHeight
       + (glauka ? WidgetGlaukaButton.extraBody(variant, more: viewState.body?.lines?.more != nil) : 0)
     // „+”: pole albo karta nowego agenta (szerokość skorupy nie zależy od wysokości treści), nie wyżej niż miejsce pod
     // sufitem: dłuższy prompt przewija się w karcie, a otwarta karta zgody zostaje w widocznym obszarze.
@@ -911,12 +958,7 @@ final class WidgetController {
     // Postać dostaje skorupę z zasięgiem rozwinięcia: jej dom nie zależy od tego, czy lista jest rozwinięta.
     onShellFrame?(frames.figure)
     onSurfaceAnchor?(RightSurfaceAnchor(geometry: g, leftWing: lw, rightWing: rw))
-    let belowNow = glauka ? WidgetGlaukaButton.below(variant) : 0
-    if lastShell != shell || lastBelow != belowNow {
-      lastShell = shell
-      lastBelow = belowNow
-      UpdateCardPresenter.shared.follow()
-    }
+    let below = glauka ? WidgetGlaukaButton.below(variant) : 0
     let radius = expanded ? g.metrics.expandedRadius : g.metrics.restingRadius
     var target = g.panelFrame(forShell: shell)
     // R2 (D4): nazwa grupy pod kropką w spoczynku wystaje pod skorupę — okno rośnie w dół o etykietę.
@@ -925,7 +967,6 @@ final class WidgetController {
       target = CGRect(x: target.minX, y: target.minY - extra, width: target.width, height: target.height + extra)
     }
     // WIDGET-R4: garb Glauki wystaje pod skorupę — okno rośnie w dół o połowę przycisku, pole myszy też.
-    let below = belowNow
     if below > 0 {
       target = CGRect(x: target.minX, y: target.minY - below, width: target.width, height: target.height + below)
     }
@@ -1132,7 +1173,7 @@ final class WidgetController {
     // STYK (runda 3): Look z kliknięcia na ekranie — otworzył go sam użytkownik, więc ma
     // pierwszeństwo. Rozłożona linia czeka w kolejce (pokaże się `resumeAfterCardMs` po zamknięciu karty, czekanie to
     // nie zignorowanie); jednoliniowa zachowuje się jak przy rozwiniętej liście.
-    switch WidgetGlaukaYield.offer(autoForm(k), cardUp: cardUp) {
+    switch WidgetGlaukaYield.offer(autoForm(k), cardUp: glaukaCardUp) {
     case .queue:
       perform(autoLines.offer(k, now: now, expanded: true, listShown: false).effects)
       log("widget.line queued under glauka card")
@@ -1252,7 +1293,7 @@ final class WidgetController {
       let now = WidgetController.nowMs()
       // Tylko ze spoczynku: lista pod kursorem albo ręcznie rozłożona linia nie są przestawiane (kolejka czeka na
       // zwinięcie albo znika z listą na ekranie).
-      guard self.model.isMine, self.geometry != nil, self.customize == nil, !self.machine.lineActive, !self.cardUp,
+      guard self.model.isMine, self.geometry != nil, self.customize == nil, !self.machine.lineActive, !self.glaukaCardUp,
             self.machine.presentation == .resting, let next = self.autoLines.resume(now: now) else { return }
       self.present(next, now: now)
       self.afterMachine(changed: true)
@@ -2097,7 +2138,8 @@ final class WidgetController {
     c.follow = followOverrides.apply(to: model.follow, daemonNow: model.daemonNow)
     c.sides = sides
     c.filterProject = filterProject
-    c.mpRuns = link == .up ? bridge.mpRuns : []
+    c.setup = readSetupRow()
+    c.people = engine.rows
     c.autoLine = interaction.mode == .auto ? autoLines.current : nil
     c.note = note
     c.listening = glaukaHeard
@@ -2154,51 +2196,17 @@ final class WidgetController {
   /// (termin wstrzymany w maszynie); po zamknięciu wraca do swojego terminu, a kolejka rusza po `resumeAfterCardMs`.
   private func glaukaYieldChanged(_ up: Bool) {
     guard up != glaukaCardUp else { return }
-    // Człowiek otworzył kartę Glauki: karta pytania o restart ustępuje (w menu zostaje „Restart to update”).
-    if up { UpdateCardPresenter.shared.dismiss() }
-    let before = cardUp
     glaukaCardUp = up
     log(up ? "widget.line yield to glauka card" : "widget.line glauka card gone")
-    cardUpChanged(before: before)
-  }
-
-  /// Karta pytania o restart weszła na ekran albo z niego zeszła: to samo ustąpienie co przy karcie Glauki.
-  func updateCardChanged(_ up: Bool) {
-    guard up != updateCardUp else { return }
-    let before = cardUp
-    updateCardUp = up
-    log(up ? "widget.line yield to update card" : "widget.line update card gone")
-    cardUpChanged(before: before)
-  }
-
-  private func cardUpChanged(before: Bool) {
-    guard cardUp != before else { return }
-    let now = WidgetController.nowMs()
-    let changed = machine.holdLine(cardUp, now: now)
-    if !cardUp { scheduleAutoResume(after: WidgetGlaukaYield.resumeAfterCardMs) }
+    let changed = machine.holdLine(up, now: WidgetController.nowMs())
+    if !up { scheduleAutoResume(after: WidgetGlaukaYield.resumeAfterCardMs) }
     if changed { afterMachine(changed: true) } else { armDeadline() }
-  }
-
-  /// Karta pytania o restart może stanąć pod skorupą: widget tego Maca w spoczynku, bez linii samoczynnej i bez karty
-  /// Glauki (te same warunki co linia po aktualizacji).
-  var updateCardAllowed: Bool {
-    geometry != nil && model.isMine
-      && UpdatedLine.allowed(resting: machine.presentation == .resting, lineActive: machine.lineActive, glaukaCard: glaukaCardUp)
-  }
-
-  /// Skorupa widgetu i wystająca pod nią część garbu (punkty ekranu); nil bez geometrii.
-  var updateCardAnchor: (shell: CGRect, below: CGFloat)? {
-    guard geometry != nil, let s = lastShell else { return nil }
-    return (s, lastBelow)
   }
 
   /// Mostek W2 → W1: pet, rozmowa, Look.
   private func subscribeBridge() {
     bridgeSubs = [
       bridge.$petActive.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in
-        DispatchQueue.main.async { self?.refresh() }
-      },
-      bridge.$mpRuns.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in
         DispatchQueue.main.async { self?.refresh() }
       },
       bridge.$conversationOpen.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] open in
@@ -2331,8 +2339,12 @@ final class WidgetController {
       if let sign = viewState.followLine(id)?.sign { dismissWorkflow(sign) }
       return
     }
-    guard let l = viewState.follow?.item(id) else { return }
-    leftTarget(l.kind == .agent ? .agent(l.id) : .group(l.id))
+    if let l = viewState.follow?.item(id) {
+      leftTarget(l.kind == .agent ? .agent(l.id) : .group(l.id))
+    } else if viewState.followLine(id)?.live == true {
+      // Nieśledzona rozmowa z biegnącą pracą na wolnej stronie: klik prowadzi do jej terminala.
+      leftTarget(.agent(id))
+    }
   }
 
   /// Klik w element lewego skrzydła (S2): znak końca → terminal agenta workflowu (+ obejrzane), tab → jego terminal,
@@ -2674,8 +2686,11 @@ final class WidgetController {
     fit.sides = sides
     var s = CustomizeNotchDemo.viewState(c.shown, drawerOpen: c.state.drawerOpen, fit: fit)
     if let g = geometry {
-      let fitToNotch = c.state.mode == .full && !g.isVirtual ? g.fitsNotch : nil
+      let fitToNotch = !g.isVirtual ? g.fitsNotch : nil
       if c.fitToNotch != fitToNotch { c.fitToNotch = fitToNotch }
+      // Ekran bez wcięcia: w miejscu „Fit to notch” stoi „Black notch” (stan z geometrii, jak dopasowanie).
+      let blackNotch = g.isVirtual ? g.metrics.blackNotch : nil
+      if c.blackNotch != blackNotch { c.blackNotch = blackNotch }
       fit.bandHeight = g.bandHeight
       fit.ceiling = WidgetLineLayout.ceiling(screenHeight: g.screen.frame.height)
       let w = g.expandedWidth(left: g.wingWidth(s.leftWing), right: g.wingWidth(s.rightWing))
@@ -3020,7 +3035,7 @@ final class WidgetController {
 
   /// Kliknięcie w kartę (jedyna droga odpowiedzi; przed przerwą i na innej karcie nic nie robi).
   func appAskTap(_ id: String, _ c: AppAskChoice) {
-    if appAsks.tap(id, c) { log("widget.appask \(c == .button ? "button" : c == .second ? "second" : "not-now")") }
+    if appAsks.tap(id, c) { log("widget.appask \(c == .button ? "button" : "not-now")") }
   }
 
   // MARK: propozycja dźwięku i banerów
@@ -3051,7 +3066,7 @@ final class WidgetController {
   /// Stan przy wcięciu dla reguły: linia powrotu (stoi albo czeka) i wszystko inne, co zajmuje wcięcie.
   func usageInputs(sound: Bool, banners: Bool) -> UsageOfferInputs {
     let back = autoLines.current?.awayId != nil || autoLines.pending.contains { $0.awayId != nil }
-    let busy = !appAsks.queue.isEmpty || customize != nil || plus.state.open || glaukaHeard != nil || cardUp
+    let busy = !appAsks.queue.isEmpty || customize != nil || plus.state.open || glaukaHeard != nil || glaukaCardUp
       || machine.lineActive
       || machine.presentation != .resting || autoLines.current != nil || !autoLines.pending.isEmpty
       || UsageOffer.agentWaits(Array(model.rows.values))
@@ -3070,8 +3085,7 @@ final class WidgetController {
       case .wait:
         if attempt < Self.usageRetries { self.usageLater(attempt: attempt + 1) }
       case let .offer(count):
-        self.usageShow(UsageOfferCard(count: count, soundOff: !sound, bannersOff: !banners, pinned: self.usagePinned,
-                                      guide: self.usageGuideAvailable()))
+        self.usageShow(UsageOfferCard(count: count, soundOff: !sound, bannersOff: !banners, pinned: self.usagePinned))
       }
     }
   }
@@ -3104,14 +3118,6 @@ final class WidgetController {
           log("widget.usage turn-on \(ok ? "saved" : "failed")")
           self.usageOffer.update { UsageOffer.answered(&$0, ok ? .turnOn : .failed, now: at) }
           if !ok { self.showNote(AgentCopy.usageOfferTurnOnFailed) }
-        }
-      case .second?:
-        log("widget.usage set-up")
-        let guide = self.usageGuide
-        DispatchQueue.main.async { [weak self] in
-          let opened = guide(AgentCopy.usageOfferPrompt)
-          if !opened { log("widget.usage set-up unavailable") }
-          self?.usageOffer.update { UsageOffer.answered(&$0, opened ? .setUp : .failed, now: at) }
         }
       case .notNow?:
         log("widget.usage not-now")
@@ -3189,7 +3195,7 @@ final class WidgetController {
     return max(1, n)
   }
 
-  /// Menu wyboru „+”: najpierw „Superagent” (domyślny cel), potem foldery z `canSpawn` (bez folderu przewodnika) i na
+  /// Menu wyboru „+”: najpierw „Superagent” (domyślny cel), potem foldery z `canSpawn` i na
   /// końcu „Choose folder…” (systemowy wybór i `projects/add`) albo Claude Code / Codex (Codex tylko z włączonym
   /// i wykrytym dodatkiem). Wybór niczego nie wysyła ani nie uruchamia.
   func plusMenu(folders: Bool) -> NSMenu {
@@ -3204,17 +3210,6 @@ final class WidgetController {
       }
       if !st.folders.isEmpty { menu.addItem(.separator()) }
       add(menu, WidgetPlusCopy.chooseFolder) { [weak self] in self?.plus.chooseFolder() }
-    } else if st.toSuperagent, st.guide == nil {
-      // Decyzja 5 (2.13.0): Superagent działa na Claude Code; Codex to zapowiedź — wyszarzony, z dopiskiem „Soon”.
-      for e in st.engineMenu {
-        let item = add(menu, e.provider.title) {}
-        item.image = EngineLogo.menuImage(e.provider == .codex ? .codex : .claude, enabled: e.enabled)
-        item.state = e.provider == st.shownProvider ? .on : .off
-        if !e.enabled {
-          item.isEnabled = false
-          item.attributedTitle = WidgetController.soonTitle(e.provider.title)
-        }
-      }
     } else {
       for p in st.providers {
         let item = add(menu, p.title) { [weak self] in self?.plus.pickProvider(p) }
@@ -3223,16 +3218,6 @@ final class WidgetController {
       }
     }
     return menu
-  }
-
-  /// „Codex  Soon”: nazwa w kolorze pozycji wyłączonej, dwie spacje i mniejsze, szare „Soon”.
-  static func soonTitle(_ name: String) -> NSAttributedString {
-    let font = NSFont.menuFont(ofSize: 0)
-    let t = NSMutableAttributedString(string: name + "  ", attributes: [.font: font, .foregroundColor: NSColor.disabledControlTextColor])
-    t.append(NSAttributedString(string: WidgetPlusCopy.soon, attributes: [
-      .font: NSFont.menuFont(ofSize: max(9, font.pointSize - 2)), .foregroundColor: NSColor.tertiaryLabelColor,
-    ]))
-    return t
   }
 
   private func showPlusMenu(folders: Bool) {
@@ -3258,7 +3243,7 @@ final class WidgetController {
     return false
   }
 
-  /// Komórka prawego skrzydła (znak Maca albo sowa) pod punktem ekranu. Komórki stoją w ramce elementu od lewej, co
+  /// Komórka prawego skrzydła (znak Maca) pod punktem ekranu. Komórki stoją w ramce elementu od lewej, co
   /// `macCellGap`, jak w `MacWingView`; `+N` i głowa osoby nie mają menu.
   func macWingCellAt(_ p: CGPoint) -> MacWingCell? {
     guard let g = geometry else { return nil }
@@ -3272,23 +3257,20 @@ final class WidgetController {
       let k = Int(((p.x - f.minX) / step).rounded(.down))
       guard wing.cells.indices.contains(k), p.x - f.minX - CGFloat(k) * step <= SurfaceTokens.macCell.width else { return nil }
       switch wing.cells[k] {
-      case .mac, .owl: return wing.cells[k]
+      case .mac: return wing.cells[k]
       case .person: return nil
       }
     }
     return nil
   }
 
-  /// Menu prawego kliku na znaku Maca albo sowie: jedna pozycja „Hide from the notch”. Tylko widok: para zostaje,
-  /// pytania i prompty działają dalej; ukryta sowa sama nie wraca (czekające prośby liczy ikona modularOS w pasku
-  /// menu); przywraca podmenu „Visible in the notch” w menu tej ikony.
+  /// Menu prawego kliku na znaku Maca: jedna pozycja „Hide from the notch”. Tylko widok: para zostaje,
+  /// prompty działają dalej; przywraca podmenu „Visible in the notch” w menu tej ikony.
   private func notchHideMenu(_ c: MacWingCell, event: NSEvent) -> Bool {
     let menu = NSMenu()
     switch c {
     case let .mac(m):
       add(menu, NotchVisibilityCopy.hide) { NotchVisibilityStore.shared.setMac(m.peerId, hidden: true) }
-    case .owl:
-      add(menu, NotchVisibilityCopy.hide) { NotchVisibilityStore.shared.setPeople(hidden: true) }
     case .person:
       return false
     }
@@ -3448,6 +3430,8 @@ extension WidgetController {
         setFollow(fid, on: true, kind: fid.hasPrefix("agent:") ? .agent : .group, name: grp?.name ?? "",
                   state: grp?.state ?? .idle)
       case let .unfocus(id):
+        // Nieśledzonej rozmowy (biegnąca praca na wolnej stronie) nie ma co odpinać.
+        guard viewState.followLine(id)?.live != true else { refresh(); break }
         let it = viewState.follow?.item(id)
         setFollow(id, on: false, kind: it?.kind ?? .agent, name: it?.name ?? "", state: it?.state ?? .idle)
       case .cancel:
@@ -3641,9 +3625,6 @@ extension WidgetController {
     if let f = onCustomize { f(); return }
     SettingsWindow.show(section: .customize)
   }
-
-  /// Ustawienia aplikacji, z których czyta widget (Settings › Customize zapisuje `sides` w tym samym pliku).
-  var widgetSettings: WidgetSettingsStore? { settingsStore }
 }
 
 /// Pytanie aplikacji przy wcięciu i szara linia śladu (wykonawca `app.do` woła z dowolnego wątku; tu wątek główny).

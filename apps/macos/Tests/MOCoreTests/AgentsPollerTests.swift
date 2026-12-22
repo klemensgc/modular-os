@@ -46,21 +46,18 @@ private let okBody = widgetAgentsJSON(rows: [widgetRowJSON(id: "c:aaaaaaaa-1", n
     let data = Data("""
     {"now":100,"agents":[{"id":"c:a","group":"working","name":"A"},{"name":"bez id"}],
      "mine":{"visible":["c:a"],"cards":["c:a"],"cardNames":{"c:a":"Karta"}},
-     "mpRuns":[{"taskId":"r","name":"K","state":"working","since":29}],
-     "superagentSession":{"day":"2026-01-01","state":"idle","lastReply":"OK","lastReplyAt":90}}
+     "mpRuns":[{"taskId":"r","name":"K","state":"working","since":29}]}
     """.utf8)
     let s = try AgentsPoller.interpret(.response(status: 200, body: data)).get()
     #expect(s.agents == (try AgentsSnapshot.decode(data)))
     #expect(s.agents.droppedRows == 1 && s.agents.agents.first?.name == "Karta")
-    #expect(s.pet == GlaukaPetSnapshot.decode(data) && s.pet.rows.first?.name == "A" && s.pet.answering)
-    #expect(s.runs == MPRunLine.decode(snapshot: data) && s.runs.first?.taskId == "r")
-    #expect(s.session == SuperagentSessionClient.view(agentsJSON: data) && s.session?.lastReply == "OK")
+    #expect(s.pet == GlaukaPetSnapshot.decode(data) && s.pet.rows.first?.name == "A")
   }
 
   @Test func opcjonalneSekcjeNiePsujaOdczytu() throws {
-    let body = Data(#"{"mpRuns":false,"superagentSession":{"state":"unknown"},"przyszle":1}"#.utf8)
+    let body = Data(#"{"mpRuns":false,"przyszle":1}"#.utf8)
     let s = try AgentsPoller.interpret(.response(status: 200, body: body)).get()
-    #expect(s.runs.isEmpty && s.session == nil && s.pet.rows.isEmpty && s.agents.agents.isEmpty)
+    #expect(s.pet.rows.isEmpty && s.agents.agents.isEmpty)
     #expect(AgentsPoller.interpret(.response(status: 200, body: Data("[]".utf8))) == .failure(.badJSON))
   }
 

@@ -8,7 +8,6 @@ import { SupervisorLink, type SupervisorFrame } from "./supervisor-frames";
 import { installRemoteApi, type RemoteApi } from "./api";
 import { installPush, type PushApi } from "./push-planner";
 import { buildSlimState } from "./slim";
-import type { PeopleSource } from "./people";
 import type { RemoteCoreApi } from "../dock-core";
 import { readPetSheet } from "../core/dock-pets";
 
@@ -36,9 +35,6 @@ export interface RemoteOptions {
   onTelemetry?: (raw: Record<string, unknown>) => void;
   /** Telemetry seal key frame (once, after `remote.hello`). Holds a secret: never log it. */
   onTelemetryKey?: (raw: Record<string, unknown>) => void;
-  /** Multiplayer: requests from people waiting here (empty when Multiplayer or accepting requests is off). The phone
-   *  only shows them and notifies; it has no way to answer, allow or decline. */
-  people?: PeopleSource;
 }
 
 export class Remote {
@@ -79,10 +75,10 @@ export class Remote {
 
   /** Fala 2: API telefonu nad rdzeniem (`DockCore.remoteApi()`, czytane przy każdym wywołaniu — rdzeń może wstać później). */
   attachCore(core: () => RemoteCoreApi | null): RemoteApi {
-    this.api ??= installRemoteApi({ gate: this.gate, authority: this.authority, core, people: this.opts.people, audit: this.audit, log: this.log, now: this.opts.now });
+    this.api ??= installRemoteApi({ gate: this.gate, authority: this.authority, core, audit: this.audit, log: this.log, now: this.opts.now });
     const safeCore = () => { try { return core(); } catch { return null; } };
     this.push ??= installPush({
-      gate: this.gate, authority: this.authority, log: this.log, now: this.opts.now, people: this.opts.people,
+      gate: this.gate, authority: this.authority, log: this.log, now: this.opts.now,
       // Widok slim jak u telefonu (bez kolejki — planista patrzy tylko na stany agentów).
       view: () => {
         const c = safeCore();

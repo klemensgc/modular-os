@@ -157,7 +157,7 @@ struct NazwyAgentowAppTests {
 
   @Test func trybDopasowaniaBezZmianyNazw() throws {
     let (c, _) = try controller()
-    let m = CustomizeNotchModel(mode: .full, store: c.layoutStore)
+    let m = CustomizeNotchModel(store: c.layoutStore)
     #expect(c.enterCustomize(m))
     let a = c.makeActions()
     a.renameBegin("a")

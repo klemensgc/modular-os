@@ -80,7 +80,7 @@ PY
 fi
 
 if obsidian_dziala; then
-    mo_die 10 "Quit Obsidian (Obsidian > Quit Obsidian), then press Fix again."
+    mo_die 10 "Quit Obsidian (Obsidian > Quit Obsidian), then try again."
 fi
 mo_need_python
 

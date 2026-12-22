@@ -132,7 +132,7 @@ test("FollowStore.reconcile: sufiks `@widok` przepisany przy jednoznacznej bazie
   assert.equal(s.reconcile(tabs, new Set(), 2_001 + FOLLOW_GROUP_GONE_MS - 1).dropped.length, 0);
 });
 
-test("followView: agent z workflowem (fazy 2/4) i z listą zadań (3/5, tylko w pracy); tab ze stanem taba; projekt z członków mine; nieobecny tab przygaszony", () => {
+test("followView: agent z workflowem (agenci 5/11) i z listą zadań (3/5, tylko w pracy); tab ze stanem taba; projekt z członków mine; nieobecny tab przygaszony", () => {
   const rows = [
     row("p:0:1", "working", { tabId: "t_aaaaaaa1", workflows: [wfRun("wf_cd34ef56")] }),
     row("p:0:2", "needs", { tabId: "t_aaaaaaa1", ageMs: 60_000, project: { id: "p_1a2b3c4d", label: "repo" } }),
@@ -147,9 +147,9 @@ test("followView: agent z workflowem (fazy 2/4) i z listą zadań (3/5, tylko w 
     projects: new Map([["p_1a2b3c4d", "repo"]]), now: NOW });
   assert.equal(v.max, FOLLOW_MAX);
   assert.deepEqual(v.items[0], { key: active[0].key, kind: "agent", id: "p:0:1", name: "p:0:1", at: 1, present: true, state: "working",
-    urgentId: "p:0:1", agents: ["p:0:1"], progress: { kind: "workflow", id: "wf_cd34ef56", label: "2/4", fraction: 0.455 } });
+    urgentId: "p:0:1", agents: ["p:0:1"], progress: { kind: "workflow", id: "wf_cd34ef56", label: "5/11", fraction: 0.455 } });
   assert.deepEqual(v.items[1], { key: "tab:t_aaaaaaa1", kind: "group", id: "tab:t_aaaaaaa1", name: "Backlog", at: 2, present: true, state: "needs",
-    urgentId: "p:0:2", agents: ["p:0:2", "p:0:1"], progress: { kind: "workflow", id: "wf_cd34ef56", label: "2/4", fraction: 0.455 } });
+    urgentId: "p:0:2", agents: ["p:0:2", "p:0:1"], progress: { kind: "workflow", id: "wf_cd34ef56", label: "5/11", fraction: 0.455 } });
   assert.deepEqual([v.items[2].name, v.items[2].state, v.items[2].agents, v.items[2].urgentId, v.items[2].present],
     ["repo", "needs", ["p:0:2", "c:003"], "p:0:2", true]);
   assert.deepEqual(v.items[3].progress, { kind: "tasks", label: "3/5", fraction: 0.6 });

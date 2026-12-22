@@ -82,9 +82,10 @@ struct WidgetLinesView: View {
 
   private var lines: some View {
     VStack(spacing: 0) {
-      ForEach(Array(body_.mpRuns.enumerated()), id: \.element.taskId) { i, r in
-        MPRunLineView(run: r, more: i == body_.mpRuns.count - 1 ? body_.mpRunsMore : 0)
+      ForEach(body_.people) { r in
+        EngineRowView(row: r, more: r.id == body_.people.last?.id ? body_.peopleMore : 0, actions: actions)
       }
+      if let s = body_.setup { NotchSetupRow(setup: s, open: actions.setup, close: actions.setupClose) }
       if body_.linesScrolls { scrolledRows } else { rows }
       if let n = body_.looseNote { noteRow(n) }
       if body_.title == nil, let m = body_.more {
@@ -246,38 +247,6 @@ struct OthersRow: View {
 }
 
 // MARK: - wiersz tytułu
-
-/// „this Mac” i licznik w `muted`. `3 of 8` ze strzałką jest przyciskiem do wszystkich agentów; bursztynowa kropka
-/// przed nim, gdy wśród niepokazanych ktoś czeka.
-struct ListTitleRow: View {
-  let title: WidgetListTitle
-  let actions: WidgetActions
-
-  var body: some View {
-    SurfaceTitleRow {
-      Text(verbatim: title.name).font(R2UI.text(13, .semibold)).foregroundStyle(SurfaceUI.text).lineLimit(1)
-    } trailing: {
-      if title.opensAll {
-        Button(action: actions.more) {
-          HStack(spacing: 5) {
-            if title.waiting { SurfaceDot(color: SurfaceUI.waiting) }
-            Text(verbatim: title.counter).font(SurfaceUI.body()).foregroundStyle(SurfaceUI.muted).monospacedDigit()
-            SurfaceChevron(color: SurfaceUI.muted)
-          }
-          .frame(height: L.title)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("Show all agents")
-        .accessibilityLabel("\(title.counter) agents, show all\(title.waiting ? ", someone is waiting" : "")")
-      } else {
-        Text(verbatim: title.counter).font(SurfaceUI.body()).foregroundStyle(SurfaceUI.muted).monospacedDigit()
-      }
-    }
-    .padding(.horizontal, L.rowEdge)
-    .padding(.bottom, L.titleGap)
-  }
-}
 
 /// Wiersz tytułu widoku wszystkich agentów: „this Mac”, słowa filtrów (wybrany 600 `text`, reszta `value`, `+N`
 /// otwiera menu z resztą projektów), po prawej liczba agentów — klik wraca do trzech wierszy.
@@ -459,43 +428,93 @@ struct LineRowView: View {
     return CGRect(x: f.minX, y: f.minY, width: f.width, height: headHeight)
   }
 
-  /// Przebiegi: znak stanu (`●` miedź biegnie, `✓` koniec, `✗` porażka), nazwa, faza tekstem, róg z czasem; `+N`.
+  /// Pod rozmową: agent w tle (`●` podpis, co robi, od jak dawna), przebieg (`●` miedź biegnie, `✓` koniec, `✗` porażka,
+  /// nazwa, `0/3 agents · 4m · 777k tokens`) i jego agenci bez znaku, wcięci pod nazwę przebiegu; `+N`.
   private var stack: some View {
-    let f = line.stackFit
-    return VStack(alignment: .leading, spacing: 0) {
-      ForEach(Array(f.shown.enumerated()), id: \.offset) { _, x in
-        HStack(spacing: 0) {
-          Group {
-            if x.isRunning {
-              SurfaceDot(color: SurfaceUI.working)
-            } else {
-              Text(verbatim: x.failed ? "✗" : "✓").font(SurfaceUI.body())
-                .foregroundStyle(x.failed ? SurfaceUI.failed : SurfaceUI.value)
-            }
-          }
-          .frame(width: L.stackIndent, alignment: .leading)
-          // Nazwa przebiegu cała; ustępuje tylko faza.
-          Text(verbatim: x.shortName).foregroundStyle(SurfaceUI.text).font(R2UI.text(13)).lineLimit(1).fixedSize()
-          Text(verbatim: x.label.map { " " + (x.isRunning ? "phase " : "") + WidgetLineProgress.of($0) } ?? "")
-            .foregroundStyle(SurfaceUI.value).font(R2UI.text(13)).lineLimit(1).truncationMode(.tail)
-            .layoutPriority(-1)
-          Spacer(minLength: L.gap)
-          if let c = x.clock {
-            Text(verbatim: c).font(SurfaceUI.body()).foregroundStyle(SurfaceUI.muted).monospacedDigit().lineLimit(1)
-              .fixedSize()
+    VStack(alignment: .leading, spacing: 0) {
+      ForEach(Array(line.stackFit.rows.enumerated()), id: \.offset) { _, r in
+        stackRow(r).frame(height: L.stackRow)
+      }
+    }
+    .padding(.leading, stackLead)
+  }
+
+  /// Znaki stosu stoją w kolumnie logo wiersza, a bez logo pod nazwą.
+  private var stackLead: CGFloat { L.dot + L.gap }
+
+  @ViewBuilder private func stackRow(_ r: WidgetStackRow) -> some View {
+    switch r {
+    case let .agent(a):
+      HStack(spacing: 0) {
+        stackMark { SurfaceDot(color: a.tone == .failed ? SurfaceUI.failed : SurfaceUI.working) }
+        agentText(a)
+      }
+    case let .run(x):
+      HStack(spacing: 0) {
+        stackMark {
+          if x.isRunning {
+            SurfaceDot(color: SurfaceUI.working)
+          } else {
+            Text(verbatim: x.failed ? "✗" : "✓").font(SurfaceUI.body())
+              .foregroundStyle(x.failed ? SurfaceUI.failed : SurfaceUI.value)
           }
         }
-        .opacity(!x.isRunning && x.seen ? 0.55 : 1)
-        .frame(height: L.stackRow)
+        // Nazwa przebiegu cała; gdy brak miejsca, odpadają całe liczby od końca (tokeny, czas), bez wielokropka.
+        Text(verbatim: x.shortName).foregroundStyle(SurfaceUI.text).font(R2UI.text(13)).lineLimit(1).fixedSize()
+        ViewThatFits(in: .horizontal) {
+          ForEach(Array((0...x.facts.count).reversed()), id: \.self) { n in
+            Text(verbatim: x.facts.prefix(n).map { " · " + $0 }.joined())
+              .foregroundStyle(SurfaceUI.value).font(R2UI.text(13)).monospacedDigit().lineLimit(1)
+          }
+        }
+        Spacer(minLength: 0)
       }
-      if f.more > 0 {
-        Text(verbatim: "+\(f.more)").font(SurfaceUI.body()).foregroundStyle(SurfaceUI.muted)
-          .padding(.leading, L.stackIndent)
-          .frame(height: L.stackRow)
-      }
-      ForEach(0..<f.blanks, id: \.self) { _ in Color.clear.frame(height: L.stackRow) }
+      .opacity(!x.isRunning && x.seen ? 0.55 : 1)
+    case let .step(a):
+      agentText(a).padding(.leading, L.stackIndent)
+    case let .more(n):
+      Text(verbatim: "+\(n)").font(SurfaceUI.body()).foregroundStyle(SurfaceUI.muted)
+        .padding(.leading, L.stackIndent)
+    case .blank:
+      Color.clear
     }
-    .padding(.leading, L.dot + L.gap)
+  }
+
+  private func stackMark<V: View>(@ViewBuilder _ mark: () -> V) -> some View {
+    Group(content: mark).frame(width: L.stackIndent, alignment: .leading)
+  }
+
+  /// Podpis agenta, co teraz robi (cisza bursztynem, porażka czerwienią), po prawej od jak dawna. Czynność skraca się
+  /// pierwsza, a gdy zostałby z niej strzęp, znika; cisza i porażka zostają zawsze.
+  private func agentText(_ a: WidgetAgentRow) -> some View {
+    HStack(spacing: 0) {
+      if let n = a.note, a.tone == .action {
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: L.gap) {
+            agentLabel(a).fixedSize()
+            Text(verbatim: n).font(R2UI.text(13)).foregroundStyle(SurfaceUI.muted).lineLimit(1).truncationMode(.tail)
+              .frame(minWidth: 0, idealWidth: 56, maxWidth: .infinity, alignment: .leading)
+          }
+          agentLabel(a)
+        }
+      } else {
+        agentLabel(a)
+        if let n = a.note {
+          Text(verbatim: n).font(R2UI.text(13)).monospacedDigit().lineLimit(1).fixedSize()
+            .foregroundStyle(a.tone == .quiet ? SurfaceUI.waiting : SurfaceUI.failed)
+            .padding(.leading, L.gap)
+        }
+      }
+      Spacer(minLength: L.gap)
+      if let c = a.clock {
+        Text(verbatim: c).font(WidgetUI.mono(F.ageSize)).foregroundStyle(SurfaceUI.muted).monospacedDigit().lineLimit(1)
+          .fixedSize()
+      }
+    }
+  }
+
+  private func agentLabel(_ a: WidgetAgentRow) -> some View {
+    Text(verbatim: a.label).foregroundStyle(SurfaceUI.value).font(R2UI.text(13)).lineLimit(1).truncationMode(.tail)
   }
 
   @ViewBuilder private var head: some View {

@@ -87,6 +87,8 @@ struct SettingsItem {
   var placeholder = ""
   var setShortcut: ((GlaukaHotkey?) -> Void)?
   var reject: ((GlaukaHotkey) -> String?)?
+  /// Pełna treść pod „Show details” (podgląd zmian w plikach).
+  var details: String?
   /// Znaczek przy nazwie (Plugins: „beta”).
   var badge: String?
   /// Prawdziwa grafika sowy przy nazwie (Plugins › Glauka).
@@ -224,11 +226,14 @@ extension SettingsItem {
       return .toggle(v)
     case let .choice(opts, sel):
       return .menu(opts.filter { !$0.needsTrust || $0.id == sel }, selected: sel)
-    case let .text(v): return commit != nil ? .field(secret: false, initial: v) : .value(value)
-    case .secret: return commit != nil ? .field(secret: true, initial: "") : .value(value)
-    case .shortcut, .action, .info: return value.isEmpty || value == "›" ? .none : .value(value)
+    case let .text(v): return commit != nil ? .field(secret: false, initial: v) : .value(shownValue)
+    case .secret: return commit != nil ? .field(secret: true, initial: "") : .value(shownValue)
+    case .shortcut, .action, .info: return value.isEmpty || value == "›" ? .none : .value(shownValue)
     }
   }
+
+  /// Wartość wielką literą, jak etykiety („connected” → „Connected”).
+  private var shownValue: String { value.prefix(1).uppercased() + value.dropFirst() }
 
   /// Przyciski wiersza w oknie klasycznym, w kolejności rysowania: akcja wiersza, nagrywanie skrótu, podniesienie
   /// zaufania (tylko gdy gotowe, ze słowami do porównania w opisie), usunięcie, kopiowanie, ustawienia dodatku.
@@ -269,68 +274,30 @@ struct SettingsRowsModel {
 enum SettingsRows {
   static func items(_ s: SettingsState, _ a: SettingsActions) -> [SettingsItem] { model(s, a).items }
 
-  /// Wiersze sekcji; w oknie klasycznym teksty mówią „superagent” zamiast imienia persony (`SettingsWording`).
   static func model(_ s: SettingsState, _ a: SettingsActions) -> SettingsRowsModel {
-    let m = sectionModel(s, a)
-    return s.classic ? worded(m) : m
-  }
-
-  /// Wiersz dodatku Glauka w Plugins.
-  static let glaukaPluginRow = "plugin:\(PluginID.glauka.rawValue)"
-
-  /// `SettingsWording` na zdaniach strony, nazwach i opisach wierszy, słowach opcji i przycisków.
-  static func worded(_ m: SettingsRowsModel) -> SettingsRowsModel {
-    func lines(_ l: [AboutHelpLine]) -> [AboutHelpLine] { l.map { AboutHelpLine(SettingsWording.sentence($0.text), $0.tone) } }
-    func act(_ x: SettingsAct?) -> SettingsAct? { x.map { SettingsAct(SettingsWording.sentence($0.word), $0.run) } }
-    var out = m
-    out.lead = lines(m.lead)
-    out.notes = lines(m.notes)
-    out.items = m.items.map { it in
-      var w = it
-      // Nazwa dodatku Glauka zostaje: w Plugins to nazwa dodatku, nie superagenta (ten działa bez niej).
-      w.label = it.id == glaukaPluginRow ? it.label : SettingsWording.title(it.label)
-      w.value = SettingsWording.sentence(it.value)
-      w.help = lines(it.help)
-      if case let .choice(opts, sel) = it.kind {
-        w.kind = .choice(opts.map { var o = $0; o.word = SettingsWording.sentence(o.word); return o }, selected: sel)
-      }
-      w.run = act(it.run)
-      w.trust = act(it.trust)
-      w.remove = act(it.remove)
-      w.copy = act(it.copy)
-      w.detail = act(it.detail)
-      return w
-    }
-    return out
-  }
-
-  static func sectionModel(_ s: SettingsState, _ a: SettingsActions) -> SettingsRowsModel {
     switch s.section {
     case .general: return general(s, a)
+    case .thisMac: return thisMac(s, a)
     case .glauka: return glauka(s, a)
-    case .customize: return customize(s, a)
-    case .notifications: return notifications(s, a)
+    case .customize: return notch(s, a)
+    case .notifications: return notificationRules(s, a)
     case .voice: return voice(s, a)
     case .claude: return claude(s, a)
     case .remote: return remote(s, a)
     case .module: return module(s, a)
     case .plugins: return plugins(s, a)
-    case .models: return s.classic ? models(s, a) : SettingsRowsModel()
-    case .multiplayer, .about: return SettingsRowsModel()
+    case .models: return models(s, a)
+    case .otherMacs, .about: return SettingsRowsModel()
     }
   }
 
-  // MARK: Models (okno klasyczne)
+  // MARK: Models
 
-  static let modelsTitles = ["conversation model", "conversation effort", "reading model", "reading effort"]
-
-  /// Models w oknie klasycznym: model i wysiłek obu grup jako listy wyboru (zdanie pomocy każdego wiersza z modelu
-  /// `ModelsPane` z fokusem na nim), „Calls today” z „Details”; ekran licznika jako wiersze z wartościami. Wybór idzie
-  /// tą samą drogą co klik w słowo w kolumnie: fokus wiersza, potem `pick`.
+  /// Model i wysiłek jako listy wyboru, „Calls today” z „Details”; ekran licznika jako wiersze z wartościami.
   static func models(_ s: SettingsState, _ a: SettingsActions) -> SettingsRowsModel {
     let pane = s.models
     var m = SettingsRowsModel()
-    if pane.screen == .calls {
+    if pane.showsCalls {
       let c = pane.snapshot?.calls
       m.items = ModelsPane.categories.map { k in
         info("calls:\(k.key)", k.label, value: String(c?.categories[k.key] ?? 0), help: [AboutHelpLine(k.help)])
@@ -342,24 +309,17 @@ enum SettingsRows {
       if let n = pane.limitNotice { m.notes.append(AboutHelpLine(n, .amber)) }
       return m
     }
-    for (i, title) in modelsTitles.enumerated() {
-      var p = pane
-      _ = p.tapRow(i)
-      let h = p.help
-      let opts = (h?.options ?? []).map { SettingsOption(id: $0.word, word: $0.word) }
-      let sel = h?.options.first { $0.current }?.word ?? ""
-      let it = choice("models:\(i)", title, opts, selected: sel, help: h.map { [AboutHelpLine($0.text)] } ?? [],
-                      enabled: !(h?.dimmed ?? true) && !opts.isEmpty) { w in
-        a.models.tapRow(i)
-        a.models.pick(w)
-      }
-      m.items.append(it)
+    for (row, id, title) in [(ModelsPane.Row.model, "model", "reading model"), (.effort, "effort", "reading effort")] {
+      m.items.append(choice("models:\(id)", title, pane.options(row).map { SettingsOption(id: $0, word: $0) },
+                            selected: pane.current(row), help: [AboutHelpLine(pane.help(row))], enabled: !pane.disabled) { w in
+        a.models.pick(row, w)
+      })
     }
     let calls = pane.snapshot?.calls
-    let callsHelp = "Model calls the superagent made since 05:00, on your Claude account."
+    let callsHelp = "Model calls modularOS made since 05:00, on your Claude account."
     m.items.append(action("models:calls", "calls today", value: calls.map { "\($0.day) of \($0.dayLimit)" } ?? "–",
                           help: [AboutHelpLine(callsHelp)], enabled: calls != nil,
-                          SettingsAct("details") { a.models.tapRow(ModelsPane.Row.callsToday.rawValue) }))
+                          SettingsAct("details") { a.models.showCalls(true) }))
     if let f = pane.failure { m.notes.append(AboutHelpLine(f, .red)) }
     if let n = pane.staleNotice { m.notes.append(AboutHelpLine(n, .amber)) }
     if let n = pane.limitNotice { m.notes.append(AboutHelpLine(n, .amber)) }
@@ -370,16 +330,14 @@ enum SettingsRows {
 
   static let pluginsLead = "Extras you can turn on. modularOS works without them."
 
-  /// Dodatki z ustawieniami: sekcje w obszarze treści albo własne okno (Secrets, Agent Gallery).
+  /// Dodatki z ustawieniami: sekcje w obszarze treści albo własne okno (Secrets).
   static func hasSettings(_ id: PluginID) -> Bool {
-    !SettingsState.detailSections(id).isEmpty || id == .secrets || id == .gallery
+    !SettingsState.detailSections(id).isEmpty || id == .secrets
   }
 
-  /// Kolejność listy Plugins w oknie klasycznym. „Other Macs” (znaki Twoich Maków przy wcięciu) stoi zaraz pod
-  /// Multiplayerem, bo działa tylko między Makami sparowanymi tam. Glauka stoi na końcu zawsze, także wyłączona: to jej
-  /// jedyne wejście, a włącza ją kliknięcie człowieka w przełącznik.
-  static let pluginOrder: [PluginID] = [.multiplayer, .otherMacs, .codex, .phone, .voice, .dictation, .gallery, .obsidian,
-                                        .secrets, .glauka]
+  /// Kolejność listy Plugins w oknie klasycznym. Sowa stoi na końcu zawsze, także wyłączona: to jej jedyne wejście,
+  /// a włącza ją kliknięcie człowieka w przełącznik.
+  static let pluginOrder: [PluginID] = [.otherMacs, .codex, .phone, .voice, .dictation, .obsidian, .secrets, .glauka]
 
   /// Wiersze Plugins w kolejności `pluginOrder`.
   static func pluginIds(_ s: SettingsState) -> [PluginID] { pluginOrder }
@@ -389,6 +347,11 @@ enum SettingsRows {
   static func plugins(_ s: SettingsState, _ a: SettingsActions) -> SettingsRowsModel {
     let items: [SettingsItem] = pluginIds(s).map { id in
       let info = Plugins.info(id)
+      // Wtyczka mieszka w Obsidianie i tam się ją włącza: aplikacja pokazuje stan i drogę, bez przełącznika.
+      if id == .obsidian {
+        return action("plugin:\(id.rawValue)", info.title, value: s.setup.obsidian ? "connected" : "not connected", help: [AboutHelpLine(info.help)],
+                      s.setup.obsidian ? nil : SettingsAct("how to install", a.setup.openObsidianGuide))
+      }
       let on = s.plugins[id] ?? false
       let available = s.pluginAvailable[id] ?? info.available
       var help = info.help
@@ -467,17 +430,11 @@ enum SettingsRows {
     return it
   }
 
-  /// Nazwy okien i stron, które etykieta przycisku zachowuje w pisowni ze stałych (reszta etykiety małą literą).
-  static let properNames: [String] = {
-    var n = [HubCopy.windowTitle, SetupCopy.Classic.windowTitle, HealthSummary.title]
-    n += HubStepID.allCases.map(\.title)
-    n += SetupPage.allCases.map(\.title)
-    n += SettingsPage.allCases.map(\.title)
-    return Array(Set(n)).sorted { $0.count > $1.count }
-  }()
+  /// Nazwy stron, które etykieta przycisku zachowuje w pisowni ze stałych (reszta etykiety małą literą).
+  static let properNames: [String] = SettingsPage.allCases.map(\.title).sorted { $0.count > $1.count }
 
   /// Etykieta przycisku z `OnbRow` małą literą (okno pisze wielką tylko pierwszą), z nazwami własnymi okien i stron
-  /// w pisowni ze stałych: „Open Get started”, nie „Open get started”.
+  /// w pisowni ze stałych: „Open General”, nie „Open general”.
   static func buttonWord(_ label: String) -> String {
     var out = ""
     var rest = Substring(label)
@@ -497,11 +454,6 @@ enum SettingsRows {
     return out
   }
 
-  static let setUp: (SettingsActions) -> SettingsItem = { a in
-    action("setup", "set up this Mac", value: "›", help: [AboutHelpLine("Permissions, hooks and the guide in one window.")],
-           SettingsAct("open") { a.command(.openSetup) })
-  }
-
   // MARK: general
 
   /// Zdanie pod wierszem, gdy zapis pola nie doszedł do usługi albo usługa go nie przyjęła (inaczej niż zła wartość).
@@ -513,22 +465,19 @@ enum SettingsRows {
     name.valueTone = s.ownerName.isEmpty ? .dim : .tx2
     name.help = [s.nameInvalid ? AboutHelpLine("Up to 50 characters, no control characters.", .red)
       : s.nameSaveFailed ? AboutHelpLine(notSaved, .red)
-      : AboutHelpLine("Glauka uses it when she talks to you.")]
+      : AboutHelpLine("modularOS uses it when it writes to you.")]
     name.placeholder = "Name"
     name.commit = { v, done in a.setOwnerName(v, done) }
     var items: [SettingsItem] = [
-      widget(s, a),
       toggle("login", "open at login", s.loginItem, help: "Start modularOS when you log in.", a.setLoginItem),
       choice("language", "language", options([("en", "English"), ("pl", "Polski")]), selected: s.language,
-             help: [AboutHelpLine(s.widget.appMode != .notchOnly ? "Glauka and the board speak this language."
-                                    : "Glauka speaks this language.")], a.setLanguage),
+             help: [AboutHelpLine(s.widget.appMode != .notchOnly ? "The owl and the board speak this language."
+                                    : "The owl speaks this language.")], a.setLanguage),
       name,
       toggle("keyHints", "show keyboard hints", s.widget.keyHints,
              help: "Show which keys do what. Shortcuts work either way.", a.setKeyHints),
-      setUp(a),
     ]
-    // Okno klasyczne: widget stoi na stronie Notch, a „Get started” jest w menu paska.
-    if s.classic { items.removeAll { ["widget", "setup"].contains($0.id) } }
+    if let choice = useThisApp(s.setup, a.setup) { items.insert(choice, at: 0) }
     return SettingsRowsModel(items: items)
   }
 
@@ -543,9 +492,7 @@ enum SettingsRows {
   // MARK: Glauka
 
   static func glauka(_ s: SettingsState, _ a: SettingsActions) -> SettingsRowsModel {
-    let k = s.voiceKey
     let w = s.widget
-    let rv = ReplyVoice.resolved(w.replyVoice, hasKey: k.key.masked != nil, cloudVoice: k.cloudVoice)
     let on = w.glaukaCharacter
     func shortcut(_ id: String, _ label: String, _ cur: GlaukaHotkey?, _ def: GlaukaHotkey, help: String,
                   set: @escaping (GlaukaHotkey?) -> Void, reject: @escaping (GlaukaHotkey) -> String?) -> SettingsItem {
@@ -553,16 +500,17 @@ enum SettingsRows {
       it.value = cur?.display ?? "off"
       it.valueTone = cur == nil ? .dim : .tx2
       // Okno klasyczne nie ma pola skrótu: zmianę zaczyna przycisk „Record”.
-      it.help = [AboutHelpLine(s.classic ? help.replacingOccurrences(of: "Click the field to record another shortcut.",
-                                                                       with: "Click Record to pick another one.") : help)]
+      it.help = [AboutHelpLine(help.replacingOccurrences(of: "Click the field to record another shortcut.",
+                                                             with: "Click Record to pick another one."))]
       it.enabled = on
       it.setShortcut = set
       it.reject = reject
       it.remove = SettingsAct("off") { set(nil) }
       return it
     }
-    var items: [SettingsItem] = [
-      toggle("glauka", "Glauka", on, help: "Click her to ask your Superagent. Write and speak sit next to her.",
+    // Głos i nasłuch mają swój dodatek (Voice).
+    let items: [SettingsItem] = [
+      toggle("glauka", "owl", on, help: "Click it to ask your superagent. Write and speak sit next to it.",
              a.setGlaukaCharacter),
       // WP-SUPERAGENT-CC §16.4: Look nie ma skrótu (tylko klik w menu sowy i w oko kapsuły).
       shortcut("toggle", SettingsView.toggleShortcutTitle.lowercased(), w.toggleHotkey, .toggleDefault,
@@ -575,61 +523,16 @@ enum SettingsRows {
              help: "Look sends only the text read on this Mac. The picture never leaves it.", enabled: on, a.setNeverSendImages),
       toggle("capture", "hide from screen sharing", w.hideGlaukaFromCapture,
              help: GlaukaShareVisibility.settingTitle + ". " + GlaukaShareVisibility.settingSub, a.setHideFromCapture),
-      toggle("listen", "keep listening after a reply", w.keepListening, help: VoicePaneCopy.keepListeningSub,
-             enabled: on && rv != .off, a.setKeepListening),
       toggle("comments", "comments after events", s.glauka ?? false,
              help: s.glauka == nil ? "Needs a newer modularOS background service."
                : "A few words when your watched agent finishes, fails or needs you.",
              enabled: s.glauka != nil && on, a.setGlauka),
-      choice("voice", "Glauka's voice", replyVoices, selected: rv.rawValue,
-             help: [AboutHelpLine(VoicePaneCopy.replyVoiceSub(rv, hasKey: k.key.masked != nil))]) { id in
-        if let v = ReplyVoice(rawValue: id) { a.setReplyVoice(v) }
-      },
     ]
-    if s.classic {
-      // Okno klasyczne: głos i nasłuch mają swój dodatek (Voice); obrót bębna Tabem działa po cichu.
-      items.removeAll { ["drum", "listen", "voice"].contains($0.id) }
-    } else if k.key.masked == nil {
-      items.append(action("elevenlabs", "ElevenLabs key", value: "voice ›",
-                          help: [AboutHelpLine("For the ElevenLabs voice, paste your key in voice.")],
-                          SettingsAct("open voice") { a.select(.voice) }))
-    }
-    return SettingsRowsModel(lead: s.glaukaNeedsClaude ? [AboutHelpLine(NeedsClaude.glaukaSettings)] : [], items: items)
+    return SettingsRowsModel(lead: s.glaukaNeedsClaude ? [AboutHelpLine(NeedsClaude.settings)] : [], items: items)
   }
 
   static let replyVoices = [SettingsOption(id: "cloud", word: "ElevenLabs"), SettingsOption(id: "mac", word: "this Mac"),
                             SettingsOption(id: "off", word: "off")]
-
-  // MARK: customize
-
-  static func customize(_ s: SettingsState, _ a: SettingsActions) -> SettingsRowsModel {
-    if s.classic { return notch(s, a) }
-    let c = s.customize
-    let live = c.available
-    var items: [SettingsItem] = [
-      choice("dots", "dots show", CustomizePane.dotsOptions(pluginConnected: c.pluginConnected).map {
-        SettingsOption(id: $0.id, word: $0.label.lowercased(), enabled: $0.enabled)
-      }, selected: c.setting.rawValue,
-      help: [AboutHelpLine(CustomizePane.dotsSub(c))] + failed(c.failed == "dots", c.failedText ?? CustomizePane.saveFailed),
-      enabled: live) { id in if let d = WidgetDotsSetting(rawValue: id) { a.customize.setDots(d) } },
-      choice("layout", "layout", options(CustomizePane.layoutOptions), selected: c.sides.rawValue,
-             help: [AboutHelpLine(CustomizePane.layoutSub)]) { id in if let x = WidgetSides(rawValue: id) { a.customize.setSides(x) } },
-    ]
-    for p in c.customProjects {
-      items.append(action("project:\(p.id)", p.label.isEmpty ? "project" : p.label, value: CustomizePane.folders(p.folders.count),
-                          help: [AboutHelpLine(CustomizePane.projectsSub)], enabled: live,
-                          SettingsAct("edit") { a.customize.editProject(p) }))
-    }
-    items.append(action("newProject", "new project…", help: [AboutHelpLine(CustomizePane.projectsSub)]
-                          + failed(c.failed == "projects", c.failedText ?? CustomizePane.saveFailed),
-                        enabled: live, SettingsAct("new") { a.customize.newProject() }))
-    items.append(action("following", WidgetFollowCopy.pinned.lowercased(), value: "\(c.followed)",
-                        help: [AboutHelpLine(WidgetFollowCopy.count(c.followed))]
-                          + failed(c.failed == "following", c.failedText ?? CustomizePane.saveFailed),
-                        enabled: live,
-                        c.followed > 0 ? SettingsAct(WidgetFollowCopy.unfollowAll.lowercased()) { a.customize.unfollowAll() } : nil))
-    return SettingsRowsModel(lead: live ? [] : [AboutHelpLine(CustomizePane.serviceDown)], items: items)
-  }
 
   // MARK: Notch (okno klasyczne: sekcja customize na stronie Notch)
 
@@ -659,11 +562,14 @@ enum SettingsRows {
     }
     items.append(widget(s, a))
     // Bez fizycznego wcięcia nie ma czego dopasować (pas zastępczy zostaje szeroki): wiersza nie ma, jak w „Customize
-    // your notch” i w prawym kliku na widgecie.
+    // your notch” i w prawym kliku na widgecie. W jego miejscu „Black notch” (2.14.3): czarne pole na środku u góry.
     if s.physicalNotch {
       items.append(toggle("position", NotchVisibilityCopy.keepMenuBarClear.lowercased(), s.keepMenuBarClear,
                           help: "Show agent dots only in the open list. A dot replaces the request count in the menu bar.",
                           a.setKeepMenuBarClear))
+    } else {
+      items.append(toggle("blackNotch", NotchVisibilityCopy.blackNotch.lowercased(), s.blackNotch,
+                          help: NotchVisibilityCopy.blackNotchHelp, a.setBlackNotch))
     }
     // Tryb dopasowania „Customize your notch” na wcięciu (WP-NOTCH-DOPASOWANIE §8): które agenty, co pierwsze, ciche sesje, „+” i części wiersza.
     items.append(action("customizeNotch", CustomizeNotchCopy.settingsLabel, help: [AboutHelpLine(CustomizeNotchCopy.settingsHelp)],
@@ -719,48 +625,8 @@ enum SettingsRows {
                         selected: NotificationsPane.selected(r.awayAfterMs, in: NotificationRules.awayOptions),
                         help: [AboutHelpLine(NotificationsPane.awayNotch)] + failed(n.failed == "away", NotificationsPane.saveFailed),
                         enabled: n.reachable) { id in if let v = Int(id) { a.notifications.setAway(v) } })
-    // Projekty: wiersz „Projects” z „New project…”, pod nim każdy projekt własny z „Edit”.
-    return SettingsRowsModel(lead: live ? [] : [AboutHelpLine(NotificationsPane.serviceDown)], items: items)
-  }
-
-  // MARK: notifications
-
-  static func notifications(_ s: SettingsState, _ a: SettingsActions) -> SettingsRowsModel {
-    if s.classic { return notificationRules(s, a) }
-    let n = s.notifications
-    let r = n.shown
-    let live = n.reachable
-    var items: [SettingsItem] = []
-    if !live, let restart = a.notifications.restartService {
-      items.append(action("service", "agents service", value: "not running", help: [AboutHelpLine(NotificationsPane.serviceDown)],
-                          SettingsAct(NotificationsPane.restart.lowercased(), restart)))
-    }
-    let custom = NotificationRules.minTurnOptions.contains(r.minTurnMs) ? [] : [AboutHelpLine(NotificationsPane.interruptCustom(ms: r.minTurnMs))]
-    items.append(choice("minTurn", "interrupt after", options(NotificationsPane.minTurnOptions),
-                        selected: NotificationsPane.selected(r.minTurnMs, in: NotificationRules.minTurnOptions),
-                        help: [AboutHelpLine(NotificationsPane.ruleIntro), AboutHelpLine("1  " + NotificationsPane.ruleOne(follow: n.follow)),
-                               AboutHelpLine("2  " + NotificationsPane.ruleTwo(minTurnMs: r.minTurnMs)),
-                               AboutHelpLine(NotificationsPane.ruleOutro, .dim)] + custom
-                          + failed(n.failed == "minTurn", NotificationsPane.saveFailed),
-                        enabled: live) { id in if let v = Int(id) { a.notifications.setMinTurn(v) } })
-    items.append(toggle("sounds", "sounds", s.widget.soundsOn, help: NotificationsPane.soundsSub, a.notifications.setSounds))
-    var banners = toggle("banners", "banners", r.banners, help: NotificationsPane.bannersSub, enabled: live, a.notifications.setBanners)
-    banners.help += failed(n.failed == "banners", NotificationsPane.saveFailed)
-    items.append(banners)
-    items.append(choice("away", "welcome-back summary", options(NotificationsPane.awayOptions),
-                        selected: NotificationsPane.selected(r.awayAfterMs, in: NotificationRules.awayOptions),
-                        help: [AboutHelpLine(NotificationsPane.awaySub)] + failed(n.failed == "away", NotificationsPane.saveFailed),
-                        enabled: live) { id in if let v = Int(id) { a.notifications.setAway(v) } })
-    let names = n.follow ? n.followNames : n.focusNames
-    items.append(action("following", WidgetFollowCopy.pinned.lowercased(), value: "\(names.count)",
-                        help: [AboutHelpLine(n.follow ? NotificationsPane.following(names: n.followNames)
-                                               : NotificationsPane.following(bells: n.bells, focusNames: n.focusNames))]
-                          + failed(n.failed == "focus", NotificationsPane.saveFailed),
-                        enabled: live, names.isEmpty ? nil : SettingsAct(WidgetFollowCopy.unfollowAll.lowercased(), a.notifications.clearFocus)))
-    if !s.classic, let guide = a.notifications.showGuide {
-      items.append(action("guide", "guide", value: "›", help: [AboutHelpLine("How agents interrupt you, step by step.")],
-                          SettingsAct("show", guide)))
-    }
+    if let own = ownRows(s.setup, a.setup) { items.append(own) }
+    if let keep = keepOnScreen(s.setup, a.setup) { items.append(keep) }
     return SettingsRowsModel(lead: live ? [] : [AboutHelpLine(NotificationsPane.serviceDown)], items: items)
   }
 
@@ -773,10 +639,7 @@ enum SettingsRows {
     let w = s.widget
     let rv = ReplyVoice.resolved(w.replyVoice, hasKey: k.key.present, cloudVoice: k.cloudVoice)
     var items: [SettingsItem] = [
-      toggle("readAloud", "read replies aloud", w.readAloud, help: VoicePaneCopy.readAloudSub, a.setReadAloud),
-      toggle("remarks", "read the superagent's remarks aloud", w.readRemarks, help: VoicePaneCopy.remarksSub, enabled: w.readAloud,
-             a.setReadRemarks),
-      choice("voice", "Superagent's voice", replyVoices, selected: rv.rawValue,
+      choice("voice", "the owl's voice", replyVoices, selected: rv.rawValue,
              help: [AboutHelpLine(VoicePaneCopy.replyVoiceSub(rv, hasKey: k.key.masked != nil))]) { id in
         if let v = ReplyVoice(rawValue: id) { a.setReplyVoice(v) }
       },
@@ -792,10 +655,6 @@ enum SettingsRows {
       key.placeholder = VoicePaneCopy.keyPlaceholder
       if k.key == .none { key.commit = { v, done in a.voiceKey.save(v); done(.shownByRow) } } else { key.remove = SettingsAct("remove", a.voiceKey.remove) }
       items.append(key)
-      if k.key.masked != nil {
-        items.append(toggle("keySuperagent", "let superagent use this key", k.key.superagent, help: VoicePaneCopy.superagentSub,
-                            a.voiceKey.setSuperagent))
-      }
     }
     items.append(toggle("listen", "keep listening after a reply", w.keepListening, help: VoicePaneCopy.keepListeningSub,
                         enabled: rv != .off, a.setKeepListening))
@@ -844,41 +703,14 @@ enum SettingsRows {
     }
   }
 
-  // MARK: Claude Code
+  // MARK: Agents
 
   static func claude(_ s: SettingsState, _ a: SettingsActions) -> SettingsRowsModel {
-    let hooks = row(s.hooks) { if case let .settings(c) = $0 { a.command(c) } }
-    let agents = agentRows(s.agents, a)
-    // Okno klasyczne (strona Agents): dawne prompty i notatki z nauki z „Open”. Przełącznik automatycznej zgody na
-    // czytanie plików (`AutoApproveReadsRow`) nie ma tu wiersza: usługa jeszcze go nie przyjmuje, kod zostaje.
-    let rest = s.classic ? [AgentsLearnPane.prompts(s.learn), AgentsLearnPane.learned(s.learn)].map { r in
-      action(r.id, r.title, help: [AboutHelpLine(r.help)], SettingsAct("open") { a.openLearn(r.target) })
-    } : [setUp(a)]
-    let file = superagentFileRow(SuperagentFile.status(file: SuperagentFile.path(home: NSHomeDirectory())))
-    return SettingsRowsModel(lead: [AboutHelpLine(ClaudePane.lead)], items: [hooks] + agents + [file] + rest)
-  }
-
-  /// „What your superagent knows”: stan pliku bez treści, zdanie o wysyłce i ścieżka; „open” otwiera plik w domyślnym
-  /// edytorze (szablon, gdy go nie ma), „copy” kopiuje pełną ścieżkę. `open` i `copyPath` podmieniane w testach.
-  static func superagentFileRow(_ st: SuperagentFile.Status, now: Date = Date(), home: String = NSHomeDirectory(),
-                                open: @escaping () -> Void = { SuperagentFileOpener.open() },
-                                copyPath: @escaping (String) -> Void = SettingsRows.copyToPasteboard) -> SettingsItem {
-    let help = SuperagentFilePane.help(st, now: now).enumerated().map { i, t in AboutHelpLine(t, i == 0 && st.state == .skipped ? .amber : .tx2) }
-    // Stan stoi w pierwszym zdaniu pomocy, nie po prawej: obok dwóch przycisków kolumna zdań byłaby za wąska.
-    var it = action("superagentFile", SuperagentFilePane.title, help: help, SettingsAct("open", open))
-    let path = SuperagentFile.path(home: home)
-    it.copy = SettingsAct("copy path") { copyPath(path) }
-    return it
-  }
-
-  static func copyToPasteboard(_ text: String) {
-    guard !TestRun.isActive else { return }
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(text, forType: .string)
+    SettingsRowsModel(items: [connect(s.setup, a.setup)] + agentRows(s.agents, a))
   }
 
   /// Sterowanie przez agenta: przełącznik, wpisywanie do okien Terminal.app (ta sama operacja co
-  /// `agents.terminal-app`; wygaszony, dopóki usługa nie podała stanu), „Set up…” bez znacznika gestu i lista ostatnich
+  /// `agents.terminal-app`; wygaszony, dopóki usługa nie podała stanu) i lista ostatnich
   /// zmian (bez wartości `personal` i `secret`: zdanie ze śladu, jak szara linia przy wcięciu).
   static func agentRows(_ p: AgentsPaneState, _ a: SettingsActions) -> [SettingsItem] {
     var items = [toggle("agentsSwitch", AgentCopy.switchRow, p.mayChange, help: AgentCopy.switchHelp, a.setAgentsMayChange)]
@@ -886,10 +718,6 @@ enum SettingsRows {
                           enabled: p.terminalApp != nil, a.setTerminalAppSend)
     terminal.help += failed(p.terminalAppFailed, AgentCopy.terminalAppFailed)
     items.append(terminal)
-    if !p.installedByGesture {
-      items.append(action("agentsSetUp", AgentCopy.setUpRow, help: [AboutHelpLine(AgentCopy.setUpHelp)],
-                          SettingsAct("open", a.setUpAgents)))
-    }
     let recent = p.changes.suffix(AgentsPaneState.shown).reversed().flatMap { e -> [AboutHelpLine] in
       var lines = [AboutHelpLine(changeLine(e), .tx2)]
       // Zgłoszenie agenta: pod linią tekst po masce, dokładnie ten, który wyszedł.
@@ -1070,35 +898,3 @@ enum SettingsRows {
   }
 }
 
-/// Plik „What your superagent knows” u człowieka (wyłącznie klik „open” w wierszu Settings › Agents): szablon, gdy pliku nie ma
-/// (nigdy nadpisanie), potem domyślny edytor; gdy edytor nie otworzy albo plik jest pominięty (dowiązanie, za duży,
-/// nie tekst), tylko pokazanie w Finderze. Aplikacja nie czyta tu treści poza rozpoznaniem stanu.
-enum SuperagentFileOpener {
-  enum Outcome: Equatable { case opened, revealed, failed }
-
-  /// `openFile` i `reveal`: w aplikacji NSWorkspace, w testach atrapy. W przebiegu testów bez atrap nic się nie otwiera.
-  @discardableResult
-  static func open(home: String = NSHomeDirectory(), fm: FileManager = .default,
-                   openFile: ((URL) -> Bool)? = nil, reveal: ((URL) -> Void)? = nil) -> Outcome {
-    let live = openFile == nil && reveal == nil
-    if live && TestRun.isActive { return .failed }
-    let opener = openFile ?? { NSWorkspace.shared.open($0) }
-    let show = reveal ?? { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
-    let folder = AgentGuideSkill.folder(home: home)
-    let file = SuperagentFile.path(folder: folder)
-    var st = SuperagentFile.status(file: file, fm: fm)
-    if st.state == .missing {
-      guard (try? SuperagentFile.ensure(folder: folder, fm: fm)) != nil else { return .failed }
-      st = SuperagentFile.status(file: file, fm: fm)
-    }
-    let url = URL(fileURLWithPath: file)
-    if st.state == .skipped {
-      // Dowiązanie pokazujemy jako wpis w folderze, nie jego cel.
-      show(url)
-      return .revealed
-    }
-    if opener(url) { return .opened }
-    show(url)
-    return .revealed
-  }
-}

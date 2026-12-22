@@ -12,13 +12,12 @@
  *  edited back to active), or from before states were sealed, is read as paused with questions closed and sealed again
  *  that way; "Send without review" without a seal over it is read as review. A lowering takes effect at once and is
  *  sealed right after; until then the file reads as paused after a restart (review turned back on keeps the pair). */
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import type { PeerInfo } from "../core/peer-guard";
 import { sanitizeJwkP256, type JwkP256 } from "../remote/state-schema";
 import {
-  FILES, HUMAN_APPROVAL_TTL_MS, INVITE_TTL_MS, LINK_KEEP_MS, LINK_SECRET_BYTES, LINK_TTL_MS, LINKS_OPEN_MAX, PENDING_INVITES_MAX, PENDING_INVITES_PER_LOGIN_MAX,
-  OUTBOX_TTL_MS, REMOVED_KEEP_MS, REMOVED_MAX,
+  FILES, HUMAN_APPROVAL_TTL_MS, INVITE_TTL_MS, OUTBOX_TTL_MS, PENDING_INVITES_MAX, PENDING_INVITES_PER_LOGIN_MAX, REMOVED_KEEP_MS, REMOVED_MAX,
 } from "./constants";
 import { AtomicJsonFile, PersistError, persistCause, readJsonFile } from "./fsx";
 import { jwkThumbprint } from "./signature";
@@ -27,20 +26,18 @@ import { pairTrustOf } from "./own-seal";
 import type { PeerRecord, PeerState, RemovalRecord } from "./types";
 import { sameLogin, sanitizePeerRecord, sanitizeRemoval } from "./schema";
 
-export type ApprovalAction = "invite" | "accept" | "decline" | "confirm-key" | "remove" | "pause" | "resume" | "always-open" | "settings"
+export type ApprovalAction = "invite" | "accept" | "decline" | "confirm-key" | "remove" | "pause" | "resume" | "settings"
   /** Stage 1c: give a pair the role `own` on this Mac / send one prompt to another Mac of ours. */
   | "own" | "own-send"
   /** The inviting side compares the code of the person who accepted; turning `acceptRequests` on. */
   | "confirm-pair" | "accept-requests"
-  /** A one-time invite link (raising: whoever holds it may ask to pair); dropping open links (lowering). */
-  | "invite-link" | "revoke-links"
   /** Etap 1: overwrite a pair in place (same pair id, key and history) and ask the other Mac to pair again. */
   | "reconnect";
 
 /** Actions that raise trust: with seals (the real service) only the app process may approve them. Lowering actions
  *  (pause, remove, decline, turning switches off) stay open to any human caller. */
 export const APP_ONLY_ACTIONS: ReadonlySet<ApprovalAction> = new Set<ApprovalAction>(
-  ["invite", "accept", "confirm-pair", "confirm-key", "resume", "own", "accept-requests", "invite-link", "reconnect"]);
+  ["invite", "accept", "confirm-pair", "confirm-key", "resume", "own", "own-send", "accept-requests", "reconnect"]);
 
 const MINT = Symbol("mint-human-approval");
 
@@ -89,32 +86,6 @@ export interface ExpectSealer { seal(e: ExpectSubject): Promise<ExpectSeal>; che
 /** States in which a pair carries trust (and, with seals, needs a valid pair seal). */
 export const TRUSTED_STATES: ReadonlySet<PeerState> = new Set<PeerState>(["active", "paused", "key-changed"]);
 
-/** An invite link as kept on disk: never the secret, only its sha256. `usedBy` = key id of the pair request that
- *  spent it (a retry of that same request is not a second use). */
-export interface LinkRecord { id: string; hash: string; createdAt: number; expiresAt: number; usedAt: number | null; usedBy: string | null; seal?: string;
-  /** Etap 5: a link for one Tailscale account (lowercase). Its pair request from that login is accepted here without a
-   *  second click (the gesture was making the link for that person). Bound by the seal (second variant). */
-  forLogin?: string }
-/** What the seal of a link binds (sealed cores): a link written into the file by hand is never read. */
-export interface LinkSealer { seal(l: LinkRecord): Promise<string>; check(l: LinkRecord): boolean }
-/** Outcome of presenting a link secret at the entrance. `again` = the same request (same key) that spent it. */
-export type LinkUse = "ok" | "again" | "invalid" | "used" | "expired";
-
-const LINK_ID_RE = /^lnk_[0-9a-f]{16}$/;
-const HASH_RE = /^[0-9a-f]{64}$/;
-const safeTime = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
-function sanitizeLink(v: unknown): LinkRecord | null {
-  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
-  const o = v as Record<string, unknown>;
-  if (typeof o.id !== "string" || !LINK_ID_RE.test(o.id) || typeof o.hash !== "string" || !HASH_RE.test(o.hash)) return null;
-  if (!safeTime(o.createdAt) || !safeTime(o.expiresAt) || (o.usedAt !== null && !safeTime(o.usedAt))) return null;
-  const usedBy = typeof o.usedBy === "string" && /^[A-Za-z0-9_-]{43}$/.test(o.usedBy) ? o.usedBy : null;
-  const forLogin = typeof o.forLogin === "string" && /^[a-z0-9._%+@:-]{1,128}$/.test(o.forLogin) ? o.forLogin : null;
-  return { id: o.id, hash: o.hash, createdAt: o.createdAt, expiresAt: o.expiresAt, usedAt: o.usedAt as number | null, usedBy,
-    ...(typeof o.seal === "string" ? { seal: o.seal } : {}), ...(forLogin ? { forLogin } : {}) };
-}
-const sha256 = (s: string): Buffer => createHash("sha256").update(s, "utf8").digest();
-
 export interface TrustStore {
   list(): readonly PeerRecord[];
   byId(peerId: string): PeerRecord | null;
@@ -122,11 +93,7 @@ export interface TrustStore {
   byKeyId(keyId: string): PeerRecord | null;
   /** Every pair of a login (several Macs of one person share a login; the identity of a pair is its key). */
   allByLogin(login: string): PeerRecord[];
-  recordIncomingInvite(input: { login: string; displayName: string; address: string; key: JwkP256; inviteId: string; viaLink?: boolean }): PeerRecord;
-  /** A pair request presented an invite link secret (see `FileTrustStore.useLink`). */
-  useLink(secret: string, keyId: string): Promise<LinkUse>;
-  /** Etap 5: the same, with the account the link was made for (null = a link for anyone). */
-  useLinkFor?(secret: string, keyId: string): Promise<{ use: LinkUse; forLogin: string | null }>;
+  recordIncomingInvite(input: { login: string; displayName: string; address: string; key: JwkP256; inviteId: string }): PeerRecord;
   /** `inviteId` (etap 5): the invite of the `pair` request that offered the candidate (answered once it is confirmed). */
   markKeyChanged(peerId: string, candidate: JwkP256, inviteId?: string): PeerRecord | null;
   /** A request verified with the pinned key arrived while a candidate waits: drop the candidate, restore the state
@@ -134,15 +101,9 @@ export interface TrustStore {
   dropKeyCandidate(peerId: string): Promise<PeerRecord | null>;
   invite(a: HumanApproval, input: { displayName: string; address: string }): PeerRecord;
   accept(a: HumanApproval, peerId: string, keyId: string): PeerRecord;
-  completeOutgoing(peerId: string, login: string, key: JwkP256, inviteId: string, opts?: { selfLogin?: string | null; version?: string | null }): PeerRecord;
+  completeOutgoing(peerId: string, login: string, key: JwkP256, inviteId: string, opts?: { version?: string | null }): PeerRecord;
   confirmKey(a: HumanApproval, peerId: string, keyId: string): PeerRecord;
   setState(a: HumanApproval, peerId: string, s: "paused" | "active"): PeerRecord;
-  setAlwaysOpen(a: HumanApproval, peerId: string, on: boolean): PeerRecord;
-  /** Etap 2: "Always allow" off for a pair (lowering: no approval, at once; written and sealed in the background).
-   *  null = unknown pair. */
-  closeAlwaysOpen(peerId: string): PeerRecord | null;
-  /** Etap 2: "Hold answers for review" of a pair; off (answers leave at once) needs the approval `always-open`. */
-  planHold(a: HumanApproval | null, peerId: string, on: boolean): PeerChange;
   remove(a: HumanApproval, peerId: string): void;
   /** Gives the role `own` (needs a human approval, the pinned key the human saw and the login of this Mac). Checks run
    *  before the returned promise (a refused approval throws at once); `seal` signs the role with the installation key.
@@ -172,12 +133,7 @@ export class FileTrustStore implements TrustStore {
   private shape(peers: PeerRecord[]): object { return { v: 1, peers, ...(this.removed.length ? { removed: this.removed } : {}) }; }
   private readonly snapshot = (): object => this.shape(this.peers);
   private readonly file: AtomicJsonFile;
-  /** Invite links made here (`links.json`, hashes only). */
-  private links: LinkRecord[] = [];
-  private readonly linksFile: AtomicJsonFile;
-  /** Seals of links (set by the core when seals apply); null = the file is trusted as read (tests). */
-  linkSealer: LinkSealer | null = null;
-  /** Key id a pair joined by a link must answer with. On disk only with a seal of the installation key
+  /** Key id an invited pair must answer with (its key was proven at that address before the invite). On disk only with a seal of the installation key
    *  (`expectKeyId` + `expectSeal`): a file edit can never make a pair active without the code comparison, and a
    *  restart before the answer arrives keeps the expectation. */
   private readonly expected = new Map<string, string>();
@@ -194,7 +150,6 @@ export class FileTrustStore implements TrustStore {
   sandbox = false;
   constructor(dir: string, private readonly now: () => number = Date.now, onError: (e: unknown) => void = () => undefined) {
     this.file = new AtomicJsonFile(join(dir, FILES.peers), onError);
-    this.linksFile = new AtomicJsonFile(join(dir, FILES.links), onError);
   }
 
   /** `ownValid` (with `keyPolicy: "supervisor-only"`): a role without a valid seal is read as a person (in memory).
@@ -255,10 +210,9 @@ export class FileTrustStore implements TrustStore {
     }
     this.restoreExpected();
     this.pruneInvites();
-    await this.loadLinks();
   }
 
-  /** Expectations of link invites read from disk: kept only on an invite out made by a link whose seal verifies with
+  /** Expectations read from disk: kept only on an invite out from the list of the same network whose seal verifies with
    *  the installation key for exactly this pair, invite and key; anything else loses both fields (written back in the
    *  background) and the answer waits for the code comparison. */
   private restoreExpected(): void {
@@ -266,12 +220,12 @@ export class FileTrustStore implements TrustStore {
     let dropped = false;
     for (const p of this.peers) {
       if (p.expectKeyId === undefined && p.expectSeal === undefined && p.repairInviteId === undefined) continue;
-      // A repair exchange (etap 1) binds its own invite id; a link invite binds the invite out.
+      // A repair exchange (etap 1) binds its own invite id; an invite binds the invite out.
       const repair = p.repairInviteId !== undefined;
       const inviteId = repair ? p.repairInviteId : p.inviteId;
       const subject = inviteId && p.expectKeyId ? { peerId: p.peerId, inviteId, keyId: p.expectKeyId } : null;
       const ok = !!subject && (repair ? !!p.key && (p.state === "active" || p.state === "paused")
-        : p.state === "invited-out" && (p.viaLink === true || p.viaTailnet === true) && !p.untrusted)
+        : p.state === "invited-out" && p.viaTailnet === true && !p.untrusted)
         && (this.expectSealer ? this.expectSealer.check(subject, p.expectSeal) : true);
       if (ok) { this.expected.set(p.peerId, p.expectKeyId!); continue; }
       // Without a valid seal a repair exchange is not open any more (an accept for it is refused; the next repair
@@ -286,7 +240,7 @@ export class FileTrustStore implements TrustStore {
     }
     if (dropped) void this.file.write(this.snapshot);
   }
-  flush(): Promise<void> { return Promise.all([this.file.flush(), this.linksFile.flush()]).then(() => undefined); }
+  flush(): Promise<void> { return this.file.flush(); }
   /** Writes the pairs now; resolves once they are on disk, PersistError otherwise (memory keeps the change). */
   persist(): Promise<void> {
     return this.file.commit(this.snapshot).catch((e) => { throw new PersistError(persistCause(e)); });
@@ -409,7 +363,7 @@ export class FileTrustStore implements TrustStore {
     if (keep.length !== this.peers.length) { this.peers = keep; this.save(); }
   }
 
-  planIncomingInvite(input: { login: string; displayName: string; address: string; key: JwkP256; inviteId: string; version?: string | null; viaLink?: boolean }): PeerChange {
+  planIncomingInvite(input: { login: string; displayName: string; address: string; key: JwkP256; inviteId: string; version?: string | null }): PeerChange {
     // Identity of a pair is its key: a second Mac of a known login is a new pair (same key or same address = duplicate).
     this.pruneInvites();
     const keyId = jwkThumbprint(input.key);
@@ -422,9 +376,9 @@ export class FileTrustStore implements TrustStore {
     const t = this.now();
     return this.guarded(guard, null, { peerId: newPeerId(), login: input.login, displayName: input.displayName, address: input.address,
       key: input.key, keyId, state: "invited-in", alwaysOpenQuestions: false, inviteId: input.inviteId,
-      createdAt: t, updatedAt: t, createdVia: "invite", ...(input.version ? { peerVersion: input.version } : {}), ...(input.viaLink ? { viaLink: true } : {}) });
+      createdAt: t, updatedAt: t, createdVia: "invite", ...(input.version ? { peerVersion: input.version } : {}) });
   }
-  recordIncomingInvite(input: { login: string; displayName: string; address: string; key: JwkP256; inviteId: string; version?: string | null; viaLink?: boolean }): PeerRecord {
+  recordIncomingInvite(input: { login: string; displayName: string; address: string; key: JwkP256; inviteId: string; version?: string | null }): PeerRecord {
     return this.apply(this.planIncomingInvite(input));
   }
 
@@ -472,20 +426,10 @@ export class FileTrustStore implements TrustStore {
   }
   accept(a: HumanApproval, peerId: string, keyId: string): PeerRecord { return this.apply(this.planAccept(a, peerId, keyId)); }
 
-  /** Etap 5: the pair request that spent a link made for exactly this account (the link's seal binds it): accepted
-   *  without a second click. The human gesture was making the link for that person (`invite-link` on `link:<login>`),
-   *  so this is the only accept without a `HumanApproval`, and only for an invite in made by such a link. */
-  planAcceptByLink(peerId: string, forLogin: string): PeerChange {
-    const p = this.get(peerId);
-    if (p.state !== "invited-in" || p.viaLink !== true || p.untrusted || !sameLogin(p.login, forLogin)) throw new TrustError("bad-state");
-    return this.change(p, { ...p, state: "active", createdVia: "human" });
-  }
-
-  /** The answer to our invite waits as `unconfirmed` until the human here compares its code (`planConfirmPair`).
-   *  With seals (the real service) this holds for every login, this Mac's own included: the login is a header that a
-   *  local process can forge, so it never stands in for the code comparison. Only stores without seals (tests built
-   *  with `"file-ok"`) still make another Mac of this login (`selfLogin`) active at once. */
-  planCompleteOutgoing(peerId: string, login: string, key: JwkP256, inviteId: string, opts: { selfLogin?: string | null; version?: string | null } = {}): PeerChange {
+  /** The answer to our invite waits as `unconfirmed` until the human here compares its code (`planConfirmPair`), for
+   *  every login, this Mac's own included: the login is a header that a local process can forge, so it never stands in
+   *  for the code comparison. */
+  planCompleteOutgoing(peerId: string, login: string, key: JwkP256, inviteId: string, opts: { version?: string | null } = {}): PeerChange {
     const p = this.get(peerId);
     if (p.state !== "invited-out" || p.createdVia !== "human" || !p.inviteId || p.inviteId !== inviteId) throw new TrustError("bad-state");
     const keyId = jwkThumbprint(key);
@@ -493,20 +437,16 @@ export class FileTrustStore implements TrustStore {
       if (this.peers.some((o) => o !== p && (o.keyId === keyId || (o.login === login && o.address === p.address)))) throw new TrustError("duplicate");
     };
     guard();
-    const same = !this.sealer && !this.appOnly && !!opts.selfLogin && login === opts.selfLogin;
-    // Joined by a link: the key the link named is the key the person who sent it holds. Only that exact key makes the
-    // pair active without the code comparison; any other key waits for it and the record says the key did not match.
-    // Etap 5: an invite from the list of the same network carries the key proven at that address and the account the
-    // app confirmed: only that key from that login is active at once; anything else is an ordinary answer (the code).
-    const tailnet = p.viaTailnet === true;
-    const expect = p.viaLink === true || tailnet ? this.expected.get(p.peerId) : undefined;
-    const linked = expect !== undefined && expect === keyId && (!tailnet || sameLogin(p.tsLogin, login));
+    // An invite from the list of the same network carries the key proven at that address and the account the app
+    // confirmed: only that key from that login is active at once; anything else waits for the code.
+    const expect = p.viaTailnet === true ? this.expected.get(p.peerId) : undefined;
+    const known = expect !== undefined && expect === keyId && sameLogin(p.tsLogin, login);
     // The invite is answered: its expectation (on disk and in memory) ends with it.
     const { owedInviteUntil: _owed, expectKeyId: _ek, expectSeal: _es, viaTailnet: _vt, tsLogin: _tl, ...rest } = p;
-    return this.guarded(guard, p, { ...rest, state: same || linked ? "active" : "unconfirmed", login, key, keyId, inviteId: null,
-      ...(opts.version ? { peerVersion: opts.version } : {}), ...(expect !== undefined && !linked && !tailnet ? { linkKeyMismatch: true } : {}) });
+    return this.guarded(guard, p, { ...rest, state: known ? "active" : "unconfirmed", login, key, keyId, inviteId: null,
+      ...(opts.version ? { peerVersion: opts.version } : {}) });
   }
-  completeOutgoing(peerId: string, login: string, key: JwkP256, inviteId: string, opts: { selfLogin?: string | null; version?: string | null } = {}): PeerRecord {
+  completeOutgoing(peerId: string, login: string, key: JwkP256, inviteId: string, opts: { version?: string | null } = {}): PeerRecord {
     return this.apply(this.planCompleteOutgoing(peerId, login, key, inviteId, opts));
   }
 
@@ -516,7 +456,7 @@ export class FileTrustStore implements TrustStore {
     const p = this.get(peerId);
     if (p.state !== "unconfirmed" && !p.untrusted) throw new TrustError("bad-state");
     if (!p.key || p.keyId !== keyId) throw new TrustError("key-mismatch");
-    const { untrusted: _u, untrustedBy: _why, linkKeyMismatch: _lm, ...rest } = p;
+    const { untrusted: _u, untrustedBy: _why, ...rest } = p;
     return this.change(p, { ...rest, state: p.state === "unconfirmed" ? "active" : p.state, createdVia: "human" });
   }
 
@@ -542,34 +482,6 @@ export class FileTrustStore implements TrustStore {
     return this.change(p, { ...rest, state: s });
   }
   setState(a: HumanApproval, peerId: string, s: "paused" | "active"): PeerRecord { return this.apply(this.planSetState(a, peerId, s)); }
-
-  /** Questions of a pair open straight for an answer (on: raising, committed before it counts; off: lowering). */
-  planAlwaysOpen(a: HumanApproval, peerId: string, on: boolean): PeerChange {
-    this.need(a, "always-open", peerId);
-    const p = this.get(peerId);
-    return this.change(p, { ...p, alwaysOpenQuestions: on });
-  }
-  setAlwaysOpen(a: HumanApproval, peerId: string, on: boolean): PeerRecord { return this.apply(this.planAlwaysOpen(a, peerId, on)); }
-
-  closeAlwaysOpen(peerId: string): PeerRecord | null {
-    const p = this.byId(peerId);
-    if (!p) return null;
-    if (!p.alwaysOpenQuestions) return { ...p };
-    return this.touch(p, { alwaysOpenQuestions: false });
-  }
-
-  /** On (answers to this person wait for the person here: the default) lowers and needs nothing; off ("Send without
-   *  review") raises and needs the approval. Etap 6: off is the only value written (`holdAnswers: false`, sealed with
-   *  the pair when committed); on drops the field, so a pair without it is reviewed. */
-  planHold(a: HumanApproval | null, peerId: string, on: boolean): PeerChange {
-    if (!on) {
-      if (!a) throw new TrustError("no-approval");
-      this.need(a, "always-open", peerId);
-    }
-    const p = this.get(peerId);
-    const { holdAnswers: _h, ...rest } = p;
-    return this.change(p, on ? rest : { ...rest, holdAnswers: false });
-  }
 
   /** A pairing message owed to the other Mac (null clears it); written in the background, retried after a restart. */
   setOwed(peerId: string, patch: { owedAcceptUntil?: number | null; owedInviteUntil?: number | null }): void {
@@ -627,14 +539,26 @@ export class FileTrustStore implements TrustStore {
   remove(a: HumanApproval, peerId: string): void {
     const p = this.get(peerId);
     this.need(a, p.state === "invited-in" ? (a?.action === "decline" ? "decline" : "remove") : "remove", peerId);
+    this.drop(p);
+  }
+
+  private drop(p: PeerRecord): void {
     this.peers = this.peers.filter((o) => o !== p);
-    this.expected.delete(peerId);
+    this.expected.delete(p.peerId);
     if (p.key && p.keyId && p.login && p.state !== "invited-in" && p.state !== "invited-out") {
       this.removed = this.removed.filter((r) => !(r.login === p.login && r.keyId === p.keyId));
       this.removed.push({ login: p.login, keyId: p.keyId, address: p.address, at: this.now() });
       this.pruneRemoved();
     }
     this.save();
+  }
+
+  /** A pair with another person, left from before 3.0 (lowering by the service itself, no approval): it goes as after
+   *  Remove, with the disconnect notice owed until `byeUntil` when its address and key are proven. */
+  retire(peerId: string, byeUntil: number): void {
+    const p = this.get(peerId);
+    this.drop(p);
+    if (p.key && p.keyId && p.login && !p.untrusted) this.setByeOwed(p.keyId, p.login, byeUntil, p.key);
   }
 
   // ── removal records (etap 1) ──
@@ -767,14 +691,12 @@ export class FileTrustStore implements TrustStore {
     void this.file.write(this.snapshot);
   }
 
-  // ── invite links ──
-
-  /** Joined by a link: the key id the answer must carry for the pair to become active without the code comparison.
-   *  Sealed (with seals) and written with the record through `commit`: it counts only once it is on disk (PersistError
-   *  otherwise, and the answer waits for the code comparison). Only an invite out made by a link carries one. */
+  /** The key id the answer to an invite must carry for the pair to become active without the code comparison. Sealed
+   *  (with seals) and written with the record through `commit`: it counts only once it is on disk (PersistError
+   *  otherwise, and the answer waits for the code comparison). */
   async expectKey(peerId: string, keyId: string): Promise<void> {
     const p = this.get(peerId);
-    if (p.state !== "invited-out" || (p.viaLink !== true && p.viaTailnet !== true) || !p.inviteId) throw new TrustError("bad-state");
+    if (p.state !== "invited-out" || p.viaTailnet !== true || !p.inviteId) throw new TrustError("bad-state");
     const subject = { peerId, inviteId: p.inviteId, keyId };
     const seal = this.expectSealer ? await this.expectSealer.seal(subject) : null;
     const { expectSeal: _old, ...rest } = p;
@@ -784,110 +706,6 @@ export class FileTrustStore implements TrustStore {
   }
   expectedKey(peerId: string): string | null { return this.expected.get(peerId) ?? null; }
 
-  /** An outgoing invite of a link that could not be delivered is dropped again (lowering; no approval). */
-  async dropInvitedOut(peerId: string): Promise<void> {
-    const p = this.byId(peerId);
-    this.expected.delete(peerId);
-    if (!p || p.state !== "invited-out") return;
-    this.peers = this.peers.filter((o) => o !== p);
-    this.changed();
-    await this.persist();
-  }
-
-  private async loadLinks(): Promise<void> {
-    const raw = await readJsonFile(this.linksFile.path, this.now) as { v?: number; links?: unknown[] } | null;
-    const all = raw && raw.v === 1 && Array.isArray(raw.links) ? raw.links.map(sanitizeLink).filter((l): l is LinkRecord => !!l) : [];
-    const sealer = this.linkSealer;
-    this.links = sealer ? all.filter((l) => sealer.check(l)) : all;
-    this.pruneLinks();
-  }
-  private linksSnapshot = () => ({ v: 1, links: this.links });
-  private persistLinks(): Promise<void> {
-    return this.linksFile.commit(this.linksSnapshot).catch((e) => { throw new PersistError(persistCause(e)); });
-  }
-  private pruneLinks(): void {
-    const t = this.now();
-    this.links = this.links.filter((l) => l.expiresAt + LINK_KEEP_MS > t);
-  }
-  private isOpen(l: LinkRecord, t: number): boolean { return l.usedAt === null && t < l.expiresAt; }
-
-  /** Links that still work (never their secrets: only when each was made and when it expires). */
-  openLinks(): { id: string; createdAt: number; expiresAt: number }[] {
-    const t = this.now();
-    return this.links.filter((l) => this.isOpen(l, t)).map((l) => ({ id: l.id, createdAt: l.createdAt, expiresAt: l.expiresAt }));
-  }
-
-  /** A new one-time link (needs a human approval `invite-link`; with seals only from the app). The secret is returned
-   *  once and never kept: only its sha256 goes to disk, which happens before this resolves (PersistError otherwise,
-   *  and the link does not exist). Past LINKS_OPEN_MAX open links the oldest open one stops working. */
-  async createLink(a: HumanApproval, forLogin: string | null = null): Promise<{ secret: string; expiresAt: number }> {
-    // Etap 5: a link for one account is approved for that account (`link:<login>`), a link for anyone as before.
-    this.need(a, "invite-link", forLogin ? `link:${forLogin}` : "link");
-    this.pruneLinks();
-    const t = this.now();
-    const secret = randomBytes(LINK_SECRET_BYTES).toString("base64url");
-    const rec: LinkRecord = { id: `lnk_${randomBytes(8).toString("hex")}`, hash: sha256(secret).toString("hex"), createdAt: t, expiresAt: t + LINK_TTL_MS, usedAt: null, usedBy: null,
-      ...(forLogin ? { forLogin } : {}) };
-    if (this.linkSealer) rec.seal = await this.linkSealer.seal(rec);
-    const open = this.links.filter((l) => this.isOpen(l, t)).sort((x, y) => x.createdAt - y.createdAt);
-    const drop = new Set(open.slice(0, Math.max(0, open.length - (LINKS_OPEN_MAX - 1))).map((l) => l.id));
-    const before = this.links;
-    this.links = [...this.links.filter((l) => !drop.has(l.id)), rec];
-    try { await this.persistLinks(); } catch (e) {
-      // The new link does not exist; the dropped ones stay dropped (lowering holds).
-      this.links = before.filter((l) => !drop.has(l.id));
-      throw e;
-    }
-    return { secret, expiresAt: rec.expiresAt };
-  }
-
-  /** Every open link stops working (lowering: in effect at once; resolves once it is on disk). Returns how many. */
-  async revokeLinks(a: HumanApproval): Promise<number> {
-    this.need(a, "revoke-links", "link");
-    const t = this.now();
-    const n = this.links.filter((l) => this.isOpen(l, t)).length;
-    this.links = this.links.filter((l) => !this.isOpen(l, t));
-    await this.persistLinks();
-    return n;
-  }
-
-  /** The same lowering without an approval, for the service itself (Multiplayer switched off): every open link stops
-   *  at once, in memory first; resolves once it is on disk. Returns how many. */
-  async dropOpenLinks(): Promise<number> {
-    const t = this.now();
-    const n = this.links.filter((l) => this.isOpen(l, t)).length;
-    if (!n) return 0;
-    this.links = this.links.filter((l) => !this.isOpen(l, t));
-    await this.persistLinks();
-    return n;
-  }
-
-  /** The entrance got a pair request carrying a link secret, signed by `keyId`. The secret is compared by its hash
-   *  with every link, in constant time and without stopping at a match. A link that works is spent at once and the
-   *  spending is on disk before this resolves (PersistError otherwise; the link stays spent in memory), whatever the
-   *  rest of the request does. The same key presenting the same link again (a retry) is `again`, not a second use. */
-  async useLink(secret: string, keyId: string): Promise<LinkUse> {
-    return (await this.useLinkFor(secret, keyId)).use;
-  }
-
-  /** `useLink` with the account the link was made for (etap 5; null = for anyone). */
-  async useLinkFor(secret: string, keyId: string): Promise<{ use: LinkUse; forLogin: string | null }> {
-    const h = sha256(secret);
-    const t = this.now();
-    let hit: LinkRecord | null = null;
-    for (const l of this.links) {
-      const eq = timingSafeEqual(Buffer.from(l.hash, "hex"), h);
-      if (eq && !hit) hit = l;
-    }
-    if (!hit) return { use: "invalid", forLogin: null };
-    const forLogin = hit.forLogin ?? null;
-    if (hit.usedAt !== null) return { use: hit.usedBy === keyId ? "again" : "used", forLogin };
-    if (t >= hit.expiresAt) return { use: "expired", forLogin };
-    hit.usedAt = t;
-    hit.usedBy = keyId;
-    await this.persistLinks();
-    return { use: "ok", forLogin };
-  }
 }
 
 export { sanitizeJwkP256 };

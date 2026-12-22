@@ -1,10 +1,9 @@
 /** Multiplayer: schema of everything that arrives from the network (limits, unknown fields, bidi, chains). */
 import test from "node:test";
 import { readRemoteTask } from "./a2a-map";
-import { Consent } from "./consent";
 import assert from "node:assert/strict";
 import { ANSWER_MAX, ATTACHMENT_MAX, EXT_MP, EXT_OWN, EXT_SIG, MP_PROTOCOL, QUOTE_MAX } from "./constants";
-import { compareVersions, encodeInviteLink, needsUpdate, parseInviteLink, parsePairBody, parseSendMessage, protocolFromHeader, safeText, sanitizeAddress, sanitizeLogin,
+import { compareVersions, needsUpdate, parsePairBody, parseSendMessage, protocolFromHeader, safeText, sanitizeAddress, sanitizeLogin,
   sanitizePeerRecord, SchemaError, scrubRemote } from "./schema";
 import { KeySigner } from "./signer";
 
@@ -175,11 +174,10 @@ const SEND_META = { [EXT_MP]: { kind: "ask-person", senderTaskId: "mpo_x", ttlSe
 const question = (text: string) => parseSendMessage({ message: { messageId: "m1", role: "ROLE_USER", parts: [{ text }], extensions: [EXT_MP, EXT_SIG], metadata: SEND_META } });
 const pairKey = KeySigner.generate().publicJwk();
 const name = (displayName: string) => parsePairBody({ v: 1, displayName, address: "https://nora.example.ts.net:8443", key: pairKey, invite: "I".repeat(22) });
-const reason = (text: string) => Consent.declineReason({ reason: text });
 const answerIn = (text: string) => safeText(text, ANSWER_MAX, "text");
 
-test("unsafe characters: every code point of the list is refused on the way in, in all four fields (question, name, decline reason, answer)", () => {
-  const fields: [string, (t: string) => unknown][] = [["question", question], ["name", name], ["reason", reason], ["answer", answerIn]];
+test("unsafe characters: every code point of the list is refused on the way in, in all three fields (prompt, name, answer)", () => {
+  const fields: [string, (t: string) => unknown][] = [["question", question], ["name", name], ["answer", answerIn]];
   let checked = 0;
   for (const cp of unsafeCodePoints()) {
     const ch = String.fromCodePoint(cp);
@@ -188,14 +186,13 @@ test("unsafe characters: every code point of the list is refused on the way in, 
       checked++;
     }
   }
-  assert.equal(checked, unsafeCodePoints().length * 4);
+  assert.equal(checked, unsafeCodePoints().length * 3);
   // An escape sequence (colour change in a terminal) is refused too.
   for (const [label, f] of fields) assert.throws(() => f("before \u001b[31m red"), SchemaError, `${label}: ESC [ 31 m`);
   // Multi-line fields keep \n and \t; single-line ones do not.
   assert.doesNotThrow(() => question("line one\nline\ttwo"));
   assert.doesNotThrow(() => answerIn("line one\nline\ttwo"));
   assert.throws(() => name("Nora\nSam"), SchemaError);
-  assert.throws(() => reason("not\ttoday"), SchemaError);
   // Plain text in other scripts passes.
   for (const [, f] of fields) assert.doesNotThrow(() => f("Zażółć gęślą jaźń · مرحبا · 你好"));
 });
@@ -214,62 +211,6 @@ test("unsafe characters: the answer the sender reads back from the other Mac has
     parts: [{ text: "a\u001b[31mb\nc\td" }] }] });
   assert.equal(esc?.answer?.text, "a\ufffd[31mb\nc\td", "ESC [ 31 m neutralised; a multi-line answer keeps \\n and \\t");
   assert.equal(scrubRemote("a\nb", { singleLine: true }), "a\ufffdb");
-});
-
-// ── invite links ──
-
-const NOW = 1_800_000_000_000;
-const LINK_OK = { v: 1, a: "https://nora-mac.example.ts.net:8443", n: "Nora", k: "K".repeat(43), t: "t".repeat(43), e: NOW + 3_600_000 };
-const enc = (o: unknown) => `modularos://join#v1.${Buffer.from(typeof o === "string" ? o : JSON.stringify(o), "utf8").toString("base64url")}`;
-
-test("invite link: encode and parse give back the same fields; nothing but address, name, key id, secret and expiry", () => {
-  const l = { address: LINK_OK.a, displayName: LINK_OK.n, keyId: LINK_OK.k, secret: LINK_OK.t, expiresAt: LINK_OK.e };
-  const text = encodeInviteLink(l);
-  assert.ok(text.startsWith("modularos://join#v1."));
-  assert.deepEqual(parseInviteLink(text, NOW), l);
-  assert.deepEqual(Object.keys(JSON.parse(Buffer.from(text.slice(20), "base64url").toString("utf8"))).sort(), ["a", "e", "k", "n", "t", "v"]);
-  assert.deepEqual(parseInviteLink(enc(LINK_OK), NOW), l);
-  assert.equal(parseInviteLink(enc({ ...LINK_OK, a: "https://nora.example.ts.net" }), NOW).address, "https://nora.example.ts.net");
-});
-
-test("invite link: refuses another scheme or version, an address outside ts.net, bad lengths, extra or missing fields, control characters, expiry", () => {
-  const bad: [string, unknown][] = [
-    ["scheme", "https://join#v1." + enc(LINK_OK).slice(20)],
-    ["no #", enc(LINK_OK).replace("#", "/")],
-    ["version prefix", enc(LINK_OK).replace("#v1.", "#v2.")],
-    ["v", enc({ ...LINK_OK, v: 2 })],
-    ["not base64url", "modularos://join#v1.abc+/="],
-    ["not JSON", enc("not json")],
-    ["array", enc([1, 2])],
-    ["http", enc({ ...LINK_OK, a: "http://nora.example.ts.net:8443" })],
-    ["other domain", enc({ ...LINK_OK, a: "https://nora.example.com:8443" })],
-    ["ts.net lookalike", enc({ ...LINK_OK, a: "https://nora.ts.net.example.com" })],
-    ["port 443", enc({ ...LINK_OK, a: "https://nora.example.ts.net:443" })],
-    ["port 0", enc({ ...LINK_OK, a: "https://nora.example.ts.net:0" })],
-    ["path", enc({ ...LINK_OK, a: "https://nora.example.ts.net:8443/x" })],
-    ["login in address", enc({ ...LINK_OK, a: "https://u@nora.example.ts.net:8443" })],
-    ["upper case", enc({ ...LINK_OK, a: "https://Nora.example.ts.net:8443" })],
-    ["local address", enc({ ...LINK_OK, a: "http://127.0.0.1:47960" })],
-    ["control character in the name", enc({ ...LINK_OK, n: "No\u0007ra" })],
-    ["direction override in the name", enc({ ...LINK_OK, n: "Nora‮" })],
-    ["new line in the name", enc({ ...LINK_OK, n: "No\nra" })],
-    ["name with spaces around", enc({ ...LINK_OK, n: " Nora" })],
-    ["empty name", enc({ ...LINK_OK, n: "" })],
-    ["long name", enc({ ...LINK_OK, n: "N".repeat(61) })],
-    ["short key id", enc({ ...LINK_OK, k: "K".repeat(42) })],
-    ["long secret", enc({ ...LINK_OK, t: "t".repeat(44) })],
-    ["secret with other characters", enc({ ...LINK_OK, t: "t".repeat(42) + "=" })],
-    ["extra field", enc({ ...LINK_OK, login: "nora@example.test" })],
-    ["private key", enc({ ...LINK_OK, d: "x" })],
-    ["missing field", enc({ v: 1, a: LINK_OK.a, n: LINK_OK.n, k: LINK_OK.k, t: LINK_OK.t })],
-    ["expiry as text", enc({ ...LINK_OK, e: String(LINK_OK.e) })],
-    ["too long", enc({ ...LINK_OK, n: "N" }) + "A".repeat(1100)],
-    ["not a string", 42],
-  ];
-  for (const [label, v] of bad) assert.throws(() => parseInviteLink(v, NOW), SchemaError, label);
-  assert.throws(() => parseInviteLink(enc({ ...LINK_OK, e: NOW }), NOW), (e: unknown) => e instanceof SchemaError && e.field === "link.expired");
-  assert.throws(() => parseInviteLink(enc({ ...LINK_OK, e: NOW + 3 * 24 * 60 * 60 * 1000 }), NOW), (e: unknown) => e instanceof SchemaError && e.field === "link.e",
-    "an expiry far beyond a day was not made by the service");
 });
 
 test("pair body: the link secret is taken only on `pair` and only in its one shape; a version without links refuses the field", () => {

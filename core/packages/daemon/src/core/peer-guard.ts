@@ -91,18 +91,8 @@ export type ArchiveGuardedRoute = typeof ARCHIVE_GUARDED_ROUTES[number];
  *  = 403; nieustalony klient = 403 poza awarią lsof). /api/focus-group bez guardu (jak /api/focus-tab). */
 export const FOLLOW_GUARDED_ROUTES = ["/api/follow", "/api/follow/clear"] as const;
 export type FollowGuardedRoute = typeof FOLLOW_GUARDED_ROUTES[number];
-/** Trasy galerii, Learn, kart i modeli: tylko pewny człowiek (agent-caller = 403; nieustalony klient = 403 poza awarią
- *  lsof, jak /api/pin). WP-SUPERAGENT-CC §16.3 (2.10.0): `/api/glauka/did`, `/prompt`, `/draft*`, `/sent`, `/read`,
- *  `/advisors/context` i `/advisor/ask` zniknęły (404). */
+/** Karty i modele: tylko pewny człowiek (agent-caller = 403; nieustalony klient = 403 poza awarią lsof, jak /api/pin). */
 export const GLAUKA_GUARDED_ROUTES = [
-  // Agent Gallery 1B: doradcy — tylko pewny człowiek.
-  "/api/glauka/advisors",
-  // Agent Gallery 2B: zbiór promptów, okno Recent, vault — tylko pewny człowiek.
-  "/api/glauka/prompts", "/api/glauka/recent", "/api/glauka/vault",
-  // Archiwum pracy: streszczenia cudzych sesji i ich usuwanie — agent ani nie czyta, ani nie kasuje.
-  "/api/glauka/work",
-  // Onboarding 2 (plan §1): krok Learn okna Set Up — jak zbiór promptów, tylko pewny człowiek.
-  "/api/onboarding",
   // Karta agenta: streszczenie cudzej rozmowy — agent nie czyta kart innych agentów; tylko pewny człowiek.
   "/api/glauka/card",
   // Model i wysiłek: agent nie podniesie sobie kosztu wywołań na koncie człowieka.

@@ -97,11 +97,11 @@ struct OdcinkiWymiaryTests {
     }
   }
 
-  /// Jeden workflow z trzema fazami: trzy odcinki faz (56 pt) zamiast kreski 36 pt i „1/3” (95 pt, przyrost mniejszy
+  /// Jeden workflow z trzema fazami: trzy odcinki faz (56 pt) zamiast kreski 36 pt i „0/6” (95 pt, przyrost mniejszy
   /// niż odcinki kilku workflowów); przejście 1 → 2 → 1 zmienia tylko zapis.
   @Test func przejscia() {
     let one = rows(model([agent("p:1", "Deck", many(1))]), ["p:1"])
-    #expect(one.count == 1 && one[0].segments == nil && one[0].line && one[0].label == "1/3")
+    #expect(one.count == 1 && one[0].segments == nil && one[0].line && one[0].label == "0/6")
     #expect(one[0].phases?.count == 3)
     #expect(WidgetFollowLayout.width(one) == 95)
     let two = rows(model([agent("p:1", "Deck", many(2))]), ["p:1"])
@@ -165,10 +165,14 @@ struct OdcinkiWyborTests {
   /// Jeden biegnie, reszta obejrzana: obejrzane zostają na miejscu, przygaszone (cały odcinek).
   @Test func jedenBiegnieRestaObejrzana() {
     let done = (0..<3).map { run("e\($0)", running: false, phase: 3, at: now - 90_000, started: now - 900_000 + Double($0)) }
-    let b = run("b", phase: 2, started: now - 1_000)
+    let b = run("b", phase: 2, started: now - 100_000)
     let m = model([agent("p:1", "Deck", done + [b])], ends: done.map { end($0, row: "p:1", seen: true) })
     let s = rows(m, ["p:1"])[0].segments
     #expect(s?.map(\.state) == [.seen, .seen, .seen, .running] && s?.last?.fraction == 2.0 / 3.0)
+    // Przebieg, który ruszył po tych końcach, wypiera je od razu: zostaje sam, z liczbą agentów.
+    let next = rows(model([agent("p:1", "Deck", done + [run("n", phase: 2, started: now - 1_000)])],
+                          ends: done.map { end($0, row: "p:1", seen: true) }), ["p:1"])[0]
+    #expect(next.segments == nil && next.label == "2/6")
   }
 
   /// Workflow znika z danych demona: odcinek znika, reszta nie zmienia kolejności; zostaje jeden = wygląd sprzed zmian.
@@ -207,8 +211,8 @@ struct OdcinkiRzedyTests {
     let w = wing(m, ["p:1", "p:2", "p:3"])
     let l = rows(m, ["p:1", "p:2", "p:3"])
     #expect(l.map(\.id) == ["p:1", "p:2"])
-    #expect(l[0].segments?.count == 4 && l[1].segments == nil && l[1].line && l[1].label == "1/3")
-    #expect(abs(WidgetFollowLayout.width(l[1], rows: 2) - 95) < 0.01)   // odcinki faz 56 + 5 + 7 + „1/3” 22 + 5
+    #expect(l[0].segments?.count == 4 && l[1].segments == nil && l[1].line && l[1].label == "0/6")
+    #expect(abs(WidgetFollowLayout.width(l[1], rows: 2) - 95) < 0.01)   // odcinki faz 56 + 5 + 7 + „0/6” 22 + 5
     // trzeci śledzony jako przygaszone „+1” na zewnętrznym końcu (poza rzędami), nie kropka.
     #expect(w.losers.isEmpty && w.items.first == .followMore(1))
     let h = WidgetFollowLayout.blockHeight(rows: l.count)
@@ -280,7 +284,7 @@ struct OdcinkiRzedyTests {
     let segIds: [String] = (rows(m, ["p:1"])[0].segments ?? []).prefix(3).map(\.id)
     #expect(segIds == f.shown.map(\.id))
     // Mini-pasek linii z „×N”: przebieg z najświeższym ruchem.
-    #expect(b.lines[0].progress?.times == 5 && b.lines[0].progress?.label == "2/3")
+    #expect(b.lines[0].progress?.times == 5 && b.lines[0].progress?.label == "2/6")
   }
 
   /// Zamrożenie podczas rozwinięcia: liczba wierszy stała, treść w kolejności startu.
@@ -303,10 +307,10 @@ struct OdcinkiRzedyTests {
                 run("d", "deploy-check", phase: 1, started: now - 600_000)]
     let m = model([agent("p:1", "Deck", runs)], ends: [end(rv, row: "p:1"), end(ln, row: "p:1"), end(old, row: "p:1", seen: true)])
     let it = followState(m, ["p:1"]).items[0]
-    #expect(WidgetWingLabel.follow(it, model: m) == "Deck · build 3/3 · deploy-check 1/3 · review ✓ · lint ✕")
+    #expect(WidgetWingLabel.follow(it, model: m) == "Deck · build 4/6 · deploy-check 0/6 · review ✓ · lint ✕")
     let st = WidgetWorkflowStack.stack(m.rows["p:1"], ends: m.workflowEnds) ?? []
-    #expect(WidgetWorkflowStack.caption(agent: "Deck", minis: st, max: 40) == "Deck · build 3/3 · deploy-check 1/3 · +2")
-    #expect(WidgetWorkflowStack.caption(agent: "Deck", minis: st, max: 21) == "Deck · build 3/3 · +3")
+    #expect(WidgetWorkflowStack.caption(agent: "Deck", minis: st, max: 40) == "Deck · build 4/6 · deploy-check 0/6 · +2")
+    #expect(WidgetWorkflowStack.caption(agent: "Deck", minis: st, max: 21) == "Deck · build 4/6 · +3")
     let long = WidgetWorkflowStack.caption(agent: "Deck", minis: many(12).map {
       WidgetWorkflowMini(id: $0.id ?? "", name: $0.name, label: "1/3", startedAt: $0.startedAt)
     })

@@ -278,10 +278,6 @@ test("key from the frame: the role and the switch only from the app process (403
     await pairNodes(r, a, d);
     assert.equal(peerAt(a, d).state, "active");
     assert.equal(peerAt(a, d).keyId, d.core.signer.keyId());
-    const t = a.core.enqueueOutbound({ peerId: peerAt(a, d).peerId, kind: "ask-person", quote: "Key from the app?", attachment: null, returnTo: null });
-    await delivered(a, t.id);
-    await settle(a, d);
-    assert.ok(d.core.store.listInbound().some((x) => x.senderTaskId === t.id), "request reached d");
 
     const routes = new LocalRoutes(d.core, r.clock.now);
     d.flow.install(routes);
@@ -295,8 +291,11 @@ test("key from the frame: the role and the switch only from the app process (403
     assert.deepEqual([r2.status, r2.json.error], [403, "app-only"]);
     assert.equal(d.core.trust.byId(pa.peerId)!.role ?? "person", "person");
     assert.equal((await call("GET", "status")).json.ownControl, false);
-    // Other settings stay open to a human.
-    assert.equal((await call("POST", "settings", { reviewAnswers: false })).status, 200);
+    // Turning something off stays open to a human; on again is the app's.
+    assert.equal((await call("POST", "settings", { acceptRequests: false })).status, 200);
+    who = SUPERVISOR;
+    assert.equal((await call("POST", "settings", { acceptRequests: true })).status, 200);
+    who = HUMAN;
     // Still the switch off while the role is refused: an own-prompt is refused.
     d.host.addSession({ sid: SID_D, name: "api", cwd: "/Users/nobody/work/api" });
     assert.equal((await ownPromptOutcome(r, a, d)).failReason, "own-off");
@@ -346,26 +345,29 @@ test("key from the frame: the role and the switch only from the app process (403
   } finally { await r.close(); }
 });
 
-test("sealed guards: content to a person only from the app; own/preview and own/send from any human; the own role and the switch only from the app", async () => {
+test("sealed guards: own/preview and own/send only from the app; the own role and the switch only from the app", async () => {
   const r: FlowRig = await startFlowRig(["a", "d"], undefined, { logins: LOGINS, appKeys: { d: appJwk() } });
   try {
-    const { d } = r.n;
+    const { a, d } = r.n;
     assert.equal(d.core.sealed, true);
+    await pairNodes(r, a, d);
     const routes = new LocalRoutes(d.core, r.clock.now);
     d.flow.install(routes);
     const call = (p: string, b: unknown) => routeCall(routes, () => HUMAN, "POST", p, b);
-    // Between people: a human that is not the app process gets 403 app-only before the body is read.
-    for (const p of ["outbox/preview", "outbox/send"]) assert.deepEqual([(await call(p, {})).json.error], ["app-only"], p);
     // The own role and the switch: app only.
     const role = await call("peers/own", { peerId: "peer_0000000000000001", keyId: "A".repeat(43), on: true });
     assert.deepEqual([role.status, role.json.error], [403, "app-only"]);
     assert.deepEqual([(await call("settings", { ownControl: true })).json.error], ["app-only"]);
-    // A prompt to an own Mac: the same human gets past the guard and is refused only for the body.
-    for (const p of ["own/preview", "own/send"]) {
-      const res = await call(p, {});
-      assert.notEqual(res.status, 403, p);
-      assert.notEqual(res.json.error, "app-only", p);
-    }
+    // A prompt to an own Mac: another local process (the plugin, a terminal) is refused, the app gets past the guard.
+    const toA = peerAt(d, r.n.a).peerId;
+    assert.equal((await call("own/preview", { to: toA, sid: SID_D, text: "git status" })).json.error, "no-approval");
+    const asApp = (p: string, b: unknown) => routeCall(routes, () => SUPERVISOR, "POST", p, b);
+    const pv = await asApp("own/preview", { to: toA, sid: SID_D, text: "git status" });
+    assert.equal(pv.status, 200);
+    const sent = await call("own/send", { previewToken: pv.json.preview.previewToken });
+    assert.deepEqual([sent.status, sent.json.error], [403, "no-approval"]);
+    assert.equal(d.core.store.listOutbound().length, 0, "nothing was queued");
+    assert.equal((await asApp("own/send", { previewToken: pv.json.preview.previewToken })).status, 200);
   } finally { await r.close(); }
 });
 

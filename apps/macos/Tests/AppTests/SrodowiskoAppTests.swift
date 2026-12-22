@@ -76,7 +76,7 @@ private final class Rig {
   let log = Log()
   lazy var ex: AppOpsExecutor = {
     let e = AppOpsExecutor(backend: backend, switchOn: { true }, presenter: { nil }, trail: { _ in }, changes: log,
-                           show: AppShow(opener: opener, storage: flags, hubFlags: Flags(), now: { [unowned self] in clock },
+                           show: AppShow(opener: opener, storage: flags, now: { [unowned self] in clock },
                                          addFolder: picker.folder, presenter: { [unowned self] in asker }),
                            now: { Date(timeIntervalSince1970: 1_800_000_000) })
     e.scheduleDeadline = { _, _ in }
@@ -235,13 +235,13 @@ private final class Rig {
   }
 
   @MainActor @Test func tailscaleNieBlokujeOdczytuPrawdziwymCzasem() async {
-    // Sprawdzenie trwa 1 s (jak wolny `tailscale status`), odczyt czeka najwyżej 50 ms.
-    let c = TailscaleStatusCache(probe: { Thread.sleep(forTimeInterval: 1); return .connected })
-    let start = Date()
-    var done: Date?
-    c.read(waitMs: 50) { _ in done = Date() }
-    #expect(await waitFor(0.8) { done != nil })
-    #expect((done ?? .distantFuture).timeIntervalSince(start) < 0.5)
+    // Sprawdzenie nie kończy się, dopóki odczyt nie odpowie (jak zawieszony `tailscale status`); odczyt czeka 50 ms.
+    let hold = DispatchSemaphore(value: 0)
+    let c = TailscaleStatusCache(probe: { hold.wait(); return .connected })
+    var done = false
+    c.read(waitMs: 50) { _ in done = true }
+    #expect(await waitFor(10) { done })
+    hold.signal()
     #expect(AppOpsSettingsBackend.tailscaleWaitMs < AppOpsSettingsBackend.readMs)
     // W przebiegu testów domyślne sprawdzenie nigdy nie uruchamia programu.
     #expect(AppOpsSettingsBackend.probeTailscale() == nil)
@@ -280,7 +280,7 @@ private final class Rig {
     #expect(r.picker.folder.result == .cancelled && r.picker.added.isEmpty)
     // Najwyżej raz na 10 minut.
     #expect(r.show("add-folder")["reason"] as? String == "cooling-down")
-    r.clock += AppShow.pastPromptsEvery
+    r.clock += AppShow.addFolderEvery
     // Człowiek wybiera folder: dodany jest dokładnie ten folder.
     #expect(r.show("add-folder")["result"] as? String == "shown")
     r.asker.answers.removeFirst()(.clicked)
@@ -315,12 +315,12 @@ private final class Rig {
     #expect(r.show("add-folder")["result"] as? String == "shown")
     r.asker.answers.removeFirst()(.notNow)
     #expect(r.picker.pending.isEmpty && r.picker.folder.result == .cancelled)
-    r.clock += AppShow.pastPromptsEvery + 1
+    r.clock += AppShow.addFolderEvery + 1
     #expect(r.show("add-folder")["result"] as? String == "declined" && r.asker.asks.count == 1)
     r.clock += Double(AppShow.notNowDays) * 86_400
     #expect(r.show("add-folder")["result"] as? String == "shown" && r.asker.asks.count == 2)
     // Nikt nie stawia karty (widget wyłączony): `failed`, następna próba bez czekania 10 minut.
-    let quiet = AppShow(opener: Opener(), storage: Flags(), hubFlags: Flags(), now: { Date() },
+    let quiet = AppShow(opener: Opener(), storage: Flags(), now: { Date() },
                         addFolder: AgentAddFolder(pick: { _ in Issue.record("okno bez karty") }, add: { _, d in d(true) }),
                         presenter: { nil })
     let from = AppOpsCaller(sid8: "abcd1234", agent: .claude, folder: "")
@@ -345,29 +345,3 @@ private final class Rig {
   }
 }
 
-extension HubAddFolderTests {
-  /// `show tailscale` przez wykonawcę i prawdziwy kontroler okna „Get started”: krok Tailscale z przyciskiem Install.
-  /// W zestawie testów, które podmieniają `HubController.sources` (jeden naraz).
-  @MainActor @Test func showTailscaleOtwieraKrokZInstall() async {
-    let r = Rig()
-    #expect(r.show("tailscale")["result"] as? String == "shown")
-    #expect(r.opener.opened == [.tailscale])
-    #expect(AppScreen.tailscale.hubStep == .tailscale)
-    var s = HubController.Sources()
-    s.get = { _, _, done in DispatchQueue.main.async { done(.response(status: 404, body: Data())) } }
-    s.tailscale = { .none }
-    s.pluginOn = { _ in false }
-    s.hooks = { .current }
-    s.installer = { _ in nil }
-    s.obsidianFound = { false }
-    s.port = { 1 }
-    HubController.sources = s
-    defer { HubController.sources = HubController.Sources() }
-    let c = HubController(start: .connect, storage: Flags())
-    c.show(AppScreen.tailscale.hubStep)
-    #expect(c.model.selected == .tailscale)
-    #expect(c.model.screen?.primary?.action == .installTailscale)
-    #expect(c.model.screen?.primary?.label == HubCopy.install)
-    #expect(HubCopy.tailscaleTodo.contains("Multiplayer"))
-  }
-}

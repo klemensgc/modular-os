@@ -3,9 +3,8 @@
  *  only ever sees the listing and one image per pet; no other path leaves
  *  this module. Runs in Electron's Node (fs/path/os via require, like judge.ts).
  *  Never throws on a bad folder: a malformed pet is skipped.
- *  Built-in pets ship in the app bundle (Contents/Resources/Pets/<id>/pet.json and the advisor looks in
- *  Contents/Resources/Advisors/<id>/look.json); they fill in ids the owner's folder does not have, so an
- *  owner's pet with the same id always wins and nothing in the owner's folder is ever written. */
+ *  Built-in pets ship in the app bundle (Contents/Resources/Pets/<id>/pet.json); they fill in ids the
+ *  owner's folder does not have, so an owner's pet with the same id always wins and nothing in the owner's folder is ever written. */
 
 /** Pet id as it appears in URLs (/assets/pet/<id>/sheet) and in settings.pet. */
 export const PET_ID_RE = /^[a-z0-9][a-z0-9_-]{0,40}$/;
@@ -41,7 +40,7 @@ export function bundledResources(): string {
     const main = typeof process !== "undefined" ? process.argv[1] ?? "" : "";
     if (!main) return "";
     const res = path.resolve(path.dirname(main), "..");
-    return fs.existsSync(path.join(res, "Pets")) || fs.existsSync(path.join(res, "Advisors")) ? res : "";
+    return fs.existsSync(path.join(res, "Pets")) ? res : "";
   } catch {
     return "";
   }
@@ -59,11 +58,11 @@ function inside(parent: string, child: string, sep: string): boolean {
   return child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
 }
 
-function readPet(dir: string, jsonName = "pet.json"): PetEntry | null {
+function readPet(dir: string): PetEntry | null {
   const fs = require("fs") as typeof import("fs");
   const path = require("path") as typeof import("path");
   try {
-    const jsonPath = path.join(dir, jsonName);
+    const jsonPath = path.join(dir, "pet.json");
     const js = fs.lstatSync(jsonPath);
     if (!js.isFile() || js.size > MAX_JSON_BYTES) return null;
     const o = JSON.parse(fs.readFileSync(jsonPath, "utf8"));
@@ -83,7 +82,8 @@ function readPet(dir: string, jsonName = "pet.json"): PetEntry | null {
     const v = o.spriteVersionNumber;
     return {
       id,
-      displayName: text(o.displayName, 60) || id,
+      // Copies of the owl made before 3.0 carry its old name (WP-3.0 §9).
+      displayName: (o.displayName === "Glauka" ? "The owl" : text(o.displayName, 60)) || id,
       description: text(o.description, 300),
       version: typeof v === "number" && Number.isInteger(v) && v > 0 && v < 1000 ? v : null,
       sheet: `/assets/pet/${id}/sheet`,
@@ -96,7 +96,7 @@ function readPet(dir: string, jsonName = "pet.json"): PetEntry | null {
 }
 
 /** Pets in one folder of per-pet folders; never throws. Duplicate ids: the first folder (by name) wins. */
-function scanDir(root: string, jsonName: string, seen: Set<string>): PetEntry[] {
+function scanDir(root: string, seen: Set<string>): PetEntry[] {
   const fs = require("fs") as typeof import("fs");
   const path = require("path") as typeof import("path");
   const out: PetEntry[] = [];
@@ -106,7 +106,7 @@ function scanDir(root: string, jsonName: string, seen: Set<string>): PetEntry[] 
       .map((d) => d.name)
       .sort();
     for (const name of dirs.slice(0, 200)) {
-      const pet = readPet(path.join(root, name), jsonName);
+      const pet = readPet(path.join(root, name));
       if (pet && !seen.has(pet.id)) { seen.add(pet.id); out.push(pet); }
     }
   } catch {
@@ -119,11 +119,8 @@ function scanDir(root: string, jsonName: string, seen: Set<string>): PetEntry[] 
 export function scanPets(home: string = codexHome(), bundled: string = bundledResources()): PetEntry[] {
   const path = require("path") as typeof import("path");
   const seen = new Set<string>();
-  const out = scanDir(path.join(home, "pets"), "pet.json", seen);
-  if (bundled) {
-    out.push(...scanDir(path.join(bundled, "Pets"), "pet.json", seen));
-    out.push(...scanDir(path.join(bundled, "Advisors"), "look.json", seen));
-  }
+  const out = scanDir(path.join(home, "pets"), seen);
+  if (bundled) out.push(...scanDir(path.join(bundled, "Pets"), seen));
   return out.sort((a, b) => a.displayName.localeCompare(b.displayName) || a.id.localeCompare(b.id));
 }
 

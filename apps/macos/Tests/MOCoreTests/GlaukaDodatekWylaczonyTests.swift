@@ -52,6 +52,15 @@ struct GlaukaDodatekWylaczonyTests {
     #expect(!Plugins(storage: MemoryFlags()).isOn(.glauka))
   }
 
+  /// Kto miał sowę, ma ją dalej; brak klucza w pliku znaczy „schowana”.
+  @Test func ustawienieMajacychZostaje() {
+    #expect(WidgetSettings.decode(Data(#"{"version":4,"glaukaCharacter":true}"#.utf8)).glaukaCharacter)
+    #expect(!WidgetSettings.decode(Data(#"{"version":4}"#.utf8)).glaukaCharacter)
+    var s = WidgetSettings.defaults
+    s.glaukaCharacter = true
+    #expect(WidgetSettings.decode(s.encoded()).glaukaCharacter)
+  }
+
   @Test func pasBezSowyGdyDodatekWylaczony() {
     #expect(!hasOwl(view(nil)), "resting band: no sleeping owl")
     #expect(!hasOwl(view(.hover)), "expanded band: no sleeping owl")

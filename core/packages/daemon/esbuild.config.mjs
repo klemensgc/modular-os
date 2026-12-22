@@ -78,7 +78,7 @@ export const MO_BUILD = {
   logLevel: 'warning',
 };
 
-// Polecenie `modularos` dla agentów (kontrakt N17): osobny bundel, wyłącznie moduły node:* oraz tekst listy operacji
+// Polecenie `modularos-app` dla agentów (kontrakt N17): osobny bundel, wyłącznie moduły node:* oraz tekst listy operacji
 // i faktów (core/packages/shared/agent/), wczytany loaderami `.json` i `.md`.
 export const MODULAROS_BUILD = {
   entryPoints: [join(root, 'src/agent-cli/main.ts')],

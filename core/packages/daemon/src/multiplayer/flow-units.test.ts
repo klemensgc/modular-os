@@ -8,12 +8,10 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AttachmentError, diffAttachment, readProjectFile } from "./attachment";
 import { buildAnswer, readTurnFromTranscript, turnAfterMarker } from "./answer-reader";
 import { ANSWER_MAX, ATTACHMENT_MAX, EMPTY_ANSWER_TEXT, EXT_MP, GRANT_TTL_MS, PROMPT_MAX_HOST, PROMPT_MAX_TERMINAL_APP } from "./constants";
 import { GrantBook } from "./grants";
 import { newMarker, ownPrompt } from "./prompt-templates";
-import { computeScope } from "./scope";
 import { MpJournal } from "./journal";
 import { OutboxRunner } from "./outbox-runner";
 import { mayHaveReached, PeerClient, type PeerResult } from "./peer-client";
@@ -25,45 +23,6 @@ import { delivered, pairNodes } from "./testing/flow-rig";
 import { localApi, peerAt, startPeopleRig } from "./testing/people";
 
 const SECRET = ["ghp_", "A1b2C3d4E5f6G7h8I9j0", "K1l2M3n4O5p6Q7r8S9t0"].join("");
-const code = (c: string) => (e: unknown) => e instanceof AttachmentError && e.code === c;
-
-test("attachment: inside the project only, no links on any component, regular UTF-8 file ≤ 256 KB", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mp-att-"));
-  try {
-    const proj = join(root, "proj");
-    mkdirSync(join(proj, "src"), { recursive: true });
-    writeFileSync(join(proj, "src", "a.ts"), "export const a = 1;\n");
-    writeFileSync(join(root, "outside.txt"), "secret plans");
-    writeFileSync(join(proj, "big.txt"), "x".repeat(ATTACHMENT_MAX + 1));
-    writeFileSync(join(proj, "ok.txt"), "x".repeat(ATTACHMENT_MAX));
-    writeFileSync(join(proj, "bin.dat"), Buffer.from([0x89, 0x50, 0x00, 0x01]));
-    writeFileSync(join(proj, "latin.txt"), Buffer.from([0xff, 0xfe, 0x41]));
-    symlinkSync(join(root, "outside.txt"), join(proj, "link.txt"));
-    mkdirSync(join(root, "elsewhere"));
-    writeFileSync(join(root, "elsewhere", "f.txt"), "via dir link");
-    symlinkSync(join(root, "elsewhere"), join(proj, "dirlink"));
-    const a = await readProjectFile(proj, "src/a.ts");
-    assert.equal(a.filename, "a.ts");
-    assert.equal(a.mediaType, "text/x-typescript");
-    assert.equal(a.text, "export const a = 1;\n");
-    assert.equal((await readProjectFile(proj, join(proj, "src/a.ts"))).bytes, 20);
-    assert.equal((await readProjectFile(proj, "ok.txt")).bytes, ATTACHMENT_MAX);
-    await assert.rejects(readProjectFile(proj, "../outside.txt"), code("outside-project"));
-    await assert.rejects(readProjectFile(proj, join(root, "outside.txt")), code("outside-project"));
-    await assert.rejects(readProjectFile(proj, "link.txt"), code("symlink"));
-    await assert.rejects(readProjectFile(proj, "dirlink/f.txt"), code("symlink"));
-    await assert.rejects(readProjectFile(proj, "src"), code("not-file"));
-    await assert.rejects(readProjectFile(proj, "missing.txt"), code("not-found"));
-    await assert.rejects(readProjectFile(proj, "big.txt"), code("too-large"));
-    await assert.rejects(readProjectFile(proj, "bin.dat"), code("binary"));
-    await assert.rejects(readProjectFile(proj, "latin.txt"), code("binary"));
-    await assert.rejects(readProjectFile(null, "src/a.ts"), code("no-project"));
-    assert.equal(diffAttachment("+a\n").mediaType, "text/x-diff");
-    assert.throws(() => diffAttachment("x".repeat(ATTACHMENT_MAX + 1)), code("too-large"));
-    assert.throws(() => diffAttachment(""), code("empty"));
-    assert.throws(() => diffAttachment("a‮b"), code("bad-text"));
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
 
 test("answer reader: first turn after the marked prompt, sub-agents and tools skipped, limit, masking, empty text", async () => {
   const m = newMarker();
@@ -111,15 +70,6 @@ test("templates: a prompt from another Mac of ours; long content only in the fil
   assert.ok(long.length <= PROMPT_MAX_HOST && long.includes("request.md"));
   const ta = ownPrompt({ ...base, text: "q", terminalApp: true });
   assert.ok(ta.length <= PROMPT_MAX_TERMINAL_APP && !/\n/.test(ta) && ta.includes("MP-abcdefghijkl"));
-  assert.deepEqual(computeScope({ kind: "ask-person", attachment: null, depth: 0 }, { reviewAnswers: false, fromName: "Bob" }),
-    ["You reply yourself.", "The reply leaves only when you send it."]);
-  // The scope of an agent request is unchanged.
-  assert.deepEqual(computeScope({ kind: "ask-agent", attachment: null, depth: 0 }, { reviewAnswers: false, fromName: "Bob" }),
-    ["One prompt goes to the Claude Code session you choose.", "The agent works with its usual permissions and asks you as usual.",
-      "Its reply in that turn goes back to Bob automatically.", "Runs on your Claude plan."]);
-  const s = computeScope({ kind: "review-attachment", attachment: { filename: "a.diff", mediaType: "text/x-diff", bytes: 3, sha256: "", text: "" }, depth: 2 },
-    { reviewAnswers: true, fromName: "Bob" });
-  assert.ok(s.some((l) => l.includes("Runs on your Claude plan")) && s.some((l) => l.includes("a.diff")) && s.some((l) => l.includes("step 2")) && s.some((l) => l.includes("review")));
 });
 
 test("grants: one-time, bound to caller, session, text and time; revoked per task", () => {
@@ -306,24 +256,3 @@ test("sender queue: a decline reason read back from the other Mac has every unsa
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("session names: outbox/sessions names a session by its title; the project is a separate label; inbox/{id}/agents is gone", async () => {
-  const r = await startPeopleRig(["n", "s"]);
-  const { n, s } = r.n;
-  const apiN = await localApi(r, n), apiS = await localApi(r, s);
-  const N1 = "aaaaaaaa-1111-4111-8111-111111111111", N2 = "aaaaaaaa-1111-4111-8111-111111111112";
-  try {
-    await pairNodes(r, n, s);
-    // Two sessions in one repo: different titles, the same project.
-    n.host.addSession({ sid: N1, name: "api · terminal 2", cwd: "/Users/nobody/work/api", permissionMode: "default" });
-    n.host.addSession({ sid: N2, name: "API · fix login", cwd: "/Users/nobody/work/api", permissionMode: "default" });
-    const back = (await apiN.call("GET", "outbox/sessions")).json.sessions;
-    assert.deepEqual(back, [{ sid: N1, name: "Terminal 2", project: "api" }, { sid: N2, name: "fix login", project: "api" }]);
-    const pv = await apiN.call("POST", "outbox/preview", { to: peerAt(n, s).peerId, kind: "ask-agent", quote: "Which port?", returnTo: N1 });
-    const sent = await apiN.call("POST", "outbox/send", { previewToken: pv.json.preview.previewToken });
-    await delivered(n, sent.json.task.id);
-    const id = s.core.store.listInbound()[0].id;
-    assert.equal((await apiS.call("GET", `inbox/${id}/agents`)).status, 404);
-    // The board's own names are untouched.
-    assert.deepEqual(n.host.sessions().map((x) => x.name), ["api · terminal 2", "API · fix login"]);
-  } finally { await apiN.close(); await apiS.close(); await r.close(); }
-});

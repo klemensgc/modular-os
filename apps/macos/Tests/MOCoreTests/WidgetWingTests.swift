@@ -57,22 +57,24 @@ private let wf24 = WidgetWorkflow(total: 9, done: 4, phases: [
     #expect(s.leftWing == WingLayout.lineWidth)
   }
 
-  @Test func workflowLiczbaFazLiniaPodAgentow() throws {
-    // Lista zadań też jest, ale workflow wygrywa: liczba = fazy (bieżąca 2 z 4), linia = domknięta faza 1 plus
+  @Test func workflowLiczbaAgentowLiniaFaz() throws {
+    // Lista zadań też jest, ale workflow wygrywa: liczba = agenci (4 z 9), linia = domknięta faza 1 plus
     // 1/4 fazy 2, przez 4 fazy (WIDGET-FAZY; dawniej 4 z 9 pod-agentów).
     let s = state(snap([agent(tasks: WidgetTasks(done: 3, total: 5), workflow: wf24)]))
     let m = try #require(motif(s))
     guard case let .progress(p) = m else { Issue.record("nie linia: \(m)"); return }
-    #expect(p.label == "2/4" && p.source == .workflow)
+    #expect(p.label == "4/9" && p.source == .workflow)
     #expect(abs((p.fraction ?? 0) - 1.25 / 4.0) < 1e-9)
     #expect(abs(wf24.agentFraction - 4.0 / 9.0) < 1e-9)
     #expect(WingWorkflowStyle.selected == .minimal && WingWorkflowStyle.allCases == [.minimal])
   }
 
-  @Test func workflowBezFazLiczbaZadanAlboNic() {
+  @Test func workflowBezAgentowLiczbaZadanAlboNic() {
     let bare = WidgetWorkflow(total: 4, done: 1)
-    #expect(WingWorkflowStyle.minimal.progress(bare, tasks: .measured(done: 2, total: 3)).label == "2/3")
-    #expect(WingWorkflowStyle.minimal.progress(bare, tasks: .unmeasured).label == nil)
+    #expect(WingWorkflowStyle.minimal.progress(bare, tasks: .measured(done: 2, total: 3)).label == "1/4")
+    let empty = WidgetWorkflow(total: 0, done: 0)
+    #expect(WingWorkflowStyle.minimal.progress(empty, tasks: .measured(done: 2, total: 3)).label == "2/3")
+    #expect(WingWorkflowStyle.minimal.progress(empty, tasks: .unmeasured).label == nil)
     #expect(WingWorkflowStyle.minimal.progress(bare, tasks: .unmeasured).fraction == 0.25)
     // Między fazami (nikt nie pracuje): liczba = domknięte fazy.
     let between = WidgetWorkflow(total: 5, done: 5, phases: [WidgetWorkflowPhase(total: 3, done: 3, running: 0),

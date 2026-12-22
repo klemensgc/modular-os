@@ -59,30 +59,4 @@ private let expectedText: [String: String] = [
       if s.name == "preview-masked" { #expect(d.exactText?.contains("[redacted:hex]") == true) }
     }
   }
-
-  @Test func poOdmowieNicNieWychodzi() throws {
-    for s in try states() {
-      let t = FakeMPTransport()
-      let flow = MultiplayerSendFlow(client: MultiplayerClient(transport: t))
-      // Każda odpowiedź stanu wraca na podgląd; tak samo wyglądałaby po `own/send`.
-      t.replies["POST own/preview"] = result(s)
-      t.replies["POST own/send"] = t.json(["ok": true])
-      flow.preview(to: "peer_0000000000000001", name: "mini", sid: "dddddddd-4444-4444-8444-444444444444", text: "x") { _ in }
-      let sent = flow.send { _ in }
-      let sends = t.posts.filter { $0 == "own/send" }.count
-      if s.actions == ["send"] {
-        #expect(sent && sends == 1, "\(s.name)")
-        // Token jednorazowy: drugie `Send` nic nie wysyła.
-        #expect(!flow.send { _ in })
-      } else {
-        #expect(!sent && sends == 0, "\(s.name)")
-      }
-      if s.actions == ["reconfirm"] {
-        #expect(flow.send(reconfirmed: true) { _ in })
-        #expect(t.posts.filter { $0 == "own/send" }.count == 1)
-        // Druga zgoda trafia do usługi, która ją sprawdza.
-        #expect(t.calls.last?.body["confirm"] as? String == "EcgNXUFJd5tvYm2gwVw3m6XUwEuA5JXLDlJft0KayEI")
-      }
-    }
-  }
 }

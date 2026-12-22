@@ -35,43 +35,19 @@ public struct NotificationsPaneState: Equatable, Sendable {
 
 public enum NotificationsPane {
   public static let title = "Notifications"
-  public static let ruleHeader = "WHEN IT INTERRUPTS"
-  public static let ruleIntro = "An agent opens the widget, shows a banner and plays a sound when both are true:"
-  /// FOLLOW §2.5 + §9 odp. 1 → B: przerywa tylko to, co śledzisz (workflow agenta nieśledzonego zmienia tylko kolor).
-  public static let ruleOne = "You follow it."
-  /// Stary demon (bez `follow`): reguła D6 z workflowem, słowami Follow.
-  public static let ruleOneLegacy = "You follow it, or it runs a workflow."
 
-  public static func ruleOne(follow: Bool) -> String { follow ? ruleOne : ruleOneLegacy }
-  public static let ruleOutro = "Everything else just changes the color of its dot."
-
-  /// Zdanie 2 reguły: próg z `NotificationRules.label(ms:)`; przy 0 każda tura.
-  public static func ruleTwo(minTurnMs: Int) -> String {
-    minTurnMs <= 0 ? "Every finished turn counts, even quick replies."
-      : "Its turn took \(NotificationRules.label(ms: minTurnMs)) or more. Quick replies stay quiet."
-  }
-
-  public static let interruptTitle = "Interrupt after"
-  /// Jedna linia obok segmentów (trzy linie spychały sekcję pod krawędź okna).
-  public static let interruptSub = "Minimum turn length."
   /// Wartość spoza listy (ustawiona ręcznie w pliku): żaden segment nie jest zaznaczony.
   public static func interruptCustom(ms: Int) -> String {
     "Currently \(NotificationRules.label(ms: ms)). Pick a value to change it."
   }
 
   public static let soundsTitle = "Sounds"
-  public static let soundsSub = "A sound with the interruption. Off by default."
-  public static let bannersTitle = "Banners"
-  public static let bannersSub = "A macOS banner when the terminal isn't in front."
-  public static let awayTitle = "Welcome-back summary"
-  public static let awaySub = "After time away."
   /// Strona Notch okna klasycznego: banery i podsumowanie po powrocie, każde jednym zdaniem.
   public static let bannersNotch = "A macOS banner when an agent needs you and its terminal isn't in front."
   public static let awayNotch = "A short summary of what your agents did while you were away."
   public static let followingTitle = WidgetFollowCopy.following
   public static let unfollowAll = WidgetFollowCopy.unfollowAll
   public static let clear = "Clear"
-  public static let showGuide = "Show guide"
   public static let saveFailed = "Couldn't save. Is the agents service running?"
   public static let serviceDown = "Agents service isn't running, so these can't change."
   public static let restart = "Restart"

@@ -7,11 +7,12 @@ import assert from "node:assert/strict";
 import { request } from "node:http";
 import type { PeerInfo } from "../core/peer-guard";
 import { mintHumanApproval, type ApprovalAction } from "./trust-store";
+import { giveOwn, peerAt } from "./testing/flow-rig";
 import { startRig, type Node, type Rig } from "./testing/harness";
 import { readFileSync } from "node:fs";
 import { MpJournal } from "./journal";
 import { KeySigner } from "./signer";
-import { A2A_VERSION, BYE_OWED_MS, DECIDE_MS, HELD_RETRY_MS, OUTBOX_TTL_MS, PAIR_ACCEPT_PATH, PAIR_BYE_PATH, PAIR_PATH, REPAIR_EVERY_MS } from "./constants";
+import { A2A_VERSION, BYE_OWED_MS, HELD_RETRY_MS, OUTBOX_TTL_MS, OWN_TTL_MS, PAIR_ACCEPT_PATH, PAIR_BYE_PATH, PAIR_PATH, REPAIR_EVERY_MS } from "./constants";
 import { EXTENSIONS_HEADER_VALUE, PeerClient } from "./peer-client";
 import { INVITES_PER_HOUR_PER_LOGIN, MP_PROTOCOL } from "./constants";
 import { signRequest, verifyResponse } from "./signature";
@@ -23,18 +24,22 @@ async function pair(rig: Rig, a: Node, b: Node): Promise<void> {
   const appr = (act: ApprovalAction, s: string) => mintHumanApproval(HUMAN, act, s, rig.clock.now())!;
   const inv = await a.core.invite(appr("invite", b.address), { address: b.address, displayName: b.name });
   assert.equal(inv.delivered, true);
-  const incoming = b.core.trust.byLogin(a.login)!;
+  const incoming = peerAt(b, a)!;
   assert.equal(incoming.state, "invited-in");
   assert.equal(incoming.keyId, a.core.signer.keyId());
   const acc = await b.core.accept(appr("accept", incoming.peerId), incoming.peerId, incoming.keyId!);
   assert.equal(acc.delivered, true);
-  // Another person: the inviting side compares their code before the pair is active there.
-  const out = a.core.trust.byLogin(b.login)!;
+  // The inviting side compares the code before the pair is active there.
+  const out = peerAt(a, b)!;
   assert.equal(out.state, "unconfirmed");
   await a.core.confirmPair(appr("confirm-pair", out.peerId), out.peerId, out.keyId!);
-  assert.equal(a.core.trust.byLogin(b.login)!.state, "active");
-  assert.equal(b.core.trust.byLogin(a.login)!.state, "active");
+  assert.equal(peerAt(a, b)!.state, "active");
+  assert.equal(peerAt(b, a)!.state, "active");
+  await giveOwn(rig, b, a);
 }
+const SID = "dddddddd-4444-4444-8444-444444444444";
+const prompt = (rig: Rig, from: Node, peerId: string, quote: string) =>
+  from.core.enqueueOutbound({ peerId, kind: "own-prompt", quote, attachment: null, returnTo: null, ownSid: SID }, mintHumanApproval(HUMAN, "own-send", peerId, rig.clock.now()));
 
 function raw(port: number, method: string, path: string, headers: Record<string, string>, body = ""): Promise<{ status: number; body: string; headers: Record<string, unknown> }> {
   return new Promise((resolve, reject) => {
@@ -48,90 +53,57 @@ function raw(port: number, method: string, path: string, headers: Record<string,
   });
 }
 
-test("pairing A→B, request delivered, seen and answered state flows back by polling", async () => {
+test("pairing A→B, a prompt delivered, its state flows back by polling; the same message id never creates a second one", async () => {
   const rig = await startRig(["a", "b"]);
   try {
     const { a, b } = rig.nodes;
     await pair(rig, a, b);
     const peerB = a.core.trust.byLogin(b.login)!;
-    const out = a.core.enqueueOutbound({ peerId: peerB.peerId, kind: "ask-person", quote: "Which port does the board use?", attachment: null, returnTo: null });
+    const out = prompt(rig, a, peerB.peerId, "Which port does the board use?");
     await a.core.tick();
-    let o = a.core.store.getOutbound(out.id)!;
-    assert.equal(o.state, "delivered");
+    assert.equal(a.core.store.getOutbound(out.id)!.state, "allowed");
     const inbox = b.core.store.listInbound();
-    assert.equal(inbox.length, 1);
-    assert.equal(inbox[0].quote, "Which port does the board use?");
-    assert.equal(inbox[0].owner, a.login);
-    // Recipient marks seen, then answers (the flow package does this through its routes).
-    b.core.store.updateInbound(inbox[0].id, { seenAt: rig.clock.now() });
+    assert.deepEqual(inbox.map((t) => [t.kind, t.quote, t.owner, t.state]), [["own-prompt", "Which port does the board use?", a.login, "allowed"]]);
+    b.core.store.updateInbound(inbox[0].id, { state: "working", workingAt: rig.clock.now() });
     rig.clock.advance(6_000);
     await a.core.tick();
-    assert.equal(a.core.store.getOutbound(out.id)!.state, "seen");
-    b.core.store.updateInbound(inbox[0].id, { state: "answered", answeredAt: rig.clock.now(), answer: { text: "47823", truncated: false, masked: 0 } });
-    rig.clock.advance(10_000);
+    assert.equal(a.core.store.getOutbound(out.id)!.state, "working");
+    b.core.store.updateInbound(inbox[0].id, { state: "failed", reason: "agent-unavailable" });
+    rig.clock.advance(61_000);
     await a.core.tick();
-    o = a.core.store.getOutbound(out.id)!;
-    assert.equal(o.state, "answered");
-    assert.equal(o.answer?.text, "47823");
-    assert.equal(o.delivery, "card-only");
-    // A retry with the same messageId never creates a second request.
+    const o = a.core.store.getOutbound(out.id)!;
+    assert.deepEqual([o.state, o.failReason], ["failed", "agent-unavailable"]);
     await a.core.client.send(b.address, peerB.key!, { message: { messageId: o.messageId, role: "ROLE_USER", parts: [{ text: "x" }], extensions: [], metadata: {} } });
     assert.equal(b.core.store.listInbound().length, 1);
   } finally { await rig.close(); }
 });
 
-test("decision window: open at 23 h 59 min, 24 h without a decision → REJECTED expired at B and Expired at A", async () => {
-  const rig = await startRig(["a", "b"]);
-  try {
-    const { a, b } = rig.nodes;
-    await pair(rig, a, b);
-    assert.equal(DECIDE_MS, 24 * 60 * 60 * 1000);
-    const out = a.core.enqueueOutbound({ peerId: a.core.trust.byLogin(b.login)!.peerId, kind: "ask-agent", quote: "Run the tests?", attachment: null, returnTo: null });
-    await a.core.tick();
-    const decideBy = b.core.store.listInbound()[0].decideBy;
-    assert.equal(decideBy, rig.clock.now() + DECIDE_MS);
-    // The sender keeps the deadline B sent, not a constant of its own.
-    assert.equal(a.core.store.getOutbound(out.id)!.remoteDecideBy, decideBy);
-    rig.clock.advance(DECIDE_MS - 60_000);
-    await b.core.tick();
-    assert.equal(b.core.store.listInbound()[0].state, "received", "still open at 23 h 59 min");
-    await a.core.tick();
-    assert.equal(a.core.store.getOutbound(out.id)!.state, "delivered");
-    rig.clock.advance(61_000);
-    await b.core.tick();
-    assert.equal(b.core.store.listInbound()[0].state, "expired");
-    rig.clock.advance(61_000);
-    await a.core.tick();
-    assert.equal(a.core.store.getOutbound(out.id)!.state, "expired");
-  } finally { await rig.close(); }
-});
-
-test("sender queue: recipient off → Waiting for his Mac → delivered after it comes back; 24 h → Expired", async () => {
+test("sender queue: recipient off → Waiting for his Mac → delivered after it comes back; 10 min → failed (unreachable)", async () => {
   const rig = await startRig(["a", "b"]);
   try {
     const { a, b } = rig.nodes;
     await pair(rig, a, b);
     await b.core.acceptFrame({ t: "multiplayer.state", v: 1, n: 2, enabled: false, selfAddress: b.address, displayName: "B" });
     const peerId = a.core.trust.byLogin(b.login)!.peerId;
-    const t1 = a.core.enqueueOutbound({ peerId, kind: "ask-person", quote: "One", attachment: null, returnTo: null });
+    const t1 = prompt(rig, a, peerId, "One");
     await a.core.tick();
     assert.equal(a.core.store.getOutbound(t1.id)!.state, "waiting-for-peer");
     const d1 = a.core.store.getOutbound(t1.id)!.nextAttemptAt - rig.clock.now();
     assert.ok(d1 >= 4000 && d1 <= 6000, `first retry ~5 s, got ${d1}`);
-    await b.core.acceptFrame({ t: "multiplayer.state", v: 1, n: 3, enabled: true, selfAddress: b.address, displayName: "B" });
+    await b.core.acceptFrame({ t: "multiplayer.state", v: 1, n: 3, enabled: true, selfAddress: b.address, displayName: "B", selfLogin: b.login });
     rig.clock.advance(10_000);
     await a.core.tick();
-    assert.equal(a.core.store.getOutbound(t1.id)!.state, "delivered");
+    assert.equal(a.core.store.getOutbound(t1.id)!.state, "allowed");
     await b.core.acceptFrame({ t: "multiplayer.state", v: 1, n: 4, enabled: false, selfAddress: b.address, displayName: "B" });
-    const t2 = a.core.enqueueOutbound({ peerId, kind: "ask-person", quote: "Two", attachment: null, returnTo: null });
+    const t2 = prompt(rig, a, peerId, "Two");
     await a.core.tick();
-    rig.clock.advance(OUTBOX_TTL_MS + 1000);
+    rig.clock.advance(OWN_TTL_MS + 1000);
     await a.core.tick();
-    assert.equal(a.core.store.getOutbound(t2.id)!.state, "expired");
+    assert.deepEqual([a.core.store.getOutbound(t2.id)!.state, a.core.store.getOutbound(t2.id)!.failReason], ["failed", "unreachable"]);
   } finally { await rig.close(); }
 });
 
-test("B no longer knows A (a signed not-paired, as an empty 403 from an older B): the request waits (held, not-paired, repair), goes once B knows A again, and ends only after 24 h", async () => {
+test("B no longer knows A (a signed not-paired, as an empty 403 from an older B): the request waits (held, not-paired, repair), goes once B knows A again, and ends after 10 min", async () => {
   const rig = await startRig(["a", "b"]);
   try {
     const { a, b } = rig.nodes;
@@ -140,8 +112,8 @@ test("B no longer knows A (a signed not-paired, as an empty 403 from an older B)
     // B's entrance sees another login with A's key: the same answer as for a pair B does not know (403, empty body).
     const serve = rig.serve("a", "b");
     serve.login = "someone-else@example.test";
-    const t1 = a.core.enqueueOutbound({ peerId, kind: "ask-person", quote: "Still there?", attachment: null, returnTo: null });
-    const t2 = a.core.enqueueOutbound({ peerId, kind: "ask-person", quote: "And this one?", attachment: null, returnTo: null });
+    const t1 = prompt(rig, a, peerId, "Still there?");
+    const t2 = prompt(rig, a, peerId, "And this one?");
     await a.core.tick();
     for (const id of [t1.id, t2.id]) {
       const t = a.core.store.getOutbound(id)!;
@@ -159,20 +131,16 @@ test("B no longer knows A (a signed not-paired, as an empty 403 from an older B)
     rig.clock.advance(HELD_RETRY_MS);
     await a.core.tick();
     const d1 = a.core.store.getOutbound(t1.id)!;
-    assert.deepEqual([d1.state, d1.heldReason, d1.lastTry ?? null], ["delivered", null, null]);
+    assert.deepEqual([d1.state, d1.heldReason, d1.lastTry ?? null], ["allowed", null, null]);
     assert.deepEqual(b.core.store.listInbound().map((t) => t.quote).sort(), ["And this one?", "Still there?"]);
-    // A third request while B does not know A: it waits up to OUTBOX_TTL_MS, then ends as expired (never not-paired).
+    // A third request while B does not know A: it waits up to 10 minutes, then says it never got there.
     serve.login = "someone-else@example.test";
-    const t3 = a.core.enqueueOutbound({ peerId, kind: "ask-person", quote: "Tomorrow?", attachment: null, returnTo: null });
+    const t3 = prompt(rig, a, peerId, "Later?");
     await a.core.tick();
-    for (let i = 0; i < 23; i++) { rig.clock.advance(60 * 60_000); await a.core.tick(); }
-    rig.clock.advance(59 * 60_000 - 1000);
+    assert.deepEqual([a.core.store.getOutbound(t3.id)!.state, a.core.store.getOutbound(t3.id)!.heldReason], ["held", "not-paired"]);
+    rig.clock.advance(OWN_TTL_MS + 1000);
     await a.core.tick();
-    assert.deepEqual([a.core.store.getOutbound(t3.id)!.state, a.core.store.getOutbound(t3.id)!.heldReason], ["held", "not-paired"], "still waiting just before 24 h");
-    // The next held try after 24 h ends it.
-    rig.clock.advance(HELD_RETRY_MS + 60_000);
-    await a.core.tick();
-    assert.deepEqual([a.core.store.getOutbound(t3.id)!.state, a.core.store.getOutbound(t3.id)!.failReason], ["expired", null]);
+    assert.deepEqual([a.core.store.getOutbound(t3.id)!.state, a.core.store.getOutbound(t3.id)!.failReason], ["failed", "unreachable"]);
   } finally { await rig.close(); }
 });
 
@@ -189,7 +157,7 @@ test("B set up again (a new key, A unknown there): its signed not-paired does no
     b.core.trust.remove(mintHumanApproval(HUMAN, "remove", atB.peerId, rig.clock.now())!, atB.peerId);
     const fresh = KeySigner.generate();
     (b.core.gate as unknown as { d: { signer: KeySigner } }).d.signer = fresh;
-    const t = a.core.enqueueOutbound({ peerId: atA.peerId, kind: "ask-person", quote: "Still you?", attachment: null, returnTo: null });
+    const t = prompt(rig, a, atA.peerId, "Still you?");
     await a.core.tick();
     const o = a.core.store.getOutbound(t.id)!;
     assert.deepEqual([o.state, o.heldReason, o.lastTry?.why], ["held", "not-paired", "repair"]);
@@ -213,33 +181,29 @@ test("a pair being made again here (invite out) holds the request instead of fai
     const peer = a.core.trust.byLogin(b.login)!;
     // The pair being made again here (an invite out): the request waits for it.
     (a.core.trust as unknown as { peers: { peerId: string; state: string }[] }).peers.find((p) => p.peerId === peer.peerId)!.state = "invited-out";
-    const t1 = a.core.enqueueOutbound({ peerId: peer.peerId, kind: "ask-person", quote: "Reconnecting?", attachment: null, returnTo: null });
+    const t1 = prompt(rig, a, peer.peerId, "Reconnecting?");
     await a.core.tick();
     assert.deepEqual([a.core.store.getOutbound(t1.id)!.state, a.core.store.getOutbound(t1.id)!.heldReason], ["held", "not-paired"]);
     assert.equal(b.core.store.listInbound().length, 0, "nothing goes to a pair being made");
   } finally { await rig.close(); }
 });
 
-test("manual switch acceptRequests=false → held (not-accepting); paused pair → held (paused)", async () => {
+test("the switch for new Macs (acceptRequests) does not stop prompts of a paired one; a paused pair holds them", async () => {
   const rig = await startRig(["a", "b"]);
   try {
     const { a, b } = rig.nodes;
     await pair(rig, a, b);
     b.core.store.setConfig({ acceptRequests: false });
     const peerId = a.core.trust.byLogin(b.login)!.peerId;
-    const t = a.core.enqueueOutbound({ peerId, kind: "ask-person", quote: "Hi", attachment: null, returnTo: null });
+    const t1 = prompt(rig, a, peerId, "Hi");
     await a.core.tick();
-    let o = a.core.store.getOutbound(t.id)!;
-    assert.equal(o.state, "held");
-    assert.equal(o.heldReason, "not-accepting");
-    assert.equal(b.core.store.listInbound().length, 0);
-    b.core.store.setConfig({ acceptRequests: true });
+    assert.equal(a.core.store.getOutbound(t1.id)!.state, "allowed");
     const ab = b.core.trust.byLogin(a.login)!;
     b.core.trust.setState(mintHumanApproval(HUMAN, "pause", ab.peerId, rig.clock.now())!, ab.peerId, "paused");
-    rig.clock.advance(5 * 60_000 + 1);
+    const t2 = prompt(rig, a, peerId, "Again");
     await a.core.tick();
-    o = a.core.store.getOutbound(t.id)!;
-    assert.equal(o.heldReason, "paused");
+    assert.deepEqual([a.core.store.getOutbound(t2.id)!.state, a.core.store.getOutbound(t2.id)!.heldReason], ["held", "paused"]);
+    assert.equal(b.core.store.listInbound().length, 1);
   } finally { await rig.close(); }
 });
 
@@ -254,7 +218,7 @@ test("key change at A: B answers 403 key-changed, the new key waits for B's huma
     (a.core.gate as unknown as { d: { signer: unknown } }).d.signer = fresh;
     (a.core as unknown as { signer: unknown }).signer = fresh;
     const peerId = a.core.trust.byLogin(b.login)!.peerId;
-    const t = a.core.enqueueOutbound({ peerId, kind: "ask-person", quote: "Still me", attachment: null, returnTo: null });
+    const t = prompt(rig, a, peerId, "Still me");
     await a.core.tick();
     await new Promise((r) => setTimeout(r, 50));
     const o = a.core.store.getOutbound(t.id)!;
@@ -267,9 +231,11 @@ test("key change at A: B answers 403 key-changed, the new key waits for B's huma
     // A local process cannot confirm: without HumanApproval the store refuses.
     assert.throws(() => b.core.trust.confirmKey(null as never, atB.peerId, fresh.keyId()));
     b.core.trust.confirmKey(mintHumanApproval(HUMAN, "confirm-key", atB.peerId, rig.clock.now())!, atB.peerId, fresh.keyId());
+    // The new key starts without the role: the person at B lets it send prompts again.
+    await giveOwn(rig, b, a);
     rig.clock.advance(5 * 60_000 + 1);
     await a.core.tick();
-    assert.equal(a.core.store.getOutbound(t.id)!.state, "delivered");
+    assert.equal(a.core.store.getOutbound(t.id)!.state, "allowed");
   } finally { await rig.close(); }
 });
 
@@ -289,16 +255,13 @@ test("forged key offer (local process with A's login header, own key): the pinne
     assert.equal(atB.state, "key-changed");
     assert.equal(atB.candidateKeyId, forger.keyId());
     assert.equal(atB.keyId, a.core.signer.keyId(), "pinned key unchanged");
-    // The real A still signs with the pinned key: B drops the candidate and the request goes through.
+    // The real A still signs with the pinned key: B drops the candidate and the pair is active again.
     const peerId = a.core.trust.byLogin(b.login)!.peerId;
-    const t = a.core.enqueueOutbound({ peerId, kind: "ask-person", quote: "Still the real me", attachment: null, returnTo: null });
-    await a.core.tick();
+    await a.core.client.list(b.address, a.core.trust.byId(peerId)!.key!);
     await new Promise((r) => setTimeout(r, 50));
-    assert.equal(a.core.store.getOutbound(t.id)!.state, "delivered");
     const after = b.core.trust.byLogin(a.login)!;
     assert.equal(after.state, "active");
     assert.equal(after.candidateKeyId ?? null, null);
-    assert.equal(b.core.store.listInbound().length, 1);
     // Repeated offers share the first-contact budget, so a flood cannot keep the pair in key-changed.
     for (let i = 1; i < INVITES_PER_HOUR_PER_LOGIN; i++) await offer();
     const over = await offer();
@@ -326,14 +289,14 @@ test("answer from B with a key A did not pin is not accepted (unsigned / foreign
     const { a, b } = rig.nodes;
     await pair(rig, a, b);
     rig.serve("a", "b").mutateResponse = (status, headers, body) => { const h = { ...headers }; delete h["signature"]; return { status, headers: h, body }; };
-    const t = a.core.enqueueOutbound({ peerId: a.core.trust.byLogin(b.login)!.peerId, kind: "ask-person", quote: "Q", attachment: null, returnTo: null });
+    const t = prompt(rig, a, a.core.trust.byLogin(b.login)!.peerId, "Q");
     await a.core.tick();
     assert.equal(a.core.store.getOutbound(t.id)!.state, "waiting-for-peer");
     rig.serve("a", "b").mutateResponse = null;
     rig.clock.advance(10_000);
     await a.core.tick();
     // The first attempt reached B already; the retry reuses the messageId, so still one request.
-    assert.equal(a.core.store.getOutbound(t.id)!.state, "delivered");
+    assert.equal(a.core.store.getOutbound(t.id)!.state, "allowed");
     assert.equal(b.core.store.listInbound().length, 1);
   } finally { await rig.close(); }
 });
@@ -343,7 +306,7 @@ test("network refusals: replay 401, other authority 401, no pair 403 with empty 
   try {
     const { a, b, c } = rig.nodes;
     await pair(rig, a, b);
-    const t = a.core.enqueueOutbound({ peerId: a.core.trust.byLogin(b.login)!.peerId, kind: "ask-person", quote: "Once", attachment: null, returnTo: null });
+    const t = prompt(rig, a, a.core.trust.byLogin(b.login)!.peerId, "Once");
     await a.core.tick();
     const last = rig.serve("a", "b").last!;
     const replay = await raw(rig.serve("a", "b").port, last.method, last.path, Object.fromEntries(Object.entries(last.headers).filter(([k]) => k !== "content-length" && k !== "connection")) as Record<string, string>, last.body.toString("utf8"));
@@ -357,7 +320,8 @@ test("network refusals: replay 401, other authority 401, no pair 403 with empty 
       a2aVersion: A2A_VERSION, extensions: EXTENSIONS_HEADER_VALUE }, { now: rig.clock.now(), nonce: "n".repeat(22) });
     const wrong = await raw(rig.serve("a", "b").port, "POST", "/a2a/v1/message:send", { host: "b.example.ts.net:8443", "content-type": "application/a2a+json", ...sigC }, "{}");
     assert.equal(wrong.status, 401);
-    // C is not paired with B.
+    // C (of another account) is not paired with B.
+    rig.serve("c", "b").login = "c@example.test";
     const sigNo = await signRequest(c.core.signer, { method: "GET", authority: "b.example.ts.net:8443", path: "/a2a/v1/tasks", query: "?", body: Buffer.alloc(0),
       a2aVersion: A2A_VERSION, extensions: EXTENSIONS_HEADER_VALUE }, { now: rig.clock.now(), nonce: "m".repeat(22) });
     const nopair = await raw(rig.serve("c", "b").port, "GET", "/a2a/v1/tasks", { host: "b.example.ts.net:8443", ...sigNo });
@@ -427,12 +391,12 @@ test("repair (1): B lost its record of A without a Remove; A's message waits, A 
     const { a, b } = rig.nodes;
     await pair(rig, a, b);
     const peerId = a.core.trust.byLogin(b.login)!.peerId;
-    const older = a.core.enqueueOutbound({ peerId, kind: "ask-person", quote: "Before the trouble", attachment: null, returnTo: null });
+    const older = prompt(rig, a, peerId, "Before the trouble");
     await a.core.tick();
-    assert.equal(a.core.store.getOutbound(older.id)!.state, "delivered");
+    assert.equal(a.core.store.getOutbound(older.id)!.state, "allowed");
     vanish(b, a);
     const seen = countPaths(rig, "a", "b");
-    const t = a.core.enqueueOutbound({ peerId, kind: "ask-person", quote: "Are we still paired?", attachment: null, returnTo: null });
+    const t = prompt(rig, a, peerId, "Are we still paired?");
     await a.core.tick();
     const held = a.core.store.getOutbound(t.id)!;
     assert.deepEqual([held.state, held.heldReason, held.lastTry?.why], ["held", "not-paired", "repair"]);
@@ -447,11 +411,13 @@ test("repair (1): B lost its record of A without a Remove; A's message waits, A 
     // B's one click.
     const acc = await b.core.accept(appr(rig, "accept", atB.peerId), atB.peerId, atB.keyId!);
     assert.equal(acc.delivered, true);
+    // A new record at B starts without the role: its person lets A send prompts again.
+    await giveOwn(rig, b, a);
     const after = a.core.trust.byId(peerId)!;
     assert.deepEqual([after.peerId, after.state, after.keyId, after.repairInviteId ?? null, after.untrusted ?? null], [peerId, "active", b.core.signer.keyId(), null, null]);
     assert.equal(viewOf(a, b).repair, null);
     await a.core.tick();
-    assert.equal(a.core.store.getOutbound(t.id)!.state, "delivered", "the waiting message goes once B knows A again");
+    assert.equal(a.core.store.getOutbound(t.id)!.state, "allowed", "the waiting message goes once B knows A again");
     assert.ok(b.core.store.listInbound().some((x) => x.quote === "Are we still paired?"));
     assert.deepEqual(a.core.store.listOutbound().filter((x) => x.peerId === peerId).map((x) => x.quote).sort(), ["Are we still paired?", "Before the trouble"], "the conversation stays with the pair");
   } finally { await rig.close(); }
@@ -473,11 +439,12 @@ test("repair (2): B removes A; A gets the signed notice and shows gone; no autom
     assert.deepEqual([viewOf(a, b).gone, viewOf(a, b).state, viewOf(a, b).canReconnect], [true, "active", true]);
     // A's message waits and nothing is sent (not even a repair).
     const seen = countPaths(rig, "a", "b");
-    const t = a.core.enqueueOutbound({ peerId, kind: "ask-person", quote: "Hello?", attachment: null, returnTo: null });
-    await a.core.tick();
-    rig.clock.advance(REPAIR_EVERY_MS + HELD_RETRY_MS);
+    const t = prompt(rig, a, peerId, "Hello?");
     await a.core.tick();
     assert.deepEqual([a.core.store.getOutbound(t.id)!.state, a.core.store.getOutbound(t.id)!.heldReason], ["held", "not-paired"]);
+    rig.clock.advance(REPAIR_EVERY_MS + HELD_RETRY_MS);
+    await a.core.tick();
+    assert.deepEqual([a.core.store.getOutbound(t.id)!.state, a.core.store.getOutbound(t.id)!.failReason], ["failed", "unreachable"]);
     assert.equal(seen.size, 0, "nothing goes to a Mac that said goodbye");
     // Without `gone` (e.g. a Mac that never got the notice) the automatic repair is refused with `removed` and A shows gone.
     (a.core.trust.byId(peerId) as { gone?: unknown }).gone = undefined;
@@ -496,8 +463,10 @@ test("repair (2): B removes A; A gets the signed notice and shows gone; no autom
     await b.core.accept(appr(rig, "accept", card.peerId), card.peerId, card.keyId!);
     assert.equal(b.core.trust.removedFor(a.login, a.core.signer.keyId()), false, "accepting that key again clears the removal record");
     assert.deepEqual([a.core.trust.byId(peerId)!.state, viewOf(a, b).repair], ["active", null]);
+    await giveOwn(rig, b, a);
+    const t2 = prompt(rig, a, peerId, "Hello again");
     await a.core.tick();
-    assert.equal(a.core.store.getOutbound(t.id)!.state, "delivered");
+    assert.equal(a.core.store.getOutbound(t2.id)!.state, "allowed");
   } finally { await rig.close(); }
 });
 
@@ -511,7 +480,7 @@ test("repair (2b): B removes A (A shows gone), then B's person invites A again: 
     await b.core.removePair(appr(rig, "remove", atB.peerId), atB.peerId);
     await b.core.byes;
     assert.equal(viewOf(a, b).gone, true);
-    const t = a.core.enqueueOutbound({ peerId, kind: "ask-person", quote: "Still there?", attachment: null, returnTo: null });
+    const t = prompt(rig, a, peerId, "Still there?");
     await a.core.tick();
     assert.deepEqual([a.core.store.getOutbound(t.id)!.state, a.core.store.getOutbound(t.id)!.heldReason], ["held", "not-paired"]);
     // B's person invites A again (same Mac, same key at A).
@@ -525,9 +494,10 @@ test("repair (2b): B removes A (A shows gone), then B's person invites A again: 
     const out = b.core.trust.byLogin(a.login)!;
     assert.deepEqual([out.state, out.keyId], ["unconfirmed", a.core.signer.keyId()], "B's person compares the code, as on a first pairing");
     await b.core.confirmPair(appr(rig, "confirm-pair", out.peerId), out.peerId, out.keyId!);
+    await giveOwn(rig, b, a);
     rig.clock.advance(HELD_RETRY_MS);
     await a.core.tick();
-    assert.equal(a.core.store.getOutbound(t.id)!.state, "delivered");
+    assert.equal(a.core.store.getOutbound(t.id)!.state, "allowed");
     // An automatic repair (the header) of a pair marked gone is still not taken this way.
     const atA = a.core.trust.byId(peerId)!;
     a.core.trust.markGone(peerId);
@@ -556,7 +526,7 @@ test("repair (2c): from a pair that said protocol 2 or higher, a bare empty 403 
       for (const k of ["signature", "signature-input", "content-digest"]) delete h[k];
       return { status: 403, headers: { ...h, "content-length": "0" }, body: Buffer.alloc(0) };
     };
-    const t = a.core.enqueueOutbound({ peerId, kind: "ask-person", quote: "Hello?", attachment: null, returnTo: null });
+    const t = prompt(rig, a, peerId, "Hello?");
     await a.core.tick();
     const held = a.core.store.getOutbound(t.id)!;
     assert.deepEqual([held.state, held.heldReason], ["held", "not-paired"]);
@@ -596,24 +566,24 @@ test("repair (4): the other Mac does not answer during Remove: the route returns
     await pair(rig, a, c);
     rig.serve("a", "b").offline = true;
     rig.serve("a", "c").offline = true;
-    const pb = a.core.trust.byLogin(b.login)!.peerId, pc = a.core.trust.byLogin(c.login)!.peerId;
+    const pb = peerAt(a, b)!.peerId, pc = peerAt(a, c)!.peerId;
     const t0 = Date.now();
     await a.core.removePair(appr(rig, "remove", pb), pb);
     await a.core.removePair(appr(rig, "remove", pc), pc);
     assert.ok(Date.now() - t0 < 1_000, `Remove returned after ${Date.now() - t0} ms`);
     await a.core.byes;
-    const owed = () => a.core.trust.removals().map((r) => [r.login, r.byeOwedUntil ?? null]);
-    assert.deepEqual(owed(), [[b.login, rig.clock.now() + BYE_OWED_MS], [c.login, rig.clock.now() + BYE_OWED_MS]]);
+    const owed = () => a.core.trust.removals().map((r) => [r.keyId, r.byeOwedUntil ?? null]);
+    assert.deepEqual(owed(), [[b.core.signer.keyId(), rig.clock.now() + BYE_OWED_MS], [c.core.signer.keyId(), rig.clock.now() + BYE_OWED_MS]]);
     // B is back: the tick delivers its notice. C stays closed (its proxy answers 502 at once).
     rig.serve("a", "b").offline = false;
     rig.serve("a", "c").offline = false;
     await c.core.acceptFrame({ t: "multiplayer.state", v: 1, n: 2, enabled: false, selfAddress: c.address, displayName: "C" });
     await a.core.tick();
-    assert.equal(b.core.trust.byLogin(a.login)!.gone?.by, "peer", "B learned it from the retry");
-    assert.deepEqual(owed(), [[b.login, null], [c.login, rig.clock.now() + BYE_OWED_MS]]);
+    assert.equal(peerAt(b, a)!.gone?.by, "peer", "B learned it from the retry");
+    assert.deepEqual(owed(), [[b.core.signer.keyId(), null], [c.core.signer.keyId(), rig.clock.now() + BYE_OWED_MS]]);
     rig.clock.advance(BYE_OWED_MS + 1);
     await a.core.tick();
-    assert.deepEqual(owed(), [[b.login, null], [c.login, null]], "dropped after 24 h");
+    assert.deepEqual(owed(), [[b.core.signer.keyId(), null], [c.core.signer.keyId(), null]], "dropped after 24 h");
     await a.core.journal.flush();
     const journal = readFileSync(MpJournal.fileFor(a.core.journal.dir, rig.clock.now()), "utf8");
     assert.ok(journal.includes('"verdict":"dropped"') && journal.includes('"ev":"peer.bye-sent"'), "the journal says it was dropped (a class, no content)");
@@ -627,7 +597,7 @@ test("repair (5): an answer to a repair exchange signed by another key is refuse
     await pair(rig, a, b);
     const peerId = a.core.trust.byLogin(b.login)!.peerId;
     vanish(b, a);
-    a.core.enqueueOutbound({ peerId, kind: "ask-person", quote: "Q", attachment: null, returnTo: null });
+    prompt(rig, a, peerId, "Q");
     await a.core.tick();
     const open = a.core.trust.byId(peerId)!;
     assert.ok(open.repairInviteId);
@@ -658,16 +628,17 @@ test("repair (6): A accepted B's invite but its accept was lost (B still waits a
     await b.core.acceptFrame({ t: "multiplayer.state", v: 1, n: 3, enabled: true, selfAddress: b.address, displayName: "B", selfLogin: b.login });
     assert.equal(b.core.trust.list()[0].state, "invited-out");
     const seen = countPaths(rig, "a", "b");
-    const t = a.core.enqueueOutbound({ peerId: inc.peerId, kind: "ask-person", quote: "Did you get my yes?", attachment: null, returnTo: null });
+    const t = prompt(rig, a, inc.peerId, "Did you get my yes?");
     await a.core.tick();
     assert.equal(seen.get(PAIR_ACCEPT_PATH), 1, "the accept went again");
     assert.equal(seen.get(PAIR_PATH) ?? 0, 0, "no new invite from the side that accepted");
     const atB = b.core.trust.byLogin(a.login)!;
     assert.deepEqual([atB.state, atB.keyId], ["unconfirmed", a.core.signer.keyId()], "B completed: its person compares the code, as on the first pairing");
     await b.core.confirmPair(appr(rig, "confirm-pair", atB.peerId), atB.peerId, atB.keyId!);
+    await giveOwn(rig, b, a);
     rig.clock.advance(HELD_RETRY_MS);
     await a.core.tick();
-    assert.equal(a.core.store.getOutbound(t.id)!.state, "delivered");
+    assert.equal(a.core.store.getOutbound(t.id)!.state, "allowed");
   } finally { await rig.close(); }
 });
 
@@ -690,7 +661,7 @@ test("repair (7): Reconnect of a pair read without its seal leaves it untrusted 
     await b.core.accept(appr(rig, "accept", card.peerId), card.peerId, card.keyId!);
     assert.deepEqual([a.core.trust.byId(peerId)!.untrusted, a.core.trust.byId(peerId)!.repairInviteId ?? null], [true, null]);
     // Nothing goes to it until the person here compares the code.
-    const t = a.core.enqueueOutbound({ peerId, kind: "ask-person", quote: "Q", attachment: null, returnTo: null });
+    const t = prompt(rig, a, peerId, "Q");
     await a.core.tick();
     assert.deepEqual([a.core.store.getOutbound(t.id)!.state, a.core.store.getOutbound(t.id)!.heldReason], ["held", "not-confirmed"]);
   } finally { await rig.close(); }
@@ -704,21 +675,24 @@ test("repair (8): at most one automatic repair per pair an hour (and six a day)"
     const peerId = a.core.trust.byLogin(b.login)!.peerId;
     vanish(b, a);
     const seen = countPaths(rig, "a", "b");
-    a.core.enqueueOutbound({ peerId, kind: "ask-person", quote: "Q", attachment: null, returnTo: null });
+    const ask = () => prompt(rig, a, peerId, "Q");
+    ask();
     await a.core.tick();
     assert.equal(seen.get(PAIR_PATH), 1);
     // B declines the card; the message is still held and tried every few minutes.
     const card = b.core.trust.byLogin(a.login)!;
     b.core.trust.remove(mintHumanApproval(HUMAN, "decline", card.peerId, rig.clock.now())!, card.peerId);
-    for (let i = 0; i < 3; i++) { rig.clock.advance(HELD_RETRY_MS); await a.core.tick(); }
+    for (let i = 0; i < 3; i++) { rig.clock.advance(HELD_RETRY_MS); ask(); await a.core.tick(); }
     assert.equal(seen.get(PAIR_PATH), 1, "not again within the hour");
     rig.clock.advance(REPAIR_EVERY_MS);
+    ask();
     await a.core.tick();
     assert.equal(seen.get(PAIR_PATH), 2, "again after an hour");
     for (let i = 0; i < 10; i++) {
       const c = b.core.trust.byLogin(a.login);
       if (c) b.core.trust.remove(mintHumanApproval(HUMAN, "decline", c.peerId, rig.clock.now())!, c.peerId);
       rig.clock.advance(REPAIR_EVERY_MS);
+      ask();
       await a.core.tick();
     }
     assert.equal(seen.get(PAIR_PATH), 6, "six a day at most");

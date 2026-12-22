@@ -168,8 +168,7 @@ struct AppAskCardView: View {
         }
         Color.clear.frame(height: C.gap)
         HStack(spacing: 12) {
-          // Trzy przyciski karty aplikacji zajmują cały rząd: bez cichego zdania o czekających (nie zmieściłoby się).
-          if let w = face.waiting, face.second == nil {
+          if let w = face.waiting {
             Text(verbatim: w).font(R2UI.text(12)).foregroundStyle(WidgetUI.dim).lineLimit(1)
           }
           Spacer(minLength: 0)
@@ -179,13 +178,6 @@ struct AppAskCardView: View {
           .buttonStyle(.plain)
           .focusable(false)
           .accessibilityLabel(face.notNow)
-          if let second = face.second {
-            Button(second) { tap(.second) }
-              .moButton(.secondary, size: .small, arrow: false)
-              .focusable(false)
-              .opacity(face.armed ? 1 : 0.45)
-              .accessibilityLabel(second)
-          }
           Button(face.button) { tap(.button) }
             .moButton(.primary, size: .small, arrow: false)
             .focusable(false)

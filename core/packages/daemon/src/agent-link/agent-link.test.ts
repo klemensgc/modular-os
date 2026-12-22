@@ -1,4 +1,4 @@
-/** `dockd agent-link`: polecenie `modularos` w `~/.local/bin` i notka dla Claude. Wszystko w piaskownicy
+/** `dockd agent-link`: polecenie `modularos-app` w `~/.local/bin` i notka dla Claude. Wszystko w piaskownicy
  *  (`mkdtemp`): HOME, katalog Claude i `<dir>` usługi (poza HOME, więc drzewo HOME porównujemy bajt w bajt).
  *  Skrypt uruchamiamy wyłącznie z atrapą pakietu; w kopii do uruchomienia systemowe `/Applications/moduleONE.app`
  *  jest podmienione na katalog piaskownicy, więc test nigdy nie dosięga aplikacji zainstalowanej na tym Macu. */
@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { agentLinkMain, type AgentLinkIo } from "./cli";
 import type { LinkDeps } from "./link";
-import { NOTE_PREVIOUS, NOTE_TEXT, NOTE_TEXT_V1, commandText, isKnownNote, isOwnCommand, isOwnNote } from "./texts";
+import { NOTE_PREVIOUS, NOTE_TEXT, NOTE_TEXT_V1, NOTE_TEXT_V2, commandText, isKnownNote, isOwnCommand, isOwnNote } from "./texts";
 
 // ── Piaskownica ───────────────────────────────────────────────────────────────────────────
 
@@ -63,7 +63,8 @@ async function tree(dir: string): Promise<Record<string, string>> {
   return out;
 }
 
-const cmdPath = (b: Box) => join(b.home, ".local", "bin", "modularos");
+const cmdPath = (b: Box) => join(b.home, ".local", "bin", "modularos-app");
+const oldCmdPath = (b: Box) => join(b.home, ".local", "bin", "modularos");
 const notePath = (b: Box, claude = b.claude) => join(claude, "skills", "modularos", "SKILL.md");
 
 // ── Notka ─────────────────────────────────────────────────────────────────────────────────
@@ -79,7 +80,7 @@ function noteProblems(text: string): string[] {
   };
   const out: string[] = [];
   if (/allowed-tools/i.test(text)) out.push("allowed-tools");
-  if (/modularos\s+(set|do|show)\b/i.test(text) || /`(set|do|show)\b/.test(text)) out.push("subcommand");
+  if (/modularos-app\s+(set|do|show)\b/i.test(text) || /`(set|do|show)\b/.test(text)) out.push("subcommand");
   const words = (s: string) => new RegExp(`(^|[^A-Za-z0-9])${s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^A-Za-z0-9])`);
   const labels = new Set<string>();
   for (const o of ops.operations) if (o.label) labels.add(o.label);
@@ -99,10 +100,10 @@ const NOTE_HEAD = [
 test("notka: dokładna treść, jedno polecenie samo, droga zapasowa osobnym poleceniem bez || i &&", () => {
   assert.equal(NOTE_TEXT, [
     ...NOTE_HEAD,
-    "Run `modularos guide` as a single command, alone, and follow what it prints.",
+    "Run `modularos-app guide` as a single command, alone, and follow what it prints.",
     "Do not rely on what you remember about modularOS; it changes between versions.",
-    "Only if the shell answers \"command not found\", run `~/.local/bin/modularos guide` as a new, separate command. Never join commands with `||` or `&&`.",
-    "If that is not found either, modularOS is not installed on this Mac: tell the person and stop.",
+    "Only if the shell answers \"command not found\", run `~/.local/bin/modularos-app guide` as a new, separate command. Never join commands with `||` or `&&`.",
+    "If that is not found either, the modularOS app is not installed on this Mac: tell the person and stop.",
     "",
   ].join("\n"));
   // Żadna linia nie łączy dwóch poleceń (Claude Code sklejał je w `a || b`, które reguła po nazwie odrzuca).
@@ -120,7 +121,8 @@ test("wcześniejsza treść notki: przypięta bajt w bajt i rozpoznawana jako w�
     "If neither works, modularOS is not installed on this Mac: tell the person and stop.",
     "",
   ].join("\n"));
-  assert.deepEqual([...NOTE_PREVIOUS], [NOTE_TEXT_V1]);
+  assert.equal(NOTE_TEXT_V2, NOTE_TEXT.replace(/modularos-app guide/g, "modularos guide").replace("the modularOS app is not", "modularOS is not"));
+  assert.deepEqual([...NOTE_PREVIOUS], [NOTE_TEXT_V1, NOTE_TEXT_V2]);
   for (const t of [NOTE_TEXT, ...NOTE_PREVIOUS]) assert.ok(isKnownNote(Buffer.from(t)) && isOwnNote(Buffer.from(t)));
   assert.ok(!isKnownNote(Buffer.from(`${NOTE_TEXT_V1}My own line.\n`)));
   assert.ok(!isKnownNote(Buffer.from(NOTE_TEXT.slice(0, -1))));
@@ -144,7 +146,7 @@ test("notka bez etykiet aplikacji, bez allowed-tools i bez podpoleceń zmieniaj�
   assert.deepEqual(noteProblems(NOTE_TEXT), []);
   const withRule = NOTE_TEXT.replace("name: modularos\n", "name: modularos\nallowed-tools: Bash(modularos:*)\n");
   assert.ok(noteProblems(withRule).includes("allowed-tools"));
-  assert.ok(noteProblems(NOTE_TEXT.replace("Run `modularos guide`", "Run `modularos set notch.sound=off`")).includes("subcommand"));
+  assert.ok(noteProblems(NOTE_TEXT.replace("Run `modularos-app guide`", "Run `modularos-app set notch.sound=off`")).includes("subcommand"));
   assert.ok(noteProblems(`${NOTE_TEXT}Open Settings… > Notch.\n`).some((p) => p.startsWith("label:")));
 });
 
@@ -311,7 +313,7 @@ test("dowiązane katalogi wyżej w łańcuchu (~/.local, ~/.local/bin, skills/):
     assert.ok(isOwnCommand(readFileSync(cmdPath(b))));
     // Dowiązanie zostaje dowiązaniem: pliki leżą w katalogu docelowym.
     if (linked[0] === "skills") assert.ok(existsSync(join(dots, "skills", "modularos", "SKILL.md")));
-    if (linked[0] === "bin") assert.ok(existsSync(join(dots, "bin", "modularos")));
+    if (linked[0] === "bin") assert.ok(existsSync(join(dots, "bin", "modularos-app")));
     const u = await uninstall(b);
     assert.equal(u.json.result, "uninstalled");
     assert.deepEqual({ home: await tree(b.home), dots: await tree(dots) }, before, linked[0]);
@@ -525,6 +527,87 @@ test("refresh: plik podmieniony między podglądem a zapisem zostaje (drugie spr
     assert.equal(readFileSync(cmdPath(b), "utf8"), swapped, `${swap}: bajty podmienionego pliku bez zmian`);
     assert.notEqual(firstCandidate(readFileSync(cmdPath(b), "utf8")), moved);
   }
+});
+
+// ── Polecenie sprzed 3.0 (`modularos`) ───────────────────────────────────────────────────────
+
+const oldText = (app: string) => commandText(app).replace(/modularos-app/g, "modularos");
+const ENGINE = "#!/bin/bash\n# modularos-engine\nexec node cli.mjs\n";
+/** Układ po 2.14: stary skrypt i notka, stan zna obie ścieżki i założone katalogi. */
+async function before30(b: Box, state = true): Promise<void> {
+  await mkdir(dirname(oldCmdPath(b)), { recursive: true });
+  await writeFile(oldCmdPath(b), oldText(b.app), { mode: 0o755 });
+  await mkdir(dirname(notePath(b)), { recursive: true });
+  await writeFile(notePath(b), NOTE_TEXT_V2, { mode: 0o644 });
+  if (!state) return;
+  const sum = (x: string) => createHash("sha256").update(x).digest("hex");
+  await mkdir(b.dock, { recursive: true });
+  await writeFile(join(b.dock, "agent-link-state.json"), JSON.stringify({ schema: 1, files: [
+    { target: "command", path: oldCmdPath(b), sha256: sum(oldText(b.app)), createdDirs: [join(b.home, ".local"), join(b.home, ".local", "bin")] },
+    { target: "note", path: notePath(b), sha256: sum(NOTE_TEXT_V2), createdDirs: [join(b.claude, "skills"), join(b.claude, "skills", "modularos")] }] }));
+}
+
+for (const state of [true, false]) {
+  test(`refresh po 2.14 (stan: ${state}): powstaje modularos-app, stary skrypt i stara notka znikają, Undo czyści wszystko`, async (t) => {
+    const b = await box(t);
+    await before30(b, state);
+    const r = await refresh(b, b.app);
+    assert.equal(r.json.result, "refreshed");
+    assert.equal(await readFile(cmdPath(b), "utf8"), commandText(b.app));
+    assert.equal((await lstat(cmdPath(b))).mode & 0o777, 0o755);
+    assert.ok(!existsSync(oldCmdPath(b)));
+    assert.equal(await readFile(notePath(b), "utf8"), NOTE_TEXT);
+    assert.equal((await refresh(b, b.app)).json.result, "unchanged");
+    assert.equal((await uninstall(b)).json.result, "uninstalled");
+    if (state) assert.deepEqual(await tree(b.home), { ".claude": "dir 755" });
+    else assert.ok(!existsSync(cmdPath(b)) && !existsSync(notePath(b)));
+  });
+}
+
+test("silnik zajął nazwę modularos przed aplikacją: refresh zakłada modularos-app, pliku silnika nie rusza nikt", async (t) => {
+  const b = await box(t);
+  await before30(b);
+  await writeFile(oldCmdPath(b), ENGINE);
+  assert.equal((await refresh(b, b.app)).json.result, "refreshed");
+  assert.equal(await readFile(cmdPath(b), "utf8"), commandText(b.app));
+  assert.equal(await readFile(oldCmdPath(b), "utf8"), ENGINE);
+  const u = await uninstall(b);
+  assert.deepEqual([u.json.result, u.json.warnings], ["uninstalled", []]);
+  assert.equal(await readFile(oldCmdPath(b), "utf8"), ENGINE);
+});
+
+test("odinstalowanie bez wcześniejszego refresh: plik silnika pod starą nazwą zostaje bez ostrzeżenia, stary skrypt znika", async (t) => {
+  const b = await box(t);
+  await before30(b);
+  await writeFile(oldCmdPath(b), ENGINE);
+  assert.deepEqual((await uninstall(b)).json.warnings, []);
+  assert.equal(await readFile(oldCmdPath(b), "utf8"), ENGINE);
+  const c = await box(t);
+  await before30(c);
+  assert.equal((await uninstall(c)).json.result, "uninstalled");
+  assert.deepEqual(await tree(c.home), { ".claude": "dir 755" });
+});
+
+test("stary skrypt zmieniony przez osobę zostaje, a modularos-app i tak powstaje", async (t) => {
+  const b = await box(t);
+  await before30(b);
+  const mine = `${oldText(b.app)}# mine\n`;
+  await writeFile(oldCmdPath(b), mine);
+  assert.equal((await refresh(b, b.app)).json.result, "refreshed");
+  assert.ok(existsSync(cmdPath(b)));
+  assert.equal(await readFile(oldCmdPath(b), "utf8"), mine);
+});
+
+test("Connect po 2.14: podgląd zapowiada zdjęcie starego polecenia, zapis je zdejmuje", async (t) => {
+  const b = await box(t);
+  await before30(b);
+  const p = await install(b, ["--dry-run"]);
+  assert.deepEqual(p.json.files.map((f: any) => [f.path, f.status]), [[cmdPath(b), "new"], [notePath(b), "change"], [oldCmdPath(b), "delete"]]);
+  assert.match(p.json.summary, /Would remove the old command/);
+  assert.equal((await install(b, ["--expect", p.json.expect])).json.result, "installed");
+  assert.ok(!existsSync(oldCmdPath(b)));
+  assert.equal((await uninstall(b)).json.result, "uninstalled");
+  assert.deepEqual(await tree(b.home), { ".claude": "dir 755" });
 });
 
 test("ścieżka z App Translocation nie trafia do skryptu: refresh pomija, install zapisuje bez kandydata", async (t) => {
@@ -748,7 +831,7 @@ test("skrypt bez aplikacji: kod 69 i dokładnie dwa zdania na stderr", async (t)
   const r = await sh(await runnable(b), ["guide"], { HOME: b.home, PATH: "/usr/bin:/bin" });
   assert.equal(r.code, 69);
   assert.equal(r.out, "");
-  assert.deepEqual(r.err.split("\n"), ["modularos: modularOS is not on this Mac.", "next: the person installs modularOS and opens it once.", ""]);
+  assert.deepEqual(r.err.split("\n"), ["modularos-app: modularOS is not on this Mac.", "next: the person installs modularOS and opens it once.", ""]);
 });
 
 test("skrypt z aplikacją poza /Applications działa przez pierwszego kandydata", async (t) => {

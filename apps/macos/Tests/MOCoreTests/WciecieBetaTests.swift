@@ -81,53 +81,32 @@ struct WciecieBetaTests {
     #expect(after.lines.map(\.id) == before && after.drawer.count == 2)
   }
 
-  /// Prawy koniec prawego skrzydła (wejście kontrolera `withPeers`): bez Maków pas jak przedtem (sama sowa albo nic);
-  /// z Makami jedna grupa `[znaki…, sowa]`, sowa raz; głowy osoby nie ma w żadnym stanie (pytania liczy sowa).
-  @Test func prawySkrzydloZnakiMakowISowaBezGlowy() {
+  /// Prawy koniec prawego skrzydła (`withPeers`): bez Maków pas bez zmian; z Makami jedna grupa znaków, a na końcu
+  /// głowa osoby ze stanu silnika. Mało miejsca: znaki idą do `+N`, głowa osoby zostaje.
+  @Test func prawySkrzydloZnakiMakowIGlowa() {
     var base = WidgetViewState.empty
     base.right = [.tab(id: "a", name: "A", hue: .green, dimmed: false)]
     base.rightWing = WidgetBandLayout.width(base.right)
     let mac = MacSignCell(peerId: "p1", label: "1", name: "Studio")
-    let ask = MultiplayerBandAsk(peerId: "p2", metal: "gold", count: 1, questionId: "q1")
-    let owl = MacWingOwl(dot: false, count: 1)
-    // Bez Maków: pas bez zmian, także z pytaniem osoby; z sową tylko sowa.
-    for person: MultiplayerBandAsk? in [nil, ask] {
-      #expect(base.withPeers([], person: person, budget: 400) == base)
-      let s = base.withPeers([], person: person, owl: owl, budget: 400)
-      #expect(s == base.withOwl(owl))
-      guard case let .macs(w)? = s.right.last else { Issue.record("brak sowy"); continue }
-      #expect(w.cells == [.owl(owl)])
-    }
-    // Jeden Mac: jedna komórka znaku; z sową kolejność [znak, sowa]; pytanie osoby niczego nie dokłada.
-    for person: MultiplayerBandAsk? in [nil, ask] {
-      let one = base.withPeers([mac], person: person, budget: 400)
-      #expect(one.right.count == base.right.count + 1 && Array(one.right.prefix(1)) == base.right)
-      guard case let .macs(w1)? = one.right.last else { Issue.record("brak znaku"); continue }
-      #expect(w1.cells == [.mac(mac)] && w1.more == 0)
-      let both = base.withPeers([mac], person: person, owl: owl, budget: 400)
-      #expect(both.right.count == base.right.count + 1)
-      guard case let .macs(w2)? = both.right.last else { Issue.record("brak grupy"); continue }
-      #expect(w2.cells == [.mac(mac), .owl(owl)])
-      #expect(both.rightWing == base.rightWing + WidgetLayout.dotGap + MacWing.cellsWidth(2))
-      #expect(both.rightWing == WidgetBandLayout.width(both.right))
-      // Lewe skrzydło nietknięte.
-      #expect(both.left == base.left && both.leftWing == base.leftWing)
-    }
-  }
-
-  /// Grupa nie przekracza budżetu: nadmiar znaków idzie do `+N`, sowa zostaje zawsze i stoi raz, na końcu grupy.
-  @Test func prawySkrzydloBudzetIPlusN() {
-    let base = WidgetViewState.empty
-    let owl = MacWingOwl(dot: true, count: 0)
-    let macs = (1...7).map { MacSignCell(peerId: "p\($0)", label: "\($0)", name: "Mac \($0)") }
-    for budget: CGFloat in [168, 192, 216] {
-      let s = base.withPeers(macs, owl: owl, budget: budget)
+    let ask = MultiplayerBandAsk(peerId: "p2", metal: "steel", count: 1, questionId: "q1")
+    #expect(base.withPeers([], budget: 400) == base, "nic nie czeka: pas bez zmian")
+    let cases: [([MacSignCell], MultiplayerBandAsk?, [MacWingCell])] = [
+      ([], ask, [.person(ask)]), ([mac], nil, [.mac(mac)]), ([mac], ask, [.mac(mac), .person(ask)]),
+    ]
+    for (macs, person, cells) in cases {
+      let s = base.withPeers(macs, person: person, budget: 400)
+      #expect(s.right.count == base.right.count + 1 && Array(s.right.prefix(1)) == base.right)
       guard case let .macs(w)? = s.right.last else { Issue.record("brak grupy"); continue }
-      #expect(w.width <= budget, "\(budget)")
-      #expect(w.more > 0 && w.cells.count + w.more == macs.count + 1)
-      #expect(w.cells.last == .owl(owl))
-      #expect(w.cells.filter { if case .owl = $0 { return true }; return false }.count == 1)
-      #expect(w.firstHidden != nil)
+      #expect(w.cells == cells && w.more == 0)
+      #expect(s.rightWing == base.rightWing + WidgetLayout.dotGap + MacWing.cellsWidth(cells.count))
+      #expect(s.rightWing == WidgetBandLayout.width(s.right))
+      #expect(s.left == base.left && s.leftWing == base.leftWing)
+    }
+    let many = (1...7).map { MacSignCell(peerId: "p\($0)", label: "\($0)", name: "Mac \($0)") }
+    for budget: CGFloat in [168, 192, 216] {
+      guard case let .macs(w)? = base.withPeers(many, person: ask, budget: budget).right.last else { Issue.record("brak grupy"); return }
+      #expect(w.width <= budget && w.more > 0 && w.cells.count + w.more == many.count + 1)
+      #expect(w.cells.last == .person(ask) && w.firstHidden != nil)
     }
   }
 

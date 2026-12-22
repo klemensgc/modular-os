@@ -78,7 +78,7 @@ struct WciecieWorkflowyAppTests {
     let (c, posts) = controller()
     c.received(snapshot(running: true, end: false, followed: true))
     let before = try #require(c.viewState.followLine("tab:t1"))
-    #expect(before.phases?.count == 2 && before.label == "1/2" && before.sign != nil)
+    #expect(before.phases?.count == 2 && before.label == "1/4" && before.sign != nil)
     // Pierwsze zwolnienie myszy: od razu skok do grupy (jak przed dwuklikiem), bez czekania na czas dwukliku.
     c.followRowClick("tab:t1", clickCount: 1)
     #expect(posts.paths == [WidgetCommands.focusGroupPath])

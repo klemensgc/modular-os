@@ -1,5 +1,5 @@
-/** Zgłoszenie, które lokalny agent wysyła poleceniem `modularos report` po „tak” człowieka w rozmowie, i zdarzenia
- *  o przebiegu konfiguracji (`agent_op_finished`, `guide_step_marked`).
+/** Zgłoszenie, które lokalny agent wysyła poleceniem `modularos-app report` po „tak” człowieka w rozmowie, i zdarzenia
+ *  o przebiegu konfiguracji (`agent_op_finished`).
  *
  *  Limit zgłoszeń agentów (`AGENT_REPORTS_PER_HOUR`, `AGENT_REPORTS_PER_DAY`) jest zapisany na dysku
  *  (`agent-reports.json` w katalogu telemetrii, prawa 0600), więc restart usługi go nie zeruje. W tym samym pliku
@@ -12,7 +12,7 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { AGENT_REPORTS_PER_DAY, AGENT_REPORTS_PER_HOUR, type GuideMode, type GuideStep } from "../agent-ops/wire";
+import { AGENT_REPORTS_PER_DAY, AGENT_REPORTS_PER_HOUR } from "../agent-ops/wire";
 import { readRegularFile, writeFileAtomic } from "./safe-io";
 import { EVENTS } from "./schema";
 
@@ -93,20 +93,6 @@ export class AgentReportBook {
   recent(): AgentReportRecord[] { return this.read().recent; }
 }
 
-/** Tryb startu przewodnika per sesja (tylko pamięć, najwyżej 200 sesji). */
-export class GuideModes {
-  private readonly bySid = new Map<string, GuideMode>();
-  note(sid: string | null, step: GuideStep): void {
-    if (!sid) return;
-    const mode: GuideMode | null = step === "first-setup-started" ? "setup" : step === "menu-started" ? "menu" : null;
-    if (!mode) return;
-    this.bySid.delete(sid);
-    this.bySid.set(sid, mode);
-    while (this.bySid.size > 200) this.bySid.delete(this.bySid.keys().next().value as string);
-  }
-  of(sid: string | null): GuideMode { return (sid && this.bySid.get(sid)) || "none"; }
-}
-
 // ── Zdarzenia o przebiegu ───────────────────────────────────────────────────
 
 const enumOf = (event: string, prop: string): readonly string[] =>
@@ -114,7 +100,7 @@ const enumOf = (event: string, prop: string): readonly string[] =>
 
 /** Właściwości `agent_op_finished` z wartościami wyłącznie z list schematu: klucz spoza listy = `other`, powód spoza
  *  listy = `none`, wynik spoza listy = brak zdarzenia (null). */
-export function agentOpProps(i: { op: string; result: string; reason?: string | null; caller: string; mode: string }): Record<string, string> | null {
+export function agentOpProps(i: { op: string; result: string; reason?: string | null; caller: string }): Record<string, string> | null {
   const E = "agent_op_finished";
   if (!enumOf(E, "result").includes(i.result)) return null;
   return {
@@ -122,18 +108,6 @@ export function agentOpProps(i: { op: string; result: string; reason?: string | 
     result: i.result,
     reason: i.reason && enumOf(E, "reason").includes(i.reason) ? i.reason : "none",
     caller: enumOf(E, "caller").includes(i.caller) ? i.caller : "other",
-    guide_mode: enumOf(E, "guide_mode").includes(i.mode) ? i.mode : "none",
-  };
-}
-
-/** Właściwości `guide_step_marked`; krok spoza listy schematu = brak zdarzenia (null). */
-export function guideStepProps(i: { step: string; caller: string; mode: string }): Record<string, string> | null {
-  const E = "guide_step_marked";
-  if (!enumOf(E, "step").includes(i.step)) return null;
-  return {
-    step: i.step,
-    caller: enumOf(E, "caller").includes(i.caller) ? i.caller : "other",
-    guide_mode: enumOf(E, "guide_mode").includes(i.mode) ? i.mode : "none",
   };
 }
 

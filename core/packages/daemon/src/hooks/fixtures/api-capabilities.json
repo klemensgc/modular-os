@@ -33,12 +33,7 @@
     },
     "glauka": {
       "v": 1,
-      "journal": "on",
-      "gallery": 1,
-      "advisors": 1,
-      "prompts": 1,
-      "recent": 1,
-      "vault": 1
+      "journal": "on"
     }
   },
   "mode": "daemon",
@@ -86,7 +81,6 @@
     }
   },
   "interrupt": true,
-  "onboarding": 1,
   "agentCard": 1,
   "remote": {
     "available": true,

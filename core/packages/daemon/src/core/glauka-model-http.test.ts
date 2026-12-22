@@ -50,7 +50,7 @@ async function rig(t: TestContext, peer: Parameters<typeof PeerGuard.fixed>[0] =
   const store = new SettingsStore(join(dir, "settings.json"));
   await store.init();
   const models = new GlaukaModels({ store: { get: () => store.glaukaModels, set: (p) => store.setGlaukaModels(p) } });
-  const glauka = { readDay: async () => ({ entries: [], state: "empty" as const }), journalOn: () => true, journalDir: join(dir, "journal") };
+  const glauka = { journalOn: () => true, journalDir: join(dir, "journal") };
   const commander = new Commander({ bin, listAgents: () => agents, deliver: async () => ({ ok: false, message: "never" }), glauka, models });
   const server = await startDockServer(0, { listAgents: () => agents, focusAgent: () => "gone", master: () => ({ judge: false, nudges: false }),
     setMaster: async () => ({ judge: false, nudges: false }), nudgeAction: () => false, commander: () => commander,

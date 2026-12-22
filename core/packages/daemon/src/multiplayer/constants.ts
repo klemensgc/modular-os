@@ -5,7 +5,6 @@
 
 export const EXT_MP = "urn:modularos:a2a:ext:multiplayer:v1";
 export const EXT_SIG = "urn:modularos:a2a:ext:request-signature:v1";
-export const REQUIRED_EXTENSIONS: readonly string[] = Object.freeze([EXT_MP, EXT_SIG]);
 /** Stage 1c: a prompt from another Mac of the same person (role `own`); required, as a third extension, on such a message. */
 export const EXT_OWN = "urn:modularos:a2a:ext:own-control:v1";
 
@@ -101,7 +100,6 @@ export const OWN_PEER_TIMEOUT_MS = 3_000;
 export const PEER_WAIT_ROUTES: Readonly<Record<string, number>> = Object.freeze({
   // Etap 5: an invite with the Tailscale identity first proves the key at the address (KEY_PROOF_MS = 3 s).
   "POST peers/invite": CLIENT_TIMEOUT_MS + 3_000,
-  "POST peers/join": CLIENT_TIMEOUT_MS,
   "POST peers/accept": CLIENT_TIMEOUT_MS,
   "GET own/{id}/agents": OWN_PEER_TIMEOUT_MS,
   "POST own/{id}/revoke": OWN_PEER_TIMEOUT_MS,
@@ -124,8 +122,6 @@ export const PENDING_INVITES_MAX = 20;
 export const PENDING_INVITES_PER_LOGIN_MAX = 2;
 /** An incoming invite nobody answered is dropped after this long (the waiting list cannot be held forever). */
 export const INVITE_TTL_MS = 24 * 60 * 60 * 1000;
-/** Requests of one pair waiting for the person here at most (the next one gets 429 too-many-open). */
-export const OPEN_PER_PAIR_MAX = 5;
 export const INVITES_PER_HOUR_PER_LOGIN = 5;
 
 // ── Etap 5: proof of a key at an address (the list of Macs on the same network, the Tailscale identity) ──
@@ -150,24 +146,8 @@ export const BYE_OWED_MS = 24 * 60 * 60 * 1000;
 export const REPAIR_EVERY_MS = 60 * 60 * 1000;
 export const REPAIR_PER_DAY = 6;
 
-// ── Invite links (one-time secret; only its sha256 is kept on disk) ──
-/** An invite link works once and expires after this long. */
-export const LINK_TTL_MS = 24 * 60 * 60 * 1000;
-/** Open links at once: a new one past this drops the oldest open one. */
-export const LINKS_OPEN_MAX = 5;
-/** A used or expired link is kept this long after its expiry (the other side reads "used" / "expired", not "invalid"). */
-export const LINK_KEEP_MS = 24 * 60 * 60 * 1000;
-/** Random bytes of the link secret (base64url, 43 characters). */
-export const LINK_SECRET_BYTES = 32;
-/** The text of a link: this prefix, then base64url of a JSON object (everything after `#` stays on the device). */
-export const LINK_PREFIX = "modularos://join#v1.";
-/** Longest link accepted (the encoded part included). */
-export const LINK_MAX = 1024;
-/** Error of the entrance for a pair request with a link it could not read: a version that knows links (an older one
- *  answers a plain `bad-request` to the field it does not know, which the joining side reads as "needs an update"). */
+/** Error of the entrance for a pair request with an invite link of a build before 3.0 it could not read. */
 export const LINK_BAD_REQUEST = "link-bad-request";
-/** Ended link invites the service remembers for the app (memory only). */
-export const LINK_ENDS_MAX = 20;
 export const NONCES_PER_KEY_MAX = 20_000;
 /** Key ids remembered at once (each with its live nonces). The entrance's rate limits keep the real count far below;
  *  past it a new key is refused until old nonces expire. */
@@ -210,7 +190,7 @@ export const EXEC_CONFIRM_GRACE_MS = 20_000;
 /** After a restart, how long terminals have to show their sessions again once the board is up: until then a session
  *  missing from the list is not taken as gone (a working request and an answer to hand over wait). */
 export const BOARD_GRACE_MS = 30_000;
-/** One-time consent grant lifetime (InputService callers `peer` and `peer-answer`). Minted right before each send and
+/** One-time consent grant lifetime (InputService caller `peer`). Minted right before each send and
  *  spent on it, so it stays short: the 24-hour decision window lives in DECIDE_MS, not here. */
 export const GRANT_TTL_MS = 10 * 60 * 1000;
 /** Preview token lifetime ("what will leave"). */
@@ -218,43 +198,12 @@ export const PREVIEW_TTL_MS = 24 * 60 * 60 * 1000;
 /** Prompt limits of the targets: the host terminals take a multi-line prompt, Terminal.app one short line. */
 export const PROMPT_MAX_HOST = 4000;
 export const PROMPT_MAX_TERMINAL_APP = 200;
-/** Card preview of an attachment. */
-export const ATTACHMENT_PREVIEW_MAX = 4096;
 /** Text of the artifact when the agent's turn had no text. */
 export const EMPTY_ANSWER_TEXT = "The agent finished without a text reply.";
-export const CODEX_UNSUPPORTED_TEXT = "Codex agents can't take Multiplayer requests yet.";
-export const PLAN_NOTE = "Runs on your Claude plan";
-/** The plan a new Codex task runs on (the card says which plan pays). */
-export const PLAN_NOTE_CODEX = "Runs on your ChatGPT plan";
-/** What a person may ask another person in this beta: a question answered by the person, or a request to their agent;
- *  one text part, no chain. Files for review, chains and answer review come with their screens later (refused
- *  `not-in-beta`). */
-export const BETA_PERSON_KINDS: readonly string[] = Object.freeze(["ask-person", "ask-agent"]);
-/** The kinds of the beta while requests to an agent are off (the app has not said it shows them). */
-export const BETA_PERSON_KINDS_NO_AGENT: readonly string[] = Object.freeze(["ask-person"]);
 
-// ── A new Codex task as the agent that answers a request (recipient side) ──
-/** Wall-clock limit of one task; past it the process tree is stopped and the task fails `timeout`. */
-export const CODEX_TASK_MAX_MS = 10 * 60 * 1000;
-/** One line of the JSONL event stream at most, and the whole stream at most; past either: `too-much-output`. */
-export const CODEX_LINE_MAX = 1024 * 1024;
-export const CODEX_OUTPUT_MAX = 8 * 1024 * 1024;
-/** After TERM to every process of the tree, KILL follows this long later. */
-export const CODEX_STOP_GRACE_MS = 1500;
-/** How long a stop waits for every recorded process to be gone before it says "not confirmed". */
-export const CODEX_STOP_VERIFY_MS = 3000;
 /** After Esc reached a session's terminal, how long its return to the prompt (idle) is awaited before a stop of
  *  another person's request counts as confirmed; past it the stop reads "Stop not confirmed". */
 export const ESC_CONFIRM_MS = 5000;
-/** Working Codex tasks at once: per pair and per Mac (a valve for memory and processes, not a usage limit). */
-export const CODEX_PER_PAIR_MAX = 1;
-export const CODEX_PER_MAC_MAX = 2;
-/** Environment marker of a Codex task's process (the peer guard reads it as an agent). Commands of the model get their
- *  environment from Codex's `shell_environment_policy` (`inherit="core"`), which leaves it out: such a command is seen
- *  as an agent only through its process chain while its parents live, not once it is orphaned. */
-export const CODEX_TASK_ENV = "MC_MP_CODEX_TASK";
-export const CODEX_MINUTES = Math.round(CODEX_TASK_MAX_MS / 60_000);
-
 // ── Live view (stage 1b): the sender watches the recipient's agent work on the request ──
 /** Heartbeat comment on an open stream. */
 export const LIVE_HB_MS = 15_000;
@@ -282,7 +231,6 @@ export const LIVE_EVENT_BYTES_MAX = 64 * 1024;
 export const LIVE_RECONNECT_MS = 2_000;
 /** Sender: a finished task keeps its live view in memory this long (for the person to read), then it is freed. */
 export const LIVE_KEEP_MS = 10 * 60_000;
-export const LIVE_TEXT_STOPPED_BY = "Stopped by";
 
 // ── Your Macs (stage 1c): prompts from another Mac of the same login with the role `own` ──
 /** Prompt text from the controlling Mac. */
@@ -293,45 +241,3 @@ export const OWN_TTL_MS = 10 * 60 * 1000;
 export const OWN_SENT_SKEW_MS = 60_000;
 /** Own-prompts per pair per minute (target side). */
 export const OWN_PER_MIN = 30;
-
-// ── Etap 2: the agent that answers other people (Superagent) ──
-/** Wall-clock limit of one run of the agent (`claude -p` has no turn limit flag in 2.1.341); past it the process group
- *  ends and the request fails `timeout`. */
-export const AGENT_RUN_MAX_MS = 5 * 60 * 1000;
-/** Runs at once per pair and per Mac: a valve for memory and processes, not a usage limit (more wait in a queue). */
-export const AGENT_RUNNING_PER_PAIR = 1;
-export const AGENT_RUNNING_MAX = 2;
-/** Output of one run read at most; more = the request fails `too-much-output`. */
-export const AGENT_STDOUT_MAX = 256 * 1024;
-/** Characters of past sessions handed to one run (the data file), and the limits inside it. */
-export const AGENT_CONTEXT_MAX = 120_000;
-export const AGENT_CONTEXT_SESSION_MAX = 8_000;
-export const AGENT_CONTEXT_MESSAGE_MAX = 2_000;
-/** Past sessions in the data file at most (all folders of the read scope together, newest first). */
-export const AGENT_CONTEXT_SESSIONS = 40;
-export const AGENT_CONTEXT_DAYS = 30;
-/** Bytes read from the end of one session file at most. */
-export const AGENT_CONTEXT_TAIL_BYTES = 512 * 1024;
-/** Environment marker of the agent's process (the peer guard reads it as an agent). */
-export const AGENT_TASK_ENV = "MC_MP_AGENT_TASK";
-/** Runs of one request at most (a restart puts a run back in the queue once). */
-export const AGENT_TRIES_MAX = 2;
-/** Etap 6: folders the agent may read at most (`ReadScope.folders()`: open sessions, board projects, folders of
- *  Claude Code sessions of the last AGENT_CONTEXT_DAYS days). */
-export const AGENT_SCOPE_MAX = 50;
-/** Etap 6: session files looked at for their folder when the read scope is built (newest first). */
-export const AGENT_SCOPE_FILES_MAX = 400;
-/** Etap 6: the owner's notes (superagent.md) handed to one run at most (bytes of text, after masking). */
-export const AGENT_NOTES_MAX = 8 * 1024;
-/** Etap 6: lines of the visible steps of one run kept in memory at most. */
-export const AGENT_TRACE_LINES = 200;
-/** Etap 6: one step line at most (characters). */
-export const AGENT_TRACE_LINE_MAX = 160;
-/** Etap 6: the whole stream of one run (stream-json) read at most; more = the request fails `too-much-output`. The
- *  final `result` event alone stays under AGENT_STDOUT_MAX; any other event over AGENT_EVENT_MAX is skipped unread. */
-export const AGENT_STREAM_MAX = 16 * 1024 * 1024;
-export const AGENT_EVENT_MAX = 64 * 1024;
-/** 2.10.5: the checks of Claude Code before a run (`claude auth status`, `claude --version`): each at most this long,
- *  and a passed check is kept this long per binary and its modification time (a queue does not check every time). */
-export const AGENT_CHECK_TIMEOUT_MS = 5_000;
-export const AGENT_CHECK_CACHE_MS = 5 * 60 * 1000;

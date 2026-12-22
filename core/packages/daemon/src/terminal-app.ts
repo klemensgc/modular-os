@@ -346,21 +346,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 /** Tekst w argv (prompt, nazwa): bez znaków sterujących i niewidocznych, nie zaczyna się od „-” (wzięty za opcję). */
 const argText = (v: string | null | undefined) => v === null || v === undefined || (typeof v === "string" && !TERMINAL_UNSAFE_CHARS.test(v) && !v.startsWith("-"));
 
-/** Tryby uprawnień, które usługa sama nadaje przy starcie Claude Code (zamknięta lista): `manual` (Superagent przy
- *  starszym Claude Code) i `auto` (Superagent od `GUIDE_AUTO_MIN_CLAUDE` oraz agent startowany z „+” albo `modularos
- *  start`, 2.11.0). Trybów, które pomijają uprawnienia (`bypassPermissions`, `dontAsk`), nie ma na żadnej drodze. */
+/** Tryby uprawnień, które usługa sama nadaje przy starcie Claude Code (zamknięta lista): `manual` i `auto`
+ *  (agent startowany z „+” albo `modularos-app start`, od `GUIDE_AUTO_MIN_CLAUDE`). Trybów, które pomijają uprawnienia (`bypassPermissions`, `dontAsk`), nie ma na żadnej drodze. */
 export type LaunchMode = "manual" | "auto";
-
-/** Opcje wznowienia i startu sesji Superagenta (WP-SUPERAGENT-CC §2.3, W13, §21). `mode` wyłącznie `"manual"` albo
- *  `"auto"`; `settings` = ścieżka absolutna pliku profilu (`<dockDir>/superagent/settings.json`) bez znaków sterujących. */
-export interface ResumeOptions { prompt?: string | null; name?: string | null; mode?: LaunchMode | null; settings?: string | null }
-
-/** Flagi trybu i profilu: `--permission-mode manual|auto --settings '<plik>'`; null = zła wartość (nic nie składamy). */
-function modeFlags(mode: unknown, settings: unknown): string | null {
-  if (mode !== undefined && mode !== null && mode !== "manual" && mode !== "auto") return null;
-  if (settings !== undefined && settings !== null && !safeAbsPath(settings)) return null;
-  return `${mode === "manual" || mode === "auto" ? ` --permission-mode ${mode}` : ""}${typeof settings === "string" ? ` --settings ${shq(settings)}` : ""}`;
-}
 
 /** Codex w trybie auto (2.11.0, start z „+” i `modularos start`): zwykły, piaskownicowy preset Codexa — zapis tylko
  *  w folderze projektu (`--sandbox workspace-write`), zgoda człowieka, gdy model o nią poprosi (`--ask-for-approval
@@ -368,49 +356,31 @@ function modeFlags(mode: unknown, settings: unknown): string | null {
  *  Nigdy `--dangerously-bypass-approvals-and-sandbox`, `--yolo` ani `danger-full-access`. */
 export const CODEX_AUTO_FLAGS: readonly string[] = Object.freeze(["--sandbox", "workspace-write", "--ask-for-approval", "on-request"]);
 
-/** `cd <cwd> && <claude> -r <sid> [--permission-mode manual] [--settings '<plik>'] [-n '<nazwa>'] ['<prompt>']` — null,
- *  gdy cwd/bin/settings nie są absolutne albo mają znaki sterujące (nowa linia = Enter w powłoce), sid nie jest UUID,
- *  a prompt/nazwa mają znaki sterujące albo zaczynają się od „-”. Bez opcji: dawne `cd … && claude -r <sid>`. */
-export function resumeCommand(cwd: string, bin: string, sid: string, opts: ResumeOptions = {}): string | null {
+/** `cd <cwd> && <claude> -r <sid>` — null, gdy cwd/bin nie są absolutne albo mają znaki sterujące (nowa linia = Enter
+ *  w powłoce), a sid nie jest UUID. */
+export function resumeCommand(cwd: string, bin: string, sid: string): string | null {
   if (!safeAbsPath(cwd) || !safeAbsPath(bin) || !/^[0-9a-f-]{36}$/.test(sid)) return null;
-  const flags = modeFlags(opts.mode, opts.settings);
-  if (flags === null || !argText(opts.prompt) || !argText(opts.name)) return null;
-  return `cd ${shq(cwd)} && ${shq(bin)} -r ${sid}${flags}${opts.name ? ` -n ${shq(opts.name)}` : ""}${opts.prompt ? ` ${shq(opts.prompt)}` : ""}`;
-}
-
-/** Wznowienie sesji dnia Superagenta z tym samym id (S1 pkt 2: `-r` bez transkryptu kończy się kodem 1, a
- *  `--session-id` istniejącego transkryptu to błąd): `cd … && claude -r <sid> … || claude --session-id <sid> …`, oba
- *  z tymi samymi flagami, nazwą i promptem (`cd … && { … || …; }`). Nowy UUID w ciągu dnia nie powstaje. */
-export function resumeOrStartCommand(cwd: string, bin: string, sid: string, opts: ResumeOptions = {}): string | null {
-  const r = resumeCommand(cwd, bin, sid, opts);
-  const s = spawnCommand(cwd, bin, "claude", sid, opts.prompt ?? null, opts.name ?? null, opts.mode ?? null, opts.settings ?? null);
-  if (!r || !s) return null;
-  const head = `cd ${shq(cwd)} && `;
-  // Grupa `{ …; }`: nieudane `cd` nie uruchamia drugiej gałęzi w innym folderze.
-  return `${head}{ ${r.slice(head.length)} || ${s.slice(head.length)}; }`;
+  return `cd ${shq(cwd)} && ${shq(bin)} -r ${sid}`;
 }
 
 /** Nowy agent w oknie Terminal.app (WP-NOC K.5 pkt 5–6, K0-62): `cd '<cwd>' && '<claude>' --session-id <sid>
- *  [--permission-mode manual|auto] [--settings '<plik>'] [-n '<name>'] '<prompt>'` albo `cd '<cwd>' && '<codex>'
+ *  [--permission-mode manual|auto] [-n '<name>'] '<prompt>'` albo `cd '<cwd>' && '<codex>'
  *  [--sandbox workspace-write --ask-for-approval on-request] '<prompt>'`. ZAWSZE bez pomijania uprawnień (bez
  *  --dangerously-skip-permissions i --dangerously-bypass-approvals-and-sandbox). `mode` (wyłącznie z `LaunchMode`, nadaje
- *  go usługa, nigdy żądanie): dla claude `--permission-mode <mode>` (Superagent `manual`/`auto`, start z „+” `auto`,
- *  WP-SUPERAGENT-CC §2.4, §21), dla codex wyłącznie `"auto"` = `CODEX_AUTO_FLAGS`; `settings` (ścieżka absolutna, tylko
- *  claude) `--settings '<plik>'`; inna wartość = null. null także, gdy cwd/bin nie są absolutne, sid nie jest UUID
+ *  go usługa, nigdy żądanie): dla claude `--permission-mode <mode>`, dla codex wyłącznie `"auto"` = `CODEX_AUTO_FLAGS`; inna wartość = null. null także, gdy cwd/bin nie są absolutne, sid nie jest UUID
  *  (claude), a prompt/nazwa mają znaki sterujące albo zaczynają się od „-” (argument wzięty za opcję). */
 export function spawnCommand(cwd: string, bin: string, provider: "claude" | "codex", sid: string | null,
-  prompt: string | null, name: string | null, mode: LaunchMode | null = null, settings: string | null = null): string | null {
+  prompt: string | null, name: string | null, mode: LaunchMode | null = null): string | null {
   if (!safeAbsPath(cwd) || !safeAbsPath(bin)) return null;
   if (!argText(prompt) || !argText(name)) return null;
   const tail = prompt ? ` ${shq(prompt)}` : "";
   if (provider === "codex") {
-    if (settings !== null || (mode !== null && mode !== "auto")) return null;
+    if (mode !== null && mode !== "auto") return null;
     return `cd ${shq(cwd)} && ${shq(bin)}${mode === "auto" ? " " + CODEX_AUTO_FLAGS.join(" ") : ""}${tail}`;
   }
   if (!sid || !UUID_RE.test(sid)) return null;
-  const flags = modeFlags(mode, settings);
-  if (flags === null) return null;
-  return `cd ${shq(cwd)} && ${shq(bin)} --session-id ${sid}${flags}${name ? ` -n ${shq(name)}` : ""}${tail}`;
+  if (mode !== null && mode !== "manual" && mode !== "auto") return null;
+  return `cd ${shq(cwd)} && ${shq(bin)} --session-id ${sid}${mode ? ` --permission-mode ${mode}` : ""}${name ? ` -n ${shq(name)}` : ""}${tail}`;
 }
 
 /** `<claude> attach <shortId>` — shortId wyłącznie [0-9a-f-]{4,64} i zaczyna się od cyfry

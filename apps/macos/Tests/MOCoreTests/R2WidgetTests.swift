@@ -395,8 +395,6 @@ private let screen16 = NotchScreenInfo(displayID: 1, isBuiltin: true, frame: CGR
     #expect(!lista.contains("Other answer") && !lista.contains("Inna odpowiedź"))
     #expect(!lista.contains(".moButton(.primary, size: .regular"))
     #expect(!lista.contains("Circle().fill(WidgetUI.cu)") && !lista.contains("Capsule().fill(WidgetUI.cu).frame(height"))
-    let dykt = try zrodlo("Sources/moduleONE/Widget/DictationRow.swift")
-    #expect(!dykt.contains("Circle().fill(GlosTokens.cu).frame(width: 32, height: 32)"))
     let glauka = try zrodlo("Sources/moduleONE/Widget/GlaukaLine.swift")
     #expect(!glauka.contains("          Circle().fill(WidgetUI.cu)\n"))
   }

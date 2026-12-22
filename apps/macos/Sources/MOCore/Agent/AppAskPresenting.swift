@@ -6,20 +6,9 @@
 // `noNotch`. Linia śladu składa się wyłącznie z `AgentCopy.trail` (etykieta operacji i wartość, bez `personal` i `secret`).
 // Tą samą kartą pyta też sama aplikacja (`AppAsk(offer:)`, propozycja dźwięku i banerów): teksty z `AgentCopy`, drugi
 // przycisk opcjonalny, te same zasady przerwy, terminu i braku klawiszy. Tak samo stoi karta przed oknem wyboru folderu
-// (`AppAsk(addFolderId:from:)`): „Choose folder…” i „Not now”, systemowe okno dopiero po kliknięciu. Dalsze karty
-// `multiplayer.join` po kliknięciu „Paste link” (`AppAsk(joinConnectId:…)` z nazwą i Makiem z linku, `AppAsk(joinRetryId:…)`
-// ze zdaniem o schowku bez linku) składa aplikacja wyłącznie z `MultiplayerInviteModel.Copy` i z linku, który człowiek
-// wkleił kliknięciem; wołający nie daje im żadnego tekstu. Karta może mieć własny, krótszy czas (`seconds`), żeby obie
-// karty jednego wywołania zmieściły się w jego terminie.
+// (`AppAsk(addFolderId:from:)`): „Choose folder…” i „Not now”, systemowe okno dopiero po kliknięciu. Karta może mieć własny, krótszy czas
+// (`seconds`).
 import Foundation
-
-/// Krok karty `multiplayer.join` po kliknięciu „Paste link”.
-public enum AppAskJoinStep: Equatable, Sendable {
-  /// Link ze schowka: kogo dotyczy i czy „Connect” coś włączy (Multiplayer albo „Let people reach this Mac”).
-  case connect(name: String, host: String, turnsOn: Bool)
-  /// Schowek bez linku, którego da się użyć: jedno zdanie z `MultiplayerInviteModel.Copy` i „Paste link” jeszcze raz.
-  case retry(reason: String)
-}
 
 /// Treść karty pytania.
 public struct AppAsk: Equatable, Sendable {
@@ -34,12 +23,8 @@ public struct AppAsk: Equatable, Sendable {
   public var sid8: String
   /// Karta, którą stawia sama aplikacja (propozycja po okresie używania); nil = prośba agenta z listy operacji.
   public var offer: UsageOfferCard? = nil
-  /// Drugi przycisk karty (tylko karta aplikacji).
-  public var second: String? = nil
   /// Karta „Choose folder…” przed systemowym oknem wyboru folderu (`modularos show add-folder`).
   public var folderPick = false
-  /// Dalsza karta `multiplayer.join` (nil = karta z listy operacji albo karta aplikacji).
-  public var join: AppAskJoinStep? = nil
   /// Czas karty w sekundach (nil = `AgentCopy.askSeconds`).
   public var seconds: Int? = nil
 
@@ -64,7 +49,6 @@ public struct AppAsk: Equatable, Sendable {
     self.folder = ""
     self.sid8 = UsageOffer.askSession
     self.offer = offer
-    self.second = offer.second
   }
 
   /// Karta przed oknem wyboru folderu: zdanie o wołającym i „Choose folder…” z `AgentCopy`, bez treści i bez folderu.
@@ -78,38 +62,6 @@ public struct AppAsk: Equatable, Sendable {
     self.folder = ""
     self.sid8 = from.sid8
     self.folderPick = true
-  }
-}
-
-extension AppAsk {
-  /// Karta po wklejeniu linku: „Connect with <nazwa>?”, Mac z linku i to, co „Connect” włączy. Nazwa i host po
-  /// oczyszczeniu (`MultiplayerPane.clean`): z linku, który człowiek wkleił kliknięciem.
-  public init(joinConnectId id: String, from: AppOpsCaller, name: String, host: String, turnsOn: Bool, seconds: Int? = nil) {
-    let n = MultiplayerPane.clean(name)
-    let h = MultiplayerPane.clean(host)
-    self.id = id
-    self.caller = from.agent
-    self.sentence = MultiplayerInviteModel.Copy.terminalConnectHead(n)
-    self.card = MultiplayerInviteModel.Copy.terminalConnectCard(host: h, turnsOn: turnsOn)
-    self.button = MultiplayerInviteModel.Copy.connect
-    self.folder = ""
-    self.sid8 = from.sid8
-    self.join = .connect(name: n, host: h, turnsOn: turnsOn)
-    self.seconds = seconds
-  }
-
-  /// Karta po „Paste link” bez linku do użycia: jedno zdanie (`MultiplayerInviteModel.Copy.terminalRetryReasons`) i ten
-  /// sam przycisk jeszcze raz. Zdanie spoza listy daje kartę, która nie stanie (`AppAskFace.fromList`).
-  public init(joinRetryId id: String, from: AppOpsCaller, reason: String, seconds: Int? = nil) {
-    self.id = id
-    self.caller = from.agent
-    self.sentence = MultiplayerInviteModel.Copy.terminalRetryHead
-    self.card = reason
-    self.button = MultiplayerInviteModel.Copy.terminalPaste
-    self.folder = ""
-    self.sid8 = from.sid8
-    self.join = .retry(reason: reason)
-    self.seconds = seconds
   }
 }
 
@@ -133,7 +85,6 @@ public enum AppAskAnswer: String, Equatable, Sendable {
 public enum AppAskLimits {
   public static let onScreen = 1
   public static let queued = 3
-  public static let perSession = 1
   /// Odmowa dla sesji po „Not now” (s).
   public static let coolDownSeconds = 600
   /// Odliczanie bursztynowe dopiero w ostatnich sekundach karty (wcześniej szare).

@@ -6,7 +6,7 @@
 #      zmienia się wyłącznie napis wersji (formatowanie zostaje), versions.json dostaje wpis z minAppVersion,
 #   3. odmowy: --na niższa albo równa, BUILDNUMBER 999, nieznana opcja — pliki bez zmian,
 #   4. --sprawdz <baza>: podbite → 0; niepodbite → 1 ze zdaniem i poleceniem; obniżone → 1; beta → stabilna → 0;
-#      wersja w górę bez BUILDNUMBER → 1; niezgodna wtyczka (manifest, versions.json, lockfile) → 1; brak bazy → 2.
+#      wersja w górę bez BUILDNUMBER → 1; niezgodna wtyczka (manifest, versions.json, lockfile) albo silnik → 1; brak bazy → 2.
 # Kod 0 = wszystkie przypadki zielone.
 set -euo pipefail
 SKRYPT="$(cd "$(dirname "$0")" && pwd)/podbij-wersje.sh"
@@ -33,7 +33,7 @@ rowne() {  # <opis> <oczekiwane> <otrzymane>
 }
 
 PLIKI="apps/macos/VERSION apps/macos/BUILDNUMBER core/packages/plugin/manifest.json core/packages/plugin/package.json
-core/packages/plugin/versions.json core/package-lock.json"
+core/packages/plugin/versions.json core/package-lock.json engine/package.json"
 
 # Drzewo z plikami wersji w stanie <wersja> <build> (manifest, package, versions i lockfile ustawione na <wersja>).
 drzewo() {  # <katalog> <wersja> <build>
@@ -43,7 +43,7 @@ drzewo() {  # <katalog> <wersja> <build>
   python3 - "$d" "$2" <<'PY'
 import json, re, sys, pathlib
 d, v = pathlib.Path(sys.argv[1]), sys.argv[2]
-for p in ("core/packages/plugin/manifest.json", "core/packages/plugin/package.json"):
+for p in ("core/packages/plugin/manifest.json", "core/packages/plugin/package.json", "engine/package.json"):
     f = d / p; f.write_text(re.sub(r'^(\s*"version":\s*")[^"]*(")', rf'\g<1>{v}\g<2>', f.read_text(), count=1, flags=re.M))
 f = d / "core/package-lock.json"
 f.write_text(re.sub(r'("packages/plugin":\s*\{\s*"name":\s*"[^"]*",\s*"version":\s*")[^"]*(")', rf'\g<1>{v}\g<2>', f.read_text(), count=1))
@@ -86,12 +86,13 @@ rowne "VERSION" 2.6.1 "$(wersja "$D")"
 rowne "BUILDNUMBER" 21 "$(build "$D")"
 rowne "manifest.json" 2.6.1 "$(json "$D/core/packages/plugin/manifest.json" 'd["version"]')"
 rowne "package.json" 2.6.1 "$(json "$D/core/packages/plugin/package.json" 'd["version"]')"
+rowne "engine/package.json" 2.6.1 "$(json "$D/engine/package.json" 'd["version"]')"
 rowne "versions.json: nowy wpis z minAppVersion" 0.15.0 "$(json "$D/core/packages/plugin/versions.json" 'd["2.6.1"]')"
 rowne "versions.json: stary wpis zostaje" 0.15.0 "$(json "$D/core/packages/plugin/versions.json" 'd["2.6.0"]')"
 rowne "package-lock.json: wtyczka" 2.6.1 "$(json "$D/core/package-lock.json" 'd["packages"]["packages/plugin"]["version"]')"
 rowne "package-lock.json: mime 2.6.0 nietknięty" 2.6.0 "$(json "$D/core/package-lock.json" 'd["packages"]["node_modules/mime"]["version"]')"
 # W plikach zmienia się wyłącznie napis wersji: diff bez wierszy innych niż wersja (versions.json: przecinek + wpis).
-for f in core/packages/plugin/manifest.json core/packages/plugin/package.json core/package-lock.json; do
+for f in core/packages/plugin/manifest.json core/packages/plugin/package.json core/package-lock.json engine/package.json; do
   n=$(diff "$TMP/a0/$f" "$D/$f" | grep -c '^[<>]' || true)
   rowne "$f: zmieniony tylko jeden wiersz" 2 "$n"
 done
@@ -132,7 +133,7 @@ repo_z_baza() {  # <wersja bazy> <build bazy>
 repo_z_baza 2.6.1 21
 kod "niepodbite" 1 'does not raise the version.*run apps/macos/scripts/podbij-wersje\.sh' P "$G" --sprawdz main
 P "$G" >/dev/null
-kod "podbite skryptem" 0 'version 2\.6\.1 → 2\.6\.2, build 21 → 22, plugin = 2\.6\.2' P "$G" --sprawdz main
+kod "podbite skryptem" 0 'version 2\.6\.1 → 2\.6\.2, build 21 → 22, plugin and engine = 2\.6\.2' P "$G" --sprawdz main
 printf '2.6.0\n' > "$G/apps/macos/VERSION"
 kod "obniżone" 1 'lowers the version.*--na' P "$G" --sprawdz main
 printf '2.6.2\n' > "$G/apps/macos/VERSION"; printf '21\n' > "$G/apps/macos/BUILDNUMBER"
@@ -152,6 +153,10 @@ repo_z_baza 2.6.1 21
 P "$G" >/dev/null
 sed -i.bak 's/"version": "2.6.2"/"version": "2.6.1"/' "$G/core/package-lock.json"; rm -f "$G/core/package-lock.json.bak"
 kod "niezgodna wtyczka (lockfile)" 1 'package-lock\.json has the plugin at 2\.6\.1' P "$G" --sprawdz main
+repo_z_baza 2.6.1 21
+P "$G" >/dev/null
+sed -i.bak 's/"version": "2.6.2"/"version": "2.6.1"/' "$G/engine/package.json"; rm -f "$G/engine/package.json.bak"
+kod "niezgodny silnik" 1 'engine engine/package\.json has 2\.6\.1' P "$G" --sprawdz main
 repo_z_baza 1.1.0-beta.7 19
 P "$G" --na 2.6.1 >/dev/null
 kod "beta → stabilna (1.1.0-beta.7/19 → 2.6.1/20)" 0 'version 1\.1\.0-beta\.7 → 2\.6\.1' P "$G" --sprawdz main

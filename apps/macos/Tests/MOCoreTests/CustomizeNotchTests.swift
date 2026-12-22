@@ -1,7 +1,7 @@
-// Tryb dopasowania „Customize your notch” (WP-NOTCH-DOPASOWANIE §8, §11 P3, §15, decyzja 6a): sześć pytań w trybie z menu
-// i cztery w onboardingu, teksty dosłownie z prototypu B, podpowiedzi zależne od wyboru, „Reset” bez ruszania „Visible
-// in the notch”, powiązanie wcięcie ↔ pytanie (`hlOf`), podgląd na próbę tylko od strony pytań, onboarding czterema
-// kliknięciami ze znacznikiem `notch.customize.onboarded`, sesje przykładowe w prawdziwym wcięciu (9 sesji → 6 wierszy
+// Tryb dopasowania „Customize your notch” (WP-NOTCH-DOPASOWANIE §8, §11 P3, §15, decyzja 6a): sześć pytań,
+// teksty dosłownie z prototypu B, podpowiedzi zależne od wyboru, „Reset” bez ruszania „Visible
+// in the notch”, powiązanie wcięcie ↔ pytanie (`hlOf`), podgląd na próbę tylko od strony pytań,
+// sesje przykładowe w prawdziwym wcięciu (9 sesji → 6 wierszy
 // i „Others · 3”) bez usługi, panel obok wcięcia (prawa strona, góra skorupy, lewa przy braku miejsca, `visibleFrame`)
 // i linia „N need you”. Izolowane `UserDefaults(suiteName:)`; nic nie otwiera okna.
 import Foundation
@@ -18,12 +18,10 @@ private func agentIds(_ b: WidgetLinesBody) -> [String] { b.lines.filter { $0.ki
 
 @Suite("Customize your notch")
 struct CustomizeNotchTests {
-  @Test func szescPytanWOknieCzteryWOnboardingu() {
-    #expect(CustomizeMode.full.questions.map(\.title) == ["Which agents?", "What comes first?", "What about quiet sessions?",
+  @Test func szescPytanWPanelu() {
+    #expect(CustomizeQuestion.allCases.map(\.title) == ["Which agents?", "What comes first?", "What about quiet sessions?",
                                                           "What should + do?", "What does a row show?",
                                                           "How are agents named?"])
-    #expect(CustomizeMode.onboarding.questions == [.agents, .order, .quiet, .plus])
-    #expect(CustomizeMode.full.bodyHeight == 594 && CustomizeMode.onboarding.bodyHeight == 408)
     #expect(CustomizeQuestion.name.options.map(\.label) == ["Project · task", "Task only", "Project only"])
     #expect(CustomizeQuestion.agents.options.map(\.label) == ["Claude Code", "Codex", "Both"])
     #expect(CustomizeQuestion.order.options.map(\.label) == ["Newest", "Needs you"])
@@ -33,10 +31,9 @@ struct CustomizeNotchTests {
     #expect(CustomizeNotch.parts.map(\.label) == ["Logo", "Status", "Age", "Question line"])
     // Domyślne: Both, Newest, Fold into Others, Talk to Superagent.
     let d = NotchLayout.default
-    #expect(CustomizeMode.onboarding.questions.map { $0.answer(d) } == ["Both", "Newest", "Fold into Others", "Talk to Superagent"])
+    #expect([CustomizeQuestion.agents, .order, .quiet, .plus].map { $0.selected(d) } == ["both", "newest", "fold", "superagent"])
     #expect(CustomizeQuestion.agents.menuLabel == "Agents" && CustomizeQuestion.order.menuLabel == "First")
     #expect(CustomizeNotchCopy.title == "Customize your notch" && CustomizeNotchCopy.menuItem == "Customize notch…")
-    #expect(CustomizeNotchCopy.step(1, of: 4) == "Step 2 of 4")
   }
 
   @Test func podpowiedziZaleznaOdWyboru() {
@@ -45,7 +42,7 @@ struct CustomizeNotchTests {
     #expect(CustomizeNotch.hint(.order, l) == "The session that moved last sits on top.")
     #expect(CustomizeNotch.hint(.order, l, trial: "needs") == "Sessions waiting for your answer go first, then newest.")
     #expect(CustomizeNotch.hint(.quiet, l) == "Finished over an hour ago: one line at the bottom.")
-    #expect(CustomizeNotch.hint(.plus, l) == "Your Superagent runs on Claude Code and knows your sessions.")
+    #expect(CustomizeNotch.hint(.plus, l) == "What you write goes to your superagent.")
     #expect(CustomizeNotch.hint(.row, l) == "Status is off: the dot already says it, so nothing gets cut.")
     #expect(CustomizeNotch.hint(.row, l, trial: "status") == "With status on, long rows get cut at the end.")
     l.agents = .codex
@@ -61,8 +58,8 @@ struct CustomizeNotchTests {
     #expect(CustomizeNotch.hint(.row, l) == "Click a part to show or hide it.")
     l.row.status = true
     #expect(CustomizeNotch.hint(.row, l) == "With status on, long rows get cut at the end.")
-    // Opisy w onboardingu (pytanie 4 bez nazwy silnika).
-    #expect(CustomizeQuestion.plus.options.map(\.detail) == ["Your Superagent knows your sessions and takes over.",
+    // Opisy odpowiedzi (pytanie 4 bez nazwy silnika).
+    #expect(CustomizeQuestion.plus.options.map(\.detail) == ["What you write goes to your superagent.",
                                                              "Pick a project. A new agent starts right away.",
                                                              "No + in the notch."])
   }
@@ -71,7 +68,6 @@ struct CustomizeNotchTests {
     let box = Suite()
     let store = NotchLayoutStore(storage: box.d)
     let vis = NotchVisibilityStore(storage: box.d)
-    vis.setPeople(hidden: true)
     vis.setMac("peer_0000000000000011", hidden: true)
     store.set(CustomizeQuestion.order.choosing("needs", in: store.value))
     store.set(CustomizeQuestion.quiet.choosing("keep", in: store.value))
@@ -80,23 +76,21 @@ struct CustomizeNotchTests {
     #expect(NotchLayoutStore(storage: box.d).value == store.value, "zapis od razu")
     store.reset()
     #expect(store.value == .default)
-    #expect(NotchVisibilityStore(storage: box.d).value == NotchVisibility(hiddenMacs: ["peer_0000000000000011"], peopleHidden: true))
+    #expect(NotchVisibilityStore(storage: box.d).value == NotchVisibility(hiddenMacs: ["peer_0000000000000011"]))
   }
 
-  @Test func silnikPigulkiISoon() {
+  @Test func silnikTylkoDlaNowegoAgenta() {
     var l = NotchLayout.default
-    let sa = CustomizeNotch.engineMenu(l, codex: true)
-    #expect(sa.map(\.engine) == [.claude, .codex] && sa.map(\.enabled) == [true, false] && sa.map(\.on) == [true, false])
-    #expect(CustomizeNotch.pickEngine(.codex, in: l) == l, "Superagent zawsze na Claude Code")
-    #expect(CustomizeNotch.engine(l) == .claude)
+    for plus in [NotchLayout.Plus.superagent, .off] {
+      l.plus = plus
+      #expect(CustomizeNotch.engine(l) == nil && CustomizeNotch.engineMenu(l, codex: true).isEmpty)
+      #expect(CustomizeNotch.pickEngine(.codex, in: l) == l)
+    }
     l.plus = .project
     #expect(CustomizeNotch.engineMenu(l, codex: false).map(\.engine) == [.claude])
     let picked = CustomizeNotch.pickEngine(.codex, in: l)
     #expect(picked.plusEngine == .codex && CustomizeNotch.engine(picked) == .codex)
     #expect(CustomizeNotch.engineMenu(picked, codex: true).map(\.on) == [false, true])
-    l.plus = .off
-    #expect(CustomizeNotch.engine(l) == nil && CustomizeNotch.engineMenu(l, codex: true).isEmpty)
-    #expect(CustomizeNotchCopy.soon == "Soon")
   }
 
   @Test func linkPytanieDoWciecia() {
@@ -119,25 +113,25 @@ struct CustomizeNotchTests {
   }
 
   @Test func linkWciecieDoPytania() {
-    var w = CustomizeState(mode: .full)
+    var w = CustomizeState()
     let l = NotchLayout.default
     w.hover(CustomizeMark.dot.link)
-    #expect(w.on(.order, l) && !w.on(.agents, l))
-    #expect(w.lit(.order, part: "needs", l) && !w.lit(.order, part: "newest", l))
+    #expect(w.on(.order) && !w.on(.agents))
+    #expect(w.lit(.order, part: "needs") && !w.lit(.order, part: "newest"))
     #expect(w.mark(l) == .dot)
     w.hover(CustomizeMark.age.link)
-    #expect(w.lit(.order, part: "newest", l) && w.mark(l) == .age)
+    #expect(w.lit(.order, part: "newest") && w.mark(l) == .age)
     w.hover(CustomizeMark.name.link)
-    #expect(w.on(.name, l) && !w.on(.row, l) && w.mark(l) == .name)
+    #expect(w.on(.name) && !w.on(.row) && w.mark(l) == .name)
     w.hover(CustomizeMark.logo.link)
-    #expect(w.on(.agents, l) && w.mark(l) == .logo)
+    #expect(w.on(.agents) && w.mark(l) == .logo)
     w.hover(CustomizeMark.others.link)
-    #expect(w.on(.quiet, l))
+    #expect(w.on(.quiet))
     w.hover(CustomizeMark.plus.link)
-    #expect(w.on(.plus, l))
+    #expect(w.on(.plus))
     // Zejście z elementu, na który wszedł już inny, niczego nie zdejmuje; wyjście z panelu i wcięcia zdejmuje wszystko.
     w.leave(CustomizeMark.dot.link)
-    #expect(w.on(.plus, l))
+    #expect(w.on(.plus))
     w.leave(CustomizeMark.plus.link)
     #expect(w.link == nil && w.mark(l) == nil)
     w.hover(CustomizeLink(.order, part: "needs"))
@@ -148,7 +142,7 @@ struct CustomizeNotchTests {
   }
 
   @Test func podgladNaProbeTylkoOdStronyPytan() {
-    var w = CustomizeState(mode: .full)
+    var w = CustomizeState()
     let l = NotchLayout.default
     // Od strony pytań: „Needs you” pokazuje nową kolejność na próbę i podpowiedź za nią.
     w.hover(CustomizeLink(.order, part: "needs"))
@@ -171,7 +165,7 @@ struct CustomizeNotchTests {
   }
 
   @Test func klikPrzelacznikaWylaczaPodglad() {
-    var w = CustomizeState(mode: .full)
+    var w = CustomizeState()
     var l = NotchLayout.default
     w.hover(CustomizeLink(.row, part: "age"))
     l.row = l.row.toggling(.age)
@@ -185,83 +179,6 @@ struct CustomizeNotchTests {
     var r = NotchLayout.Row.default.toggling(.project)
     r = r.toggling(.task)
     #expect(r.project || r.task)
-  }
-
-  @Test func onboardingCzteryKlikniecia() {
-    var w = CustomizeState(mode: .onboarding)
-    let l = NotchLayout.default
-    #expect(w.primary == "Next" && !w.showsBack)
-    #expect(w.base(l) == CustomizeLink(.agents) && w.mark(l) == .logo, "stałe podświetlenie bieżącego kroku")
-    #expect(w.next().isEmpty && w.step == 1)
-    #expect(w.base(l) == CustomizeLink(.order, part: "newest") && w.mark(l) == .age && w.showsBack)
-    #expect(w.preview(l) == l)
-    #expect(w.next().isEmpty && w.next().isEmpty && w.step == 3 && w.primary == "Done")
-    #expect(w.next() == [.markOnboarded] && w.finished)
-    #expect(w.base(l) == nil && w.mark(l) == nil && w.primary == "Done" && !w.showsBack)
-    #expect(w.primaryTap() == [.close])
-    // Ekran końcowy: cztery pytania z odpowiedziami, przy „+” z silnikiem.
-    #expect(CustomizeMode.onboarding.questions.map { CustomizeNotch.finishAnswer($0, l) }
-              == ["Both", "Newest", "Fold into Others", "Talk to Superagent · Claude Code"])
-    var off = l
-    off.plus = .off
-    #expect(CustomizeNotch.finishAnswer(.plus, off) == "Off")
-    // „Back” i klik w zwinięte pytanie.
-    var b = CustomizeState(mode: .onboarding)
-    _ = b.next()
-    _ = b.next()
-    b.back()
-    #expect(b.step == 1)
-    b.go(to: 3)
-    #expect(b.step == 3 && b.primary == "Done")
-    b.go(to: 9)
-    #expect(b.step == 3)
-    // Tryb z menu: „Done” kończy tryb, bez kroków.
-    var f = CustomizeState(mode: .full)
-    #expect(f.primary == "Done" && f.primaryTap() == [.close] && f.next().isEmpty && f.base(l) == nil)
-  }
-
-  @Test func doneZapisujeOnboarded() {
-    let box = Suite()
-    let store = NotchLayoutStore(storage: box.d)
-    var w = CustomizeState(mode: .onboarding)
-    var calls = 0
-    store.observe { calls += 1 }
-    for _ in 0..<4 {
-      for e in w.primaryTap() where e == .markOnboarded { store.setOnboarded() }
-    }
-    #expect(store.onboarded && NotchLayoutStore(storage: box.d).onboarded && calls == 1)
-    #expect(store.value == .default, "domyślne odpowiedzi: nic nie zmienione")
-    // Ponowne wejście w innym trybie zaczyna od początku; ten sam tryb zostaje.
-    w.open(.full)
-    #expect(w.mode == .full && !w.finished)
-    w.hover(CustomizeLink(.agents))
-    w.open(.full)
-    #expect(w.link == CustomizeLink(.agents))
-  }
-
-  /// Krok „Customize your notch” listy „Get started” zaraz po Connect: tytuł i jeden przycisk „Customize” (bez zdania),
-  /// zrobiony dopiero po „Done” w kroku 4 (`notch.customize.onboarded`); „What's new” poziom 7 z tym samym przyciskiem.
-  @Test func krokGetStartedZrobionyPoOnboardingu() {
-    #expect(HubStepID.core.prefix(2) == [.connect, .notch] && HubStepID.notch.title == "Customize your notch")
-    #expect(HubStepID.notch.group == .start && !HubStepID.hidden.contains(.notch))
-    var f = HubFacts(hooks: .current)
-    let row = HubChecklist.make(f).rows.first { $0.id == .notch }
-    #expect(row?.mark == .todo && row?.text == "" && row?.button == HubButton("Customize", .customizeNotch, role: .primary))
-    #expect(HubSteps.nextUp(f) == .notch, "następna pozycja po Connect; nic nie otwiera się samo")
-    f.notchOnboarded = true
-    let done = HubChecklist.make(f).rows.first { $0.id == .notch }
-    #expect(done?.mark == .done && done?.button?.action == .customizeNotch)
-    #expect(HubChecklist.make(f).sub == "2 of \(HubStepID.core.count) done. Take them in any order.")
-    // „What's new”.
-    #expect(WhatsNew.currentLevel == 7)
-    let seven = WhatsNew.pending(seenLevel: 6)
-    #expect(seven.map(\.title) == ["Customize your notch"])
-    #expect(seven.first?.text == "Pick which agents show, what comes first and what + does. Newest sessions now sit on top.")
-    #expect(seven.first?.action == HubButton("Customize", .customizeNotch))
-    // Liczba pozycji listy w tekście liczona.
-    #expect(WhatsNew.all.first { $0.title == "Get started" }?.text.hasPrefix("One list of six things to set up") == true)
-    #expect(HubCopy.number(6) == "six" && HubCopy.number(13) == "13")
-    #expect(GetStartedKeys.takesKeyboardFocus(.hub(.customizeNotch)))
   }
 
   @Test func sesjePrzykladoweTaSamaLogika() {
@@ -321,7 +238,7 @@ struct CustomizeNotchTests {
     let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
     let visible = CGRect(x: 0, y: 0, width: 1512, height: 945)          // pasek menu 37 pt
     let shell = CGRect(x: 576, y: 982 - 330, width: 360, height: 330)   // rozwinięte wcięcie od góry ekranu
-    let size = C.panelSize(mode: .full, visible: 0, waiting: false)
+    let size = C.panelSize(visible: 0, waiting: false)
     #expect(size == CGSize(width: 420, height: 30 + 594))
     let r = C.place(size: size, shell: shell, visible: visible)
     #expect(r.side == .right && r.frame.minX == shell.maxX + C.gap && r.frame.maxY == visible.maxY)
@@ -347,9 +264,8 @@ struct CustomizeNotchTests {
     // Za wysoki: przycięty, dół na dole widocznego obszaru.
     let tall = C.place(size: CGSize(width: 420, height: 2000), shell: shell, visible: visible)
     #expect(tall.frame.height == visible.height && tall.frame.minY == visible.minY)
-    // Onboarding niższy; sekcja „Visible in the notch” i linia czekających dokładają wysokość.
-    #expect(C.panelSize(mode: .onboarding, visible: 0, waiting: false).height == C.header + 408)
-    #expect(C.panelSize(mode: .full, visible: C.visibleSection(note: false), waiting: true).height
+    // Sekcja „Visible in the notch” i linia czekających dokładają wysokość.
+    #expect(C.panelSize(visible: C.visibleSection(note: false), waiting: true).height
               == 30 + 594 + C.visibleSection(note: false) + C.waitingLine)
   }
 

@@ -4,7 +4,7 @@
 //   · „+” stoi na zewnętrznym końcu strony kropek, nie przesuwa kropek; w spoczynku niewidoczny i nie przyjmuje
 //     kliknięć, po rozwinięciu widoczny w tym samym miejscu; prawy klik w „+” nie ma menu (ani „Hide”);
 //   · klik w „+” otwiera pole z celem „Superagent” (pierwsza pozycja menu, domyślna przy każdym otwarciu), bez pola
-//     wyboru i bez narzędzia; „Send” i Enter piszą do sesji dnia (`{from:"plus", text}`), nigdy `POST /api/spawn`;
+//     wyboru i bez narzędzia; „Send” i Enter idą do superagenta (`app say --from menu`), nigdy `POST /api/spawn`;
 //   · cel = folder: „Start” (tylko kliknięcie, przycisk nie bierze fokusu i nie ma skrótu) uruchamia od razu dosłowny
 //     tekst z `from:"plus"` i bez `permissionMode`, raz przy podwójnym kliknięciu; Enter i spacja nic nie robią;
 //   · odmowa Superagenta i błąd startu jednym zdaniem; pusta lista folderów ma „Choose folder…”.
@@ -34,11 +34,9 @@ struct PlusAgentAppTests {
       if let r = reply(path, b) { completion(r) } else { held.append(completion) }
     }
     var spawns: [[String: Any]] { calls.filter { $0.path == "/api/spawn" }.map(\.body) }
-    var asks: [[String: Any]] { calls.filter { $0.path == "/api/superagent/session" && $0.body["from"] as? String == "plus" }.map(\.body) }
   }
 
-  /// Odpowiedź trasy sesji dnia na wiadomość z „+” (jak sowa, bez `plusId`).
-  private static let sent = json(200, #"{"ok":true,"result":"sent","viaFile":false,"sid":"s","day":"2026-12-16"}"#)
+  private let engine = FakeEngine()
   private static let spawned = json(200, #"{"ok":true,"spawnId":"s_1","provider":"claude","target":"obsidian","id":"p:9","project":{"id":"p_89abcdef","label":"notes"}}"#)
 
   private static func json(_ status: Int, _ s: String) -> LocalHTTPResult { .response(status: status, body: Data(s.utf8)) }
@@ -50,6 +48,8 @@ struct PlusAgentAppTests {
     let svc = Service()
     c.plus.poster = { svc }
     c.plus.deliver = { $0() }
+    c.plus.engine = { [engine] in engine.link }
+    c.plus.installEngine = { nil }
     c.plus.codexOn = { false }
     c.plus.pickFolder = { _ in Issue.record("systemowy wybór folderu bez prośby") }
     c.linkChanged(.up)
@@ -183,7 +183,7 @@ struct PlusAgentAppTests {
     #expect(c.plus.state.open && c.plus.state.phase == .compose)
     #expect(c.machine.presentation == .expanded)
     #expect(c.store.plus?.open == true)
-    #expect(c.plus.state.toSuperagent && c.plus.state.primary == .send && c.plus.state.showsProvider)
+    #expect(c.plus.state.toSuperagent && c.plus.state.primary == .open && !c.plus.state.showsProvider)
     #expect(c.plus.state.folders.map(\.id) == ["p_89abcdef", "p_0123abcd"])
     #expect(!c.plus.state.codexAllowed)
     // Menu celu: pierwsza pozycja „Superagent” (zaznaczona), potem foldery i na końcu „Choose folder…”; menu narzędzia
@@ -192,8 +192,6 @@ struct PlusAgentAppTests {
     #expect(folderMenu.items.map { $0.isSeparatorItem ? "—" : $0.title }
       == [WidgetPlusCopy.superagent, "—"] + c.plus.state.folders.map(\.label) + ["—", WidgetPlusCopy.chooseFolder])
     #expect(folderMenu.items.filter { $0.state == .on }.map(\.title) == [WidgetPlusCopy.superagent])
-    // Menu silnika przy Superagencie (decyzja 5): Claude Code zaznaczony, Codex wyszarzony „Soon”, nawet bez Codexa.
-    #expect(c.plusMenu(folders: false).items.map(\.title) == ["Claude Code", "Codex  Soon"])
     // Drugi klik w „+” zamyka bez żadnego żądania.
     c.makeActions().plus()
     #expect(!c.plus.state.open && c.store.plus == nil)
@@ -205,10 +203,9 @@ struct PlusAgentAppTests {
     #expect(svc.calls.isEmpty)
   }
 
-  /// Decyzja 5 (2.13.0): menu silnika przy Superagencie — „Claude Code” zaznaczony bez akcji, „Codex” wyszarzony
-  /// z dopiskiem „Soon”; klik w Codex nic nie zmienia; przy folderze menu jak w 2.12.0. Pigułka „Claude Code” ma
-  /// zarezerwowane miejsce, a wysokość pola liczy model przed rysowaniem (jeden rząd, gdy się mieści; inaczej dwa).
-  @Test func superagentMenuSilnikowCodexSoon() throws {
+  /// Silnik wybiera się tylko dla nowego agenta w folderze; przy superagencie nie ma pigułki. Wysokość pola liczy model
+  /// przed rysowaniem.
+  @Test func silnikTylkoPrzyFolderze() throws {
     for codex in [false, true] {
       let (c, _, g) = try controller()
       c.plus.codexOn = { codex }
@@ -216,111 +213,91 @@ struct PlusAgentAppTests {
       s.spawnProviders = codex ? ["claude", "codex"] : ["claude"]
       c.received(s)
       c.makeActions().plus()
-      #expect(c.plus.state.toSuperagent && c.plus.state.showsProvider && c.plus.state.shownProvider == .claude)
-      let menu = c.plusMenu(folders: false)
-      #expect(menu.items.map(\.title) == ["Claude Code", "Codex  Soon"])
-      #expect(menu.items.map(\.state) == [.on, .off])
-      #expect(menu.items.map(\.isEnabled) == [true, false])
-      #expect(menu.items[1].attributedTitle?.string == "Codex  Soon")
-      // Wybór z menu (gdyby doszedł) nic nie zmienia: silnik Superagenta zostaje Claude Code.
-      for item in menu.items { (item.target as? WidgetMenuTarget)?.fire() }
-      #expect(c.plus.state.shownProvider == .claude && c.plus.state.toSuperagent)
-      // Próg zależy od metryk kroju dostępnego na Macu. Sprawdzamy oba jego brzegi z pełnymi napisami
-      // i logo, także dla najszerszego stanu przycisków w trakcie wysyłki.
       let p = c.plus.state
-      let tool = PlusAgentLayout.pillWidth("Claude Code", mono: false) + PlusAgentLayout.pillLogo
-      #expect(PlusAgentLayout.toolWidth(p) == tool)
-      let target = PlusAgentLayout.pillWidth(WidgetPlusCopy.superagent, mono: false)
-      let fixed = try #require(PlusAgentLayout.buttonSets.map {
-        WidgetPlusRow.fixed(tool: tool, buttons: $0.map(PlusAgentLayout.buttonWidth))
-      }.max())
-      let minimum = 2 * PlusAgentLayout.edge + target + fixed
-      #expect(PlusAgentLayout.composeRow(p, width: minimum) == WidgetPlusRow(twoRows: false, folderWidth: target))
-      #expect(PlusAgentLayout.composeRow(p, width: minimum - 1).twoRows)
+      #expect(p.toSuperagent && !p.showsProvider && PlusAgentLayout.toolWidth(p) == 0)
       for width in [WidgetR3Context().listWidth + 2 * WidgetLineLayout.rowEdge, g.expandedWidth] {
         let row = PlusAgentLayout.composeRow(p, width: width)
         #expect(PlusAgentLayout.height(p, width: width)
           == PlusAgentLayout.height(p, width: 800) + (row.twoRows ? WidgetPlusRow.rowGap + PlusAgentLayout.row : 0))
       }
-      // Folder: menu jak dotąd (dostępne silniki, bez „Soon”, wybór działa).
       c.plus.pickFolderId("p_89abcdef")
-      let folderMenu = c.plusMenu(folders: false)
-      #expect(folderMenu.items.map(\.title) == (codex ? ["Claude Code", "Codex"] : ["Claude Code"]))
-      #expect(folderMenu.items.allSatisfy(\.isEnabled) && folderMenu.items.allSatisfy { $0.attributedTitle == nil })
+      let menu = c.plusMenu(folders: false)
+      #expect(menu.items.map(\.title) == (codex ? ["Claude Code", "Codex"] : ["Claude Code"]) && menu.items.allSatisfy(\.isEnabled))
       c.makeActions().plusCancel()
     }
   }
 
-  @Test func superagentDomyslnyEnterISendTylkoDoSesjiDnia() throws {
+  @Test func superagentDomyslnyEnterISendTylkoDoSuperagenta() async throws {
     let (c, svc, _) = try controller()
-    svc.reply = { path, _ in path == "/api/superagent/session" ? Self.sent : nil }
+    var said: [String] = []
+    c.plus.onSay = { said.append($0) }
     let a = c.makeActions()
     a.plus()
-    #expect(c.plus.state.toSuperagent && c.plus.state.primary == .send && c.plus.state.showsProvider)
-    // Pusty tekst: Send i Enter nic nie robią.
-    a.plusSend()
+    #expect(c.plus.state.toSuperagent && c.plus.state.primary == .open && c.plus.state.primaryEnabled)
+    // Enter w pustym polu nic nie robi; klik w „Start” przy superagencie też.
     a.plusSubmit()
-    #expect(svc.calls.isEmpty)
     a.plusType("What is left before the release?")
-    // Klik w „Start” przy Superagencie: nic.
     a.plusStart()
-    #expect(svc.calls.isEmpty)
-    // Enter: wiadomość do sesji dnia jak sowa, bez projektu; nigdy `POST /api/spawn`.
+    #expect(engine.calls.isEmpty && c.plus.state.primary == .send)
     a.plusSubmit()
-    #expect(svc.asks.count == 1)
-    #expect(svc.asks[0] as NSDictionary == ["from": "plus", "text": "What is left before the release?"] as NSDictionary)
-    #expect(svc.spawns.isEmpty && !svc.calls.contains { $0.path == "/api/commander/plan" })
-    #expect(!c.plus.state.open && c.store.plus == nil, "przyjęte: pole się zamyka")
+    #expect(c.plus.state.phase == .starting)
+    a.plusSubmit()
+    a.plusCancel()
+    #expect(await FakeEngine.wait { !c.plus.state.open })
+    #expect(engine.calls == ["app say --from menu|What is left before the release?"] && said == [SuperagentSay.sent])
     // Następne otwarcie znowu z „Superagent”, nawet po wyborze folderu wcześniej; „Send” (klik) = Enter.
     a.plus()
     try pick(c, id: "p_89abcdef")
     #expect(!c.plus.state.toSuperagent)
     a.plusCancel()
     a.plus()
-    #expect(c.plus.state.toSuperagent)
+    engine.answer(#"{"ok":true,"to":"new"}"#)
     a.plusType("Summarise my day")
     a.plusSend()
     a.plusSend()
-    #expect(svc.asks.map { $0["text"] as? String } == ["What is left before the release?", "Summarise my day"])
-    #expect(svc.spawns.isEmpty)
+    #expect(await FakeEngine.wait { !c.plus.state.open })
+    #expect(engine.calls.count == 2 && engine.calls.last == "app say --from menu|Summarise my day" && said.last == SuperagentSay.sentNew)
+    #expect(svc.calls.isEmpty)
   }
 
-  @Test func odmowaSuperagentaZostawiaTekstWPolu() throws {
+  @Test func odmowaZostawiaTekstWPolu() async throws {
     let (c, svc, _) = try controller()
     let a = c.makeActions()
-    for (code, failure) in [("busy", SuperagentSessionFailure.busy), ("needs-you", .needsYou),
-                            ("unsafe-mode", .unsafeMode), ("no-claude", .noClaude)] {
-      svc.reply = { path, _ in path == "/api/superagent/session" ? Self.json(409, #"{"ok":false,"error":"\#(code)"}"#) : nil }
+    for (code, sentence) in [("no-client", SuperagentSay.noClient), ("rate-limited", SuperagentSay.tooMany)] {
+      engine.answer(#"{"ok":false,"error":"\#(code)"}"#)
       a.plus()
       a.plusType("Check the release")
       a.plusSubmit()
-      #expect(c.plus.state.open && c.plus.state.phase == .compose, "\(code)")
-      #expect(c.plus.state.notice == SuperagentSessionClient.sentence(failure) && c.plus.state.draft == "Check the release")
+      #expect(await FakeEngine.wait { c.plus.state.phase == .compose })
+      #expect(c.plus.state.open && c.plus.state.notice == sentence && c.plus.state.draft == "Check the release")
       a.plusCancel()
     }
-    // 2.11.1: `needs-you` z powodem — tekst w polu sesji albo nieczytelny ekran Terminala; każdy ma swoje zdanie.
-    for (reason, failure) in [("draft", SuperagentSessionFailure.draftWaiting), ("screen-unknown", .screenUnknown)] {
-      svc.reply = { path, _ in
-        path == "/api/superagent/session" ? Self.json(409, #"{"ok":false,"error":"needs-you","reason":"\#(reason)"}"#) : nil
-      }
-      a.plus()
-      a.plusType("Check the release")
-      a.plusSubmit()
-      #expect(c.plus.state.open && c.plus.state.phase == .compose, "\(reason)")
-      #expect(c.plus.state.notice == SuperagentSessionClient.sentence(failure) && c.plus.state.draft == "Check the release")
-      a.plusCancel()
-    }
-    // Wysyłka w toku (odpowiedź wisi): Cancel nic nie robi, drugi Enter nic nie wysyła.
-    svc.reply = { _, _ in nil }
+    // Bez silnika na Macu „Send” zaczyna jego ustawienie i zostawia tekst.
+    var installs = 0
+    c.plus.installEngine = { installs += 1; return nil }
+    engine.state(running: false)
+    let calls = engine.calls.count
     a.plus()
     a.plusType("Check the release")
     a.plusSubmit()
-    let count = svc.asks.count
-    a.plusSubmit()
-    a.plusCancel()
-    #expect(svc.asks.count == count && c.plus.state.phase == .starting)
-    svc.held.removeFirst()(Self.sent)
-    #expect(!c.plus.state.open && svc.spawns.isEmpty)
+    #expect(installs == 1 && c.plus.state.notice == WidgetPlusCopy.setUpFirst && c.plus.state.draft == "Check the release")
+    #expect(engine.calls.count == calls && svc.calls.isEmpty)
+  }
+
+  /// „Open” w pustym polu otwiera rozmowę; zdanie zamiast okna zostaje pod polem.
+  @Test func pustePoleOtwieraRozmowe() throws {
+    let (c, _, _) = try controller()
+    var opens = 0, note: String?
+    c.plus.openSuperagent = { done in opens += 1; done(note) }
+    let a = c.makeActions()
+    a.plus()
+    a.plusSend()
+    #expect(opens == 1 && !c.plus.state.open)
+    note = SuperagentSay.noClient
+    a.plus()
+    a.plusSend()
+    #expect(opens == 2 && c.plus.state.open && c.plus.state.notice == note && c.plus.state.primaryEnabled)
+    #expect(engine.calls.isEmpty)
   }
 
   @Test func folderStartTylkoKliknieciemZFromPlusIRaz() throws {
@@ -338,7 +315,7 @@ struct PlusAgentAppTests {
     a.plusStart()
     a.plusStart()
     a.plusSubmit()
-    #expect(svc.spawns.count == 1 && svc.asks.isEmpty)
+    #expect(svc.spawns.count == 1)
     let body = svc.spawns[0]
     #expect(body["confirm"] as? Bool == true && body["project"] as? String == "p_89abcdef")
     #expect(body["prompt"] as? String == "Fix the flaky login test keep the API as is" && body["provider"] as? String == "claude")
@@ -425,37 +402,19 @@ struct PlusAgentAppTests {
     }
     try pick(c, WidgetPlusCopy.chooseFolder)
     #expect(c.plus.state.folder?.id == "p_0123abcd" && !c.plus.state.toSuperagent)
-    #expect(svc.spawns.isEmpty && svc.asks.isEmpty, "dodanie folderu niczego nie uruchamia")
+    #expect(svc.spawns.isEmpty, "dodanie folderu niczego nie uruchamia")
   }
 
-  /// „Show me” z okna „Get started” (ścieżka bez Claude Code): sam sterownik „+” (bez kontrolera wcięcia) otwiera pole
-  /// z przykładowym zdaniem i domyślnym folderem; nic nie idzie do usługi, dopóki człowiek nie kliknie „Start”.
-  @Test func showMeOtwieraPoleZPrzyklademBezUruchamiania() throws {
-    let d = PlusAgentDriver()
-    let svc = Service()
-    d.poster = { svc }
-    d.deliver = { $0() }
-    d.codexOn = { false }
-    d.pickFolder = { _ in Issue.record("systemowy wybór folderu bez prośby") }
-    d.snapshot(snapshot(projects: true))
-    d.openExample(HubCopy.firstAgentExample)
-    #expect(d.state.open && d.state.example && d.state.draft == HubCopy.firstAgentExample && !d.state.toSuperagent)
-    d.submit()
-    #expect(svc.calls.isEmpty && d.spawnCalls == 0 && d.sendCalls == 0, "bez gestu Start nic nie rusza")
-    d.start()
-    #expect(svc.spawns.count == 1 && svc.spawns[0]["prompt"] as? String == HubCopy.firstAgentExample)
-    #expect(svc.spawns[0]["from"] as? String == "plus")
-  }
-
-  /// Droga z „Show me” na Macu bez Claude: prawdziwe menu i zserializowane żądanie, także po wyborze folderu.
-  @Test func showMeZSamymCodexem() throws {
+  /// Pole na folderze na Macu bez Claude: prawdziwe menu i zserializowane żądanie, także po wyborze folderu.
+  @Test func folderZSamymCodexem() throws {
     for existing in [false, true] {
       let (c, svc, _) = try controller(projects: existing)
       c.plus.codexOn = { true }
       var s = snapshot(projects: existing)
       s.spawnProviders = ["codex"]
       c.received(s)
-      c.plus.openExample(HubCopy.firstAgentExample)
+      c.plus.toggle(.project)
+      c.plus.type("Explain this folder")
       #expect(c.plus.state.provider == .codex && !c.plus.state.showsProviderMenu)
       #expect(c.plusMenu(folders: false).items.map(\.title) == ["Codex"])
       c.plus.pickProvider(.claude)
@@ -467,13 +426,13 @@ struct PlusAgentAppTests {
         c.plus.chooseFolder()
       }
       c.plus.submit()
-      #expect(svc.spawns.isEmpty && svc.asks.isEmpty)
+      #expect(svc.spawns.isEmpty)
       c.plus.start()
       c.plus.start()
       #expect(svc.spawns.count == 1)
       let body = try #require(svc.spawns.first)
-      #expect(body["provider"] as? String == "codex" && body["project"] as? String == "p_0123abcd")
-      #expect(body["prompt"] as? String == HubCopy.firstAgentExample && body["confirm"] as? Bool == true)
+      #expect(body["provider"] as? String == "codex" && body["project"] as? String == (existing ? "p_89abcdef" : "p_0123abcd"))
+      #expect(body["prompt"] as? String == "Explain this folder" && body["confirm"] as? Bool == true)
     }
   }
 
@@ -486,8 +445,6 @@ struct PlusAgentAppTests {
     c.plus.codexOn = { true }
     s.spawnProviders = []
     c.received(s)
-    c.plus.openExample(HubCopy.firstAgentExample)
-    c.plus.start()
     #expect(!c.plusShown && svc.spawns.isEmpty)
     c.plus.cancel()
     s.spawnProviders = ["codex", "claude"]
@@ -550,8 +507,7 @@ struct PlusAgentAppTests {
             case .start: #expect(titles == ["Cancel", "Start"])
             case .starting: #expect(titles == ["Cancel", WidgetPlusCopy.starting])
             }
-            // Pigułka silnika zawsze, także przy Superagencie (decyzja 5): miejsce zarezerwowane.
-            #expect(PlusAgentLayout.toolWidth(p) > 0)
+            #expect((PlusAgentLayout.toolWidth(p) > 0) == !p.toSuperagent, "silnik tylko przy folderze")
             // Pigułka celu nie schodzi poniżej skrótu do 10 znaków, chyba że w drugim wierszu brakuje miejsca.
             let f = PlusAgentLayout.folderText(p)
             let natural = PlusAgentLayout.pillWidth(f.text, mono: f.mono)
@@ -609,8 +565,5 @@ struct PlusAgentAppTests {
     #expect(row.twoRows)
     #expect(!PlusAgentLayout.composeRow(p, width: 800).twoRows)
     #expect(PlusAgentLayout.height(p, width: 360) == PlusAgentLayout.height(p, width: 800) + WidgetPlusRow.rowGap + PlusAgentLayout.row)
-    // Cel „Superagent” z pigułką „Claude Code” (decyzja 5): w najwęższym wcięciu dwa rzędy, w szerokim jeden.
-    let sa = try field("modular-context", codex: true, .send)
-    #expect(PlusAgentLayout.composeRow(sa, width: 360).twoRows && !PlusAgentLayout.composeRow(sa, width: 800).twoRows)
   }
 }

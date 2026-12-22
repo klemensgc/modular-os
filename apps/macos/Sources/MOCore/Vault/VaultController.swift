@@ -89,11 +89,6 @@ public final class VaultController {
     (pending.count, pending.first.map(VaultCopy.askTitle))
   }
 
-  public func openAddSecret(name: String?) {
-    let n = name.flatMap { VaultNames.validName($0) ? $0 : nil }
-    onOpenAdd?(n)
-  }
-
   public func now_() -> Int64 { now() }
 
   // MARK: usługa

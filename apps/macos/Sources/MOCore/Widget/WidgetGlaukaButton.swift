@@ -2,7 +2,7 @@
 // do rozmowy głosowej z Glauką, jak na ekranie moduleONE.
 // Okrągły przycisk 28 pt w kolorze skorupy ze znakiem mikrofonu (styl okrągłego przycisku głosu z ekranu modułu:
 // obwódka, górne światło, pulsujący pierścień przy nagraniu — bez pełnego pomarańczu). Klik = zaczynasz mówić do
-// Glauki (ta sama rozmowa co „Talk to Glauka”, tryb głosu), drugi klik = koniec.
+// Glauki (ta sama rozmowa co „Talk to your superagent”, tryb głosu), drugi klik = koniec.
 //
 // Dwa warianty, wybór w JEDNYM miejscu (`selected`):
 //   · `bump` (wybrany) — garb na środku dolnej krawędzi skorupy: połowa w skorupie, połowa pod nią; nie dokłada rzędu
@@ -23,11 +23,11 @@ public enum WidgetGlaukaButton {
   public static let selected: WidgetGlaukaButtonVariant = .bump
   /// Pierścień nagrania (pulsuje) — odstęp od przycisku.
   public static let ringGap: CGFloat = 3
-  public static let help = "Talk to Glauka (click, talk, click again)"
-  public static let helpStop = "Stop and send to Glauka"
+  public static let help = "Talk to your superagent (click, talk, click again)"
+  public static let helpStop = "Stop and send to your superagent"
 
   /// Przycisk jest na ekranie: skorupa rozwinięta z treścią kierunku A (najechanie, „More”, rozłożona linia), Glauka
-  /// włączona (jak pozycja „Talk to Glauka” w menu) — albo Glauka właśnie słucha (wtedy także przy linii „Listening…”).
+  /// włączona (jak pozycja „Talk to your superagent” w menu) — albo Glauka właśnie słucha (wtedy także przy linii „Listening…”).
   /// Sama linia samoczynna (4 s) przycisku nie ma.
   public static func shows(expanded: Bool, glaukaOn: Bool, body: WidgetLinesBody?, listening: Bool) -> Bool {
     guard expanded, glaukaOn, let b = body else { return false }

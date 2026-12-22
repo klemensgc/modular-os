@@ -60,8 +60,6 @@ public enum WindowTokens {
     /// Wnętrze strony: 18 pt od góry, 20 po bokach.
     public static let pageTop: CGFloat = 18
     public static let pageSide: CGFloat = 20
-    /// Kolumna treści strony (okno minus pasek boczny, jego linia i boki strony).
-    public static var pageColumn: CGFloat { size.width - sidebarWidth - 1 - 2 * pageSide }
     /// Krój: treść 13, opis wiersza 12, nagłówek strony 18 (700), znaczek „beta” 9,5.
     public static let bodySize: CGFloat = 13
     public static let helpSize: CGFloat = 12

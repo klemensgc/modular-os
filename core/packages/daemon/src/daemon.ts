@@ -44,6 +44,10 @@ import { acquireLock, releaseLock, type LockDeps } from "./lock";
 import { DockLogger, errorClass, formatLogLine, hardenLogFiles, routeConsole, type LogFields } from "./logger";
 import { installFatalHandlers } from "./fatal";
 import { probeDaemon } from "./doctor";
+import { removeAskLinkAtStart } from "./ask-link/cli";
+import { engineSuperagentSid } from "./core/engine-superagent";
+import { removeOldLookFiles } from "./core/guide-folder";
+import { loginShellVar } from "./core/login-env";
 import { MacBannerNotifier } from "./notify";
 import { isExecutableFile, codexDefaultBin } from "./codex-bin";
 export { codexDefaultBin } from "./codex-bin";
@@ -54,7 +58,6 @@ import { AGENT_SWITCH, SupervisorFrameDecoder, type SupervisorFrame } from "./re
 // Multiplayer (experimental, off by default): only with a supervisor on stdin, switched on only by its frame.
 import { MultiplayerCore, type MultiplayerCoreOptions } from "./multiplayer/core";
 import { LocalRoutes } from "./multiplayer/local-routes";
-import { refreshAskSkillAtStart } from "./ask-link/cli";
 import { boardFlowHost } from "./multiplayer/board-host";
 import { MultiplayerFlow } from "./multiplayer/flow";
 import type { FlowHost } from "./multiplayer/host";
@@ -273,12 +276,6 @@ export function buildDaemonCoreDeps(i: DaemonCoreDepsInput): DaemonCoreDeps {
     r3StateDir: join(paths.dir, "r3"),
     // WP-GLAUKA-ROZMOWA §2.1: dziennik pracy obok katalogu demona (~/.modular-context/journal); MC_DOCK_DIR przenosi go do <dir>/journal.
     journalDir: journalDirFor(paths),
-    // WP-SUPERAGENT-CC: sesja dnia Superagenta — <dockDir>/superagent (session.json, profil settings.json).
-    superagentDir: join(paths.dir, "superagent"),
-    superagentVersion: DOCKD_VERSION,
-    superagentCodexRoot: join(paths.codexDir, "sessions"),
-    // 2.10.5: agent, który odpowiada innym, dostaje env z powłoki logowania jak każde inne `claude` demona.
-    loginEnv: claudeCli.loginEnv,
     glaukaSettings: { get: () => store.glauka, set: (patch) => store.setGlauka(patch) },
     glaukaModels: { get: () => store.glaukaModels, set: (patch) => store.setGlaukaModels(patch) },
     // Opcje z rdzenia (karty, wspólny licznik, model czytania) plus neutralny katalog wywołań.
@@ -411,10 +408,6 @@ export async function runDaemon(paths: DockPaths, opts: RunDaemonOptions = {}): 
   }
   const supervisor = supervisorMode(process.env);
   log("daemon.start", { pid: process.pid, version: DOCKD_VERSION, port: paths.port, custom: paths.custom, supervisor });
-  // WP-SUPERAGENT-CC §4.1 (P1, podpięte w kroku I): po zdobyciu locka skill `/ask` w katalogu Claude przechodzi na
-  // bieżący tekst, ale tylko gdy plik jest bajt w bajt jedną z wersji własnych. Usługa z MC_DOCK_DIR (testy) = skipped.
-  void refreshAskSkillAtStart({ env: process.env, home: paths.home, clientDir: paths.dir, custom: paths.custom })
-    .then((result) => log("ask-skill.refresh", { result }), () => log("ask-skill.refresh", { result: "skipped" }));
   // Strażnik nadzorcy od zdobycia locka (D5-24). Koniec rury przed startem serwera (aplikacja padła
   // w trakcie uruchamiania) = stop bez próby bindu; potem stop z twardym limitem SUPERVISOR_HARD_MS.
   let requestStop: ((signal: string, hardMs: number) => void) | null = null;
@@ -604,66 +597,31 @@ export async function runDaemon(paths: DockPaths, opts: RunDaemonOptions = {}): 
     onTelemetryKey: (raw) => { tel.acceptKeyFrame(raw); },
     onMultiplayer: (raw) => { void multiplayer?.acceptFrame(raw).catch(() => log("mp.frame.error")); },
     // The key frame holds a private key: only the outcome class is logged (inside `acceptKey`), never the object.
-    onMultiplayerKey: (raw) => { void multiplayer?.acceptKey(raw).catch(() => log("mp.key.error")); },
-    // The phone is told that a person waits (name and kind only) and answers nothing: the decision stays on the Mac.
-    people: () => multiplayer?.peopleAsks() ?? [] });
+    onMultiplayerKey: (raw) => { void multiplayer?.acceptKey(raw).catch(() => log("mp.key.error")); } });
   const mpRoutes = multiplayer ? new LocalRoutes(multiplayer) : null;
   // Multiplayer flow: the host is the board core, created below; until then there are no sessions to offer.
   let mpHost: FlowHost | null = null;
   const sessionsRoot = paths.multiplayerSessionsRoot;
   const hostNow = (): FlowHost | null => (mpHost ??= core ? core.multiplayerHost(sessionsRoot) : null);
-  // WP-SUPERAGENT-CC §10.5/§10.6 (P3 → P1): brief `peer` ukrytego odpowiadającego i sid sesji dnia. Przez zmienną,
-  // nie świeży literał: przed scaleniem P1 opcje flow nie mają tych pól (bez błędu nadmiarowej właściwości).
-  const flowOpts = { log, sessionsRoot, codexSessionsRoot: paths.multiplayerCodexSessionsRoot,
-    offline: () => offlineFlag(process.env),
-    brief: async (profile: "peer") => (core ? core.superagentBrief(profile).catch(() => null) : null),
-    superagentSid: () => core?.superagentSid() ?? null,
-    // §21 (2.11.0): sesja dnia w trybie `auto` (otwarta przez usługę z profilem) dostaje odpowiedzi tekstem jak `default`.
-    superagentAuto: (sid: string) => core?.superagent?.autoAllowed(sid) === true };
-  const mpFlow = multiplayer && mpRoutes ? new MultiplayerFlow(multiplayer, boardFlowHost({
-    host: hostNow,
-    servingSince: () => core?.servingSince ?? null,
-    // A new Codex task for another person's request: the binary from settings or the service's PATH (never the request).
-    codexBin: () => resolveCodexBin(store.bins, paths.home),
-  }), flowOpts) : null;
-  // Sesja dnia: imię pary do prefiksu People i most „Continue in Superagent” (`bind`, §10.5).
-  deps.superagentPeerName = (peerId) => {
-    const p = multiplayer?.enabled ? multiplayer.trust?.byId(peerId) : null;
-    return p && (p.state === "active" || p.state === "paused") && !p.untrusted ? p.displayName : null;
-  };
-  // §19: wiadomość od osoby dla „Ask my agent” na karcie (sesja sprawdza parę i rodzaj; treść maskuje przed zapisem).
-  deps.superagentInbound = (id) => {
-    const t = multiplayer?.enabled ? multiplayer.store?.getInbound(id) ?? null : null;
-    return t ? { peerId: t.peerId, kind: t.kind, quote: t.quote } : null;
-  };
-  deps.superagentOwnerFallback = () => (multiplayer?.enabled ? multiplayer.displayName.split(/\s+/)[0] || null : null);
-  deps.superagentBind = () => {
-    const b = multiplayer?.enabled && mpFlow ? mpFlow.askBridge() as unknown as { bind?: (sid: string, outId: string) => Promise<"bound" | "unknown" | "not-answered" | "returned"> } | null : null;
-    return b && typeof b.bind === "function" ? b.bind.bind(b) : null;
-  };
+  const mpFlow = multiplayer && mpRoutes
+    ? new MultiplayerFlow(multiplayer, boardFlowHost({ host: hostNow, servingSince: () => core?.servingSince ?? null }), { log }) : null;
   if (mpFlow && mpRoutes) {
     mpFlow.install(mpRoutes);
-    mpRoutes.originOf = (sid) => mpFlow.originOf(sid);
     mpRoutes.controlOf = (sid) => mpFlow.controlOf(sid);
-    mpRoutes.runs = () => mpFlow.mpRuns();
   }
   deps.serverOptions = { ...deps.serverOptions, remote: remote.serverHooks, ...(mpRoutes ? { multiplayer: mpRoutes } : {}),
-    ...(mpFlow ? { agentServiceRoots: () => [...mpFlow.codexTaskPids(), ...mpFlow.superagentPids()] } : {}),
     telemetry: telemetryServerHooks(tel),
-    // `modularos report` and `modularos mark`: reports and setup-flow events go through the telemetry service.
+    // `modularos-app report` and setup-flow events go through the telemetry service.
     agent: { ...(deps.serverOptions?.agent ?? {}),
-      // Etap 4, `/ask` from the terminal: the Multiplayer side and the outside sends under way (InputService).
-      ...(mpFlow ? { askBridge: () => (multiplayer?.enabled ? mpFlow.askBridge() : null) } : {}),
       inputBusy: (sid: string) => core?.input.sendingTo(sid) === true,
-      // WP-SUPERAGENT-CC §21: `modularos start` from the Superagent's day session (the same spawn path as +).
-      superagentSid: () => core?.superagentSid() ?? null,
+      // `modularos-app start`: only the engine's superagent conversation (the same spawn path as +).
+      superagentSid: () => engineSuperagentSid(paths.home),
       startAgent: (r) => core ? core.startFromAgent(r) : Promise.resolve({ ok: false as const, error: "cannot-start" }),
       reports: {
       refresh: () => tel.refreshSnapshot(),
       prepare: (i) => tel.agentReportPrepare(i),
       commit: (t) => tel.agentReportCommit(t),
       flow: (event, props) => tel.emitFlow(event, props),
-      modes: tel.guideModes,
     } } };
   for (const frame of earlyFrames.splice(0)) remote.accept(frame);
   core = new DockCore(deps);
@@ -671,6 +629,10 @@ export async function runDaemon(paths: DockPaths, opts: RunDaemonOptions = {}): 
   // WP-REMOTE fala 2: rodzaje koperty telefonu nad rdzeniem (null, dopóki serwer tablicy nie działa).
   remote.attachCore(() => core?.remoteApi() ?? null);
   void deps.claudeVersion.start();
+  // Polecenie /ask sprzed 3.0 (skill i hook aplikacji): dziś ma je silnik.
+  void removeAskLinkAtStart({ env: process.env, home: paths.home, clientDir: paths.dir, custom: paths.custom, loginVar: (name) => loginShellVar(name, { env: process.env }) })
+    .then((result) => { if (result === "uninstalled") log("ask-link.removed"); });
+  void removeOldLookFiles(paths.home);
   tel.start();
   tel.emit("service_started", { supervised: supervisor === "stdin" });
 

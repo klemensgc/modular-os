@@ -4,12 +4,6 @@
  *  Kiedy (tyk co 5 s na widoku slim, tylko gdy są subskrypcje):
  *  - agent w `needs` z `ask ∈ {question, permission, plan, codex, terminal}` → raz na `requestId` (albo wejście w stan);
  *  - agent śledzony (`followed`) w `done` → raz na koniec tury (`at`);
- *  - prośba od osoby (Multiplayer: pytanie do osoby albo prośba do agenta, `people.ts`) → najwyżej jedno na parę,
- *    dopóki coś od niej czeka nieobejrzane; para wraca do puli, gdy wszystko od niej jest obejrzane albo nic już nie
- *    czeka (wtedy zapomniane zdarzenie nie wychodzi nawet po progu bezczynności). Tytuł „<imię> asks your agent” /
- *    „<imię> asks you”, treść „Answer on your Mac”: bez tekstu prośby, loginu, projektu i liczby próśb. Każda wysyłka
- *    niesie listę par, od których coś jeszcze czeka (`open`), a strona i service worker zdejmują powiadomienia par
- *    spoza niej. Przy wyłączonym Multiplayerze albo przyjmowaniu źródło jest puste;
  *  - tylko gdy bezczynność właściciela na Macu ≥ 120 s albo nieznana; zdarzenie sprzed progu czeka i wychodzi po
  *    przekroczeniu progu, jeśli nadal jest w widoku;
  *  - nie do urządzenia, które odpytywało stan w ostatnich 30 s (ma stronę na wierzchu);
@@ -19,7 +13,6 @@
 import type { RemoteAuthority } from "./authority";
 import { RemoteCallError, type RemoteGate } from "./gate";
 import { SlidingWindow } from "./limits";
-import { liveAsks, personName, readPeople, type PeopleAsk, type PeopleSource } from "./people";
 import type { SlimAgent, SlimAsk } from "./slim";
 import { b64urlBytes, type RemotePushSub, type RemoteState } from "./state-schema";
 import { endpointAllowed, generateVapid, sendPush, type FetchLike, type SendResult, type VapidKeys } from "./webpush";
@@ -32,37 +25,22 @@ export const PER_HOUR = 30;
 
 const ASKS: ReadonlySet<SlimAsk> = new Set(["question", "permission", "plan", "codex", "terminal"]);
 
-export type PeerPushKind = "peer-question" | "peer-agent";
-export type PushKind = SlimAsk | "done" | PeerPushKind;
+export type PushKind = SlimAsk | "done";
 
-/** `peer` (tylko prośby od osób): nieprzezroczysty identyfikator pary, znacznik powiadomienia na telefonie.
- *  `open`: pary, od których coś jeszcze czeka; telefon zdejmuje powiadomienia pozostałych par. */
-export interface PushMessage { v: 1; agentId: string; kind: PushKind; title: string; body: string; peer?: string; open?: string[] }
-
-export const PEER_BODY = "Answer on your Mac";
+export interface PushMessage { v: 1; agentId: string; kind: PushKind; title: string; body: string }
 
 /** Treść powiadomienia — wyłącznie nazwa agenta i rodzaj zdarzenia, nigdy tekst pytania. */
 export function pushMessage(agentId: string, agentName: string, kind: PushKind): PushMessage {
   const name = (agentName.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim() || "Agent").slice(0, 40);
   if (kind === "done") return { v: 1, agentId, kind, title: `${name} finished`, body: "Open to see how it went." };
-  if (kind === "peer-question" || kind === "peer-agent") return peerMessage("", agentName, kind);
   const body = kind === "permission" ? "A permission request is waiting." : kind === "plan" ? "A plan is ready on your Mac." : "A question is waiting.";
   return { v: 1, agentId, kind, title: `${name} needs you`, body };
-}
-
-/** Prośba od osoby: imię z tego Maca i rodzaj; nigdy tekst prośby, login, kod, projekt ani liczba próśb.
- *  Stuknięcie otwiera stronę telefonu, która mówi, że odpowiedź jest na Macu (z telefonu nie da się odpowiedzieć). */
-export function peerMessage(peerId: string, name: string, kind: PeerPushKind): PushMessage {
-  const n = personName(name);
-  return { v: 1, agentId: "", kind, title: kind === "peer-agent" ? `${n} asks your agent` : `${n} asks you`, body: PEER_BODY, ...(peerId ? { peer: peerId } : {}) };
 }
 
 export interface PushStats { sent: number; failed: number; lastError: string | null }
 
 export interface PushPlannerOptions {
   view(): { agents: SlimAgent[] } | null;
-  /** Prośby od osób czekające na tym Macu (puste przy wyłączonym Multiplayerze albo przyjmowaniu). */
-  people?: PeopleSource;
   idleMs(): number | null;
   state(): Readonly<RemoteState> | null;
   lastPollAt(deviceId: string): number | null;
@@ -93,17 +71,9 @@ export class PushPlanner {
     try {
       const now = this.now();
       const cands: Array<{ key: string; limit: string; msg: () => PushMessage }> = [];
-      // Najpierw osoby: ich prośba wygasa po 10 min, więc przy limicie godzinowym idą przed agentami.
-      const waiting = liveAsks(readPeople(this.o.people), now);
-      const open = openPeers(waiting);
-      const firstUnseen = new Map<string, PeopleAsk>();
-      for (const p of waiting) if (!p.seen && !firstUnseen.has(p.peerId)) firstUnseen.set(p.peerId, p);
-      for (const [peerId, p] of firstUnseen) {
-        cands.push({ key: `peer|${peerId}`, limit: `peer|${peerId}`, msg: () => ({ ...peerMessage(peerId, p.name, p.kind === "agent" ? "peer-agent" : "peer-question"), open }) });
-      }
       for (const a of view.agents) {
-        if (a.group === "needs" && a.ask && ASKS.has(a.ask)) { const k = a.ask; cands.push({ key: `${a.id}|n|${a.requestId ?? a.at ?? 0}`, limit: a.id, msg: () => withOpen(pushMessage(a.id, a.name, k), open) }); }
-        else if (a.group === "done" && a.followed) cands.push({ key: `${a.id}|d|${a.at ?? 0}`, limit: a.id, msg: () => withOpen(pushMessage(a.id, a.name, "done"), open) });
+        if (a.group === "needs" && a.ask && ASKS.has(a.ask)) { const k = a.ask; cands.push({ key: `${a.id}|n|${a.requestId ?? a.at ?? 0}`, limit: a.id, msg: () => pushMessage(a.id, a.name, k) }); }
+        else if (a.group === "done" && a.followed) cands.push({ key: `${a.id}|d|${a.at ?? 0}`, limit: a.id, msg: () => pushMessage(a.id, a.name, "done") });
       }
       // Zapominamy zdarzenia, których już nie ma w widoku (rozstrzygnięte nigdy nie wyjdą).
       const live = new Set(cands.map((c) => c.key));
@@ -161,22 +131,12 @@ export class PushPlanner {
   reset(): void { this.fired.clear(); this.perAgent.clear(); this.hourly.clear(); }
 }
 
-/** Lista par z czekającymi prośbami tylko wtedy, gdy jakaś jest (stary kształt powiadomienia agenta bez zmian). */
-function withOpen(m: PushMessage, open: string[]): PushMessage { return open.length ? { ...m, open } : m; }
-
-/** Najwięcej par w polu `open` (ładunek Web Push ma najwyżej 4 KB). */
-export const OPEN_MAX = 32;
-
-/** Pary, od których coś czeka (bez powtórzeń, od najdłużej czekającej, najwyżej `OPEN_MAX`). */
-function openPeers(waiting: readonly PeopleAsk[]): string[] { return [...new Set(waiting.map((p) => p.peerId))].slice(0, OPEN_MAX); }
-
 // ── Spięcie z furtką ──
 
 export interface InstallPushOptions {
   gate: RemoteGate;
   authority: RemoteAuthority;
   view(): { agents: SlimAgent[] } | null;
-  people?: PeopleSource;
   idleMs(): number | null;
   now?: () => number;
   log?: (event: string, fields?: Record<string, string | number | boolean | null>) => void;
@@ -194,7 +154,7 @@ export function installPush(o: InstallPushOptions): PushApi {
     return sendPush(sub, payload, { vapid: s.push.vapid as VapidKeys, origin: s.origin, now: now(), fetch: o.fetch });
   };
   const planner = new PushPlanner({
-    view: o.view, people: o.people, idleMs: o.idleMs, state: () => o.authority.state, lastPollAt: (id) => o.gate.lastPollAt(id),
+    view: o.view, idleMs: o.idleMs, state: () => o.authority.state, lastPollAt: (id) => o.gate.lastPollAt(id),
     send, unsub: (deviceId) => { o.authority.addOp({ op: "push.unsub", deviceId }); }, now, log: o.log,
   });
   o.gate.pushStatus = () => ({ ...planner.stats });
@@ -225,7 +185,7 @@ export function installPush(o: InstallPushOptions): PushApi {
     const s = o.authority.state!;
     const sub = s.push.subs.find((x) => x.deviceId === ctx.device.id);
     if (!sub || !s.push.vapid) throw new RemoteCallError(409, "no-subscription");
-    const msg: PushMessage = withOpen({ v: 1, agentId: "", kind: "done", title: "modularOS", body: "Test notification from your Mac." }, openPeers(liveAsks(readPeople(o.people), now())));
+    const msg: PushMessage = { v: 1, agentId: "", kind: "done", title: "modularOS", body: "Test notification from your Mac." };
     const r = await send(sub, Buffer.from(JSON.stringify(msg), "utf8"));
     if (r.ok) { planner.stats.sent++; return { sent: true }; }
     planner.stats.failed++;

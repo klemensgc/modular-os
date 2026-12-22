@@ -73,7 +73,7 @@ final class MoveToApplicationsWindow: NSObject, NSWindowDelegate {
       why = L10n.t("move.why.elsewhere", "modularOS is outside the Applications folder.")
     }
     let body = NSTextField(wrappingLabelWithString: why + " "
-      + L10n.t("move.body", "The board, agent hooks and updates work only from the Applications folder. Setup continues after the move."))
+      + L10n.t("move.body", "Agents and updates work only from the Applications folder."))
     let target = NSTextField(wrappingLabelWithString: String(format: L10n.t("move.destination", "Destination: %@"), destination))
     target.textColor = .secondaryLabelColor
     target.font = .systemFont(ofSize: NSFont.smallSystemFontSize)

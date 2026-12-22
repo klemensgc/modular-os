@@ -74,9 +74,8 @@ private let fixture: [MultiplayerPeer] = [
   peer("p-8", "invited-in", name: "Sam's studio", login: "sam@example.com", same: false, address: "https://st.tail1234.ts.net:8443"),
   peer("p-9", "key-changed", name: "Sam's old Mac", login: "sam@example.com", same: false, address: "https://old.tail1234.ts.net:8443"),
 ]
-private let fixtureIntents = ["p-4": "mac", "p-7": "person"]
 
-private let pairKeys: [AgentOpKey] = AgentOpKey.allCases.filter { AppOpsValues.pairCount($0) != nil }
+private let pairKeys: [AgentOpKey] = AgentOpKey.allCases.filter { AppOpsValues.pairState($0) != nil }
 private let multiplayerKeys: [AgentOpKey] = AgentOpKey.allCases.filter { $0.rawValue.hasPrefix("multiplayer.") }
 
 private func waitFor(_ s: Double = 5, _ ok: @escaping @MainActor () -> Bool) async -> Bool {
@@ -107,7 +106,7 @@ private final class Rig {
   }()
   lazy var ex: AppOpsExecutor = {
     let e = AppOpsExecutor(backend: backend, switchOn: { true }, presenter: { nil }, trail: { _ in }, changes: Log(),
-                           show: AppShow(opener: Opener(), storage: flags, hubFlags: Flags(), now: { Date() }),
+                           show: AppShow(opener: Opener(), storage: flags, now: { Date() }),
                            now: { Date(timeIntervalSince1970: 1_800_000_000) })
     e.scheduleDeadline = { _, _ in }
     return e
@@ -126,7 +125,6 @@ private final class Rig {
     backend.getService = { _, _, done in done(nil) }
     backend.multiplayer = { [unowned self] in mp }
     backend.multiplayerGesture = {}
-    backend.multiplayerIntents = { fixtureIntents }
     backend.multiplayerPairs = { [unowned self] done in
       pairReads += 1
       done(status, peers)
@@ -135,7 +133,7 @@ private final class Rig {
 
   /// Multiplayer włączony w dodatku i na tym Macu (gest jak „Turn on” w panelu, pęk kluczy w pamięci).
   func turnOn() async {
-    apply.setPlugin(.multiplayer, true)
+    apply.setPlugin(.otherMacs, true)
     mp.helloSent()
     _ = await waitFor { !self.mp.awaitingKeychain }
     mp.enableFromPanel()
@@ -155,42 +153,33 @@ private final class Rig {
 
 @Suite(.serialized) struct MultiplayerOdczytyAppTests {
   @Test func liczbyParJakStronaMultiplayera() {
-    let on = MultiplayerStatus(enabled: true, listening: true, gate: "listening", acceptRequests: true)
-    let p = MultiplayerRead.pairs(fixture, status: on, intents: fixtureIntents)
-    #expect(p.macs == [.paired: 1, .compareCode: 1, .waitingForYou: 1, .waitingForThem: 1])
-    #expect(p.people == [.paired: 1, .paused: 1, .waitingForThem: 1, .waitingForYou: 1, .compareCode: 1])
+    let p = MultiplayerRead.pairs(fixture)
+    #expect(p.macs == [.paired: 1, .compareCode: 1, .waitingForYou: 1, .waitingForThem: 2])
     #expect(p.waitsForPerson && p.waitsForThem)
-    // Pytania od ludzi wyłączone: zaproszenia od osoby strona nie pokazuje i nie da się go przyjąć.
-    let off = MultiplayerStatus(enabled: true, listening: true, gate: "listening", acceptRequests: false)
-    #expect(MultiplayerRead.pairs(fixture, status: off, intents: fixtureIntents).people[.waitingForYou] == nil)
-    // Mac z linku bez loginu i bez zamiaru stoi w osobach, jak na stronie.
-    #expect(MultiplayerRead.pairs([fixture[3]], status: on, intents: [:]).people == [.waitingForThem: 1])
     // Nic nie czeka: sparowane i wstrzymane.
-    let calm = MultiplayerRead.pairs([fixture[0], fixture[4], fixture[5]], status: on, intents: [:])
+    let calm = MultiplayerRead.pairs([fixture[0], fixture[4], fixture[5]])
     #expect(!calm.waitsForPerson && !calm.waitsForThem)
-    #expect(MultiplayerRead.pairs([peer("p-x", "dziwny", name: "Nora", login: nil, same: true, address: "x")], status: on, intents: [:]) == .init())
+    #expect(MultiplayerRead.pairs([peer("p-x", "dziwny", name: "Nora", login: nil, same: true, address: "x")]) == .init())
   }
 
   /// Surowe wartości aplikacji (przed jakimkolwiek maskowaniem usługi i polecenia): same liczby i słowa z listy.
   @Test func wartosciBezNazwLoginowAdresowIKodow() {
     var s = AppOpsSnapshot()
-    s.plugins[.multiplayer] = true
+    s.plugins[.otherMacs] = true
     s.multiplayerOn = true
     s.multiplayer = MultiplayerStatus(enabled: true, listening: true, gate: "listening",
                                       selfAddress: "https://studio-mini.tail1234.ts.net:8443", keyId: "k1",
                                       words: "valley · salmon · 67", selfLogin: "nora@example.com")
-    let p = MultiplayerRead.pairs(fixture, status: s.multiplayer, intents: fixtureIntents)
+    let p = MultiplayerRead.pairs(fixture)
     s.pairs = p
     s.confirmWaiting = p.waitsForPerson
     s.pairWaiting = p.waitsForThem
     var out: [String: String] = [:]
     for k in multiplayerKeys { if let v = AppOpsValues.value(k, s) { out[k.rawValue] = v } }
-    #expect(pairKeys.count == 10)
+    #expect(pairKeys.count == 5)
     for k in pairKeys { #expect(out[k.rawValue] != nil, "\(k.rawValue)") }
     #expect(out["multiplayer.macs.paired"] == "1" && out["multiplayer.macs.compare-code"] == "1"
       && out["multiplayer.macs.waiting-for-you"] == "1" && out["multiplayer.macs.paused"] == "0")
-    #expect(out["multiplayer.people.paired"] == "1" && out["multiplayer.people.paused"] == "1"
-      && out["multiplayer.people.compare-code"] == "1")
     #expect(out["multiplayer.confirm"] == "waiting" && out["multiplayer.pair"] == "waiting")
     let text = String(describing: out)
     for b in secretBits { #expect(!text.contains(b), "\(b)") }
@@ -202,7 +191,7 @@ private final class Rig {
 
   @Test func confirmNoneGdyNicNieCzeka() {
     var s = AppOpsSnapshot()
-    let p = MultiplayerRead.pairs([fixture[0], fixture[3], fixture[4]], status: nil, intents: fixtureIntents)
+    let p = MultiplayerRead.pairs([fixture[0], fixture[3], fixture[4]])
     s.pairs = p
     s.confirmWaiting = p.waitsForPerson
     s.pairWaiting = p.waitsForThem
@@ -227,8 +216,7 @@ private final class Rig {
     let on = await r.read(keys)
     #expect(r.pairReads == 1)
     #expect(on["multiplayer.confirm"] == "waiting" && on["multiplayer.pair"] == "waiting", "\(on)")
-    #expect(on["multiplayer.macs.paired"] == "1" && on["multiplayer.macs.waiting-for-you"] == "1"
-      && on["multiplayer.people.waiting-for-them"] == "1" && on["multiplayer.people.paused"] == "1", "\(on)")
+    #expect(on["multiplayer.macs.paired"] == "1" && on["multiplayer.macs.waiting-for-you"] == "1", "\(on)")
     let text = String(describing: on)
     for b in secretBits { #expect(!text.contains(b), "\(b)") }
 
@@ -238,8 +226,8 @@ private final class Rig {
     #expect(after["multiplayer.confirm"] == "none" && after["multiplayer.macs.waiting-for-you"] == "0", "\(after)")
     // Usługa nie oddała par: wartość nieznana, nie `none`.
     r.peers = nil
-    let lost = await r.read([.multiplayerConfirm, .multiplayerPeoplePaired])
-    #expect(lost["multiplayer.confirm"] == "unknown" && lost["multiplayer.people.paired"] == "unknown", "\(lost)")
+    let lost = await r.read([.multiplayerConfirm, .multiplayerMacsPaired])
+    #expect(lost["multiplayer.confirm"] == "unknown" && lost["multiplayer.macs.paired"] == "unknown", "\(lost)")
 
     // Bramka inna niż nasłuch (brak adresu, zajęty albo brak portu): strona nie pokazuje par, więc nic nie czeka,
     // a liczby są nieznane, choć usługa oddała pary, które czekają.

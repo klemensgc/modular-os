@@ -9,8 +9,9 @@
 //     inaczej cofnięcie i jedna szara linia;
 //   · strona śledzonych (§2.3): koniec ważnego workflowu do obejrzenia > śledzone (najwyżej 3 wiersze przy wcięciu,
 //     najstarszy `at` na górze), reszta jako kropki 4 pt na zewnętrznym końcu (razem z obejrzanymi końcami ≤ 3);
-//     bez śledzonych i bez końca: śpiąca mini-Glauka (chyba że działa pet). Workflow agenta nieśledzonego NIE staje po
-//     stronie śledzonych (§9 odp. 1 → B);
+//     bez śledzonych i bez końca: śpiąca mini-Glauka (chyba że działa pet). Biegnący workflow albo agenci w tle
+//     rozmowy nieśledzonej stają tu, gdy nic śledzonego nie zajmuje strony (22.12.2026, `WidgetLiveWork`; zastępuje
+//     §9 odp. 1 → B tylko dla pasa: przerywa dalej wyłącznie śledzone);
 //   · wiersz śledzonych: kropka 7 pt przy wcięciu (kolor stanu; czeka = bursztyn z oddechem; nieobecna grupa
 //     przygaszona), a gdy pozycja pracuje — linia i liczba mono 12 pt („2/4” fazy, „3/5” zadania; bez miary sama
 //     linia z iskrą). Strona po prawej jest lustrzana; linia wypełnia się zawsze od lewej.
@@ -238,6 +239,8 @@ public struct WidgetFollowLine: Equatable, Sendable {
   /// Znak workflowu w wierszu: biegnące przebiegi i nieobejrzane końce w odcinkach (dwuklik, „Dismiss”).
   public var runIds: [String] = []
   public var endIds: [String] = []
+  /// Rozmowa nieśledzona, której biegnąca praca zajęła wolną stronę śledzonych.
+  public var live = false
 
   /// Wiersz niesie znak workflowu, który da się zdjąć z pasa.
   public var sign: WidgetWorkflowSign? {
@@ -372,8 +375,12 @@ public enum WidgetFollowWing {
   ///   - follow: widoczny stan Follow (demon + nadpisania).
   ///   - sleeping: śpiąca mini-Glauka do wstawienia bez śledzonych (nil = brak: pet działa albo Glauka wyłączona).
   ///   - hidden: znaki workflowów zdjęte z pasa (dwuklik, „Dismiss”).
-  public static func compose(model m: WidgetModel, follow: WidgetFollowState, sleeping: WidgetBandItem?,
-                             hidden: WidgetHiddenWorkflows = WidgetHiddenWorkflows()) -> WidgetLeftWingResult {
+  ///   - live: nieśledzone rozmowy z biegnącą pracą (`WidgetLiveWork.items`); wchodzą tylko bez śledzonych.
+  public static func compose(model m: WidgetModel, follow followed: WidgetFollowState, sleeping: WidgetBandItem?,
+                             hidden: WidgetHiddenWorkflows = WidgetHiddenWorkflows(),
+                             live: [WidgetFollowItem] = []) -> WidgetLeftWingResult {
+    let isLive = followed.isEmpty && !live.isEmpty
+    let follow = isLive ? WidgetFollowState(items: live) : followed
     // śledzony agent z ≥ 2 przebiegami ma odcinki; jego końce (także nieobejrzane) stoją w odcinkach
     // (cały zielony / czerwony), więc nie zabierają strony śledzonych i nie stają obok jako przegrani.
     // Odcinki tylko w pierwszych dwóch pozycjach (najwyżej dwa rzędy): gdy kilka workflowów ma dopiero trzeci
@@ -388,7 +395,7 @@ public enum WidgetFollowWing {
     let segMode = !stacks.isEmpty
     var followMore = 0
     let absorbed = Set(stacks.values.flatMap { $0.map(\.id) })
-    let ends = hidden.visible(m.workflowEnds ?? []).filter { !absorbed.contains($0.id) }
+    let ends = hidden.visible(WidgetWorkflowEnds.current(m)).filter { !absorbed.contains($0.id) }
     let unseen = ends.filter { !$0.seen }
     let seen = ends.filter(\.seen)
     var losers: [WidgetBandItem] = []
@@ -407,9 +414,9 @@ public enum WidgetFollowWing {
       let base = shown.map { WidgetFollowLines.line($0) }
       // jeden rząd na terminal, odcinki dla ≥ 2 workflowów (`WidgetWorkflowStack.bandRows`).
       let lines = WidgetWorkflowStack.bandRows(base, stacks: shown.map { stacks[$0.id] }).enumerated().map { i, l in
-        WidgetWorkflowStack.decorate(l, item: shown[i], stack: stacks[shown[i].id], model: m, hidden: hidden)
+        WidgetWorkflowStack.decorate(l, item: shown[i], stack: stacks[shown[i].id], model: m, hidden: hidden, live: isLive)
       }
-      winner = (.focus, [.followRows(lines, mirrored: false)])
+      winner = (isLive ? .workflow : .focus, [.followRows(lines, mirrored: false)])
       if segMode {
         // pozostali śledzeni jako „+N”, nie kropki.
         followMore = Swift.max(0, follow.items.count - rowsN)

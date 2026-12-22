@@ -10,8 +10,6 @@
 //     `/usr/bin/osascript` i `{t:"result", reqId, ok:true, value:{stdout, stderr, code, killed}}`;
 //   - `resume` / `attach` → `{ok:true, value:{ok:false, status:404, error:"no terminal view"}}` (`HostOpenResult`), żeby
 //     demon poszedł ścieżką „nowe okno Terminal.app”, czyli przez `osa`;
-//   - `keys.use` (GLOS) → wywołanie z kluczem z pęku kluczy wykonane przez aplikację w imieniu superagenta, bez
-//     klucza w ramce ani w odpowiedzi; kontrakt i odmowy w `Keys/KeysUse.swift`, złe argumenty → `bad-args:<powód>`;
 //   - `app.read`, `app.do`, `app.show`, `app.log` (polecenie `modularos`) → argumenty idą bez zmian do wykonawcy
 //     aplikacji (`AppOpsHandling`), który czyta je przez `AppOpsWire` i sam liczy klasę zmiany;
 //   - każde inne `op` → `{ok:false, error:"unsupported"}`.
@@ -92,10 +90,6 @@ public enum HostCommand: Equatable, Sendable {
   case badOsa(OsaArgsProblem)
   /// `resume` / `attach` — moduleONE nie ma widoku terminali (404).
   case openTerminal
-  /// `keys.use` (GLOS): wywołanie z kluczem w imieniu superagenta (wykonawca: `KeysUseHandling`).
-  case keysUse(KeysUseRequest)
-  /// `op:"keys.use"` ze złymi argumentami — odmowa bez wykonania.
-  case badKeys(KeysArgsProblem)
   /// `app.read` / `app.do` / `app.show` / `app.log` (wykonawca: `AppOpsHandling`).
   case app(AppOpsFrame)
   /// Każde inne `op` (operacje terminali i nieznane).
@@ -202,9 +196,8 @@ public enum HostWire {
   /// Natychmiastowa odpowiedź na polecenie, które nie wymaga uruchomienia `osascript`; `nil` dla poprawnego `osa`.
   public static func immediateReply(reqId: String, command: HostCommand) -> Data? {
     switch command {
-    case .osa, .keysUse, .app: return nil
+    case .osa, .app: return nil
     case let .badOsa(p): return failureLine(reqId: reqId, error: "bad-args:" + p.rawValue)
-    case let .badKeys(p): return failureLine(reqId: reqId, error: "bad-args:" + p.rawValue)
     case .openTerminal: return resultLine(reqId: reqId, value: openTerminalValue)
     case .unsupported: return failureLine(reqId: reqId, error: "unsupported")
     }
@@ -253,11 +246,6 @@ public enum HostWire {
       return .osa(OsaRequest(argv: argv, timeoutMs: Int(t)))
     case "resume", "attach":
       return .openTerminal
-    case KeysUse.wireOp:
-      switch KeysUse.parse(args: args) {
-      case let .success(r): return .keysUse(r)
-      case let .failure(p): return .badKeys(p)
-      }
     case let op where AppOpsWire.ops.contains(op):
       return .app(AppOpsFrame(op: op, args: args))
     default:

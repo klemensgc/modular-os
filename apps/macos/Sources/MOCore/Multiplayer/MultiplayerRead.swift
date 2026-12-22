@@ -1,14 +1,10 @@
-// Odczyt stanu Multiplayera dla polecenia `modularos` (`multiplayer.tailscale`, `multiplayer.listening`, liczby par
-// `multiplayer.macs.*` i `multiplayer.people.*`): same stany z zamkniętej listy i liczby, bez adresu, loginu, kodu
-// i nazwy Maca albo osoby. Sprawdzenie Tailscale (`TailscaleProbe`, `status --json`) trwa
+// Odczyt pary z innymi Makami dla polecenia `modularos-app` (`multiplayer.tailscale`, `multiplayer.listening`, liczby
+// `multiplayer.macs.*`): same stany z zamkniętej listy i liczby, bez adresu, loginu, kodu i nazwy Maca. Sprawdzenie Tailscale (`TailscaleProbe`, `status --json`) trwa
 // do 3 s, a odczyt polecenia ma krótszy limit, więc `TailscaleStatusCache` pamięta ostatni wynik: świeży oddaje od razu,
 // starszy odświeża w tle i czeka najwyżej `waitMs`, potem oddaje to, co pamięta (albo nic). Jedno sprawdzenie naraz.
 import Foundation
 
 public enum MultiplayerRead {
-  /// Etykieta klucza `multiplayer.listening`.
-  public static let listeningLabel = "Listening"
-
   /// Stan Tailscale jako wartość `multiplayer.tailscale`; nil = nie wiadomo.
   public static func tailscale(_ s: TailscaleState?) -> String? {
     switch s {
@@ -31,10 +27,6 @@ public enum MultiplayerRead {
     if st.gate == "no-address" { return "no address" }
     return "off"
   }
-
-  /// Etykiety kluczy liczb par (`multiplayer.macs.*`, `multiplayer.people.*`): nazwy części strony Multiplayera.
-  public static let macsLabel = "Your other Macs"
-  public static let peopleLabel = "People"
 
   /// Stan pary dla polecenia: zamknięta lista, bez nazwy, loginu, adresu i kodu.
   public enum PairState: String, CaseIterable, Sendable {
@@ -60,21 +52,15 @@ public enum MultiplayerRead {
     public var waitsForPerson: Bool { self == .waitingForYou || self == .compareCode }
   }
 
-  /// Liczby par według listy (własne Maki i osoby, ten sam podział co strona Multiplayera) i stanu. Same liczby.
+  /// Liczby par według stanu. Same liczby.
   public struct Pairs: Equatable, Sendable {
     public var macs: [PairState: Int] = [:]
-    public var people: [PairState: Int] = [:]
-    public init(macs: [PairState: Int] = [:], people: [PairState: Int] = [:]) {
-      self.macs = macs
-      self.people = people
-    }
+    public init(macs: [PairState: Int] = [:]) { self.macs = macs }
 
     /// Coś czeka na decyzję człowieka (`multiplayer.confirm`).
-    public var waitsForPerson: Bool {
-      PairState.allCases.filter(\.waitsForPerson).contains { (macs[$0] ?? 0) + (people[$0] ?? 0) > 0 }
-    }
+    public var waitsForPerson: Bool { PairState.allCases.filter(\.waitsForPerson).contains { (macs[$0] ?? 0) > 0 } }
     /// Zaproszenie z tego Maca czeka na drugą stronę (`multiplayer.pair`).
-    public var waitsForThem: Bool { (macs[.waitingForThem] ?? 0) + (people[.waitingForThem] ?? 0) > 0 }
+    public var waitsForThem: Bool { (macs[.waitingForThem] ?? 0) > 0 }
   }
 
   /// Bramki nasłuchu, przy których strona Multiplayera nie pokazuje par (brak adresu, zajęty albo brak portu): odczyt
@@ -96,23 +82,18 @@ public enum MultiplayerRead {
 
   /// Odczyt par z `GET status` i `GET peers`: przy bramce z `gatesWithoutPairs` nic nie czeka, a liczby są nieznane;
   /// bez par (usługa nie oddała) wszystko nieznane; inaczej liczby i to, czy coś czeka.
-  public static func reading(_ peers: [MultiplayerPeer]?, status: MultiplayerStatus?, intents: [String: String]) -> PairsReading {
+  public static func reading(_ peers: [MultiplayerPeer]?, status: MultiplayerStatus?) -> PairsReading {
     if let g = status?.gate, gatesWithoutPairs.contains(g) { return PairsReading(confirmWaiting: false, pairWaiting: false) }
     guard let peers else { return PairsReading() }
-    let p = pairs(peers, status: status, intents: intents)
+    let p = pairs(peers)
     return PairsReading(pairs: p, confirmWaiting: p.waitsForPerson, pairWaiting: p.waitsForThem)
   }
 
-  /// Pary z `GET peers` policzone jak lista na stronie Multiplayera: podział na Maki i osoby `isPerson` (login albo
-  /// zapamiętany zamiar), zaproszenie od osoby przy wyłączonych pytaniach od ludzi pomijane jak na stronie (nie da się
-  /// go przyjąć). Z pary bierze wyłącznie stan, login i zamiar do podziału; nic z nich nie trafia do wyniku.
-  public static func pairs(_ peers: [MultiplayerPeer], status: MultiplayerStatus?, intents: [String: String]) -> Pairs {
+  /// Pary własnych Maków z `GET peers` według stanu.
+  public static func pairs(_ peers: [MultiplayerPeer]) -> Pairs {
     var out = Pairs()
-    for p in peers {
-      guard let st = PairState(peerState: p.state) else { continue }
-      let person = MultiplayerPane.isPerson(p, intents: intents)
-      if person, p.state == "invited-in", status?.acceptRequests == false { continue }
-      if person { out.people[st, default: 0] += 1 } else { out.macs[st, default: 0] += 1 }
+    for p in peers where MultiplayerPane.isOwn(p) {
+      if let st = PairState(peerState: p.state) { out.macs[st, default: 0] += 1 }
     }
     return out
   }

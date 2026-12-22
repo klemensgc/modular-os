@@ -1,0 +1,263 @@
+{
+ "now": 1767225600000,
+ "agents": [
+  {
+   "id": "c:aaaaaaaa-1111-4222-8333-0000000000f3",
+   "sessionId": "aaaaaaaa-1111-4222-8333-0000000000f3",
+   "name": "Demo release",
+   "glyphSvg": "",
+   "group": "working",
+   "kind": "interactive",
+   "detail": {
+    "kind": "doing",
+    "text": "Agent Rename the pages"
+   },
+   "meta": "Obsidian · closed terminal · opus 5.6",
+   "certainty": null,
+   "ageMs": 5859,
+   "elapsedMs": 1800859,
+   "inPlugin": false,
+   "active": false,
+   "workflows": [
+    {
+     "id": "wf_build-1",
+     "name": "demo-build",
+     "state": "running",
+     "startedAt": 1767225359137,
+     "updatedAt": 1767225599137,
+     "total": 3,
+     "done": 0,
+     "phases": [
+      {
+       "title": "Engine",
+       "total": 1,
+       "done": 0,
+       "running": 1
+      },
+      {
+       "title": "App",
+       "total": 1,
+       "done": 0,
+       "running": 1
+      },
+      {
+       "title": "Service",
+       "total": 1,
+       "done": 0,
+       "running": 1
+      },
+      {
+       "title": "Check",
+       "total": 0,
+       "done": 0,
+       "running": 0
+      }
+     ],
+     "running": [
+      {
+       "label": "engine",
+       "phase": "Engine",
+       "tool": "Bash Build the engine"
+      },
+      {
+       "label": "app",
+       "phase": "App",
+       "tool": "Edit Card.swift"
+      },
+      {
+       "label": "service",
+       "phase": "Service",
+       "tool": "Bash"
+      }
+     ],
+     "tokens": 777100,
+     "agents": [
+      {
+       "id": "e1",
+       "label": "engine",
+       "phase": "Engine",
+       "state": "running",
+       "startedAt": 1767225359137,
+       "movedAt": 1767225599137,
+       "action": "Build the engine",
+       "tokens": 251000,
+       "model": "opus 5.6"
+      },
+      {
+       "id": "a1",
+       "label": "app",
+       "phase": "App",
+       "state": "running",
+       "startedAt": 1767225359137,
+       "movedAt": 1767225596137,
+       "action": "Card.swift",
+       "tokens": 263000,
+       "model": "opus 5.6"
+      },
+      {
+       "id": "s1",
+       "label": "service",
+       "phase": "Service",
+       "state": "running",
+       "startedAt": 1767225359137,
+       "movedAt": 1767225597137,
+       "action": "Bash",
+       "tokens": 263100,
+       "model": "opus 5.6"
+      }
+     ]
+    },
+    {
+     "id": "wf_plan-1",
+     "name": "demo-plan",
+     "state": "done",
+     "startedAt": 1767224099137,
+     "updatedAt": 1767225239137,
+     "total": 2,
+     "done": 2,
+     "phases": [
+      {
+       "title": "Plan",
+       "total": 1,
+       "done": 1,
+       "running": 0
+      },
+      {
+       "title": "Review",
+       "total": 1,
+       "done": 1,
+       "running": 0
+      }
+     ],
+     "running": [],
+     "outcome": "completed",
+     "endedAt": 1767225239137,
+     "tokens": 583000,
+     "agents": [
+      {
+       "id": "p1",
+       "label": "plan",
+       "phase": "Plan",
+       "state": "done",
+       "startedAt": 1767224099137,
+       "endedAt": 1767224639137,
+       "tokens": 221000,
+       "model": "opus 5.6"
+      },
+      {
+       "id": "p2",
+       "label": "review",
+       "phase": "Review",
+       "state": "done",
+       "startedAt": 1767224699137,
+       "endedAt": 1767225239137,
+       "tokens": 362000,
+       "model": "opus 5.6"
+      }
+     ]
+    }
+   ],
+   "where": "Obsidian · closed terminal",
+   "verdict": null,
+   "verdictAt": null,
+   "report": null,
+   "judging": false,
+   "empty": false,
+   "nudge": null,
+   "lastNudge": null,
+   "activity": [
+    1767225594137
+   ],
+   "errors": [],
+   "feed": [
+    {
+     "at": 1767225594137,
+     "text": "Agent Rename the pages"
+    }
+   ],
+   "activityTruncated": false,
+   "networkError": false,
+   "tasks": null,
+   "cwd": "/HOME/demo-app",
+   "model": "opus 5.6",
+   "lastActive": 1767225594137,
+   "closed": false,
+   "closedAt": null,
+   "resumable": false,
+   "subagents": [
+    {
+     "id": "bg1",
+     "label": "Rename the pages",
+     "type": "general-purpose",
+     "state": "running",
+     "startedAt": 1767224339137,
+     "movedAt": 1767225599137,
+     "action": "plan.md",
+     "tokens": 289100,
+     "model": "opus 5.6"
+    }
+   ],
+   "canRetry": false,
+   "canPrompt": false,
+   "client": "obsidian",
+   "project": {
+    "id": "p_8cbed070",
+    "label": "demo-app"
+   },
+   "branch": null,
+   "canInterrupt": false,
+   "watched": false,
+   "groupId": "agent:aaaaaaaa-1111-4222-8333-0000000000f3"
+  }
+ ],
+ "mine": {
+  "visible": [
+   "c:aaaaaaaa-1111-4222-8333-0000000000f3"
+  ],
+  "others": [],
+  "pinned": [],
+  "pins": {},
+  "hideAfterMs": 1800000,
+  "othersWaiting": [],
+  "autoBell": [],
+  "rules": {
+   "seenDoneMs": 300000,
+   "unseenDoneMs": 7200000,
+   "idleMs": 1800000,
+   "recentWindowMs": 43200000,
+   "recentMax": 8,
+   "staleQuestionMs": 43200000,
+   "staleQuestionDropMs": 86400000,
+   "workflowSeenKeepMs": 600000
+  },
+  "tidyable": 0,
+  "stale": [],
+  "unseen": [],
+  "followed": []
+ },
+ "follow": {
+  "max": 5,
+  "items": []
+ },
+ "workflowEnds": [
+  {
+   "id": "wf_plan-1",
+   "rowId": "c:aaaaaaaa-1111-4222-8333-0000000000f3",
+   "sessionId": "aaaaaaaa-1111-4222-8333-0000000000f3",
+   "name": "demo-plan",
+   "outcome": "completed",
+   "startedAt": 1767224099137,
+   "endedAt": 1767225239137,
+   "phases": {
+    "done": 2,
+    "total": 2
+   },
+   "agents": {
+    "done": 2,
+    "total": 2
+   },
+   "seenAt": 1767225599775,
+   "seenVia": null
+  }
+ ]
+}

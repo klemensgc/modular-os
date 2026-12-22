@@ -1,7 +1,7 @@
-// Wydruki polecenia `modularos` jako czyste funkcje: instrukcja dla agenta (`guide`, ten sam tekst co
+// Wydruki polecenia `modularos-app` jako czyste funkcje: instrukcja dla agenta (`guide`, ten sam tekst co
 // apps/macos/Resources/agent/AGENTS.md, bez linii wersji i budowy) oraz `status`, `list`, `get`, `log` i linie po
 // zmianie (`applied:`, `undo:`). Wartość `secret` nigdy nie wychodzi; wartość `personal` wychodzi tylko przez `get`.
-import { GUIDE_STEPS, shownWhenText, TAILSCALE_CHECKED, type AgentCause, type AgentChangePair, type AgentLogEntry, type AgentOp, type AgentOpsList, type AgentPage, type AgentStateResponse, type TailscaleChecked } from "./wire";
+import { shownWhenText, TAILSCALE_CHECKED, type AgentCause, type AgentChangePair, type AgentLogEntry, type AgentOp, type AgentOpsList, type AgentPage, type AgentStateResponse, type TailscaleChecked } from "./wire";
 
 /** Wartość do wydruku poza `get`: `secret` i `personal` jako `set` / `not set`. */
 export function shownValue(op: AgentOp | undefined, raw: string | undefined, explicitGet = false): string {
@@ -26,7 +26,7 @@ function classNote(op: AgentOp): string {
       return op.exposesWhen ? ` The app asks the person first when set to ${op.exposesWhen.join(" or ")}.`
         : " The app asks the person first.";
     case "secret": return " Only set or not set is shown.";
-    case "person-only": return ` Only the person changes it: modularos show ${op.show}.`;
+    case "person-only": return ` Only the person changes it: modularos-app show ${op.show}.`;
     default: return op.agentValues ? ` An agent may only set ${op.agentValues.join(" or ")}.` : "";
   }
 }
@@ -42,7 +42,7 @@ export function pagePath(list: AgentOpsList, id: string): string {
 export function rowPath(list: AgentOpsList, op: AgentOp): string {
   const page = list.pages.find((p) => p.id === op.page);
   const notes: string[] = [];
-  if (page?.opens) notes.push(`only modularos show ${page.opens} opens it`);
+  if (page?.opens) notes.push(`only modularos-app show ${page.opens} opens it`);
   const when = shownWhenText([...(page?.shownWhen ?? []), ...(op.shownWhen ?? [])]);
   if (when) notes.push(when);
   return `${pagePath(list, op.page)} > "${op.label}"${notes.length ? ` (${notes.join("; ")})` : ""}`;
@@ -58,7 +58,7 @@ export function personRowPath(list: AgentOpsList, op: AgentOp): string {
 /** Nawias nagłówka strony: id, strona spoza paska bocznego (otwiera ją tylko `show`), warunek widoczności. */
 function pageNote(page: AgentPage): string {
   const out = [`page ${page.id}`];
-  if (page.opens) out.push(`not in the Settings sidebar, modularos show ${page.opens} opens it`);
+  if (page.opens) out.push(`not in the Settings sidebar, modularos-app show ${page.opens} opens it`);
   const when = shownWhenText(page.shownWhen);
   if (when) out.push(when);
   return out.join("; ");
@@ -71,21 +71,20 @@ function rowNote(op: AgentOp): string {
   return when ? ` The row is ${when}.` : "";
 }
 
-/** Tekst `modularos guide` = R/agent/AGENTS.md. Bez wersji, budowy, dat i ścieżek. */
+/** Tekst `modularos-app guide` = R/agent/AGENTS.md. Bez wersji, budowy, dat i ścieżek. */
 export function renderGuide(list: AgentOpsList, facts: string): string {
   const out: string[] = ["# modularOS for agents", ""];
   for (const line of facts.split("\n").map((l) => l.trim()).filter(Boolean)) out.push(line);
   out.push("", "## Commands", "");
-  out.push("modularos status: whether modularOS answers and whether agents may change it.");
-  out.push("modularos list [PAGE]: keys and current values, all pages or one.");
-  out.push("modularos get KEY...: the value of each key.");
-  out.push("modularos set KEY=VALUE...: change up to five keys at once, all or none.");
-  out.push("modularos do ACTION: run one action.");
-  out.push("modularos show SCREEN: open a screen for the person.");
-  out.push("modularos log: recent changes by agents, and reports they sent.");
-  out.push("modularos report [--kind problem|idea|setup-note] \"TEXT\": send a report to the modularOS team, only after the person said yes to the text you showed them. Prints the report number, never the text.");
-  out.push("modularos mark STEP: note a step of the guide's conversation; STEP is one of the list below. Sends only the step name, and only when usage reports are on.");
-  out.push("modularos guide: this text.");
+  out.push("modularos-app status: whether modularOS answers and whether agents may change it.");
+  out.push("modularos-app list [PAGE]: keys and current values, all pages or one.");
+  out.push("modularos-app get KEY...: the value of each key.");
+  out.push("modularos-app set KEY=VALUE...: change up to five keys at once, all or none.");
+  out.push("modularos-app do ACTION: run one action.");
+  out.push("modularos-app show SCREEN: open a screen for the person.");
+  out.push("modularos-app log: recent changes by agents, and reports they sent.");
+  out.push("modularos-app report [--kind problem|idea|setup-note] \"TEXT\": send a report to the modularOS team, only after the person said yes to the text you showed them. Prints the report number, never the text.");
+  out.push("modularos-app guide: this text.");
   out.push("", "## Exit codes", "");
   out.push("0 done. 2 wrong use. 3 refused. 4 no one answered. 5 the person said no. 6 modularOS or its service is not available. 69 modularOS is not on this Mac. 1 other error.");
   for (const page of list.pages) {
@@ -98,12 +97,10 @@ export function renderGuide(list: AgentOpsList, facts: string): string {
   }
   out.push("", "## Screens", "");
   for (const s of list.screens) out.push(`- ${s.id}: ${s.what}`);
-  out.push("", "## Guide steps", "");
-  out.push(GUIDE_STEPS.join(", ") + ".");
   return out.join("\n") + "\n";
 }
 
-/** `modularos status`: wersja, przełącznik, problemy. Wartości ustawień tu nie wychodzą. */
+/** `modularos-app status`: wersja, przełącznik, problemy. Wartości ustawień tu nie wychodzą. */
 export function renderStatus(state: AgentStateResponse): string {
   const out = [`modularOS ${state.version} (build ${state.build})`, `agents may change: ${state.switch ? "on" : "off"}`];
   if (!state.problems.length) out.push("problems: none");
@@ -117,13 +114,13 @@ export function listedOperations(list: AgentOpsList, page?: string): AgentOp[] {
     || (page === "notch" && o.page === "notifications" && o.key.startsWith("notch.")));
 }
 
-/** `modularos list [PAGE]`: `klucz: wartość` dla każdej operacji strony (albo wszystkich). */
+/** `modularos-app list [PAGE]`: `klucz: wartość` dla każdej operacji strony (albo wszystkich). */
 export function renderList(list: AgentOpsList, values: Record<string, string>, page?: string): string {
   const ops = listedOperations(list, page);
   return ops.map((o) => `${o.key}: ${o.kind === "do" ? "action" : shownValue(o, values[o.key])}`).join("\n") + "\n";
 }
 
-/** `modularos get KEY...`: jedyny wydruk z wartością `personal`. */
+/** `modularos-app get KEY...`: jedyny wydruk z wartością `personal`. */
 export function renderGet(list: AgentOpsList, values: Record<string, string>, keys: string[], checked: Record<string, TailscaleChecked> = {}): string {
   return keys.map((k) => {
     const o = list.operations.find((x) => x.key === k);
@@ -151,7 +148,7 @@ export function cleanChecked(raw: unknown, keys: string[]): Record<string, Tails
   return out;
 }
 
-/** `modularos log`: czas, wołający, klucz i wartość (`personal` i `secret` jako `set`). */
+/** `modularos-app log`: czas, wołający, klucz i wartość (`personal` i `secret` jako `set`). */
 export function renderLog(list: AgentOpsList, entries: AgentLogEntry[]): string {
   if (!entries.length) return "log: no changes by agents yet\n";
   return entries.map((e) => {
@@ -163,7 +160,7 @@ export function renderLog(list: AgentOpsList, entries: AgentLogEntry[]): string 
   }).join("\n") + "\n";
 }
 
-/** Przyczyna `failed` w wierszu `modularos log`: krótkie zdanie, to samo co w Settings › Agents. */
+/** Przyczyna `failed` w wierszu `modularos-app log`: krótkie zdanie, to samo co w Settings › Agents. */
 export const LOG_CAUSE: Readonly<Record<AgentCause, string>> = Object.freeze({
   "not-confirmed": "made, but modularOS could not confirm it, so it was undone",
   "apply-error": "modularOS hit an error, nothing changed",
@@ -174,8 +171,6 @@ export const LOG_CAUSE: Readonly<Record<AgentCause, string>> = Object.freeze({
   "not-available": "not available right now, nothing changed",
   "no-reading": "modularOS could not read the current setting, nothing changed",
   "deadline": "took too long, nothing changed",
-  "no-link": "no invite link on the clipboard, nothing was sent",
-  "not-ready": "Multiplayer is not ready on this Mac, nothing was sent",
 });
 
 /** Linie po zastosowanej paczce: `applied:` dla każdej pary i jedna linia `undo:` z poprzednimi wartościami.
@@ -190,6 +185,6 @@ export function renderApplied(list: AgentOpsList, changes: AgentChangePair[], be
     const prev = before[c.key];
     if (!personal && prev !== undefined && prev !== c.value) undo.push(`${c.key}=${prev}`);
   }
-  if (undo.length) out.push(`undo: modularos set ${undo.join(" ")}`);
+  if (undo.length) out.push(`undo: modularos-app set ${undo.join(" ")}`);
   return out.join("\n") + "\n";
 }

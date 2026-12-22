@@ -27,21 +27,8 @@ export async function startFlowRig(names: string[], base?: number, opts: RigOpti
   return { rig, clock: rig.clock, n, close: async () => { for (const x of Object.values(n)) x.flow.stop(); await rig.close(); } };
 }
 
-/** Pairs two nodes the way the apps do: a invites, b accepts with the code, and (another person) a compares b's code.
- *  Etap 6 (WP-MP6 §5.1): answers wait for review by default; older tests keep their meaning because this helper then
- *  sets an explicit `holdAnswers: false` ("Send without review") on both sides. New tests ask for the default pair
- *  with `{ review: true }`. */
-export async function pairNodes(r: { clock: FakeClock }, a: Node, b: Node, o: { review?: boolean } = {}): Promise<void> {
-  await pairOnly(r, a, b);
-  if (o.review) return;
-  const appr = (act: ApprovalAction, s: string) => mintHumanApproval(APP, act, s, r.clock.now(), { sealed: true })!;
-  for (const [x, y] of [[a, b], [b, a]] as const) {
-    const p = x.core.trust.list().find((q) => q.address === y.address);
-    if (p && p.holdAnswers !== false) await x.core.trust.commit(x.core.trust.planHold(appr("always-open", p.peerId), p.peerId, false));
-  }
-}
-
-async function pairOnly(r: { clock: FakeClock }, a: Node, b: Node): Promise<void> {
+/** Pairs two nodes the way the apps do: a invites, b accepts with the code, and a compares b's code. */
+export async function pairNodes(r: { clock: FakeClock }, a: Node, b: Node): Promise<void> {
   const appr = (act: ApprovalAction, s: string) => mintHumanApproval(APP, act, s, r.clock.now(), { sealed: true })!;
   await a.core.invite(appr("invite", b.address), { address: b.address, displayName: b.name.toUpperCase() });
   const incoming = b.core.trust.list().find((p) => p.address === a.address && p.state === "invited-in")!;
@@ -50,12 +37,28 @@ async function pairOnly(r: { clock: FakeClock }, a: Node, b: Node): Promise<void
   if (out?.state === "unconfirmed") await a.core.confirmPair(appr("confirm-pair", out.peerId), out.peerId, out.keyId!);
 }
 
+export const peerAt = (on: Node, of: Node) => on.core.trust.list().find((p) => p.address === of.address)!;
+
+/** The person at `to` lets `from` (another Mac of theirs, already paired) send prompts there. */
+export async function giveOwn(r: { clock: FakeClock }, to: Node, from: Node): Promise<void> {
+  const p = peerAt(to, from);
+  await to.core.grantOwn(mintHumanApproval(APP, "own", p.peerId, r.clock.now(), { sealed: true })!, p.peerId, p.keyId!);
+  if (!to.core.ownControlOn) await to.core.setConfig({ ownControl: true });
+}
+
+/** A prompt written on `from` for the session `sid` of `to` (queued, not sent yet). */
+export function ownPrompt(r: { clock: FakeClock }, from: Node, to: Node, sid: string, text: string) {
+  const peerId = peerAt(from, to).peerId;
+  return from.core.enqueueOutbound({ peerId, kind: "own-prompt", quote: text, attachment: null, returnTo: null, ownSid: sid },
+    mintHumanApproval(APP, "own-send", peerId, r.clock.now(), { sealed: true }));
+}
+
 /** Lets background hand-offs and deliveries settle. */
 export async function settle(...nodes: FlowNode[]): Promise<void> {
   const end = Date.now() + 5000;
   while (Date.now() < end) {
     await new Promise((r) => setTimeout(r, 1));
-    if (nodes.every((x) => !x.flow.exec.busy && !x.flow.delivery.busy)) return;
+    if (nodes.every((x) => !x.flow.exec.busy)) return;
   }
 }
 

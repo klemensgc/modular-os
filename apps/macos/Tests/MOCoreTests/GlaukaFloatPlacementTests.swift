@@ -110,14 +110,14 @@ struct GlaukaFloatPlacementTests {
     #expect(GlaukaFloatFlags.pill(look: true).map(\.title) == ["Write", "Speak"])
     // WP-SUPERAGENT-CC §16.4: Look bez skrótu — samo słowo.
     #expect(GlaukaFloatPillItem.look.title == "Look")
-    #expect(GlaukaFloatFlags.menu(muted: false, look: false).map(\.title) == ["Talk", "Agent Gallery…", "Mute voice", "Hide Glauka"])
+    #expect(GlaukaFloatFlags.menu(muted: false, look: false).map(\.title) == ["Talk", "Mute voice", "Hide the owl"])
     // WP-SUPERAGENT-CC §16.2: „Look at my screen” po Talk, domyślnie zawsze; skrót nigdy w tytule (Look bez ⌥V).
     let menu = GlaukaFloatFlags.menu(muted: false)
-    #expect(menu.map(\.title) == ["Talk", "Look at my screen", "Agent Gallery…", "Mute voice", "Hide Glauka"])
+    #expect(menu.map(\.title) == ["Talk", "Look at my screen", "Mute voice", "Hide the owl"])
     #expect(GlaukaFloatFlags.menu(muted: false, look: true).map(\.title)
-      == ["Talk", "Look at my screen", "Agent Gallery…", "Mute voice", "Hide Glauka"])
+      == ["Talk", "Look at my screen", "Mute voice", "Hide the owl"])
     let allOn = menu.allSatisfy { $0.enabled }
-    #expect(allOn, "F4-APP: Agent Gallery… otwiera okno Agent Gallery")
+    #expect(allOn, "każda pozycja działa")
   }
 }
 
@@ -146,7 +146,6 @@ struct GlaukaFloatFieldTests {
     var c = GlaukaConversation()
     let fx = c.tapOwl(listen: true)
     #expect(c.phase == .recording && fx.contains(.startRecording) && fx.contains(.focusText))
-    #expect(GlaukaFloatHint.line(c) == "↵ send · esc cancel · type to write instead")
     #expect(c.tapOwl(listen: true) == [.stopRecording] && c.phase == .transcribing)
   }
 
@@ -155,7 +154,6 @@ struct GlaukaFloatFieldTests {
     _ = c.tapOwl(listen: true)
     #expect(c.typedWhileRecording("t") == [.cancelRecording, .focusText])
     #expect(c.phase == .typing && c.micOffByTyping && c.draft == "t")
-    #expect(GlaukaFloatHint.line(c) == "Mic is off while you type")
     c.draft = "tell Deck to run the tests"
     let sent = c.submit()
     #expect(sent.first == .releaseText && !c.micOffByTyping, "Enter wysyła i oddaje klawiaturę")
@@ -181,6 +179,5 @@ struct GlaukaFloatFieldTests {
     var c = GlaukaConversation()
     #expect(c.tapOwl(listen: false).isEmpty && c.phase == .choose, "„Click starts listening” wyłączone")
     #expect(c.pencil() == [.focusText] && c.phase == .typing, "Type w pigułce")
-    #expect(GlaukaFloatHint.line(c) == nil)
   }
 }

@@ -1,10 +1,7 @@
 // Panel „Customize your notch” obok prawdziwego wcięcia (WP-NOTCH-DOPASOWANIE §8.2, §8.4, §8.5, decyzja 6a):
 // nagłówek z tytułem i „×”, pytania, nad stopką cicha linia „N need you — Done to see them”, gdy prawdziwy agent czeka.
-// Tryb z menu: sześć pytań (szóste: nazwa agentów ze wskazówką o ołówku), sekcja „Visible in the notch” (przy parach),
-// stopka „Changes apply right away.” · „Reset”
-// · „Done”. Onboarding: „Step N of 4” z kreskami postępu, bieżące pytanie z dużymi odpowiedziami i opisami, pozostałe
-// zwinięte, stopka „You can change this later from the menu bar.” · „Back” · „Next”/„Done”, na końcu „Your notch is
-// set.”. Czerń wcięcia, rogi jak wcięcie. Wszystkie przyciski `.focusable(false)` i bez skrótów klawiszy: Enter ani
+// Sześć pytań (szóste: nazwa agentów ze wskazówką o ołówku), sekcja „Visible in the notch”, stopka „Changes apply right
+// away.” · „Reset” · „Done”. Czerń wcięcia, rogi jak wcięcie. Wszystkie przyciski `.focusable(false)` i bez skrótów klawiszy: Enter ani
 // spacja nic nie klikają (panel i tak nigdy nie bierze klawiatury).
 import AppKit
 import MOCore
@@ -43,6 +40,10 @@ struct CustomizeNotchView: View {
         OptionButton(title: NotchVisibilityCopy.keepMenuBarClear, selected: fit, lit: false, multi: true,
                      hoverKey: nil, link: nil, model: model) { model.toggleVisible(.position) }
           .help("Keep menu bar icons clear. Hover over the notch to see agent dots.")
+      } else if let black = model.blackNotch {
+        OptionButton(title: NotchVisibilityCopy.blackNotch, selected: black, lit: false, multi: true,
+                     hoverKey: nil, link: nil, model: model) { model.toggleVisible(.blackNotch) }
+          .help(NotchVisibilityCopy.blackNotchHelp)
       }
       CloseButton { model.close() }
     }
@@ -53,14 +54,8 @@ struct CustomizeNotchView: View {
 
   @ViewBuilder private var pane: some View {
     VStack(alignment: .leading, spacing: 0) {
-      if model.state.mode == .full {
-        ForEach(CustomizeMode.full.questions) { q in QuestionBlock(q: q, model: model) }
-        if let v = model.visibility { VisibleSection(menu: v, model: model) }
-      } else if model.state.finished {
-        FinishBlock(layout: model.layout)
-      } else {
-        OnboardingSteps(model: model)
-      }
+      ForEach(CustomizeQuestion.allCases) { q in QuestionBlock(q: q, model: model) }
+      if let v = model.visibility { VisibleSection(menu: v, model: model) }
       Spacer(minLength: 0)
       if let w = CustomizeNotchCopy.waiting(model.waiting) {
         Text(verbatim: w).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx2)
@@ -78,17 +73,12 @@ struct CustomizeNotchView: View {
 
   private var footer: some View {
     HStack(spacing: 6) {
-      Text(verbatim: model.state.mode == .full ? CustomizeNotchCopy.applies : CustomizeNotchCopy.onboardingNote)
+      Text(verbatim: CustomizeNotchCopy.applies)
         .font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.faint)
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .opacity(model.state.finished ? 0 : 1)
-      if model.state.mode == .full {
-        TextButton(title: CustomizeNotchCopy.reset) { model.reset() }
-      } else if model.state.showsBack {
-        TextButton(title: CustomizeNotchCopy.back) { model.back() }
-      }
-      PrimaryButton(title: model.state.primary) { model.primary() }
+      TextButton(title: CustomizeNotchCopy.reset) { model.reset() }
+      PrimaryButton(title: CustomizeNotchCopy.done) { model.close() }
     }
     .padding(.leading, 10)
     .padding(.trailing, 6)
@@ -104,21 +94,21 @@ private struct QuestionBlock: View {
   @ObservedObject var model: CustomizeNotchModel
 
   var body: some View {
-    let on = model.state.on(q, model.layout)
+    let on = model.state.on(q)
     VStack(alignment: .leading, spacing: 0) {
       QuestionHead(q: q, on: on, model: model)
       HStack(spacing: 3) {
         if q == .row {
           ForEach(CustomizeNotch.parts, id: \.part) { p in
             OptionButton(title: p.label, selected: model.layout.row.shows(p.part),
-                         lit: model.state.lit(.row, part: p.part.rawValue, model.layout), multi: true,
+                         lit: model.state.lit(.row, part: p.part.rawValue), multi: true,
                          hoverKey: "o:5:" + p.part.rawValue, link: CustomizeLink(.row, part: p.part.rawValue),
                          model: model) { model.toggle(p.part) }
           }
         } else {
           ForEach(q.options) { o in
             OptionButton(title: o.label, selected: q.selected(model.layout) == o.value,
-                         lit: q.linksOptions && model.state.lit(q, part: o.value, model.layout), multi: false,
+                         lit: q.linksOptions && model.state.lit(q, part: o.value), multi: false,
                          hoverKey: q.linksOptions ? "o:\(q.rawValue):" + o.value : nil,
                          link: q.linksOptions ? CustomizeLink(q, part: o.value) : nil,
                          model: model) { model.choose(q, o.value) }
@@ -154,15 +144,14 @@ private struct QuestionBlock: View {
 private struct QuestionHead: View {
   let q: CustomizeQuestion
   let on: Bool
-  var big = false
   @ObservedObject var model: CustomizeNotchModel
 
   var body: some View {
     HStack(alignment: .firstTextBaseline, spacing: 8) {
       Text(verbatim: "\(q.rawValue)").font(WidgetUI.termMono())
-        .foregroundStyle(on || big ? WidgetUI.cu : WidgetUI.faint)
+        .foregroundStyle(on ? WidgetUI.cu : WidgetUI.faint)
         .frame(width: 10, alignment: .leading)
-      Text(verbatim: q.title).font(WidgetUI.sans(big ? 15 : 13, .semibold)).foregroundStyle(WidgetUI.tx)
+      Text(verbatim: q.title).font(WidgetUI.sans(13, .semibold)).foregroundStyle(WidgetUI.tx)
         .lineLimit(1)
       Spacer(minLength: 0)
       if q == .plus, let e = CustomizeNotch.engine(model.layout) {
@@ -172,8 +161,8 @@ private struct QuestionHead: View {
   }
 }
 
-/// Pigułka silnika w nagłówku pytania 4: logo, nazwa, strzałka. Klik otwiera menu: przy Superagencie „Claude Code ✓”
-/// i „Codex  Soon” niewybieralny (decyzja 5), przy projekcie dostępne silniki — wybór zapisuje `plusEngine`.
+/// Pigułka silnika w nagłówku pytania 4: logo, nazwa, strzałka. Klik otwiera menu
+/// dostępnych silników; wybór zapisuje `plusEngine`.
 private struct EngineChip: View {
   let engine: WidgetEngine
   @ObservedObject var model: CustomizeNotchModel
@@ -207,12 +196,8 @@ private struct EngineChip: View {
       let item = NSMenuItem(title: e.engine.title, action: #selector(WidgetMenuTarget.fire), keyEquivalent: "")
       item.target = t
       item.representedObject = t                    // menu trzyma cel, póki żyje
-      item.image = EngineLogo.menuImage(e.engine, enabled: e.enabled)
+      item.image = EngineLogo.menuImage(e.engine)
       item.state = e.on ? .on : .off
-      if !e.enabled {
-        item.isEnabled = false
-        item.attributedTitle = WidgetController.soonTitle(e.engine.title)
-      }
       menu.addItem(item)
     }
     menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
@@ -291,160 +276,6 @@ private struct VisibleSection: View {
     }
     .padding(EdgeInsets(top: 7, leading: 10, bottom: 9, trailing: 10))
     .frame(maxWidth: .infinity, alignment: .leading)
-  }
-}
-
-// MARK: - onboarding (§8.5)
-
-/// „Step N of 4” z czterema kreskami, bieżące pytanie z dużymi odpowiedziami i opisami, pozostałe zwinięte (wiersz
-/// 30 pt; przed bieżącym z odpowiedzią).
-private struct OnboardingSteps: View {
-  @ObservedObject var model: CustomizeNotchModel
-
-  var body: some View {
-    let s = model.state.step
-    VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: 10) {
-        Text(verbatim: CustomizeNotchCopy.step(s, of: CustomizeState.onboardingSteps))
-          .font(WidgetUI.termMono()).foregroundStyle(WidgetUI.dim)
-        HStack(spacing: 3) {
-          ForEach(0..<CustomizeState.onboardingSteps, id: \.self) { i in
-            RoundedRectangle(cornerRadius: 1).fill(i <= s ? WidgetUI.tx2 : WidgetUI.line).frame(width: 14, height: 2)
-          }
-        }
-      }
-      .padding(EdgeInsets(top: 8, leading: 10, bottom: 6, trailing: 10))
-      ForEach(Array(CustomizeMode.onboarding.questions.enumerated()), id: \.element) { i, q in
-        if i == s { BigQuestion(q: q, model: model) } else { CollapsedQuestion(q: q, index: i, model: model) }
-      }
-    }
-  }
-}
-
-/// Bieżące pytanie onboardingu: tytuł 15, odpowiedzi jako duże pozycje (nazwa 13 półgruba, opis 12), wybrana z
-/// ptaszkiem po prawej.
-private struct BigQuestion: View {
-  let q: CustomizeQuestion
-  @ObservedObject var model: CustomizeNotchModel
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      QuestionHead(q: q, on: true, big: true, model: model)
-        .padding(.bottom, 6)
-      ForEach(q.options) { o in
-        BigOption(option: o, selected: q.selected(model.layout) == o.value,
-                  lit: q.linksOptions && model.state.lit(q, part: o.value, model.layout),
-                  hoverKey: q.linksOptions ? "o:\(q.rawValue):" + o.value : nil,
-                  link: q.linksOptions ? CustomizeLink(q, part: o.value) : nil, model: model) { model.choose(q, o.value) }
-      }
-    }
-    .padding(EdgeInsets(top: 9, leading: 10, bottom: 6, trailing: 6))
-    .contentShape(Rectangle())
-    .onHover { model.hover("q:\(q.rawValue)", CustomizeLink(q), depth: 1, $0) }
-  }
-}
-
-private struct BigOption: View {
-  let option: CustomizeOption
-  let selected: Bool
-  let lit: Bool
-  let hoverKey: String?
-  let link: CustomizeLink?
-  @ObservedObject var model: CustomizeNotchModel
-  let action: () -> Void
-  @State private var hover = false
-
-  var body: some View {
-    Button(action: action) {
-      VStack(alignment: .leading, spacing: 1) {
-        Text(verbatim: option.label).font(WidgetUI.sans(13, .semibold))
-          .foregroundStyle(selected ? WidgetUI.tx : WidgetUI.tx2)
-        Text(verbatim: option.detail).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim)
-          .lineLimit(1)
-      }
-      .padding(EdgeInsets(top: 6, leading: 10, bottom: 7, trailing: 30))
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-        .fill(selected ? WidgetUI.rowHi : hover || lit ? WidgetUI.questionOn : Color.clear))
-      .overlay(alignment: .topTrailing) {
-        if selected {
-          CustomizeCheckGlyph().stroke(WidgetUI.tx, style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
-            .frame(width: 11, height: 11)
-            .padding(.top, 9).padding(.trailing, 11)
-        }
-      }
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .focusable(false)
-    .padding(.leading, 15)
-    .onHover { inside in
-      hover = inside
-      if let hoverKey, let link { model.hover(hoverKey, link, depth: 2, inside) }
-    }
-    .accessibilityAddTraits(selected ? .isSelected : [])
-  }
-}
-
-/// Zwinięte pytanie (30 pt): numer, tytuł, po prawej odpowiedź (pytania przed bieżącym). Klik wraca do kroku.
-private struct CollapsedQuestion: View {
-  let q: CustomizeQuestion
-  let index: Int
-  @ObservedObject var model: CustomizeNotchModel
-  @State private var hover = false
-
-  var body: some View {
-    let answered = index < model.state.step
-    let on = model.state.on(q, model.layout) || hover
-    Button { model.go(to: index) } label: {
-      HStack(alignment: .firstTextBaseline, spacing: 8) {
-        Text(verbatim: "\(q.rawValue)").font(WidgetUI.termMono())
-          .foregroundStyle(model.state.on(q, model.layout) ? WidgetUI.cu : WidgetUI.faint)
-          .frame(width: 10, alignment: .leading)
-        Text(verbatim: q.title).font(WidgetUI.sans(13)).foregroundStyle(answered || on ? WidgetUI.tx2 : WidgetUI.dim)
-        Spacer(minLength: 0)
-        if answered {
-          Text(verbatim: q.answer(model.layout)).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx2)
-        }
-      }
-      .padding(.horizontal, 10)
-      .frame(height: 30)
-      .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(on ? WidgetUI.questionOn : Color.clear))
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .focusable(false)
-    .onHover { inside in
-      hover = inside
-      model.hover("c:\(q.rawValue)", CustomizeLink(q), depth: 1, inside)
-    }
-  }
-}
-
-/// Ekran końcowy: „Your notch is set.”, zdanie o menu i cztery odpowiedzi (przy „+” z silnikiem).
-private struct FinishBlock: View {
-  let layout: NotchLayout
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      Text(verbatim: CustomizeNotchCopy.finishTitle).font(WidgetUI.sans(15, .semibold)).foregroundStyle(WidgetUI.tx)
-        .padding(.bottom, 6)
-      Text(verbatim: CustomizeNotchCopy.finishText).font(WidgetUI.sans(12.5)).foregroundStyle(WidgetUI.tx2)
-        .lineSpacing(3)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.bottom, 14)
-      ForEach(CustomizeMode.onboarding.questions) { q in
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-          Text(verbatim: "\(q.rawValue)").font(WidgetUI.termMono()).foregroundStyle(WidgetUI.faint)
-            .frame(width: 10, alignment: .leading)
-          Text(verbatim: q.title).font(WidgetUI.sans(13)).foregroundStyle(WidgetUI.tx2)
-          Spacer(minLength: 0)
-          Text(verbatim: CustomizeNotch.finishAnswer(q, layout)).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.tx2)
-        }
-        .frame(height: 26)
-      }
-    }
-    .padding(EdgeInsets(top: 18, leading: 10, bottom: 0, trailing: 10))
   }
 }
 

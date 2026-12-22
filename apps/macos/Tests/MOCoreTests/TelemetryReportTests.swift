@@ -129,6 +129,19 @@ private final class ReportRig {
     #expect(ReportCode.make(random: { _ in Data([1]) }) == nil)
   }
 
+  /// Zdanie o limicie mówi te same liczby co usługa (`REPORTS_PER_HOUR`, `REPORTS_PER_DAY`).
+  @Test func limitSentenceMatchesService() throws {
+    let text = try String(contentsOf: (0..<5).reduce(URL(fileURLWithPath: #filePath)) { u, _ in u.deletingLastPathComponent() }
+      .appendingPathComponent("core/packages/daemon/src/telemetry/feedback.ts"), encoding: .utf8)
+    func constant(_ name: String) throws -> Int {
+      let r = try #require(text.range(of: "export const \(name) = "), "brak \(name)")
+      return try #require(Int(text[r.upperBound...].prefix { $0.isNumber }), "\(name) nie jest liczbą")
+    }
+    let hour = try constant("REPORTS_PER_HOUR"), day = try constant("REPORTS_PER_DAY")
+    #expect(ReportCopy.reportsPerHour == hour && ReportCopy.reportsPerDay == day, "usługa: \(hour)/h, \(day)/dobę")
+    #expect(ReportCopy.limit(until: "12:00").contains("\(hour) reports an hour and \(day) a day"))
+  }
+
   @Test func previewEqualsSendSealOverShownProperties() throws {
     let r = ReportRig()
     r.form.start()

@@ -17,7 +17,6 @@ import MOCore
   /// `representedObject` = identyfikator agenta.
   func jumpToAgent(_ sender: NSMenuItem)
   func repairDriver(_ sender: Any?)
-  func toggleSounds(_ sender: Any?)
   /// `representedObject` = identyfikator taba; `state == .on` = tab jest w skupieniu (klik zdejmuje).
   func toggleFocusTab(_ sender: NSMenuItem)
   func clearFocus(_ sender: Any?)
@@ -26,23 +25,19 @@ import MOCore
   @objc optional func toggleFollow(_ sender: NSMenuItem)
   @objc optional func unfollowAll(_ sender: Any?)
   func restartForMode(_ sender: Any?)
-  func showGuide(_ sender: Any?)
-  func setupMac(_ sender: Any?)
-  func healthCheck(_ sender: Any?)
   func openSettings(_ sender: Any?)
   func checkUpdates(_ sender: Any?)
   /// Sejf (2A): okno Secrets na karcie Access. Opcjonalne — atrapy uprzęży zrzutów kompilują się bez niego.
   @objc optional func openSecrets(_ sender: Any?)
   /// Onboarding 2: „Your notes are ready” → Set Up na kroku Learn. Opcjonalne (atrapy uprzęży).
   @objc optional func openNotes(_ sender: Any?)
-  /// „Open Superagent…” → sesja dnia Superagenta (`POST /api/superagent/session {from:"menu"}`). Opcjonalne (atrapy uprzęży).
-  @objc optional func askClaude(_ sender: Any?)
+  /// „Open Superagent…”: rozmowa superagenta przez silnik. Opcjonalne (atrapy uprzęży).
+  @objc optional func openSuperagent(_ sender: Any?)
   /// „Customize notch…”: tryb dopasowania na wcięciu, panel z pięcioma pytaniami (WP-NOTCH-DOPASOWANIE §8.6). Opcjonalne
   /// (atrapy uprzęży).
   @objc optional func customizeNotch(_ sender: Any?)
-  /// „N requests are waiting for you”: otwiera czekającą prośbę Multiplayera. Opcjonalne (atrapy uprzęży).
+  /// „N questions are waiting for you”: rozmowa superagenta z czekającą rzeczą. Opcjonalne (atrapy uprzęży).
   @objc optional func openWaiting(_ sender: Any?)
-  @objc optional func openPeople(_ sender: Any?)
 }
 
 enum StatusMenuItems {
@@ -99,38 +94,17 @@ enum StatusMenuItems {
       return item(StatusMenuLayout.moduleTitle(m), #selector(StatusMenuActions.repairDriver(_:)), target)
     case .separator: return .separator()
     case .glauka: return glauka()
-    case .glaukaDesk: return glaukaDesk()
-    case let .help(items):
-      // Galeria 1A: jedno podmenu „Help ▸” (pozycje działają jak dotąd, z tymi samymi akcjami).
-      let top = NSMenuItem(title: StatusMenuLayout.help, action: nil, keyEquivalent: "")
-      let sub = NSMenu()
-      // Aktywność sprawdzania aktualizacji kontroluje ten sam walidator co w menu głównym.
-      sub.autoenablesItems = true
-      for e in items { sub.addItem(make(e, target: target, settingsTitle: settingsTitle, quitTitle: quitTitle)) }
-      top.submenu = sub
-      return top
     case let .secrets(n): return item(VaultCopy.menuItem(active: n), #selector(StatusMenuActions.openSecrets(_:)), target)
-    case let .sounds(on):
-      return item(StatusMenuLayout.soundsTitle(on: on), #selector(StatusMenuActions.toggleSounds(_:)), target)
     case let .focus(title, tabs): return focusItem(title, tabs: tabs, target: target)
     case let .following(title, items): return followingItem(title, items: items, target: target)
     case .restartForMode:
       return dotted(item(StatusMenuLayout.restartForMode, #selector(StatusMenuActions.restartForMode(_:)), target))
-    case .showGuide: return item(StatusMenuLayout.showGuide, #selector(StatusMenuActions.showGuide(_:)), target)
-    case .setupMac: return item(StatusMenuLayout.setupMac, #selector(StatusMenuActions.setupMac(_:)), target)
-    case .healthCheck: return item(StatusMenuLayout.healthCheck, #selector(StatusMenuActions.healthCheck(_:)), target)
-    // Onboarding 2 (kadr 7.1): „Set Up…” otwiera jedno okno (ta sama akcja co dawne „Set Up This Mac…”).
-    case .setUp: return item(StatusMenuLayout.setUp, #selector(StatusMenuActions.setupMac(_:)), target)
-    case let .learning(p): return info(StatusMenuLayout.learning(p))
-    case .notesReady: return item(StatusMenuLayout.notesReady, #selector(StatusMenuActions.openNotes(_:)), target)
-    case .askClaude: return item(StatusMenuLayout.askClaude, #selector(StatusMenuActions.askClaude(_:)), target)
+    case .openSuperagent: return item(StatusMenuLayout.openSuperagent, #selector(StatusMenuActions.openSuperagent(_:)), target)
     case .customizeNotch:
       return item(StatusMenuLayout.customizeNotch, #selector(StatusMenuActions.customizeNotch(_:)), target)
     case .notchAgents, .notchOrder: return notchToggle(e)
-    case let .peopleWaiting(n):
-      return dotted(item(StatusMenuLayout.peopleWaiting(n), #selector(StatusMenuActions.openWaiting(_:)), target))
-    case .openPeople:
-      return item(StatusMenuLayout.openPeople, #selector(StatusMenuActions.openPeople(_:)), target)
+    case let .peopleWaiting(n, files):
+      return dotted(item(PeopleWaitingCopy.menu(n, files: files), #selector(StatusMenuActions.openWaiting(_:)), target))
     case let .sessions(sessions):
       let top = NSMenuItem(title: StatusMenuLayout.openSession, action: nil, keyEquivalent: "")
       let sub = NSMenu()
@@ -265,10 +239,8 @@ final class GlaukaStatusToggle: NSObject, NSMenuItemValidation {
   static func title(hidden: Bool, key: String? = nil) -> String { StatusMenuLayout.glaukaTitle(hidden: hidden, key: key) }
 
   @objc func toggleGlauka(_ sender: Any?) { toggle() }
-  @objc func openDesk(_ sender: Any?) { GalleryWindow.show() }
 
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
-    if item.action == #selector(openDesk(_:)) { return available() }
     item.title = GlaukaStatusToggle.title(hidden: isHidden(), key: toggleKey())
     return available()
   }
@@ -282,14 +254,6 @@ extension StatusMenuItems {
                        action: #selector(GlaukaStatusToggle.toggleGlauka(_:)), keyEquivalent: "")
     i.target = t
     if let img = symbol("bird") ?? symbol("eye") { i.image = img }
-    return i
-  }
-
-  /// „Agent Gallery…” (Galeria 1A, było „Open Glauka's desk”): okno agentów, promptów, vaultu i wysłanych.
-  static func glaukaDesk() -> NSMenuItem {
-    let i = NSMenuItem(title: StatusMenuLayout.glaukaDesk, action: #selector(GlaukaStatusToggle.openDesk(_:)), keyEquivalent: "")
-    i.target = GlaukaStatusToggle.shared
-    if let img = symbol(StatusMenuEntry.glaukaDesk.symbol ?? "") { i.image = img }
     return i
   }
 }

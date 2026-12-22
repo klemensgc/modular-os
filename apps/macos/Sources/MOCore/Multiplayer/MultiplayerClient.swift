@@ -38,7 +38,7 @@ public final class LocalMultiplayerTransport: MultiplayerBodyTransport {
   /// czekają, ale usługa ma dla nich krótki limit (3 s) i mieszczą się w `timeoutMs`. Etap 5: `peers/nearby` pyta
   /// kilka Maców naraz (klucz, potem wizytówka: do 2 × 2,5 s), `peers/invite` z tożsamością dowodzi klucza do 3 s dłużej;
   /// `peers/identity`, `peers/confirm` i `peers/confirm-key` z dowodem klucza (3 s) mieszczą się w `timeoutMs`.
-  public static let peerWaitRoutes: Set<String> = ["POST peers/invite", "POST peers/join", "POST peers/accept", "POST peers/nearby"]
+  public static let peerWaitRoutes: Set<String> = ["POST peers/invite", "POST peers/accept", "POST peers/nearby"]
 
   /// Limit dla jednego wywołania (ścieżka pod `/api/multiplayer/`, bez zapytania).
   public static func limitMs(method: String, path: String) -> Int {
@@ -161,34 +161,7 @@ public final class MultiplayerClient {
     return b
   }
 
-  // MARK: link z zaproszeniem (tworzenie i dołączenie tylko z procesu aplikacji, jak każde podniesienie zaufania)
-
-  /// Nowy jednorazowy link dla jednej osoby (`peers/link`); działa raz i wygasa po dobie, sekret jest w odpowiedzi
-  /// tylko ten jeden raz.
-  /// `forLogin` (etap 5): link dla jednego konta Tailscale; jego prośba o parę wchodzi tu bez drugiego kliknięcia.
-  public func link(forLogin: String? = nil, _ done: @escaping (Result<MultiplayerLinkMade, MultiplayerCallError>) -> Void) {
-    post("peers/link", forLogin.map { ["forLogin": $0] } ?? [:]) { r in
-      switch r {
-      case let .ok(d):
-        if let v = MultiplayerLinkMade.decode(d) { done(.success(v)) } else { done(.failure(.badShape)) }
-      case let .refused(s, c): done(.failure(.refused(status: s, code: c)))
-      case .failed: done(.failure(.unreachable))
-      }
-    }
-  }
-
-  /// Wszystkie otwarte linki przestają działać (obniżenie zaufania).
-  public func revokeLinks(_ done: @escaping (MultiplayerCallResult) -> Void) {
-    post("peers/links/revoke", [:], done)
-  }
-
-  /// Dołączenie linkiem innego Maca (`peers/join`): zwykłe zaproszenie z sekretem linku. Odmowy: 409 `link-used`,
-  /// `link-expired`, `link-invalid`, `update-needed` (tamten Mac potrzebuje aktualizacji), `own-link`; 400 `bad-link`.
-  public func join(link: String, _ done: @escaping (MultiplayerCallResult) -> Void) {
-    post("peers/join", ["link": link], done)
-  }
-
-  // MARK: osoby: pauza (obniżenie), wznowienie i wyłącznik próśb (włączenie tylko z procesu aplikacji)
+  // MARK: pauza (obniżenie), wznowienie i zgoda na prośby nowych Maców (włączenie tylko z procesu aplikacji)
 
   public func pause(peerId: String, _ done: @escaping (MultiplayerCallResult) -> Void) {
     post("peers/pause", ["peerId": peerId], done)
@@ -198,7 +171,6 @@ public final class MultiplayerClient {
     post("peers/resume", ["peerId": peerId], done)
   }
 
-  /// Jedyny wyłącznik próśb i zaproszeń od osób (`acceptRequests`).
   public func setAcceptRequests(_ on: Bool, _ done: @escaping (MultiplayerCallResult) -> Void) {
     post("settings", ["acceptRequests": on], done)
   }
@@ -222,57 +194,6 @@ public final class MultiplayerClient {
 
   public func setOwnControl(_ on: Bool, _ done: @escaping (MultiplayerCallResult) -> Void) {
     post("settings", ["ownControl": on], done)
-  }
-
-  // MARK: wątek rozmowy (People pod wcięciem): jeden odczyt na cały wątek
-
-  /// Rozmowa z parą `peerId` (`GET thread/{peerId}`, usługa składa ją ze skrzynek obu kierunków; domyślnie 40 ostatnich
-  /// wymian). 404 `unknown-peer`: pary nie ma i nie było wymian.
-  public func thread(peerId: String, limit: Int? = nil, _ done: @escaping (Result<MPThread, MultiplayerCallError>) -> Void) {
-    let q = limit.map { "?limit=\(min(100, max(1, $0)))" } ?? ""
-    get("thread/\(peerId)\(q)", MultiplayerDecode.thread, done)
-  }
-
-  // MARK: prośby agentów tego Maca (etap 4, `/ask`)
-
-  /// „Send” przy prośbie agenta (`POST agent/ask/{id}/send`): usługa jeszcze raz sprawdza treść; `confirm` z wiersza
-  /// wątku, gdy coś zamaskowano. Tylko z procesu aplikacji po kliknięciu człowieka.
-  public func agentAskSend(id: String, confirm: String?, _ done: @escaping (MultiplayerCallResult) -> Void) {
-    post("agent/ask/\(id)/send", confirm.map { ["confirm": $0] } ?? [:], done)
-  }
-
-  /// „Not now” przy prośbie agenta (`POST agent/ask/{id}/decline`): sesja milczy chwilę.
-  public func agentAskDecline(id: String, _ done: @escaping (MultiplayerCallResult) -> Void) {
-    post("agent/ask/\(id)/decline", [:], done)
-  }
-
-  /// Ile próśb agentów tego Maca czeka na „Send” (`GET board`, pole `asksWaiting`; usługa bez pola = 0) i do których
-  /// par (`asksWaitingPeers`; bez pola = żadnej). Licznik na ikonie w pasku menu i kropka przy osobie w kolumnie People.
-  public func asksWaiting(_ done: @escaping (Result<MPAsksWaiting, MultiplayerCallError>) -> Void) {
-    get("board", { d in
-      guard let o = try JSONSerialization.jsonObject(with: d) as? [String: Any], o["ok"] as? Bool == true else {
-        throw MultiplayerCallError.badShape
-      }
-      let peers = ((o["asksWaitingPeers"] as? [Any]) ?? []).compactMap { $0 as? String }
-      return MPAsksWaiting(count: max(0, (o["asksWaiting"] as? Int) ?? 0), peers: Set(peers))
-    }, done)
-  }
-
-  /// Odczyt i zapis ustawienia /ask zwracają tę samą flagę. Odpowiedź bez potwierdzenia nie oznacza sukcesu.
-  static func decodeAgentAsks(_ data: Data) throws -> Bool {
-    struct Settings: Decodable { let ok: Bool; let agentAsks: Bool }
-    let body = try JSONDecoder().decode(Settings.self, from: data)
-    guard body.ok else { throw MultiplayerCallError.badShape }
-    return body.agentAsks
-  }
-
-  func agentAsksStatus(_ done: @escaping (Result<Bool, MultiplayerCallError>) -> Void) {
-    get("agent/settings", Self.decodeAgentAsks, done)
-  }
-
-  /// „Install /ask”: pytania agentów tego Maca włączone albo wyłączone (`POST agent/settings`).
-  public func agentAsks(on: Bool, _ done: @escaping (MultiplayerCallResult) -> Void) {
-    post("agent/settings", ["agentAsks": on], done)
   }
 
   // MARK: transport
@@ -336,11 +257,4 @@ public struct MPNearbyAnswer: Equatable, Sendable {
       return MPNearbyAnswer(address: a, state: st, keyId: e["keyId"] as? String)
     }
   }
-}
-
-/// Etap 4: prośby agentów tego Maca czekające na „Send” (`GET board`): ile i do których par.
-public struct MPAsksWaiting: Equatable, Sendable {
-  public var count: Int
-  public var peers: Set<String>
-  public init(count: Int, peers: Set<String> = []) { self.count = count; self.peers = peers }
 }

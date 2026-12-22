@@ -175,11 +175,15 @@ export function serialize(data: unknown): Buffer {
   return Buffer.from(`${JSON.stringify(data, null, 2)}\n`, "utf8");
 }
 
-/** IH `same_content`: plik bez zmian, gdy istniał i dane są równe z zachowaniem kolejności kluczy
- *  (samo przeformatowanie nie jest zmianą). */
+/** Te same dane z kluczami obiektów w stałej kolejności; kolejność w tablicach zostaje, bo tam ma znaczenie. */
+const ordered = (_: string, v: unknown): unknown => v !== null && typeof v === "object" && !Array.isArray(v)
+  ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v;
+
+/** Plik bez zmian, gdy istniał i dane są równe. Przeformatowanie ani inna kolejność kluczy nie są zmianą: gdy inne
+ *  narzędzie zapisze plik po swojemu, podłączenie nadal jest aktualne. */
 export function sameContent(originalData: unknown, newData: unknown, originalBytes: Uint8Array | null): boolean {
   if (originalBytes === null) return false;
-  return JSON.stringify(originalData) === JSON.stringify(newData);
+  return JSON.stringify(originalData, ordered) === JSON.stringify(newData, ordered);
 }
 
 // ── Rekordy install-state.json ────────────────────────────────────────────────────────────

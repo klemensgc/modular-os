@@ -1,28 +1,22 @@
-// WP-GLAUKA-ROZMOWA, paczka A (§13.1): rozmowa z Glauką w widgecie — wątek, mowa `say`, nasłuch po odpowiedzi
-// (FOLLOW) z bezpiecznikami, auto-stop po ciszy, klik-stop garbu, język mowy, głos odpowiedzi (ElevenLabs / Mac /
-// cisza, limit dzienny), most `say` modułu, ustawienia. WP-SUPERAGENT-CC §16.2: odpowiedź przychodzi z sesji dnia
-// Superagenta („Sent to your Superagent.”, potem `lastReply`), jedyna pigułka to „Open”; plan z personą Glauki,
-// jego sugestie i zgoda słowem na akcje zniknęły (§16.3).
-// Dane wyłącznie demo (Docs, Deck, Invoices, Landing, Forms, Wave 12).
+// Rozmowa z sową w widgecie: wiadomość do superagenta i jego zdanie (`said`), wątek, mowa odpowiedzi, nasłuch po
+// odpowiedzi (FOLLOW) z bezpiecznikami, auto-stop po ciszy, klik-stop garbu, język mowy, głos odpowiedzi (ElevenLabs /
+// Mac / cisza, limit dzienny), most `say` modułu, ustawienia. Dane wyłącznie demo.
 import Foundation
 import Testing
 @testable import MOCore
 
-// MARK: - dane demo (migawka sesji dnia: `lastReply` + `lastReplyAt`)
+// MARK: - dane demo
 
 enum GlaukaDemo {
   static let cid = "c_0123456789ab"
 
-  static func view(_ reply: String?, at: Double?) -> SuperagentSessionView {
-    SuperagentSessionView(day: "2030-01-01", sid: "s1", live: true, state: .idle, mode: "default", lastReply: reply,
-                          lastReplyAt: at)
-  }
+  static func said(_ id: String, _ text: String) -> EngineState.Said { EngineState.Said(id: id, text: text) }
 
   static let q1 = "Today Deck built the Wave 12 pitch, Invoices fixed VAT rounding, and the Wave 12 checks workflow completed. Docs is waiting for you."
   static let q2 = "Dziś Deck zbudował 3 slajdy pitchu, a Invoices poprawił zaokrąglanie VAT."
 }
 
-/// Rozmowa otwarta, pytanie wysłane, trasa sesji przyjęła wiadomość, potem migawka z odpowiedzią (zegar `now`).
+/// Rozmowa otwarta, wiadomość wysłana do działającej rozmowy, potem jej zdanie (zegar `now`).
 /// Domyślnie pytanie głosem (odpowiedź czytana tylko po pytaniu głosem); `voice: false` = pole tekstowe.
 private func answered(_ reply: String, ask: String = "What did we do today?", now: Double = 1_000,
                       voice: Bool = true, into c: inout GlaukaConversation) -> [GlaukaCapsuleEffect] {
@@ -36,53 +30,91 @@ private func answered(_ reply: String, ask: String = "What did we do today?", no
     c.draft = ask
     _ = c.submit(now: now)
   }
-  c.superagentSent(SuperagentSessionReply(result: .sent), now: now)
-  return c.superagentReply(GlaukaDemo.view(reply, at: now + 1), now: now + 1)
+  c.superagent(.running(id: "s1"), now: now)
+  return c.said(GlaukaDemo.said("s1", reply), now: now + 1)
 }
 
 @Suite struct GlaukaRozmowaTests {
   // MARK: sesja dnia (§16.2)
 
-  /// Pytanie idzie do sesji dnia jako `.superagent` (bez persony); „Sent to your Superagent.” z pigułką „Open”;
-  /// odpowiedź starsza niż wysłanie jest pomijana, nowsza zastępuje zdanie i mówi raz.
-  @Test func pytanieDoSesjiIOdpowiedz() {
+  /// Pytanie idzie do superagenta; „Sent to your superagent.” z pigułką „Open”; cudze zdanie jest pomijane, zdanie
+  /// spod tego samego id zastępuje potwierdzenie i mówi raz.
+  @Test func pytanieISlowoSuperagenta() {
     var c = GlaukaConversation(conversationId: GlaukaDemo.cid)
     _ = c.tapOwl(now: 1_000)
     _ = c.wave()
     _ = c.wave()
     #expect(c.voiceText("What did we do today?", now: 1_000) == [.superagent(text: "What did we do today?", voice: true)])
-    #expect(c.phase == .thinking)
-    c.superagentSent(SuperagentSessionReply(result: .sent), now: 1_000)
-    #expect(c.reply == SuperagentSessionCopy.sent + "." && c.phase == .reply)
-    #expect(c.suggestions == [GlaukaConversation.superagentOpen] && c.suggestions.allSatisfy { $0.run == .tap })
-    #expect(c.superagentReply(GlaukaDemo.view("old", at: 900), now: 1_100).isEmpty && c.reply == SuperagentSessionCopy.sent + ".")
-    #expect(c.superagentReply(GlaukaDemo.view(GlaukaDemo.q1, at: 1_200), now: 1_200) == [.speak(text: GlaukaDemo.q1, lang: "en")])
-    #expect(c.reply == GlaukaDemo.q1)
-    #expect(c.superagentReply(GlaukaDemo.view("Later.", at: 2_000), now: 2_000).isEmpty, "raz na wysłanie")
-    // Klik w „Open” = otwarcie sesji dnia, nic więcej.
-    let fx = c.tapSuggestion(GlaukaConversation.superagentOpenId, now: 3_000)
-    #expect(fx == [.stopSpeaking, .runSuggestion(GlaukaConversation.superagentOpen)])
+    #expect(c.phase == .thinking && !c.canOpen)
+    c.superagent(.running(id: "s1"), now: 1_000)
+    #expect(c.reply == "Sent to your superagent." && c.phase == .reply && c.canOpen && c.awaitsSaid)
+    #expect(c.said(nil, now: 1_050).isEmpty && c.said(GlaukaDemo.said("s0", "old"), now: 1_100).isEmpty)
+    #expect(c.reply == SuperagentSay.sent)
+    #expect(c.said(GlaukaDemo.said("s1", GlaukaDemo.q1), now: 1_200) == [.speak(text: GlaukaDemo.q1, lang: "en")])
+    #expect(c.reply == GlaukaDemo.q1 && !c.awaitsSaid)
+    #expect(c.said(GlaukaDemo.said("s1", "Later."), now: 2_000).isEmpty && c.reply == GlaukaDemo.q1, "raz na wysłanie")
+    #expect(c.tapOpen() == [.stopSpeaking, .openSuperagent] && c.opening)
+    #expect(c.tapOpen().isEmpty, "drugi klik w trakcie otwierania")
+    c.opened(SuperagentSay.failed)
+    #expect(!c.opening && c.note == SuperagentSay.failed)
   }
 
-  /// Odmowa trasy: zdanie w szarej linii, pytanie wraca do pola, nic nie zostało wpisane.
-  @Test func odmowaTrasyWracaDoPola() {
+  /// Nowa rozmowa: zdanie mówi, gdzie jest odpowiedź; nie ma na co czekać ani czego otwierać.
+  @Test func nowaRozmowaNieCzekaNaSlowo() {
+    var c = GlaukaConversation()
+    _ = c.tapOwl(now: 0)
+    _ = c.pencil()
+    c.draft = "Plan my day"
+    #expect(c.submit(now: 10) == [.releaseText, .superagent(text: "Plan my day", voice: false)])
+    c.superagent(.new, now: 20)
+    #expect(c.reply == SuperagentSay.sentNew && !c.canOpen && !c.awaitsSaid)
+  }
+
+  /// Zdanie po zamknięciu dymka: wątek je pokaże przy następnym otwarciu, ale nic nie mówi na głos.
+  @Test func zdaniePoZamknieciuJestCiche() {
+    var c = GlaukaConversation()
+    _ = c.tapOwl(now: 1_000)
+    _ = c.wave()
+    _ = c.wave()
+    _ = c.voiceText("What waits for me?", now: 1_000)
+    c.superagent(.running(id: "s1"), now: 1_000)
+    _ = c.close()
+    #expect(c.said(GlaukaDemo.said("s1", "Docs waits for you."), now: 2_000).isEmpty)
+    _ = c.tapOwl(now: 3_000)
+    #expect(c.reply == "Docs waits for you.")
+  }
+
+  /// Odmowa: zdanie w szarej linii, pytanie wraca do pola, wymiany nie ma. Przerwanie mówi to samo inaczej.
+  @Test func odmowaWracaDoPola() {
     var c = GlaukaConversation()
     _ = c.tapOwl(now: 0)
     _ = c.pencil()
     c.draft = "Close Docs"
     _ = c.submit(now: 10)
-    c.superagentFailed("Your Superagent is busy. Try again in a moment.")
-    #expect(c.phase == .typing && c.draft == "Close Docs" && c.note == "Your Superagent is busy. Try again in a moment.")
-    #expect(c.exchanges.isEmpty)
+    c.superagent(.refused(SuperagentSay.noClient), now: 20)
+    #expect(c.phase == .typing && c.draft == "Close Docs" && c.note == SuperagentSay.noClient && c.exchanges.isEmpty)
+    _ = c.submit(now: 30)
+    let t = c.ticket
+    #expect(c.stop().isEmpty && c.draft == "Close Docs" && c.ticket != t)
+    c.superagent(.running(id: "s1"), now: 40)
+    #expect(c.exchanges.isEmpty, "spóźniona odpowiedź przerwanego pytania")
   }
 
-  /// §16.3: zgoda słowem nie ma już celu — „yes” po odpowiedzi to zwykła wiadomość do sesji, bez odliczania.
+  @Test func lookToWymianaBezTresci() {
+    var c = GlaukaConversation()
+    _ = c.tapOwl(now: 0)
+    #expect(c.lookSending(now: 5) == c.ticket && c.phase == .thinking)
+    c.superagent(.running(id: "s1"), now: 6)
+    #expect(c.you == "" && c.reply == SuperagentSay.sent)
+  }
+
+  /// Zgody słowem nie ma: „yes” po odpowiedzi to zwykła wiadomość.
   @Test func takPoOdpowiedziToZwyklaWiadomosc() {
     var c = GlaukaConversation()
     _ = answered(GlaukaDemo.q1, now: 10_000, into: &c)
     _ = c.wave()
     _ = c.wave()
-    #expect(c.voiceText("Yes.", now: 11_000) == [.superagent(text: "Yes.", voice: true)] && c.countdown == nil)
+    #expect(c.voiceText("Yes.", now: 11_000) == [.superagent(text: "Yes.", voice: true)])
   }
 
   @Test func watekIdentyfikator() {
@@ -113,7 +145,7 @@ private func answered(_ reply: String, ask: String = "What did we do today?", no
     #expect(c.position?.index == 8 && c.position?.count == 8)
     c.showPrevious()
     c.showPrevious()
-    #expect(c.position?.index == 6 && c.you == "Question 7" && c.browsing && c.suggestions.isEmpty, "historia bez akcji")
+    #expect(c.position?.index == 6 && c.you == "Question 7" && c.browsing && !c.canOpen, "historia bez akcji")
     c.showNext()
     c.showNext()
     #expect(!c.browsing && c.position?.index == 8)
@@ -153,8 +185,8 @@ private func answered(_ reply: String, ask: String = "What did we do today?", no
     #expect(c.silenceStop() == [.stopRecording] && c.phase == .transcribing, "cisza po mowie = stop")
     #expect(c.voiceText("And yesterday?", now: 3_000) == [.superagent(text: "And yesterday?", voice: true)])
     #expect(c.loop.autoQuestions == 1)
-    c.superagentSent(SuperagentSessionReply(result: .sent), now: 4_000)
-    _ = c.superagentReply(GlaukaDemo.view(GlaukaDemo.q1, at: 4_001), now: 4_001)
+    c.superagent(.running(id: "s2"), now: 4_000)
+    _ = c.said(GlaukaDemo.said("s2", GlaukaDemo.q1), now: 4_001)
     #expect(c.speechFinished(keepListening: true) == [.openFollowMic])
     let opened194 = c.followOpened()
     #expect(opened194)
@@ -187,8 +219,8 @@ private func answered(_ reply: String, ask: String = "What did we do today?", no
       c.followHeard()
       _ = c.silenceStop()
       _ = c.voiceText("And what about Docs?", now: 2_000 + Double(i))
-      c.superagentSent(SuperagentSessionReply(result: .sent), now: 3_000 + Double(i))
-      _ = c.superagentReply(GlaukaDemo.view(GlaukaDemo.q1, at: 3_500 + Double(i)), now: 3_500 + Double(i))
+      c.superagent(.running(id: "s2"), now: 3_000 + Double(i))
+      _ = c.said(GlaukaDemo.said("s2", GlaukaDemo.q1), now: 3_500 + Double(i))
     }
     #expect(c.loop.autoQuestions == 3 && c.speechFinished(keepListening: true).isEmpty && c.loop.offReason == "cap")
   }
@@ -261,35 +293,6 @@ private func answered(_ reply: String, ask: String = "What did we do today?", no
     var k = AutoEndpoint(mode: .click)
     #expect(k.sample(level: quiet, ms: 6_000) == .keep)
     #expect(k.sample(level: quiet, ms: 29_000) == .stop)
-  }
-
-  // MARK: zgoda słowem (§6.4)
-
-  @Test func listaSlowZgodyZgodnaZTabela() throws {
-    #expect(GlaukaConfirm.confirmWords == ["tak", "tak wyślij", "wyślij", "dawaj", "yes", "send", "send it", "do it"])
-    #expect(GlaukaConfirm.denyWords == ["nie", "anuluj", "no", "cancel", "stop"])
-    // Strona modułu (`CONFIRM_WORDS`), gdy repo core jest w górę drzewa i stała już istnieje.
-    var dir = URL(fileURLWithPath: #filePath)
-    var page: String?
-    for _ in 0..<8 {
-      dir.deleteLastPathComponent()
-      let f = dir.appendingPathComponent("core/packages/daemon/src/core/dock-page.ts")
-      if let s = try? String(contentsOf: f, encoding: .utf8) { page = s; break }
-    }
-    if let page, let r = page.range(of: "var CONFIRM_WORDS = [") {
-      let rest = page[r.upperBound...]
-      let body = rest[..<(rest.firstIndex(of: "]") ?? rest.endIndex)]
-      let words = body.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\"")) }
-      #expect(words == GlaukaConfirm.confirmWords, "CONFIRM_WORDS strony = GlaukaConfirm")
-    }
-  }
-
-  @Test func zgodaTylkoCalaFraza() {
-    for t in ["Yes.", "yes", "TAK!", "tak, wyślij", "Send it", "do it…", "dawaj"] { #expect(GlaukaConfirm.classify(t) == .confirm, "\(t)") }
-    for t in ["ok", "okay", "jasne", "yeah", "yes please send the report", "tak myślę", "sure"] {
-      #expect(GlaukaConfirm.classify(t) == .none, "\(t)")
-    }
-    for t in ["Nie.", "cancel", "Stop!"] { #expect(GlaukaConfirm.classify(t) == .deny, "\(t)") }
   }
 
   // MARK: klik-stop garbu (§9 P0)
@@ -448,7 +451,7 @@ private func answered(_ reply: String, ask: String = "What did we do today?", no
     let body = try #require(try JSONSerialization.jsonObject(with: GlaukaJournalSetting.body(on: false)) as? [String: Any])
     #expect((body["glauka"] as? [String: Any])?["journal"] as? Bool == false)
     #expect(VoicePaneCopy.replyVoiceSub(.cloud, hasKey: true)
-            == "Glauka's short spoken reply is sent to ElevenLabs to be read aloud. Nothing else is sent.")
+            == "The superagent's answer is sent to ElevenLabs to be read aloud. Nothing else is sent.")
   }
 }
 

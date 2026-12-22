@@ -50,15 +50,6 @@ final class MacBoardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WK
     current?.window.close()
   }
 
-  /// „Nowe zadanie…” / „Nowe zadanie głosem” (menu paska stanu, D3 §3.2, D1-26): okno tablicy i
-  /// `__moOpenTask({voice})`; kliknięcie w menu jest gestem w oknie Maca (D1-25) — powtórzonym tuż przed wywołaniem,
-  /// bo pierwsze otwarcie okna ładuje stronę dłużej niż okno gestu.
-  static func openTask(voice: Bool) {
-    BoardBridge.shared.recordWindowGesture()
-    show()
-    current?.deliver(HostScript.call(.moOpenTask, ["voice": voice]), to: .moOpenTask, gesture: true)
-  }
-
   let window: NSWindow
   let web: WKWebView
   private let bridge = NativeBridge(surface: .window)

@@ -14,8 +14,8 @@
 //     zmiennych agentów. Aplikacja startowana przez `env -i … open` ma w procesie tylko PATH=/usr/bin:/bin….
 //   · Okno w prostym stylu z paskiem tytułu (`GitUpdateView`, klawiatura okna z `GitUpdatePanel`); wysokość idzie
 //     za treścią (górna krawędź stoi), dłuższa treść przewija się nad stopką z przyciskami.
-//   · Pytanie o restart po przygotowaniu w tle staje jako karta pod wcięciem (`UpdateCardPresenter`, tylko mysz, 10 s);
-//     powiadomienie systemowe i ciche okno zostają drogą zapasową, gdy karta nie może stanąć.
+//   · Gotowa wersja nie otwiera niczego sama (3.0): czeka w menu paska i jako wiersz w karcie przy wcięciu
+//     (`NotchSetup.restart`); pytanie o restart otwiera klik. Tak samo wtyczka Obsidiana po aktualizacji (`.plugin`).
 //   · „@@ zamknij” (nowa wersja zbudowana i sprawdzona): zamknięcie od razu, bez pytania o pracę w toku
 //     (`UpdateQuitPolicy`; klik „Update and Restart” był zgodą), z wyjściem awaryjnym po 20 s. „Cancel Update”
 //     (`GitUpdateRunControl`): przed startem skryptu przebieg kończy się od razu i skrypt nie rusza; po starcie
@@ -38,7 +38,6 @@ import IOKit.ps
 import MOCore
 import Network
 import SwiftUI
-import UserNotifications
 
 /// Wyjście skryptu zbierane na kolejce procesu, czytane raz w `completion` (pod zamkiem).
 private final class GitUpdateOutput: @unchecked Sendable {
@@ -48,18 +47,14 @@ private final class GitUpdateOutput: @unchecked Sendable {
   var text: String { lock.lock(); defer { lock.unlock() }; return String(decoding: data, as: UTF8.self) }
 }
 
-final class GitUpdater: NSObject, NSWindowDelegate, UNUserNotificationCenterDelegate {
-  /// Źródła spoza pytania o restart (zegar, zapis „Later”, liczniki agentów, powiadomienie, podmiana, bramka),
+final class GitUpdater: NSObject, NSWindowDelegate {
+  /// Źródła spoza pytania o restart (liczniki agentów, podmiana, bramka),
   /// wstrzykiwane przez uprząż zachowania przed pierwszym użyciem `shared`. Domyślnie te same wywołania co dotąd.
   struct Sources {
-    var now: () -> Date = Date.init
-    var defaults: UserDefaults = .standard
     /// nil = prawdziwa bramka (`enabled`).
     var enabled: (() -> Bool)?
     /// nil = menu paska i migawka usługi (`impact`).
     var impact: ((@escaping (RestartImpact) -> Void) -> Void)?
-    /// nil = powiadomienie systemowe (`notify`).
-    var notify: ((RestartPrompt, @escaping (Bool) -> Void) -> Void)?
     /// nil = prawdziwy przebieg skryptu (`startInstall`); argumenty: tryb (`--podmien`, `--przywroc`) i `busyAsked`.
     var install: ((String, Bool) -> Void)?
     /// nil = `WindowRegistry` (aktywacja aplikacji i okno na wierzch).
@@ -114,8 +109,6 @@ final class GitUpdater: NSObject, NSWindowDelegate, UNUserNotificationCenterDele
   /// Stan przygotowania w tle (z dysku; `refreshBackgroundState`).
   var backgroundState: BackgroundUpdateState = .idle
   private var backgroundTimer: Timer?
-  /// Kiedy ta instancja aplikacji wystartowała (`RestartPromptPolicy.shouldAsk`: „Later” do następnego uruchomienia).
-  let launchedAt = GitUpdater.sources.now()
 
   /// Aplikacja używa `shared`; osobna instancja tylko w próbach (z `sources` ustawionymi przed utworzeniem).
   override init() { super.init() }
@@ -180,7 +173,6 @@ final class GitUpdater: NSObject, NSWindowDelegate, UNUserNotificationCenterDele
 
   private func tick() {
     if online, !busy, GitUpdateSchedule.isDue(lastCheck: lastCheckAt, now: Date()) { checkNow(manual: false) }
-    askRestartIfDue()                                      // „Later” → ponownie po 24 h (sprawdzane co 15 min)
     let t = Timer(timeInterval: 15 * 60, repeats: false) { [weak self] _ in self?.tick() }   // sprawdzenie terminu co 15 min
     RunLoop.main.add(t, forMode: .common)
     timer = t
@@ -559,7 +551,6 @@ final class GitUpdater: NSObject, NSWindowDelegate, UNUserNotificationCenterDele
       changed()
     }
     if s.isPreparing { followBackground() } else { backgroundTimer?.invalidate(); backgroundTimer = nil }
-    askRestartIfDue()
   }
 
   /// Commit gotowej wersji potwierdzony przez `--sprawdz-gotowa` (w pamięci; po restarcie aplikacji sprawdzany od nowa).
@@ -657,7 +648,6 @@ final class GitUpdater: NSObject, NSWindowDelegate, UNUserNotificationCenterDele
   }
 
   private func install(mode: String, busyAsked: Bool) {
-    UpdateCardPresenter.shared.dismiss()
     if let i = GitUpdater.sources.install { i(mode, busyAsked); return }
     startInstall(mode: mode, busyAsked: busyAsked)
   }
@@ -711,14 +701,17 @@ final class GitUpdater: NSObject, NSWindowDelegate, UNUserNotificationCenterDele
     probe { snap in DispatchQueue.main.async { done(.make(working: working, waitingAgents: waiting, busy: snap)) } }
   }
 
-  /// Okno pytania (klik w menu, w powiadomienie albo w About). `activate: false` = bez kradzieży fokusu.
-  func showRestartPrompt(activate: Bool = true) {
+  /// Gotowa wersja czeka na restart: wiersz w karcie przy wcięciu (build deweloperski: nic).
+  var readyToRestart: Bool { enabled && !running && backgroundState.isReady && UpdateTrack.status(lastCheck) != .devBuild }
+
+  /// Okno pytania: klik w menu paska, w wiersz przy wcięciu albo w About.
+  func showRestartPrompt() {
     guard case let .ready(_, n, _) = backgroundState else { return }
     impact { [weak self] i in
       guard let self else { return }
       self.model.changes = self.changesForReady()
       self.model.screen = .restart(.update(changes: n, impact: i))
-      if activate { self.showWindow() } else { self.showWindowQuietly() }
+      self.showWindow()
     }
   }
 
@@ -727,126 +720,6 @@ final class GitUpdater: NSObject, NSWindowDelegate, UNUserNotificationCenterDele
     guard case let .ready(t, _, _) = backgroundState, let c = lastCheck, let ct = c.target, t.hasPrefix(ct) || ct.hasPrefix(t)
     else { return [] }
     return c.titles
-  }
-
-  /// Gotowa wersja: zapytaj od razu, także gdy agenci pracują — raz na wersję do następnego uruchomienia albo 24 h
-  /// (`RestartPromptPolicy`). Pytanie staje jako karta pod wcięciem (10 s, tylko mysz); gdy karta nie może stanąć
-  /// (widget zajęty albo ekran bez wcięcia) — powiadomienie systemowe z Restart now / Later, a bez niego ciche okno.
-  /// Samo pokazanie pytania liczy się jak „Later”: zignorowane pytanie wraca dopiero po 24 h albo po restarcie
-  /// aplikacji, nie co 15 min.
-  func askRestartIfDue() {
-    guard enabled, !running, case let .ready(t, n, _) = backgroundState else { return }
-    guard UpdateTrack.status(lastCheck) != .devBuild else { return }   // build deweloperski: nie pytamy
-    guard RestartPromptPolicy.shouldAsk(readyTarget: t, later: loadLater(), launchedAt: launchedAt, now: GitUpdater.sources.now()) else { return }
-    saveLater(t)
-    log("aktualizacje-git: pytanie o restart")
-    impact { [weak self] i in
-      guard let self else { return }
-      let p = RestartPrompt.update(changes: n, impact: i)
-      self.notifiedImpact = i
-      if UpdateCardPresenter.shared.show(UpdateCardContent.make(p), then: { [weak self] e in self?.cardChose(e, shown: i) }) {
-        return
-      }
-      self.notify(p) { delivered in
-        if !delivered { self.model.changes = self.changesForReady(); self.model.screen = .restart(p); self.showWindowQuietly() }
-      }
-    }
-  }
-
-  /// Skutek karty pod wcięciem. Restart tylko po kliknięciu „Restart now”; termin niczego nie robi.
-  private func cardChose(_ e: UpdateCardEffect, shown: RestartImpact) {
-    switch e {
-    case .expired: log("aktualizacje-git: karta zniknęła po terminie")
-    case .later: if case let .ready(t, _, _) = backgroundState { saveLater(t) }
-    case .openWindow: showRestartPrompt()
-    case .restart:
-      // Karta mogła stać dłużej (kursor nad nią): praca liczona od nowa; przybyło coś do przerwania = okno pytania.
-      impact { [weak self] now in
-        guard let self else { return }
-        switch RestartPromptPolicy.cardRestart(shown: shown, now: now) {
-        case .restart: self.restartToUpdate(busyAsked: true)
-        case .ask: self.showRestartPrompt()
-        }
-      }
-    }
-  }
-
-  private func loadLater() -> RestartLater? {
-    GitUpdater.sources.defaults.data(forKey: RestartPromptPolicy.defaultsKey).flatMap { try? JSONDecoder().decode(RestartLater.self, from: $0) }
-  }
-
-  private func saveLater(_ target: String) {
-    if let d = try? JSONEncoder().encode(RestartLater(target: target, at: GitUpdater.sources.now())) {
-      GitUpdater.sources.defaults.set(d, forKey: RestartPromptPolicy.defaultsKey)
-    }
-  }
-
-  /// Zdanie o agentach z chwili wysłania powiadomienia; nil = powiadomienie z poprzedniego uruchomienia.
-  private var notifiedImpact: RestartImpact?
-
-  // Powiadomienie systemowe: kategoria z dwoma przyciskami; klik w treść = okno pytania.
-  private static let category = "modularos.update.ready"
-  private static let actionRestart = "restart-now"
-  private static let actionLater = "later"
-
-  private func notify(_ p: RestartPrompt, delivered: @escaping (Bool) -> Void) {
-    if let n = GitUpdater.sources.notify { n(p, delivered); return }
-    let c = UNUserNotificationCenter.current()
-    c.delegate = self
-    c.setNotificationCategories([UNNotificationCategory(
-      identifier: GitUpdater.category,
-      actions: [UNNotificationAction(identifier: GitUpdater.actionRestart, title: p.confirm, options: []),
-                UNNotificationAction(identifier: GitUpdater.actionLater, title: p.cancel, options: [])],
-      intentIdentifiers: [])])
-    c.requestAuthorization(options: [.alert]) { granted, _ in
-      guard granted else { DispatchQueue.main.async { delivered(false) }; return }
-      let content = UNMutableNotificationContent()
-      content.title = p.title
-      content.body = p.notificationBody
-      content.categoryIdentifier = GitUpdater.category
-      c.add(UNNotificationRequest(identifier: GitUpdater.category, content: content, trigger: nil)) { err in
-        DispatchQueue.main.async { delivered(err == nil) }
-      }
-    }
-  }
-
-  func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
-                              withCompletionHandler completionHandler: @escaping () -> Void) {
-    defer { completionHandler() }
-    // Klik w powiadomienie to gest człowieka: okno, które z niego wynika, wychodzi nad okna innych aplikacji (zamiar
-    // niesiony też przez odpowiedź `impact`).
-    let notice = { (body: @escaping () -> Void) in
-      DispatchQueue.main.async {
-        WindowRegistry.shared.noteInput(.notification)        // krótkie ogony asynchroniczne (Multiplayer) też
-        WindowRegistry.shared.raising(.gesture, source: .notification, body)
-      }
-    }
-    // Centrum powiadomień ma jednego delegata: klik w powiadomienie Multiplayera idzie do jego obsługi.
-    if response.notification.request.content.categoryIdentifier == MultiplayerNotices.category {
-      notice { MultiplayerNotices.shared.open(response) }
-      return
-    }
-    guard response.notification.request.content.categoryIdentifier == GitUpdater.category else { return }
-    notice { [self] in
-      switch response.actionIdentifier {
-      case GitUpdater.actionRestart:
-        // M2: powiadomienie mogło wisieć godzinami — stan liczony od nowa; nowa praca do przerwania = okno pytania.
-        impact { [self] now in
-          switch RestartPromptPolicy.notificationRestart(sent: notifiedImpact, now: now) {
-          case .restart: restartToUpdate(busyAsked: true)
-          case .ask: showRestartPrompt()
-          }
-        }
-      case GitUpdater.actionLater: if case let .ready(t, _, _) = backgroundState { saveLater(t) }
-      default: showRestartPrompt()
-      }
-    }
-  }
-
-  func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
-                              withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-    let cat = notification.request.content.categoryIdentifier
-    completionHandler(cat == GitUpdater.category || cat == MultiplayerNotices.category ? [.banner] : [])
   }
 
   /// „Go back to the previous version” (About): kandydat z `--kopia`, pytanie o restart z agentami, potem `--przywroc`.
@@ -859,18 +732,6 @@ final class GitUpdater: NSObject, NSWindowDelegate, UNUserNotificationCenterDele
       }
       self.impact { i in self.show(.restart(.goBack(c, impact: i))) }
     }
-  }
-
-  /// Okno bez aktywowania aplikacji: na wierzchu, ale fokus zostaje tam, gdzie pracuje właściciel.
-  private func showWindowQuietly() {
-    if window == nil {
-      let w = GitUpdater.makeWindow(model: model) { [weak self] a in self?.perform(a) }
-      w.delegate = self
-      w.center()
-      window = w
-    }
-    window?.level = .normal                                // m5: na wierzchu raz, nie ponad pracą na stałe
-    window?.stageFrontRegardless()
   }
 
   // MARK: linia w widgecie po fakcie
@@ -896,7 +757,17 @@ final class GitUpdater: NSObject, NSWindowDelegate, UNUserNotificationCenterDele
 
   // MARK: wynik po restarcie
 
-  private func showOutcomeIfAny() {
+  /// Wtyczka Obsidiana zmieniła się z tą wersją, a człowiek jeszcze nie otworzył okna z propozycją.
+  private(set) var pluginWaiting = false
+
+  /// Klik w wiersz „Update the Obsidian plugin” przy wcięciu.
+  func showPluginOffer() {
+    guard pluginWaiting, let o = outcome else { return }
+    pluginWaiting = false
+    show(.done(o, plugin: .offered))
+  }
+
+  func showOutcomeIfAny() {
     let p = GitUpdatePaths.outcome(stateDir)
     guard let d = FileManager.default.contents(atPath: p) else { return }
     let shown = GitUpdatePaths.shown(stateDir)
@@ -907,11 +778,10 @@ final class GitUpdater: NSObject, NSWindowDelegate, UNUserNotificationCenterDele
     if o.ok {
       log("aktualizacje-git: po aktualizacji (wtyczka \(o.offersPlugin ? "do decyzji" : "bez zmian"))")
       try? FileManager.default.removeItem(atPath: GitUpdatePaths.prepared(stateDir))   // stara gotowa nieaktualna
-      GitUpdater.sources.defaults.removeObject(forKey: RestartPromptPolicy.defaultsKey)
-      // 17.11: w trybie w tle po fakcie tylko linia w widgecie; okno tylko, gdy jest decyzja (wtyczka Obsidiana).
+      // 17.11: w trybie w tle po fakcie tylko linia w widgecie; decyzja o wtyczce Obsidiana czeka w karcie przy wcięciu.
       if prepareInBackground {
         queueWidgetLine(o)
-        if o.offersPlugin { show(.done(o, plugin: .offered)) }
+        pluginWaiting = o.offersPlugin
       } else {
         show(.done(o, plugin: o.offersPlugin ? .offered : nil))
       }
@@ -997,7 +867,7 @@ final class GitUpdater: NSObject, NSWindowDelegate, UNUserNotificationCenterDele
   func perform(_ a: GitUpdateAction) {
     switch a {
     case .update: startUpdate()
-    case .notNow, .hide, .close: window?.close()
+    case .notNow, .hide, .close, .later: window?.close()
     case .cancel:
       cancelUpdate()
     case let .copy(t):
@@ -1008,9 +878,6 @@ final class GitUpdater: NSObject, NSWindowDelegate, UNUserNotificationCenterDele
     case .restartNow:
       guard case let .restart(p) = model.screen else { return }
       if p.kind == .update { restartToUpdate(busyAsked: true) } else { restorePrevious(busyAsked: true) }
-    case .later:
-      if case let .restart(p) = model.screen, p.kind == .update, case let .ready(t, _, _) = backgroundState { saveLater(t) }
-      window?.close()
     }
   }
 }

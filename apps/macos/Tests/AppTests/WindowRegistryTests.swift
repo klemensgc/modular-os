@@ -117,7 +117,7 @@ struct WindowRegistryTests {
   @Test func oknoStartowe() {
     let (r, _, _) = rejestr()
     let w = AtrapaOkna()
-    r.raising(.launch) { r.show(w, kind: .wizard, place: false) }
+    r.raising(.launch) { r.show(w, kind: .settings, place: false) }
     #expect(w.calls == ["key", "regardless"])
   }
 
@@ -144,14 +144,14 @@ struct WindowRegistryTests {
     // Jawne tło bije świeże kliknięcie.
     r.noteInput()
     let w4 = AtrapaOkna()
-    r.raising(.programmatic, source: .service) { r.show(w4, kind: .wizard, place: false) }
+    r.raising(.programmatic, source: .service) { r.show(w4, kind: .settings, place: false) }
     #expect(o.force == 0)
     // Kontrola bez człowieka niczego nie ponawia; linia dziennika mówi `cause=programmatic`.
     o.uplyw(1)
     #expect(o.reactivate == 0 && o.attention == 4)
     #expect(o.linie.count == 4)
     #expect(o.linie.allSatisfy { $0.contains("cause=programmatic") && $0.contains("follow=none") })
-    #expect(o.linie.last?.contains("what=wizard cause=programmatic src=service") == true)
+    #expect(o.linie.last?.contains("what=settings cause=programmatic src=service") == true)
   }
 
   /// Polecenie z terminala (`modularos show`): wymuszona aktywacja, okno z klawiaturą i nad cudzymi oknami, linia
@@ -188,7 +188,7 @@ struct WindowRegistryTests {
   @Test func drabinaAwaryjna() {
     let (r, o) = rejestrZOtoczeniem()
     let w = AtrapaOkna()
-    r.raising(.gesture, source: .hotkey) { r.show(w, kind: .glaukaPermissions, place: false) }
+    r.raising(.gesture, source: .hotkey) { r.show(w, kind: .report, place: false) }
     o.uplyw(WindowRaise.verifyDelay)
     #expect(o.reactivate == 1)
     #expect(w.calls.suffix(2) == ["key", "regardless"])
@@ -227,7 +227,7 @@ struct WindowRegistryTests {
     #expect(intent.cause == .gesture && intent.source == .menu)
     o.zegar.t += 20
     let w = AtrapaOkna()
-    r.raising(intent) { r.show(w, kind: .wizard, place: false) }
+    r.raising(intent) { r.show(w, kind: .settings, place: false) }
     #expect(o.force == 1)
     o.zegar.t += WindowRaise.intentWindow + 1
     let w2 = AtrapaOkna()
@@ -332,7 +332,7 @@ struct WindowRegistryTests {
     let (r, _, _) = rejestr()
     let w = AtrapaOkna()
     w.wDoku = true
-    r.raising(.gesture) { r.show(w, kind: .gallery, place: false) }
+    r.raising(.gesture) { r.show(w, kind: .about, place: false) }
     #expect(w.calls == ["deminiaturize", "key", "regardless"])
   }
 
@@ -346,11 +346,11 @@ struct WindowRegistryTests {
     #expect(r.openCount == 0)
   }
 
-  /// Zgłoszenie, zgody Glauki, galeria, okno warstw i Sejf liczą się do polityki: zamknięcie jednego zwykłego okna
+  /// Zgłoszenie, tablica, aktualizacja i Sejf liczą się do polityki: zamknięcie jednego zwykłego okna
   /// nie przestawia aplikacji na `.accessory`, gdy inne jest widoczne.
   @Test func oknaSpozaDawnegoRejestruLiczaSie() async {
     let (r, _, _) = rejestr()
-    let kinds: [WindowKind] = [.report, .glaukaPermissions, .gallery, .desk, .vault, .settings]
+    let kinds: [WindowKind] = [.report, .board, .about, .update, .vault, .settings]
     let windows = kinds.map { _ in AtrapaOkna() }
     for (w, k) in zip(windows, kinds) { r.show(w, kind: k, place: false) }
     #expect(r.openCount == kinds.count)
@@ -366,38 +366,4 @@ struct WindowRegistryTests {
     #expect(r.wantsRegular == false)
   }
 
-  /// „Get started” i przewodnik mają osobne klucze: zamknięcie jednego zostawia `.regular` przy widocznym drugim.
-  @Test func getStartedIPrzewodnikOsobno() async {
-    #expect(WindowKind.wizard != WindowKind.guide)
-    let (r, _, _) = rejestr()
-    let hub = AtrapaOkna(), guide = AtrapaOkna()
-    r.show(hub, kind: .wizard, place: false)
-    r.show(guide, kind: .guide, place: false)
-    guide.fakeClose()
-    await spin()
-    #expect(hub.isVisible)
-    #expect(r.openCount == 1)
-    #expect(r.wantsRegular == true)
-    hub.fakeClose()
-    await spin()
-    #expect(r.wantsRegular == false)
-  }
-}
-
-/// Start z logowania nie jest gestem człowieka: okna startowe bez wymuszonej aktywacji (bez zabierania klawiatury).
-@Test func startZLogowaniaRozpoznany() {
-  func open(_ prop: OSType?) -> NSAppleEventDescriptor {
-    let e = NSAppleEventDescriptor(eventClass: kCoreEventClass, eventID: kAEOpenApplication,
-                                   targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID),
-                                   transactionID: AETransactionID(kAnyTransactionID))
-    if let prop { e.setParam(NSAppleEventDescriptor(enumCode: prop), forKeyword: keyAEPropData) }
-    return e
-  }
-  #expect(AppDelegate.launchedAtLogin(open(keyAELaunchedAsLogInItem)))
-  #expect(!AppDelegate.launchedAtLogin(open(nil)))
-  #expect(!AppDelegate.launchedAtLogin(open(keyAELaunchedAsServiceItem)))
-  #expect(!AppDelegate.launchedAtLogin(nil))
-  let reopen = NSAppleEventDescriptor(eventClass: kCoreEventClass, eventID: kAEReopenApplication, targetDescriptor: nil,
-                                      returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
-  #expect(!AppDelegate.launchedAtLogin(reopen))
 }

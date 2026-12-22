@@ -337,8 +337,8 @@ podsumowanie() {
   echo "${b}App: $1${n}"
   # `open` z terminala agenta (Claude Code, Codex) przekazuje aplikacji jego zmienne (CLAUDECODE=1…).
   echo "Open it from Finder or the Dock (from an agent's terminal: env -i HOME=\"\$HOME\" PATH=/usr/bin:/bin open \"$1\")"
-  echo "On first launch the app shows the \"Connect your agents\" screen: one click connects your agents and turns on the widget."
-  echo "Obsidian, vault and plugin are an add-on (off by default): menu bar icon › Set Up…  By hand (plan B): INSTALL.md"
+  echo "First, at the top of the screen, click \"Connect Claude Code and Codex\": your agents then show up there as dots."
+  echo "Obsidian, a vault and the plugin are an add-on: see Obsidian in INSTALL.md."
 }
 
 # ── 6. Instalacja (opcjonalnie) ────────────────────────────────────────────────────────────────────────────────

@@ -47,15 +47,13 @@ private final class Rig {
   let secrets = CountingSecrets()
   let mem = Mem()
   let probes = Counter()
-  var delivered = 0
   let center = NotificationCenter()
   var on = true
   lazy var wiring: MultiplayerWiring = {
     let probes = self.probes
     return MultiplayerWiring(MultiplayerWiringDeps(
       secrets: secrets, memory: mem, isOn: { [unowned self] in self.on },
-      detect: { _ in probes.bump(); return nil },
-      delivered: { [unowned self] done in self.delivered += 1; done([]) }, withdrawAll: {},
+      detect: { _ in probes.bump(); return nil }, 
       wake: center, watches: false))
   }()
 
@@ -81,12 +79,10 @@ struct MultiplayerQuietStartTests {
     try await r.launchAndWake()
     #expect(r.probes.value == 0, "no `tailscale status --json` before the first gesture")
     #expect(r.secrets.calls == 0, "no keychain read before the first gesture")
-    #expect(r.delivered == 0, "no read of delivered notifications before the first gesture")
-    #expect(!r.wiring.tailscaleKnownMissing, "no probe result yet: People shows its usual state")
     // A second launch of the same Mac is just as quiet.
     r.wiring.pluginChanged()
     try await r.settle()
-    #expect(r.probes.value == 0 && r.secrets.calls == 0 && r.delivered == 0)
+    #expect(r.probes.value == 0 && r.secrets.calls == 0)
   }
 
   @Test func firstGestureStartsEverythingAndStaysForNextLaunch() async throws {
@@ -99,8 +95,6 @@ struct MultiplayerQuietStartTests {
     #expect(r.secrets.calls > beforeTurnOn, "Turn on writes the switch")
     #expect(r.wiring.controller.vaultState.switchedOn, "the waiting hello reached the controller before the switch")
     #expect(r.probes.value == 1)
-    #expect(r.delivered == 1)
-    #expect(r.wiring.tailscaleKnownMissing, "the probe finished with no Tailscale")
     r.center.post(name: NSWorkspace.didWakeNotification, object: nil)
     try await r.settle()
     #expect(r.probes.value == 2, "after the gesture a wake probes again, as before")
@@ -111,7 +105,7 @@ struct MultiplayerQuietStartTests {
     next.mem.d = r.mem.d
     next.secrets.items = r.secrets.items
     try await next.launchAndWake()
-    #expect(next.probes.value >= 1 && next.delivered == 1 && next.secrets.calls > 0)
+    #expect(next.probes.value >= 1 && next.secrets.calls > 0)
     #expect(next.wiring.controller.status.vault.switchedOn)
   }
 
@@ -121,7 +115,7 @@ struct MultiplayerQuietStartTests {
       let r = Rig()
       r.mem.d[key] = value
       try await r.launchAndWake()
-      #expect(r.probes.value >= 1 && r.delivered == 1 && r.secrets.calls > 0, "\(key)")
+      #expect(r.probes.value >= 1 && r.secrets.calls > 0, "\(key)")
     }
   }
 
@@ -145,11 +139,11 @@ struct MultiplayerQuietStartTests {
     r.on = false
     r.mem.d[MultiplayerArming.gestureKey] = true
     try await r.launchAndWake()
-    #expect(r.probes.value == 0 && r.secrets.calls == 0 && r.delivered == 0)
+    #expect(r.probes.value == 0 && r.secrets.calls == 0)
   }
 
   @Test func onlyTheNamedGesturesEndTheQuietStart() {
-    for a in [MPAction.turnOn, .invite, .invitePerson, .accept("p"), .confirmPair("p"), .confirmKey("p")] {
+    for a in [MPAction.turnOn, .invite, .accept("p"), .confirmPair("p"), .confirmKey("p")] {
       #expect(MultiplayerPanel.isGesture(a), "\(a)")
     }
     for a in [MPAction.copyCommand, .checkAgain, .tryAgain, .turnOff, .move(1), .cancel] {

@@ -54,8 +54,8 @@ test("Z2: klucz text bez value jest odrzucony", () => {
 });
 
 test("person-only: tylko status i znany ekran show", () => {
-  assert.ok(has(listProblems(mutate("agents.past-prompts", (o) => { o.kind = "set"; })), "person-only is status only"));
-  assert.ok(has(listProblems(mutate("agents.past-prompts", (o) => { o.show = "nowhere"; })), "person-only needs show"));
+  assert.ok(has(listProblems(mutate("agents.hooks", (o) => { o.kind = "set"; })), "person-only is status only"));
+  assert.ok(has(listProblems(mutate("agents.hooks", (o) => { o.show = "nowhere"; })), "person-only needs show"));
   assert.ok(has(listProblems(mutate("notch.sound", (o) => { o.show = "notch"; })), "show only for person-only"));
 });
 
@@ -63,15 +63,6 @@ test("wartość secret wymaga klasy secret albo person-only", () => {
   // Status `local` z wartością `secret` i odpowiedzią set / not set: przechodzi wszystkie inne reguły.
   const l = mutate("remote.password", (o) => { o.class = "local"; delete o.show; });
   assert.deepEqual(listProblems(l), ["operation remote.password: secret value needs class secret or person-only"]);
-});
-
-test("sources.files: foldery wybiera człowiek, więc to nie jest operacja set", () => {
-  const op = findOp("sources.files")!;
-  assert.equal(op.kind, "status");
-  assert.equal(op.class, "person-only");
-  assert.equal(op.show, "sources");
-  assert.deepEqual(parseAgentChange([{ key: "sources.files", value: "on" }], { agent: true }),
-    { ok: false, error: "bad-key", key: "sources.files" });
 });
 
 test("powody aplikacji: AppOpsReason w Swift = HOST_APP_REASONS", () => {
@@ -138,10 +129,9 @@ test("klasy z kontraktu: wyjątki exposes, person-only i secret", () => {
   assert.ok(ask("remote.access", "on") && !ask("remote.access", "off"));
   assert.ok(ask("remote.private-network-only", "off") && !ask("remote.private-network-only", "on"));
   assert.ok(ask("remote.push", "on"));
-  for (const k of ["plugins.phone", "plugins.multiplayer", "plugins.glauka", "multiplayer.on",
-    "multiplayer.own-control", "multiplayer.accept-requests", "reports", "sources.gmail",
-    "sources.calendar", "sources.whatsapp", "agents.terminal-app"]) assert.ok(ask(k, "on"), k);
-  // Wyłączenie ukrycia przed udostępnianiem ekranu pokazuje Glaukę innym ludziom: pytanie tylko przy `off`.
+  for (const k of ["plugins.phone", "plugins.glauka", "multiplayer.on",
+    "multiplayer.own-control", "multiplayer.accept-requests", "reports", "agents.terminal-app"]) assert.ok(ask(k, "on"), k);
+  // Wyłączenie ukrycia przed udostępnianiem ekranu pokazuje sowę innym ludziom: pytanie tylko przy `off`.
   assert.ok(ask("glauka.hide-from-sharing", "off") && !ask("glauka.hide-from-sharing", "on"));
   // Pomocnik Sejfu pozwala agentom prosić o klucze z pęku: włączenie pyta, wyłączenie nie.
   assert.ok(ask("plugins.secrets", "on") && !ask("plugins.secrets", "off"));
@@ -154,25 +144,16 @@ test("klasy z kontraktu: wyjątki exposes, person-only i secret", () => {
   assert.ok(ask("glauka.never-send-images", "off"));
   assert.ok(ask("voice.voice", "cloud") && !ask("voice.voice", "mac"));
   assert.ok(ask("voice.journal", "off"));
-  assert.equal(findOp("multiplayer.invite")!.class, "exposes");
   assert.equal(findOp("remote.unlock")!.class, "exposes");
-  for (const k of ["agents.past-prompts", "multiplayer.confirm", "remote.approve-device", "remote.password",
-    "remote.address", "agents.hooks", "device.input-monitoring", "device.driver",
-    "sources.files"]) {
+  for (const k of ["multiplayer.confirm", "remote.approve-device", "remote.password",
+    "remote.address", "agents.hooks", "device.input-monitoring", "device.driver"]) {
     assert.equal(findOp(k)!.class, "person-only", k);
   }
-  for (const k of ["voice.key", "multiplayer.invite-link", "reports.install-id"]) assert.equal(findOp(k)!.class, "secret", k);
+  for (const k of ["voice.key", "reports.install-id"]) assert.equal(findOp(k)!.class, "secret", k);
   assert.equal(findOp("owner.name")!.value, "personal");
   // Karta zdalnego dostępu = zdanie arkusza aplikacji (RemotePane.enableSheet).
   const remoteSwift = readFileSync(join(repo, "apps/macos/Sources/MOCore/Remote/RemotePane.swift"), "utf8");
   assert.ok(remoteSwift.includes(`enableSheet = ${JSON.stringify(findOp("remote.access")!.card)}`));
-  // Parowanie linkiem z terminala: obie strony wyłącznie przez kartę z kliknięciem; karta mówi każdy skutek.
-  assert.match(findOp("multiplayer.invite")!.card!, /^Make an invite link\? Turns on Multiplayer and lets one person reach this Mac\. The link goes to your clipboard\.$/);
-  const joinOp = findOp("multiplayer.join")!;
-  assert.equal(joinOp.kind, "do");
-  assert.equal(joinOp.class, "exposes");
-  assert.equal(joinOp.button, "Paste link");
-  assert.ok(ask("multiplayer.join", "run") && ask("multiplayer.invite", "run"));
 });
 
 test("parseAgentChange: para exposes zawsze sama (one-exposes)", () => {
@@ -292,8 +273,10 @@ function swiftLiterals(dir: string, acc = new Set<string>()): Set<string> {
 
 test("każda label i każdy element path jest literałem aplikacji", () => {
   const lits = swiftLiterals(join(repo, "apps/macos/Sources"));
-  for (const o of OPS.operations) assert.ok(lits.has(o.label.toLowerCase()), `label ${o.key}: "${o.label}"`);
-  for (const p of OPS.pages) for (const n of p.path) assert.ok(lits.has(n.toLowerCase()), `path ${p.id}: "${n}"`);
+  const known = (s: string) => lits.has(s.toLowerCase());
+  // Bez wiersza w oknie (noRow albo sam odczyt) nazwa jest tylko w zdaniu agenta.
+  for (const o of OPS.operations) if (!o.noRow && o.rows?.length) assert.ok(known(o.label), `label ${o.key}: "${o.label}"`);
+  for (const p of OPS.pages) for (const n of p.path) assert.ok(known(n), `path ${p.id}: "${n}"`);
 });
 
 /** Pętla szukania aplikacji: od `for app in` do `done`. */
@@ -304,7 +287,7 @@ function loop(file: string): string {
   return m![0];
 }
 
-test("szablon ~/.local/bin/modularos i launcher w pakiecie mają tę samą pętlę szukania", () => {
+test("szablon ~/.local/bin/modularos-app i launcher w pakiecie mają tę samą pętlę szukania", () => {
   const shim = join(repo, "core/packages/shared/agent/shim.sh");
   const launcher = join(repo, "apps/macos/Resources/agent/modularos-launcher.sh");
   assert.equal(loop(shim), loop(launcher));
@@ -317,5 +300,23 @@ test("szablon ~/.local/bin/modularos i launcher w pakiecie mają tę samą pętl
     const t = readFileSync(f, "utf8");
     assert.match(t, /\nexit 69\n$/);
     assert.equal(t.split("\n").filter((l) => /^echo ".*" >&2$/.test(l)).length, 2, f);
+  }
+});
+
+test("teksty listy i facts.md: bez dawnej nazwy sowy, usuniętych okien i ludzi z Multiplayera (WP-3.0 §9)", () => {
+  const facts = readFileSync(join(repo, "core/packages/shared/agent/facts.md"), "utf8");
+  const texts: [string, string][] = facts.split("\n").filter(Boolean).map((l, i): [string, string] => [`facts.md:${i + 1}`, l]);
+  for (const p of OPS.pages) texts.push([`page ${p.id}`, p.path.join(" > ")]);
+  for (const s of OPS.screens) texts.push([`screen ${s.id}`, s.what]);
+  for (const o of OPS.operations) texts.push([o.key, [o.label, o.what, o.card, o.button, o.noRow].filter(Boolean).join(" ")]);
+  for (const n of OPS.notOperations) texts.push([`not ${n.row}`, n.why]);
+  for (const [c, text] of Object.entries(SHOWN_WHEN)) texts.push([`shownWhen ${c}`, text]);
+  const old = /Glauka|Multiplayer|Get started|Repair modularOS|Agent Gallery|invite link|\bin People\b/;
+  for (const [where, t] of texts) assert.doesNotMatch(t, old, where);
+  // Każdy klucz, ekran i strona nazwane w tekstach istnieją.
+  for (const [where, t] of texts) {
+    for (const m of t.matchAll(/modularos-app (get|do) ([a-z-]+\.[a-z.-]*[a-z])/g)) assert.ok(findOp(m[2]!), `${where}: ${m[0]}`);
+    for (const m of t.matchAll(/modularos-app show ([a-z-]+)/g)) assert.ok(OPS.screens.some((s) => s.id === m[1]), `${where}: ${m[0]}`);
+    for (const m of t.matchAll(/modularos-app list ([a-z]+-[a-z]+)/g)) assert.ok(OPS.pages.some((p) => p.id === m[1]), `${where}: ${m[0]}`);
   }
 });

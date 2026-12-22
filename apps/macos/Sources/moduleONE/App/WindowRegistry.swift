@@ -21,20 +21,12 @@ import MOCore
 /// Rodzaj okna zwykłego (jedno okno na rodzaj; ponowne `show` przywołuje istniejące).
 enum WindowKind: String, CaseIterable {
   case board                // okno tablicy na Macu (WP2-08)
-  case wizard               // „Get started” (HubWindow)
-  case guide                // przewodnik i stary kreator (OnboardingWindow); osobno od „Get started”
-  case status               // „Stan” (WP2-16)
   case settings             // Ustawienia (WP2-17)
   case about                // „O programie moduleONE” (MainMenu)
   case moveToApplications   // „Przenieś moduleONE do Aplikacji” (AppLocation, K0-02)
-  case setup                // „Set Up This Mac” (WP-ENABLER etap 2)
   case update               // „Update modularOS” (AKTUALIZACJE)
   case report               // formularz zgłoszenia (ReportWindow)
-  case glaukaPermissions    // zgody Glauki (GlaukaPermissionsSheet)
-  case gallery              // galeria agentów (GalleryWindow)
-  case desk                 // okno warstw Glauki (GlaukaDeskWindow)
   case vault                // Sejf (VaultWindow)
-  case learnDelete          // „Delete everything…” bez okna Get started pod spodem
 }
 
 final class WindowRegistry {

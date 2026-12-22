@@ -138,7 +138,7 @@ private final class Rig {
     let r = Rig()
     r.driver.open(mini)
     #expect(r.draft?.reach == .idle)
-    #expect(r.draft?.keys().text == "run on mini · no one is asked|⇥ Glauka|⌘C copy|esc|⌘D speak")
+    #expect(r.draft?.keys().text == "run on mini · no one is asked|⇥ owl|⌘C copy|esc|⌘D speak")
     let before = r.t.calls.count
     r.driver.type("Pull main")
     r.driver.type("Pull main and restart the queue worker.")
@@ -950,31 +950,7 @@ private final class Rig {
     #expect(r.t.count(key) == 3)
   }
 
-  // MARK: dwa szkice, flaga, ⌘C
-
-  /// Dwa szkice naraz (lokalny Glauki i do mini) są niezależne: lista ma oba, wysyłka lokalnego nie rusza szkicu do
-  /// mini, a `OwnDesk` nie zna planu Glauki. Bez szkicu do mini lista jest taka jak dotąd.
-  @Test func twoDraftsIndependent() {
-    let card = ConfirmCard.send(planId: "p", deliveries: [CommanderDelivery(agentId: "a1", agentName: "Landing", prompt: "x")],
-                                phase: .ready)
-    let plain = GlaukaDraftList.from(card)
-    #expect(plain.adding(own: nil) == plain)
-    var both = plain.adding(own: OwnDraft(addressee: mini, text: "Pull main.", reach: .idle))
-    #expect(both.items.map(\.id) == ["a1", GlaukaDraftList.ownId] && both.counter == "1/2")
-    both.sent(now: 0)
-    #expect(both.items[1].sentAt == nil && both.ownSelected)
-    let s = BubbleState(text: "", card: card)
-    let o = OwnDraft(addressee: mini, text: "Pull main.", reach: .idle)
-    var l = plain.adding(own: o)
-    #expect(GlaukaReplyRows.keys(state: s, now: 0, list: l, own: o).text == "↵ send|↑↓ 1/2|⇥ Glauka|⌘C copy|esc|⌘D speak")
-    l.move(1)
-    #expect(GlaukaReplyRows.keys(state: s, now: 0, list: l, own: o).text
-            == "run on mini · no one is asked|↑↓ 2/2|⇥ Glauka|⌘C copy|esc|⌘D speak")
-    #expect(GlaukaReplyRows.keys(state: s, now: 0, list: plain) == GlaukaReplyRows.keys(state: s, now: 0, list: plain, own: nil))
-    // Szkic do mini sam, bez planu Glauki.
-    #expect(GlaukaReplyRows.keys(state: BubbleState(text: "Done."), now: 0, own: o).text
-            == "run on mini · no one is asked|⇥ Glauka|⌘C copy|esc|⌘D speak")
-  }
+  // MARK: flaga, ⌘C
 
   /// Multiplayer wyłączony: szkic się nie otwiera, nic nie wychodzi, takt nic nie czyta.
   @Test func offMeansNothing() {
@@ -1052,7 +1028,7 @@ private final class Rig {
 
   @Test func keyLineYieldsLikeSpec() {
     let o = OwnDraft(addressee: mini, text: "x", reach: .idle)
-    #expect(SurfaceYield.keyLine(o.keys(), width: 360).text == "run on mini · no one is asked|⇥ Glauka|esc")
+    #expect(SurfaceYield.keyLine(o.keys(), width: 360).text == "run on mini · no one is asked|⇥ owl|esc")
     #expect(SurfaceYield.keyLine(o.keys(), width: 300).text == "run on mini · no one is asked|esc")
     let long = OwnDraft(addressee: OwnAddressee(peerId: peer, mac: "studio-render-farm", sid: sid, agent: "Render"), text: "x", reach: .idle)
     #expect(SurfaceYield.keyLine(long.keys(), width: 360).left.first?.word == "run on studio-render-farm · no one is asked")

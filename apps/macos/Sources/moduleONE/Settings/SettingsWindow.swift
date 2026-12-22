@@ -5,10 +5,8 @@
 // okna), a zmiana zastosowana z zewnątrz wraca do otwartego okna przez `SettingsApply.observe` (dodatki także
 // w odczycie co sekundę). Zakres:
 //   · dodatki (`Plugins`): przełącznik w Plugins zapisuje od razu i od razu przestawia okablowanie dodatku (Phone →
-//     `RemoteWiring.pluginChanged`, Multiplayer → `MultiplayerWiring.pluginChanged`, Secrets →
-//     `VaultWiring.pluginChanged`), bez restartu; Phone i Multiplayer odświeżają też sekcje okna,
-//   · Settings › Agents: „Approve file reads automatically” — `agents.autoApproveReads` z `GET /api/config`, zapis
-//     `POST /api/config {agents:{autoApproveReads}}` (trasa przyjmuje tylko człowieka), domyślnie wyłączone,
+//     `RemoteWiring.pluginChanged`, Other Macs → `MultiplayerWiring.pluginChanged`, Secrets →
+//     `VaultWiring.pluginChanged`), bez restartu; Phone i Other Macs odświeżają też sekcje okna,
 //   · `WidgetSettingsStore.app` (`~/.modular-context/dock/widget-settings.json`): widget, czytanie odpowiedzi,
 //     czytanie komentarzy — obserwatorzy (integrator: `WidgetSettingsApplier`) przenoszą zmianę od razu, bez restartu,
 //   · demon: `GET/POST /api/settings {glauka}` (DT-12), `GET/POST /api/config {language, owner.name}` (K0-13;
@@ -17,13 +15,13 @@
 //   · moduł opcjonalny (K0-86): obecność na USB (`ModuleDevice`), sterownik (`UsbDisplayDriver`: osobny przycisk,
 //     monit hasła), Monitorowanie wejścia (prośba → po nadaniu `Relaunch.now(.inputMonitoring)`), test dotyku
 //     i odłączenie przez domknięcia integratora (`onTouchTest`, `onDisconnectModule`),
-//   · hooki: `HooksMonitor` (wiersz stanu), „Update Hooks…” → Stan z kartą hooków, „Run setup again” → onboarding,
+//   · podłączenie agentów, „This Mac”, „Superagent” i „Use this app”: `SettingsSetup.swift`,
 //   · głos (GLOS): `cloudVoice` w `widget-settings.json` (bool), klucz ElevenLabs w pęku kluczy przez `AppKeys`
-//     (pole → `save`, maska, Remove, przełącznik superagenta), „Test voice” → `WidgetVoice.testVoice`,
+//     (pole → `save`, maska, Remove), „Test voice” → `WidgetVoice.testVoice`,
 //   · WP-ONBOARDING2 §4.2: Notifications — `GET /api/settings` → `NotificationRules.decode` przy wejściu w sekcję
 //     i po każdym zapisie, zapis `POST /api/settings` z `NotificationRules.*Patch` (`X-MC-Dock: 1`, JSON); dźwięk przez
 //     `AppModeWiring.setSounds` (aplikacja jest właścicielem); dzwonki i skupienie z `StatusMenu.agents`, „Clear”
-//     przez `StatusMenu.setFocus`. „Show guide” → `GuideBridge.showGuide`,
+//     przez `StatusMenu.setFocus`,
 //   · FOLLOW §5: Customize — źródło kropek `POST /api/settings {dotsSource}`, strony pasa w `widget-settings.json`
 //     (`sides`), grupy własne `POST /api/projects/group|group/update|remove` (foldery przez `NSOpenPanel`, wiele naraz),
 //     „Unfollow All” `POST /api/follow/clear`; stan z migawki menu paska (`StatusMenu.agents`).
@@ -32,6 +30,18 @@ import AppKit
 import Combine
 import MOCore
 import SwiftUI
+
+extension PermissionReading {
+  init(_ s: PermissionStatus) {
+    switch s {
+    case .allowed: self = .allowed
+    case .denied: self = .denied
+    case .notAllowed: self = .notAllowed
+    case .restricted: self = .restricted
+    default: self = .notDetermined
+    }
+  }
+}
 
 extension WidgetSettingsStore {
   /// Plik ustawień widgetu w katalogu demona (jeden na aplikację).
@@ -64,11 +74,6 @@ final class SettingsController: ObservableObject {
   /// (nil = `SettingsApply.setReports`).
   var telemetryInput: () -> TelemetryAboutInput? = { TelemetryWiring.shared.client?.aboutInput() }
   var telemetryGesture: ((Bool) -> Void)?
-  /// Settings › Agents: usługa dla odczytu stanu nauki (wyłącznie `op:"status"`; testy podmieniają) i otwarcie ekranu
-  /// z przycisku „Open”.
-  var learnPoster: (Int) -> DaemonPoster = { LocalDaemonPoster(port: $0) }
-  var openLearnTarget: (AgentsLearnPane.Target) -> Void = SettingsController.openLearn
-
   private var storeObserver: UUID?
   private var visibilityObserver: UUID?
   private var hooksObserver: UUID?
@@ -84,7 +89,7 @@ final class SettingsController: ObservableObject {
   private var voiceSubs = Set<AnyCancellable>()
   private var remoteObserver: UUID?
   private var remoteClock: Timer?
-  /// Settings › Multiplayer (przy fladze): logika panelu i odpytywanie co 2 s tylko przy otwartej sekcji.
+  /// Settings › Plugins › Other Macs: logika panelu i odpytywanie co 2 s tylko przy otwartej sekcji.
   private var mpPanel: MultiplayerPanel?
   private var mpClock: Timer?
   /// Settings › About: wiersz z fokusem, uzbrojony reset identyfikatora, zmiany stanu raportów.
@@ -95,24 +100,29 @@ final class SettingsController: ObservableObject {
   private var modelsTicks = 0
   private var telemetryObserver: UUID?
   private var applyObserver: UUID?
+  /// Czy jest ekran z fizycznym wcięciem: przy otwarciu okna i po każdej zmianie ekranów (podłączenie monitora,
+  /// zamknięcie klapy), żeby strona Notch pokazała „fit to notch” albo „black notch” bez ponownego otwierania okna.
+  /// Testy podmieniają.
+  var physicalNotchProbe: () -> Bool = WidgetScreenWatcher.hasPhysicalNotch
+  private var screenObserver: NSObjectProtocol?
   /// Zamknięcie okna (`esc` na liście, ⌘W); ustawia okno.
   var closeWindow: (() -> Void)?
-  /// Settings › Agents: przełącznik i dziennik zmian (testy podmieniają) oraz „Set up…” (krok Connect z podglądem).
+  /// Settings › Agents: przełącznik i dziennik zmian (testy podmieniają).
   var agentSwitch = AgentSwitch.standard
   var agentChanges: AgentChangeLogging = AgentChangeStore.app
-  var openAgentSetUp: () -> Void = { AppWindowsOpener.showConnect() }
   private var shownRequest: AgentShowRequest?
 
-  init(store: WidgetSettingsStore = .app, plugins: Plugins? = nil, classic: Bool = true,
+  init(store: WidgetSettingsStore = .app, plugins: Plugins? = nil,
        visibility: NotchVisibilityStore = .shared, physicalNotch: Bool? = nil) {
     apply = store === WidgetSettingsStore.app && plugins == nil && visibility === NotchVisibilityStore.shared
       ? .shared : SettingsApply(store: store, plugins: plugins, visibility: visibility)
     self.store = store
     self.plugins = apply.plugins
     state.language = L10n.language
-    state.classic = classic
     state.keepMenuBarClear = visibility.keepMenuBarClear
-    state.physicalNotch = physicalNotch ?? WidgetScreenWatcher.hasPhysicalNotch()
+    state.blackNotch = visibility.blackNotch
+    if let physicalNotch { physicalNotchProbe = { physicalNotch } }
+    state.physicalNotch = physicalNotchProbe()
     readPlugins()
     // Zmiany z zewnątrz (polecenie, inne okno) od utworzenia kontrolera: plik widgetu i `SettingsApply`.
     storeObserver = store.observe { [weak self] s in
@@ -125,12 +135,24 @@ final class SettingsController: ObservableObject {
     }
     applyObserver = apply.observe { [weak self] c in self?.applied(c) }
     visibilityObserver = visibility.observe { [weak self] in
-      guard let self, self.state.keepMenuBarClear != self.apply.visibility.keepMenuBarClear else { return }
-      self.state.keepMenuBarClear = self.apply.visibility.keepMenuBarClear
+      guard let self else { return }
+      let v = self.apply.visibility
+      if self.state.keepMenuBarClear != v.keepMenuBarClear { self.state.keepMenuBarClear = v.keepMenuBarClear }
+      if self.state.blackNotch != v.blackNotch { self.state.blackNotch = v.blackNotch }
     }
+    screenObserver = NotificationCenter.default.addObserver(
+      forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+    ) { [weak self] _ in self?.screensChanged() }
+  }
+
+  /// Zmiana ekranów: na nowo sprawdza fizyczne wcięcie (wiersz „fit to notch” / „black notch” na stronie Notch).
+  func screensChanged() {
+    let notch = physicalNotchProbe()
+    if state.physicalNotch != notch { state.physicalNotch = notch }
   }
 
   deinit {
+    if let o = screenObserver { NotificationCenter.default.removeObserver(o) }
     if let id = visibilityObserver { apply.visibility.removeObserver(id) }
     if let id = storeObserver { store.removeObserver(id) }
     if let id = applyObserver { apply.removeObserver(id) }
@@ -142,7 +164,6 @@ final class SettingsController: ObservableObject {
     state.voiceKey.cloudVoice = store.value.cloudVoice
     state.deviceRunning = AppModeWiring.shared.launched.runsDevice
     state.restartNeeded = AppModeWiring.shared.restartNeeded
-    state.guideAvailable = GuideBridge.showGuide != nil
     state.toggleHotkeyTypes = store.value.toggleHotkey.flatMap(GlaukaHotkeyRegistrar.typedCharacter(for:))
     state.neverSendImages = GlaukaDeskPrefs.shared.neverSendImages
     AppKeys.shared.refresh()
@@ -152,7 +173,8 @@ final class SettingsController: ObservableObject {
     WidgetVoice.shared.$voiceTest
       .sink { [weak self] t in self?.state.voiceKey.test = t }
       .store(in: &voiceSubs)
-    hooksObserver = HooksMonitor.shared.observe { [weak self] _ in self?.readHooks() }
+    hooksObserver = HooksMonitor.shared.observe { [weak self] _ in self?.readSetup() }
+    HooksConnectController.shared.onChange = { [weak self] in self?.readSetup() }
     driverObserver = UsbDisplayDriver.shared.observe { [weak self] _ in self?.readModule() }
     presenceObserver = ModuleDevice.observePresence { [weak self] in self?.readModule() }
     menuObserver = StatusMenu.shared.observe { [weak self] in self?.readMenuAgents() }
@@ -216,7 +238,7 @@ final class SettingsController: ObservableObject {
     if let d = state.pluginDetail, on[d] != true { state.pluginDetail = nil }
   }
 
-  /// Przełącznik dodatku: zapis i okablowanie w `SettingsApply`, potem sekcje okna (Phone i Multiplayer mają w oknie
+  /// Przełącznik dodatku: zapis i okablowanie w `SettingsApply`, potem sekcje okna (Phone i Other Macs mają w oknie
   /// własne okablowanie).
   private func setPlugin(_ id: PluginID, _ on: Bool) {
     apply.setPlugin(id, on) { [pluginWiring] id in pluginWiring(id) }
@@ -243,7 +265,6 @@ final class SettingsController: ObservableObject {
       state.ownerName = n
       state.nameInvalid = false
       state.nameSaveFailed = false
-    case let .autoApproveReads(v): state.autoApproveReads = v
     case let .dots(d):
       state.customize.setting = d
       state.customize.failed = nil
@@ -261,9 +282,9 @@ final class SettingsController: ObservableObject {
   static func wirePlugin(_ id: PluginID) {
     switch id {
     case .phone: RemoteWiring.shared.pluginChanged()
-    case .multiplayer: MultiplayerWiring.shared.pluginChanged()
+    case .otherMacs: MultiplayerWiring.shared.pluginChanged()
     case .secrets: VaultWiring.shared.pluginChanged()
-    // Kropka i stan hooków w Connect od razu dla nowego wyboru; instalacja hooków zostaje w Connect (podgląd i zgoda).
+    // Stan hooków od razu dla nowego wyboru; zapis zostaje w Settings › Agents (podgląd i zgoda).
     case .codex: HooksMonitor.shared.recheck()
     default: break
     }
@@ -273,7 +294,6 @@ final class SettingsController: ObservableObject {
   private func openPlugin(_ id: PluginID?) {
     switch id {
     case .secrets?: VaultWiring.shared.openWindow(tab: .access)
-    case .gallery?: GalleryWindow.show()
     case let id?:
       guard state.plugins[id] == true, let first = SettingsState.detailSections(id).first else { return }
       state.pluginDetail = id
@@ -285,7 +305,7 @@ final class SettingsController: ObservableObject {
     }
   }
 
-  /// Flagi sekcji Remote access i Multiplayer: okablowanie okna startuje i staje razem z dodatkiem.
+  /// Flagi sekcji Remote access i Other Macs: okablowanie okna startuje i staje razem z dodatkiem.
   private func refreshFlags() {
     let remote = plugins.isOn(.phone)
     if remote != state.remoteFlag || (remote && remoteObserver == nil) {
@@ -297,14 +317,14 @@ final class SettingsController: ObservableObject {
         stopRemote()
       }
     }
-    let mp = plugins.isOn(.multiplayer)
+    let mp = plugins.isOn(.otherMacs)
     if mp != state.multiplayerFlag || (mp && mpPanel == nil) {
       state.multiplayerFlag = mp
       if mp {
         let p = MultiplayerWiring.shared.makePanel(port: port,
                                                    serviceTooOld: RemoteWiring.shared.snapshot.serviceSupportsRemote == false)
         p.onChange = { [weak self] in self?.readMultiplayer() }
-        // Etap 5: strona okna bez okien potwierdzenia i bez dwóch kroków; przy fladze tożsamości konto z `whois`.
+        // Strona okna bez okien potwierdzenia i bez dwóch kroków; przy fladze tożsamości konto z `whois`.
         p.oneClick = true
         MultiplayerSettingsClassic.tailscaleIdentity = MultiplayerFlags.identityOn(UserDefaults.standard)
         p.tailscaleLogin = { MultiplayerSettingsClassic.tailscaleIdentity ? MultiplayerNearbyBox.shared.login(for: $0) : nil }
@@ -331,10 +351,10 @@ final class SettingsController: ObservableObject {
     state.multiplayer = nil
   }
 
-  /// Okablowanie sekcji, które okno pokazuje (Multiplayer odpytuje co 2 s, Remote access liczy oczekujących).
+  /// Okablowanie sekcji, które okno pokazuje (Other Macs odpytuje co 2 s, Remote access liczy oczekujących).
   private func syncOpen() {
     if state.remoteFlag { RemoteWiring.shared.setPanelOpen(open(.remote)) }
-    setMultiplayerOpen(open(.multiplayer))
+    setMultiplayerOpen(open(.otherMacs))
   }
 
   /// Odczyty przy wejściu na stronę: to samo, co dawne otwarcie każdej z jej sekcji.
@@ -347,35 +367,19 @@ final class SettingsController: ObservableObject {
     if s == .customize { readMenuAgents() }
     if s == .module { readModule() }
     // Notch nadal korzysta z listy przypiętych agentów z reguł powiadomień.
-    if s == .notifications || (s == .customize && state.classic) { readNotifications() }
+    if s == .notifications || s == .customize { readNotifications() }
     if s == .models { modelsTicks = 0; readModels() }
-    if s == .claude && state.classic { readLearn() }
+    if s == .thisMac { AutomationTarget.allCases.forEach { Permissions.shared.automationStatus($0) { [weak self] _ in self?.readSetup() } } }
+    if s == .otherMacs, MultiplayerWiring.shared.peopleRetired, !UserDefaults.standard.bool(forKey: MultiplayerFlags.peopleRetiredSeen) {
+      UserDefaults.standard.set(true, forKey: MultiplayerFlags.peopleRetiredSeen)
+      state.peopleRetired = true
+    }
     if s == .about {
       resetArmed = false
+      // Zdanie o raportach stoi przy przełączniku na tej stronie: dopiero teraz człowiek je widział.
+      TelemetryWiring.shared.noticeShown()
       TelemetryWiring.shared.client?.refreshStatus()
       readAbout()
-    }
-  }
-
-  // MARK: Agents › Your prompts, What I learned about you
-
-  /// Stan nauki z operacji `status` (ta sama, którą aplikacja pyta przy starcie; nie czyta dawnych promptów).
-  private func readLearn() {
-    OnboardingClient(poster: learnPoster(port())).status { [weak self] r in
-      let learn = try? r.get().learn
-      DispatchQueue.main.async {
-        guard let self, let learn else { return }
-        if learn != self.state.learn { self.state.learn = learn }
-      }
-    }
-  }
-
-  /// „Open”: istniejące ekrany biurka (okno warstw na zakładce) albo lista Get started, bez wejścia w krok.
-  static func openLearn(_ t: AgentsLearnPane.Target) {
-    switch t {
-    case .prompts: HubController.openWindow(.desk(.prompts))
-    case .vault: HubController.openWindow(.desk(.vault))
-    case .getStarted: HubWindow.show(nil)
     }
   }
 
@@ -387,7 +391,7 @@ final class SettingsController: ObservableObject {
     }
     state.page = p
     state.pluginDetail = nil
-    _ = state.models.key(.escape)   // ekran licznika wywołań nie zostaje pod inną stroną
+    state.models.showsCalls = false   // ekran licznika wywołań nie zostaje pod inną stroną
     state.open(p == .plugins ? .plugins : first)
     runEffects()
   }
@@ -458,7 +462,6 @@ final class SettingsController: ObservableObject {
     case .whatWeCollect:
       if let u = URL(string: TelemetryCopy.whatWeCollectURL) { NSWorkspace.shared.open(u) }
     case .openReport: ReportWindow.show(entry: .settings)
-    case .showFirstLaunch: Self.showFirstLaunch()
     case .close: closeWindow?()
     }
     log("settings.about \(Self.aboutActionClass(a))")
@@ -468,9 +471,6 @@ final class SettingsController: ObservableObject {
   /// „Install updates automatically” (Sparkle copies only). Tests replace both.
   var autoInstallInput: () -> Bool? = { AppUpdater.shared.autoInstall }
   var setAutoInstall: (Bool) -> Void = { AppUpdater.shared.setAutoInstall($0) }
-
-  /// „Show first-launch again”: okno „Get started” z pokazem od planszy 1 (niczego nie kasuje). Testy podmieniają.
-  static var showFirstLaunch: () -> Void = { HubWindow.showFirstLaunchAgain() }
 
   /// Klasa akcji do logu (bez wartości).
   static func aboutActionClass(_ a: AboutAction) -> String {
@@ -498,32 +498,23 @@ final class SettingsController: ObservableObject {
     SettingsActions(
       select: { [weak self] s in
         guard let self else { return }
-        if self.state.classic {
-          // Wejście w sekcję (spoza okna albo z odnośnika): jej strona, a sekcja dodatku w ustawieniach dodatku.
-          // Sekcja wyłączonego dodatku nie ma czego pokazać: wtedy lista dodatków z jego przełącznikiem.
-          var place = SettingsState.place(s)
-          var target = s
-          if let p = place.plugin, self.state.plugins[p] != true { place.plugin = nil; target = .plugins }
-          if place.page != self.state.page || place.plugin != self.state.pluginDetail || self.state.section != target {
-            Telemetry.emit(.settingsSectionOpened, [.section: .literal(TelemetryMapping.settingsSection(target))])
-          }
-          self.state.page = place.page
-          self.state.pluginDetail = place.plugin
-          self.state.open(target)
-          self.runEffects()
-          return
+        // Wejście w sekcję (spoza okna albo z odnośnika): jej strona, a sekcja dodatku w ustawieniach dodatku.
+        // Sekcja wyłączonego dodatku nie ma czego pokazać: wtedy lista dodatków z jego przełącznikiem.
+        var place = SettingsState.place(s)
+        var target = s
+        if let p = place.plugin, self.state.plugins[p] != true { place.plugin = nil; target = .plugins }
+        if place.page != self.state.page || place.plugin != self.state.pluginDetail || self.state.section != target {
+          Telemetry.emit(.settingsSectionOpened, [.section: .literal(TelemetryMapping.settingsSection(target))])
+        self.state.page = place.page
+        self.state.pluginDetail = place.plugin
+        self.state.open(target)
+        self.runEffects()
         }
-        if self.state.section != s || self.state.screen != .section {
-          Telemetry.emit(.settingsSectionOpened, [.section: .literal(TelemetryMapping.settingsSection(s))])
-        }
-        self.state.open(s)
-        self.effects(s)
-        if self.state.remoteFlag { RemoteWiring.shared.setPanelOpen(s == .remote) }
-        self.setMultiplayerOpen(s == .multiplayer)
       },
       nav: { [weak self] n in self?.navigate(n) },
       setWidget: { [weak self] on in self?.apply.setWidget(on) },
       setKeepMenuBarClear: { [weak self] on in self?.apply.setKeepMenuBarClear(on) },
+      setBlackNotch: { [weak self] on in self?.apply.setBlackNotch(on) },
       setGlauka: { [weak self] on in self?.setGlauka(on) },
       setGlaukaCharacter: { [weak self] on in self?.apply.setGlaukaCharacter(on) },
       setHideFromCapture: { [weak self] on in self?.apply.setHideFromCapture(on) },
@@ -542,8 +533,6 @@ final class SettingsController: ObservableObject {
       },
       setLanguage: { [weak self] l in self?.setLanguage(l) },
       setOwnerName: { [weak self] n, done in self?.setOwnerName(n, done) },
-      setReadAloud: { [weak self] on in self?.apply.setReadAloud(on) },
-      setReadRemarks: { [weak self] on in self?.apply.setReadRemarks(on) },
       setCloudVoice: { [weak self] on in self?.apply.setCloudVoice(on) },
       setReplyVoice: { [weak self] v in self?.apply.setReplyVoice(v) },
       setKeepListening: { [weak self] on in self?.apply.setKeepListening(on) },
@@ -566,7 +555,6 @@ final class SettingsController: ObservableObject {
           self?.state.notifications.failed = nil
           self?.apply.clearFocus { ok in if !ok { self?.state.notifications.failed = "focus" } }
         },
-        showGuide: GuideBridge.showGuide == nil ? nil : { GuideBridge.showGuide?() },
         restartService: AppActions.shared.retryDaemon == nil ? nil : { AppActions.shared.retryDaemon?() }),
       customize: CustomizeActions(
         setDots: { [weak self] d in self?.setDots(d) },
@@ -579,7 +567,7 @@ final class SettingsController: ObservableObject {
           self?.state.customize.failed = nil
           self?.apply.unfollowAll { ok in if !ok { self?.state.customize.failed = "following" } }
         },
-        openCustomizeNotch: { CustomizeNotchMode.show(.full) },
+        openCustomizeNotch: { CustomizeNotchMode.show() },
         setDraftName: { [weak self] n in self?.state.customize.sheet?.name = n },
         addFolders: { [weak self] in self?.pickFolders() },
         removeFolder: { [weak self] f in self?.state.customize.sheet?.folders.removeAll { $0 == f } },
@@ -596,14 +584,15 @@ final class SettingsController: ObservableObject {
           AppKeys.shared.remove()
           self?.state.voiceKey.invalid = nil
         },
-        setSuperagent: { on in AppKeys.shared.setSuperagent(on) },
         test: { WidgetVoice.shared.testVoice() }),
       remote: state.remoteFlag ? RemoteWiring.shared.actions : RemoteActions(),
       multiplayer: multiplayerActions,
       models: ModelsSettingsActions(
-        key: { [weak self] k, rep in self?.modelsEffect { $0.key(k, isRepeat: rep) } },
-        tapRow: { [weak self] i in self?.modelsEffect { $0.tapRow(i) } },
-        pick: { [weak self] w in self?.modelsEffect { $0.pick(w) } }),
+        pick: { [weak self] row, w in
+          guard let self, let patch = self.state.models.pick(row, w) else { return }
+          self.apply.setModels(patch) { [weak self] snap, ok in self?.state.models.saved(snap, ok: ok) }
+        },
+        showCalls: { [weak self] on in self?.state.models.showsCalls = on }),
       update: AboutUpdateActions(
         setBackground: { [weak self] on in self?.apply.setUpdateInBackground(on) },
         button: { [weak self] b in self?.apply.updateButton(b) },
@@ -614,11 +603,6 @@ final class SettingsController: ObservableObject {
       openPlugin: { [weak self] id in self?.openPlugin(id) },
       setPlugin: { [weak self] id, on in self?.setPlugin(id, on) },
       setKeyHints: { [weak self] on in self?.apply.setKeyHints(on) },
-      setAutoApproveReads: { [weak self] on in self?.setAutoApproveReads(on) },
-      openLearn: { [weak self] t in
-        log("settings.learn.open \(t)")
-        self?.openLearnTarget(t)
-      },
       downloadSpeechModel: { [weak self] in
         self?.apply.downloadSpeechModel()
         self?.readSpeechModel()
@@ -629,22 +613,42 @@ final class SettingsController: ObservableObject {
         self?.readAgents()
       },
       setTerminalAppSend: { [weak self] on in self?.setTerminalAppSend(on) },
-      setUpAgents: { [weak self] in
-        log("settings.agents.setup")
-        self?.openAgentSetUp()
-      })
+      setup: setupActions)
+  }
+
+  // MARK: podłączenie i ten Mac
+
+  private func readSetup() {
+    let s = SetupReader.read(state.setup)
+    if s != state.setup { state.setup = s }
+  }
+
+  private var setupActions: SetupActions {
+    SetupActions(
+      connect: { HooksConnectController.shared.send($0) },
+      choice: { [weak self] in ReadyAppWiring.shared.handle($0); self?.readSetup() },
+      restartService: { AppActions.shared.retryDaemon?() },
+      openTerminalSettings: { Permissions.shared.openSettings(.automation) },
+      openEngine: { [weak self] in
+        WidgetController.shared.openSuperagent(from: .settings) { self?.state.setup.engineNote = $0 }
+      },
+      installEngine: { [weak self] in self?.state.setup.engineNote = SetupReader.installEngine() },
+      restartEngine: { SetupReader.restartEngine() },
+      showOldNotes: { NSWorkspace.shared.activateFileViewerSelecting([SetupReader.oldNotesFolder]) },
+      openNotificationSettings: { SetupReader.openNotificationSettings() },
+      setOwnRows: { [weak self] in EngineLink.shared.showsOwn = $0; self?.readSetup() },
+      openObsidianGuide: { SetupReader.openObsidianGuide() })
   }
 
   // MARK: Agents › sterowanie przez agenta
 
-  /// Przełącznik, znacznik gestu i ostatnie wpisy dziennika zmian (co sekundę i po każdym wpisie).
+  /// Przełącznik i ostatnie wpisy dziennika zmian (co sekundę i po każdym wpisie).
   private func readAgents() {
     var p = AgentsPaneState()
     // Stan Terminal.app przychodzi z usługi (`readDaemon`, zapis wiersza), nie z tego odczytu.
     p.terminalApp = state.agents.terminalApp
     p.terminalAppFailed = state.agents.terminalAppFailed
     p.mayChange = agentSwitch.row
-    p.installedByGesture = agentSwitch.installedByGesture
     p.changes = agentChanges.recent(limit: AgentsPaneState.shown)
     if p != state.agents { state.agents = p }
   }
@@ -675,14 +679,8 @@ final class SettingsController: ObservableObject {
     case .close:
       closeWindow?()
     case .back:
-      let was = state.section
       state.apply(.back)
-      if state.classic {
-        syncOpen()
-        return
-      }
-      if was == .multiplayer { setMultiplayerOpen(false) }
-      if was == .remote, state.remoteFlag { RemoteWiring.shared.setPanelOpen(false) }
+      syncOpen()
     default:
       state.apply(n)
     }
@@ -705,29 +703,11 @@ final class SettingsController: ObservableObject {
     }
   }
 
-  /// Gest w sekcji: zmiana modelu albo wysiłku idzie do usługi; odpowiedź (także błąd z poprzednimi wartościami) wraca do panelu.
-  private func modelsEffect(_ gesture: (inout ModelsPane) -> ModelsEffect) {
-    var pane = state.models
-    let effect = gesture(&pane)
-    state.models = pane
-    guard case let .set(patch) = effect else { return }
-    apply.setModels(patch) { [weak self] snap, ok in self?.state.models.saved(snap, ok: ok) }
-  }
-
-  // MARK: Multiplayer
+  // MARK: Other Macs
 
   private func readMultiplayer() { state.multiplayer = mpPanel?.model }
 
-  /// Ekran pytania od osoby w sekcji Multiplayer (sekcja musi być już otwarta).
-  func openMultiplayerQuestion(_ id: String) {
-    mpPanel?.openQuestion(id)
-    readMultiplayer()
-  }
-
-  /// Pytanie, które ekran pokazuje.
-  var multiplayerQuestionId: String? { open(.multiplayer) ? mpPanel?.openQuestionId : nil }
-
-  /// Sekcja widoczna na ekranie (okno klasyczne: na bieżącej stronie; dawna kolumna: otwarta, nie tylko z fokusem).
+  /// Sekcja widoczna na ekranie.
   private func open(_ s: SettingsSection) -> Bool { state.shown.contains(s) }
 
   private func setMultiplayerOpen(_ open: Bool) {
@@ -737,7 +717,6 @@ final class SettingsController: ObservableObject {
       p.setServiceTooOld(RemoteWiring.shared.snapshot.serviceSupportsRemote == false)
       MultiplayerWiring.shared.probe()
       p.opened()
-      MultiplayerNotices.shared.deniedNow { [weak p] off in p?.setNotificationsOff(off) }
       let t = Timer(timeInterval: 2, repeats: true) { [weak p] _ in p?.poll() }
       RunLoop.main.add(t, forMode: .common)
       mpClock = t
@@ -773,9 +752,8 @@ final class SettingsController: ObservableObject {
     readPlugins()   // przełącznik dodatku zmieniony bez okna (polecenie, `defaults`)
     refreshFlags()
     readModule()
-    readHooks()
+    readSetup()
     if state.remoteFlag, open(.remote) { readRemote(RemoteWiring.shared.snapshot) }   // odliczanie oczekujących
-    if open(.multiplayer), let p = mpPanel { p.tick() }   // odliczanie pytania od osoby
     if open(.models) {
       modelsTicks += 1
       if modelsTicks % 5 == 0 { readModels() }   // licznik wywołań rośnie w tle
@@ -800,14 +778,9 @@ final class SettingsController: ObservableObject {
     let driver: ModuleDriverRow = driverFailed && !driverInstalling ? .failed
       : ModulePane.driverRow(from: UsbDisplayDriver.shared.refresh(), installing: driverInstalling)
     let next = ModulePaneInput(present: ModuleDevice.usbPresence == .present, driver: driver,
-                               inputMonitoring: OnboardingController.map(Permissions.shared.status(.inputMonitoring)),
+                               inputMonitoring: PermissionReading(Permissions.shared.status(.inputMonitoring)),
                                inputMonitoringAsked: inputMonitoringAsked)
     if next != state.module { state.module = next }
-  }
-
-  private func readHooks() {
-    let row = ClaudePane.hooksRow(HooksMonitor.shared.snapshot.verdict, skipped: Flags.standard.hooksSkipped)
-    if row != state.hooks { state.hooks = row }
   }
 
   // MARK: Notifications (WP-ONBOARDING2 §4.2)
@@ -964,29 +937,6 @@ final class SettingsController: ObservableObject {
         self.state.ownerName = cfg.ownerName ?? ""
       }
     }
-    readAutoApproveReads()
-  }
-
-  // MARK: Agents › automatyczna zgoda na czytanie
-
-  static let autoApproveReadsPath = SettingsApply.autoApproveReadsPath
-
-  /// `agents.autoApproveReads` z widoku konfiguracji (`SettingsApply.autoApproveReads`).
-  static func autoApproveReads(fromConfig body: Data) -> Bool { SettingsApply.autoApproveReads(fromConfig: body) }
-
-  private func readAutoApproveReads() {
-    LocalHTTP.shared.get(port: port(), path: Self.autoApproveReadsPath, headers: ["X-MC-Dock": "1"], timeoutMs: 3000) { [weak self] r in
-      guard case let .response(200, body) = r else { return }
-      let on = Self.autoApproveReads(fromConfig: body)
-      DispatchQueue.main.async { self?.state.autoApproveReads = on }
-    }
-  }
-
-  /// Przełącznik: od razu w widoku, po odpowiedzi stan z usługi; błąd = poprzednia wartość.
-  private func setAutoApproveReads(_ on: Bool) {
-    let before = state.autoApproveReads
-    state.autoApproveReads = on
-    apply.setAutoApproveReads(on) { [weak self] v in self?.state.autoApproveReads = v ?? before }
   }
 
   // MARK: zapis do demona
@@ -1056,19 +1006,10 @@ final class SettingsController: ObservableObject {
   private func command(_ c: SettingsCommand) {
     log("settings.command \(c.rawValue)")
     switch c {
-    // Onboarding 2: Health Check, hooki, „Run setup again” i przewodnik prowadzą do jednego okna Set Up.
-    case .openStatus:
-      HubWindow.show(.thisMac)
     case .updateHooks:
-      HubWindow.show(.connect)
-    case .setupAgain:
-      HubWindow.show(nil)
+      actions.select(.claude)
     case .restartForMode:
       apply.restartForMode()
-    case .showGuide:
-      HubWindow.show(.connect)
-    case .openSetup:
-      HubWindow.show(nil)
     case .installDriver:
       driverInstalling = true
       driverFailed = false
@@ -1125,17 +1066,6 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     return w
   }
 
-  /// Ustawienia na ekranie pytania od osoby (klik w znak w pasie albo w powiadomienie).
-  static func openMultiplayer(question id: String) {
-    show(section: .multiplayer).controller.openMultiplayerQuestion(id)
-  }
-
-  /// Okno Ustawień na wierzchu (aplikacja aktywna, okno kluczowe) pokazuje to pytanie.
-  static func isShowing(question id: String) -> Bool {
-    guard let w = current, NSApp.isActive, w.window.isKeyWindow else { return false }
-    return w.controller.multiplayerQuestionId == id
-  }
-
   /// Zapisana ramka leży na widocznym ekranie: pasek tytułu (górne 28 pt, co najmniej 80 pt szerokości) w obszarze
   /// któregoś ekranu. Inaczej (odłączony monitor, inny układ ekranów) okno staje na środku.
   static func onScreen(_ frame: NSRect, screens: [NSRect]) -> Bool {
@@ -1171,36 +1101,6 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 /// okno tylko je aktywuje: nie trafia w kontrolkę (Allow urządzenia, Unlock, wyłączenie ochrony).
 final class SettingsClassicHost: NSHostingView<SettingsRoot> {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { false }
-}
-
-/// Gospodarz widoku: okno ma rozmiar treści z marginesem na cień; przy zmianie wysokości górna krawędź stoi.
-final class SettingsHost: NSHostingView<AnyView> {
-  required init(rootView: AnyView) {
-    super.init(rootView: AnyView(rootView.padding(WindowTokens.frameMargin).fixedSize()))
-    sizingOptions = [.intrinsicContentSize]
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override func layout() {
-    super.layout()
-    fit()
-  }
-
-  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-  /// Okno dopasowane do treści, górna krawędź na miejscu.
-  func fit() {
-    guard let w = window else { return }
-    let size = intrinsicContentSize
-    guard size.width > 0, size.height > 0 else { return }
-    let f = w.frame
-    let target = NSRect(x: f.minX, y: f.maxY - size.height, width: size.width, height: size.height)
-    if abs(f.height - size.height) > 0.5 || abs(f.width - size.width) > 0.5 {
-      DispatchQueue.main.async { w.setFrame(target, display: true) }
-    }
-  }
 }
 
 struct SettingsRoot: View {

@@ -1,8 +1,7 @@
 /** Multiplayer: local routes on the board port under `/api/multiplayer/*` (human only).
  *
  *  Feature off → every route answers 404. Each POST needs `X-MC-Dock: 1` and JSON (as other board POSTs). The peer
- *  guard runs fail-closed: only a `human` caller passes; an agent and an unidentified caller get 403. A route may
- *  opt into `human-or-agent` (used later only for proposing a chained request, which sends nothing). Changes of
+ *  guard runs fail-closed: only a `human` caller passes; an agent and an unidentified caller get 403. Changes of
  *  trust get a one-time `HumanApproval` minted from that verdict. Core package routes: status, settings, peers*.
  *
  *  Raising the role `own` (`peers/own {on:true}`) and the switch (`settings {ownControl:true}`) with
@@ -20,33 +19,25 @@
  *  code), `peers/confirm-key`, `peers/resume`, `peers/reconnect` and `settings {acceptRequests:true}`. Raising is written before it
  *  counts (503 `not-saved` = nothing changed). Lowering (pause, remove, decline, switches off) stays open to any human.
  *
- *  Invite links: `peers/link` makes a one-time link for one person (app only, approval `invite-link`; its secret is in
- *  the answer once and never on disk), `peers/links/revoke` stops every open link (lowering), `peers/join` joins by a
- *  link of another Mac (app only, approval `invite` for the address it names; the link of a Mac our invite already
- *  waits for answers `already` with that same pair, never a second one). A link never accepts anything by
- *  itself: the Mac that made it still answers with the person's Allow (`peers/accept`). The link and its secret never
- *  appear in a journal line, an error or a pair's view.
  *  Every trust change and every refusal of a caller leaves one journal line without content (event, pair, caller).
  *
  *  Etap 5 (app only, nothing recorded): `peers/nearby {addresses}` says which Macs of the same network answer as
  *  modularOS; `peers/identity {peerId}` proves which key answers at a pair's address now. `peers/invite`,
  *  `peers/confirm` and `peers/confirm-key` take an optional `identity: "tailscale"` with `tsLogin` (the account the
  *  app's `tailscale whois` gave): the service proves the key at the address again and compares the login before the
- *  change (409 `identity-unconfirmed` otherwise, nothing changed). `peers/link {forLogin}` makes a link for one
- *  account (approval `invite-link` on `link:<login>`): its pair request is accepted there without a second click. */
+ *  change (409 `identity-unconfirmed` otherwise, nothing changed). */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { multiplayerPeerVerdict, type PeerInfo } from "../core/peer-guard";
-import { SchemaError, parseIdentity, parseInviteInput, parseInviteLink, parseJoinInput, parseLinkInput, parseNearbyInput, parsePeerIdInput, parseSettingsInput } from "./schema";
+import { SchemaError, parseIdentity, parseInviteInput, parseNearbyInput, parsePeerIdInput, parseSettingsInput } from "./schema";
 import { NEARBY_MAX } from "./constants";
 import { mintHumanApproval, TrustError, type ApprovalAction } from "./trust-store";
-import { IdentityError, LinkJoinError, type MultiplayerCore } from "./core";
+import { IdentityError, type MultiplayerCore } from "./core";
 import { StoreError } from "./store";
 import { PersistError } from "./fsx";
 
 export const LOCAL_PREFIX = "/api/multiplayer/";
 export const LOCAL_BODY_MAX = 400 * 1024;
 
-export type LocalGuard = "human" | "human-or-agent";
 export interface LocalCtx {
   body: Record<string, unknown>;
   params: string[];
@@ -58,7 +49,7 @@ export interface LocalCtx {
 }
 export type LocalHandler = (ctx: LocalCtx) => Promise<{ status: number; body: unknown }> | { status: number; body: unknown };
 
-interface Entry { method: "GET" | "POST"; path: string; pattern: RegExp; handler: LocalHandler; guard: LocalGuard }
+interface Entry { method: "GET" | "POST"; path: string; pattern: RegExp; handler: LocalHandler }
 
 export class LocalRouteError extends Error {
   /** `extra`: fields the client needs next to the code (never a secret, never another person's raw text). */
@@ -71,26 +62,22 @@ export const callerOf = (peer: PeerInfo): "app" | "human" | "agent" | "unknown" 
 
 export class LocalRoutes {
   private readonly entries: Entry[] = [];
-  /** Set by the flow package: origin of a session's question (widget data). */
-  originOf: (sid: string | null | undefined) => { mpTaskId: string; fromDisplayName: string } | null = () => null;
   /** Set by the flow package (stage 1c): the session works on a prompt from another Mac of ours. */
   controlOf: (sid: string | null | undefined) => { byName: string; taskId: string; since: number } | null = () => null;
-  /** Etap 2: the board's rows of the agent that answers other people (set by the flow); null = none. */
-  runs: () => { taskId: string; name: string; state: string; since: number }[] | null = () => null;
   constructor(private readonly core: MultiplayerCore, private readonly now: () => number = Date.now) {
     installCoreRoutes(this, core);
   }
 
   /** `path` relative to `/api/multiplayer/`; `{id}` matches one segment `[A-Za-z0-9_-]{1,64}`. */
-  register(method: "GET" | "POST", path: string, handler: LocalHandler, opts: { guard?: LocalGuard } = {}): void {
+  register(method: "GET" | "POST", path: string, handler: LocalHandler): void {
     const rx = new RegExp(`^${path.split("/").map((s) => (s === "{id}" ? "([A-Za-z0-9_-]{1,64})" : s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join("/")}$`);
     if (this.entries.some((e) => e.method === method && e.pattern.source === rx.source)) throw new Error(`route already registered: ${path}`);
-    this.entries.push({ method, path, pattern: rx, handler, guard: opts.guard ?? "human" });
+    this.entries.push({ method, path, pattern: rx, handler });
   }
 
   /** Every registered route (tests walk the whole registry). */
-  routes(): { method: "GET" | "POST"; path: string; guard: LocalGuard }[] {
-    return this.entries.map((e) => ({ method: e.method, path: e.path, guard: e.guard }));
+  routes(): { method: "GET" | "POST"; path: string }[] {
+    return this.entries.map((e) => ({ method: e.method, path: e.path }));
   }
 
   async handle(req: IncomingMessage, res: ServerResponse, url: URL, identify: (req: IncomingMessage) => Promise<PeerInfo>): Promise<void> {
@@ -126,7 +113,7 @@ export class LocalRoutes {
       } catch { return reply(400, { ok: false, error: "bad-request" }); }
     }
     const peer = await peerP;
-    const verdict = multiplayerPeerVerdict(hit.e.guard, peer);
+    const verdict = multiplayerPeerVerdict("human", peer);
     const refused = (v: string) => this.core.journal?.append({ ev: "local.refused", side: "peer", caller: callerOf(peer), route: `${hit!.e.method} ${hit!.e.path}`, verdict: v });
     if (verdict !== "allow") { void refused(verdict); return reply(403, { ok: false, error: verdict }); }
     const ctx: LocalCtx = { body, params: hit.params, query: url.searchParams, peer,
@@ -175,8 +162,6 @@ function installCoreRoutes(r: LocalRoutes, core: MultiplayerCore): void {
   r.register("GET", "status", () => ({ status: 200, body: { ok: true, ...core.status() } }));
   r.register("POST", "settings", async (c) => {
     const patch = parseSettingsInput(c.body);
-    // Etap 6: the setting is retired (review is per pair, on by default): the field is accepted and changes nothing.
-    delete patch.reviewAnswers;
     const raises = patch.ownControl === true || patch.acceptRequests === true;
     if (raises) appOnly(core, c);
     need(c.approve("settings", "config"));
@@ -187,52 +172,15 @@ function installCoreRoutes(r: LocalRoutes, core: MultiplayerCore): void {
       void core.journal.append({ ev: "settings.accept-requests", side: "peer", caller: callerOf(c.peer), content: { reason: patch.acceptRequests ? "on" : "off" } });
     }
     await core.store.persistConfig();
-    return { status: 200, body: { ok: true, settings: { ...settings, reviewAnswers: true } } };
+    return { status: 200, body: { ok: true, settings: { acceptRequests: settings.acceptRequests, ownControl: settings.ownControl } } };
   });
-  // `linkEnded` (only when there is one): link invites a later try found refused (why, name and address only; memory
-  // of this process).
-  r.register("GET", "peers", () => {
-    const ended = core.linkEnded();
-    return { status: 200, body: { ok: true, peers: core.trust.list().map((p) => core.peerView(p)), ...(ended.length ? { linkEnded: ended } : {}) } };
-  });
+  r.register("GET", "peers", () => ({ status: 200, body: { ok: true, peers: core.trust.list().map((p) => core.peerView(p)) } }));
   r.register("POST", "peers/invite", async (c) => {
     const input = parseInviteInput(c.body, { sandbox: core.sandbox });
     if (!core.selfAddress) throw new LocalRouteError(409, "no-address");
     appOnly(core, c);
     const out = await core.invite(need(c.approve("invite", input.address)), input, callerOf(c.peer));
     return { status: 200, body: { ok: true, peer: core.peerView(out.peer), delivered: out.delivered, ...(out.hint ? { hint: out.hint } : {}) } };
-  });
-  r.register("POST", "peers/link", async (c) => {
-    const { forLogin } = parseLinkInput(c.body);
-    if (!core.selfAddress) throw new LocalRouteError(409, "no-address");
-    appOnly(core, c);
-    const out = await core.createLink(need(c.approve("invite-link", forLogin ? `link:${forLogin}` : "link")), callerOf(c.peer), forLogin);
-    return { status: 200, body: { ok: true, link: out.link, expiresAt: out.expiresAt } };
-  });
-  r.register("POST", "peers/links/revoke", async (c) => {
-    if (c.body && Object.keys(c.body).length) throw new SchemaError("body");
-    const n = await core.revokeLinks(need(c.approve("revoke-links", "link")), callerOf(c.peer));
-    return { status: 200, body: { ok: true, revoked: n } };
-  });
-  r.register("POST", "peers/join", async (c) => {
-    const { link: text } = parseJoinInput(c.body);
-    let link;
-    try { link = parseInviteLink(text, core.nowMs()); } catch (e) {
-      // Only the class of the refusal: the link text is never echoed back.
-      if (e instanceof SchemaError && e.field === "link.expired") throw new LocalRouteError(409, "link-expired");
-      if (e instanceof SchemaError) throw new LocalRouteError(400, "bad-link");
-      throw e;
-    }
-    if (!core.selfAddress) throw new LocalRouteError(409, "no-address");
-    appOnly(core, c);
-    try {
-      const out = await core.join(need(c.approve("invite", link.address)), link, callerOf(c.peer));
-      return { status: 200, body: { ok: true, peer: core.peerView(out.peer), delivered: out.delivered, ...(out.hint ? { hint: out.hint } : {}),
-        ...(out.already ? { already: true } : {}) } };
-    } catch (e) {
-      if (e instanceof LinkJoinError) throw new LocalRouteError(409, e.code);
-      throw e;
-    }
   });
   r.register("POST", "peers/accept", async (c) => {
     const { peerId, keyId } = parsePeerIdInput(c.body, ["keyId"]);

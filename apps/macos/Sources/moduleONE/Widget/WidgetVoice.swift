@@ -2,16 +2,11 @@
 //   · mikrofon (DT-8): klik → `WidgetVoiceModel` → `VoiceBridge.widgetStart/Stop` (widget = trzeci właściciel jedynego
 //     nagrania, `VoiceOwner.widget`; te same zgody, silniki i limit `maxMs`, `.deny` mikrofonu `WKWebView` bez zmian);
 //     zdarzenia nagrania wracają tu przez `VoiceWidgetSink` zamiast do strony;
-//   · Glauka (DT-9 → WP-SUPERAGENT-CC §16.2, A-T5): tekst nagrania → sesja dnia Superagenta
-//     (`POST /api/superagent/session {from:"owl", text, voice:true}`), dymek „Sent to your Superagent.”; bez planu
-//     komendanta i bez persony (karty send/start zostają tylko dla odpowiedzi sprzed zmiany);
-//   · czytanie (DT-10): odpowiedź → `SpeechCoordinator` (`SpeechReader`); start nagrania ucisza syntezator i blokuje
+//   · czytanie (DT-10): start nagrania ucisza syntezator i blokuje
 //     mówienie do końca nagrania (R4); wyłącznik `speechEnabled` (Ustawienia, DT-19); komentarze Glauki nieczytane;
-//   · dymek i karty (DT-11): `BubbleModel` + takt 250 ms, gdy dymek odlicza albo czeka na schowanie;
 //   · głos (GLOS): `SpeechCoordinator` mówi przez `RoutedSpeech` — ElevenLabs (`ElevenLabsSpeaker`), gdy w pęku kluczy
 //     jest klucz i w Ustawieniach wybrany głos z chmury (`cloudVoice`), inaczej i przy błędzie przed pierwszym dźwiękiem
-//     najlepszy głos Apple (`SpeechReader`); „Test voice” (`testVoice`) i `keys.use` superagenta (`speakForSuperagent`,
-//     klucz podany przez `KeysUseBridge` tylko na tę jedną wypowiedź).
+//     najlepszy głos Apple (`SpeechReader`); „Test voice” (`testVoice`).
 //   · Glauka w rozmowie (WP-GLAUKA-ROZMOWA §7): `speakGlauka` czyta `glauka.say` w języku pytania silnikiem z
 //     `replyVoice` (ElevenLabs / Mac / cisza; brak klucza → Mac + jednorazowa notka; 30 000 znaków ElevenLabs na dzień
 //     roboczy → Mac + notka), `onGlaukaSpeechEnd(natural)` → nasłuch po odpowiedzi (FOLLOW); nagranie kapsuły ma
@@ -22,9 +17,7 @@
 //
 // Wpięcie (integrator, K0-29 — jeden pisarz `AppDelegate`): po `VoiceBridge.install()` i przed `AppUpdater.start` —
 // `WidgetVoice.shared.install(port: AppConfig.paths.port)`; w `daemonStateChanged(.running)` —
-// `WidgetVoice.shared.refreshDaemonInfo()`; widok rozwinięty (DT-6) rysuje `MicButton`/`DictationRow` z `mic` i woła
-// `micClicked()`; stan odpowiedzi (`bubble`) rysuje lewa powierzchnia przy postaci (`GlaukaReplySurface`); widget
-// chowany/wyłączony → `widgetHidden()`.
+// `WidgetVoice.shared.refreshDaemonInfo()`; widget chowany/wyłączony → `widgetHidden()`.
 import AppKit
 import MOCore
 import SwiftUI
@@ -41,16 +34,12 @@ extension VoiceBridge: WidgetVoiceBridge {}
 
 final class WidgetVoice: ObservableObject, VoiceWidgetSink, @unchecked Sendable {   // wyłącznie wątek główny
   static let shared = WidgetVoice()
-  static let tickEvery: TimeInterval = 0.25
 
   @Published private(set) var mic = WidgetVoiceModel()
-  @Published private(set) var bubble = BubbleModel()
   @Published private(set) var speaking = false
   /// Monit zgody macOS na ekranie (widget może się na ten czas schować).
   @Published private(set) var promptActive = false
-  /// Chwila do odliczania „Undo” (odświeżana taktem).
-  @Published private(set) var now: Double = Touch.now()
-  /// Wynik „Test voice” (Ustawienia › Voice, onboarding „Better voice”).
+  /// Wynik „Test voice” (Ustawienia › Voice).
   @Published private(set) var voiceTest: VoiceTestState = .idle
 
   /// Most nagrania; zdarzenia wracają przez `voiceEvent` (`VoiceWidgetSink`).
@@ -93,19 +82,14 @@ final class WidgetVoice: ObservableObject, VoiceWidgetSink, @unchecked Sendable 
   private let cloud = ElevenLabsSpeaker()
   private let routed: RoutedSpeech
   let speech: SpeechCoordinator
-  /// Klucz superagenta na jedną wypowiedź (`keys.use`); nil poza `speakForSuperagent`.
-  private var oneShotKey: String?
   private var testing = false
   private var port = AppConfig.paths.port
-  private var client = CommanderClient(poster: LocalDaemonPoster(port: AppConfig.paths.port))
-  private var ticker: Timer?
   private var installed = false
 
   private init() {
     routed = RoutedSpeech(apple: reader, cloud: cloud)
     speech = SpeechCoordinator(synth: routed, enabled: true, language: BoardWebConfig.language)
     routed.cloudKey = { [weak self] in
-      if let k = self?.oneShotKey { return k }
       if self?.forceMac == true { return nil }
       return CloudVoiceKey.key(voicePlugin: WidgetVoice.voiceOn, cloudVoice: WidgetSettingsStore.app.value.cloudVoice) {
         AppKeys.shared.appKey(cloudVoice: true)
@@ -145,31 +129,22 @@ final class WidgetVoice: ObservableObject, VoiceWidgetSink, @unchecked Sendable 
     return v == .cloud && !s.cloudVoice ? .mac : v
   }
 
-  /// Czytanie odpowiedzi na głos (Ustawienia › Voice, DT-19). Wyłączenie przerywa bieżącą wypowiedź.
-  var speechEnabled: Bool {
-    get { speech.enabled }
-    set { speech.enabled = newValue }
-  }
-
-  /// Rejestracja w moście głosu i klient komendanta. Idempotentne.
+  /// Rejestracja w moście głosu. Idempotentne.
   func install(port: Int) {
     self.port = port
-    client = CommanderClient(poster: LocalDaemonPoster(port: port))
     VoiceBridge.shared.widgetSink = self
     if !installed { log("widget.voice gotowy") }
     installed = true
     refreshDaemonInfo()
   }
 
-  /// Limit wiadomości i język czytania z `GET /api/capabilities` (po starcie demona i na żądanie).
+  /// Język czytania z `GET /api/capabilities` (po starcie demona i na żądanie).
   func refreshDaemonInfo() {
     LocalHTTP.shared.get(port: port, path: "/api/capabilities", timeoutMs: 2000) { [weak self] r in
       guard case let .response(200, body) = r else { return }
-      let limit = CommanderClient.maxMessageChars(fromCapabilities: body)
       let lang = (try? APICapabilities.decode(body))?.commander?.voiceLanguage
       DispatchQueue.main.async {
         guard let self else { return }
-        if let n = limit { self.client.maxMessageChars = n }
         self.speech.language = lang == "en" || lang == "pl" ? lang! : BoardWebConfig.language
       }
     }
@@ -189,23 +164,7 @@ final class WidgetVoice: ObservableObject, VoiceWidgetSink, @unchecked Sendable 
     routed.speak(VoicePaneCopy.sample(language: speech.language), voiceID: voice?.id, locale: locale)
   }
 
-  /// `keys.use speak` (superagent, przełącznik włączony — sprawdził `KeysUseBridge`): mów `text` kluczem `key` tylko
-  /// tej wypowiedzi. Zwraca liczbę przeczytanych znaków (0 = nic).
-  func speakForSuperagent(_ text: String, language: String?, key: String) -> Int {
-    let before = speech.language
-    if let l = language { speech.language = l }
-    oneShotKey = key
-    testing = false
-    let ok = speech.say(text, source: .reply)
-    oneShotKey = nil
-    speech.language = before
-    return ok ? SpeechPolicy.shorten(text).count : 0
-  }
-
   // MARK: mikrofon (DT-8)
-
-  /// Klik w mikrofon widgetu: pierwszy startuje, drugi kończy i wysyła (K0-82: bez skrótu klawiszowego).
-  func micClicked() { micClicked(answerTo: nil) }
 
   /// R3 W2: fala kapsuły Glauki — pierwszy klik zaczyna nagrywanie dla rozmowy, drugi kończy i wysyła.
   /// false = klik niczego nie zaczyna ani nie kończy: mikrofon zajęty innym nagraniem (np. odpowiedzią do karty) albo
@@ -252,7 +211,7 @@ final class WidgetVoice: ObservableObject, VoiceWidgetSink, @unchecked Sendable 
 
   /// Klik w mikrofon karty (R2): start nagrania odpowiedzi dla `agentId`; drugi klik kończy i wysyła do agenta.
   /// Klik w trakcie nagrania (dowolny mikrofon) kończy bieżące nagranie, a cel zostaje ten z początku.
-  func micClicked(answerTo agentId: String?, requestId: String? = nil) {
+  func micClicked(answerTo agentId: String, requestId: String? = nil) {
     if mic.state == .idle { answerTarget = agentId; answerRequestId = requestId }
     let rid = String(UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "").prefix(16))
     run(mic.click(newRid: rid, lang: VoiceLocale(language: BoardWebConfig.language), context: context()))
@@ -264,8 +223,6 @@ final class WidgetVoice: ObservableObject, VoiceWidgetSink, @unchecked Sendable 
     bridge.widgetGone()
     speech.stop()
     speech.recordingEnded()
-    bubble.dismiss()
-    syncTicker()
   }
 
   func voiceEvent(_ event: VoiceHostEvent) {
@@ -370,7 +327,6 @@ final class WidgetVoice: ObservableObject, VoiceWidgetSink, @unchecked Sendable 
       case .silenceSpeech:
         if speechOwner != .none { speechInterrupted = true }
         speech.recordingStarted()
-        bubble.dismiss()
       case let .start(s):
         bridge.widgetStart(s)
       case let .stop(rid):
@@ -391,7 +347,7 @@ final class WidgetVoice: ObservableObject, VoiceWidgetSink, @unchecked Sendable 
           log("widget.answer-dictated\(cut ? " too-long" : "")")
           onAnswerText?(t, answerRequestId, text)
         } else {
-          ask(text, cutAtLimit: cut)
+          mic.answered()
         }
       }
     }
@@ -406,136 +362,6 @@ final class WidgetVoice: ObservableObject, VoiceWidgetSink, @unchecked Sendable 
     if !mic.state.busy { speech.recordingEnded() }
   }
 
-  // MARK: Glauka (DT-9)
-
-  private func ask(_ text: String, cutAtLimit: Bool) {
-    bubble.asking(now: Touch.now(), text: text)
-    log("widget.ask\(cutAtLimit ? " too-long" : "")")
-    SuperagentSessionClient.open(.owl(text, voice: true), poster: client.poster) { [weak self] r in
-      DispatchQueue.main.async {
-        guard let self else { return }
-        self.mic.answered()
-        let t = Touch.now()
-        switch r {
-        case .success: self.apply(self.bubble.superagentSent(now: t, at: Date().timeIntervalSince1970 * 1000))
-        case let .failure(f): self.apply(self.bubble.superagentFailed(f, now: t))
-        }
-        self.syncTicker()
-      }
-    }
-  }
-
-  /// A-T5: migawka `/api/agents` (pole sesji dnia) po wysłaniu głosu — odpowiedź Superagenta w dymku i na głos.
-  func superagentSnapshot(_ session: SuperagentSessionView?) {
-    guard bubble.superagentSentAt != nil else { return }
-    apply(bubble.superagentReply(session, now: Touch.now()))
-    syncTicker()
-  }
-
-  // MARK: dymek i karty (DT-11)
-
-  func confirmCard(agentId: String? = nil) { apply(bubble.tapConfirm(now: Touch.now(), agentId: agentId)) }
-
-  func parkCard() {
-    bubble.tapPark(now: Touch.now())
-    syncTicker()
-  }
-
-  func openCard() {
-    bubble.tapOpen(now: Touch.now())
-    syncTicker()
-  }
-
-  /// Słowa z wiersza pytania (`⇥` → `↵ tell Glauka`): tura sesji dnia Superagenta, jak każde pytanie do sowy
-  /// (2.10.0: szkiców Glauki już nie ma, więc tekst idzie bez dopisku o szkicu).
-  func tellGlauka(_ text: String) {
-    let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !t.isEmpty else { return }
-    ask(t, cutAtLimit: false)
-  }
-
-  func cancelCard() {
-    bubble.tapCancel(now: Touch.now())
-    syncTicker()
-  }
-
-  func undoClose() { apply(bubble.tapUndo(now: Touch.now())) }
-
-  func dismissBubble() {
-    bubble.dismiss()
-    syncTicker()
-  }
-
-  /// Glauka bez Claude Code: dymek ze zdaniem i „Install Claude Code”; żadnego żądania do usługi.
-  func showNeedsClaude() {
-    bubble.needsClaude(now: Touch.now())
-    log("glauka.needs-claude")
-    syncTicker()
-  }
-
-  /// Klik w głośnik: cisza (dymek zostaje).
+  /// Klik w głośnik: cisza.
   func stopSpeaking() { speech.stop() }
-
-  private func apply(_ effects: [BubbleEffect]) {
-    for e in effects {
-      switch e {
-      case let .speak(text):
-        testing = false
-        speech.say(text, source: .reply)
-      case let .send(planId):
-        client.send(planId: planId) { [weak self] r in
-          DispatchQueue.main.async { self?.done { $0.sent(r, now: $1) } }
-        }
-      case let .sendOne(planId, agentId):
-        client.send(planId: planId, agentId: agentId) { [weak self] r in
-          DispatchQueue.main.async { self?.done { $0.sent(r, now: $1) } }
-        }
-      case let .spawn(s):
-        client.spawn(s) { [weak self] r in
-          DispatchQueue.main.async { self?.done { $0.spawned(r, now: $1) } }
-        }
-      case let .undo(closeId):
-        client.undo(closeId: closeId) { [weak self] r in
-          DispatchQueue.main.async { self?.done { $0.undone(r, now: $1) } }
-        }
-      case let .log(line):
-        log("widget.\(line)")
-      }
-    }
-    syncTicker()
-  }
-
-  private func done(_ f: (inout BubbleModel, Double) -> [BubbleEffect]) {
-    apply(f(&bubble, Touch.now()))
-  }
-
-  private func syncTicker() {
-    now = Touch.now()
-    guard bubble.needsTick else {
-      ticker?.invalidate()
-      ticker = nil
-      return
-    }
-    guard ticker == nil else { return }
-    let t = Timer(timeInterval: WidgetVoice.tickEvery, repeats: true) { [weak self] _ in
-      guard let self else { return }
-      let n = Touch.now()
-      self.now = n
-      self.bubble.tick(now: n)
-      if !self.bubble.needsTick { self.syncTicker() }
-    }
-    RunLoop.main.add(t, forMode: .common)
-    ticker = t
-  }
-}
-
-// MARK: - widoki złożone (do wpięcia w panel widgetu, DT-4/DT-6)
-
-/// Wiersz dyktowania w rozwiniętym widgecie (widoczny, gdy mikrofon nagrywa albo została notka).
-struct WidgetDictation: View {
-  @ObservedObject var voice: WidgetVoice = .shared
-
-  var body: some View {
-    DictationRow(model: voice.mic, onMic: { voice.micClicked() })
-  }
 }

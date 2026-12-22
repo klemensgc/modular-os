@@ -81,9 +81,7 @@ private func asking(_ id: String) -> WidgetAgent {
     #expect(WidgetAutoOpen.armed(shownAtMs: 1_000, now: 1_450))
   }
 
-  @Test func kartaPodGarbemIBezPodskoku() {
-    #expect(WidgetGlaukaYield.cardTop(shellMinY: 800, below: 15) == 785)
-    #expect(WidgetGlaukaYield.cardTop(shellMinY: 800, below: 0) == 800)
+  @Test func kartaBezPodskoku() {
     #expect(WidgetGlaukaYield.move(opening: true, oldTop: 700, newTop: 785) == .jump)
     #expect(WidgetGlaukaYield.move(opening: false, oldTop: 785, newTop: 785) == .stay)
     #expect(WidgetGlaukaYield.move(opening: false, oldTop: 785, newTop: 700) == .animate)

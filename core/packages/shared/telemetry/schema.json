@@ -1,5 +1,5 @@
 {
-  "schema_version": 9,
+  "schema_version": 10,
   "notice_version": 1,
   "buckets": {
     "duration": [
@@ -47,6 +47,7 @@
         "cli_version",
         "from_version",
         "to_version",
+        "version",
         "os_version",
         "diagnostics.versions.*"
       ]
@@ -386,7 +387,6 @@
             "secrets",
             "supervisor",
             "nudge",
-            "advisors",
             "plugin",
             "phone_push"
           ]
@@ -429,8 +429,6 @@
                 "about.report",
                 "agents.hooks",
                 "agents.may-change",
-                "agents.past-prompts",
-                "agents.setup",
                 "agents.terminal-app",
                 "device.connected",
                 "device.disconnect",
@@ -442,9 +440,7 @@
                 "general.open-at-login",
                 "general.restart",
                 "glauka.comments",
-                "glauka.drum",
                 "glauka.hide-from-sharing",
-                "glauka.look-shortcut",
                 "glauka.never-send-images",
                 "glauka.show-shortcut",
                 "glauka.write-shortcut",
@@ -469,22 +465,26 @@
                 "mac.vscode",
                 "mac.warp",
                 "models.calls-today",
-                "models.conversation-effort",
-                "models.conversation-model",
                 "models.reading-effort",
                 "models.reading-model",
                 "multiplayer.accept-requests",
                 "multiplayer.confirm",
-                "multiplayer.invite",
-                "multiplayer.invite-link",
-                "multiplayer.join",
                 "multiplayer.listening",
+                "multiplayer.macs.compare-code",
+                "multiplayer.macs.paired",
+                "multiplayer.macs.paused",
+                "multiplayer.macs.waiting-for-them",
+                "multiplayer.macs.waiting-for-you",
+                "multiplayer.nearby",
+                "multiplayer.new-key",
                 "multiplayer.on",
                 "multiplayer.own-control",
                 "multiplayer.pair",
                 "multiplayer.reach",
                 "multiplayer.reset",
                 "multiplayer.tailscale",
+                "multiplayer.tailscale-identity",
+                "multiplayer.trust-new-key",
                 "notch.banners",
                 "notch.dots",
                 "notch.interrupt-after",
@@ -493,19 +493,15 @@
                 "notch.unpin-all",
                 "notch.welcome-back",
                 "notch.widget",
-                "other",
                 "owner.name",
                 "plugins.codex",
                 "plugins.dictation",
-                "plugins.gallery",
                 "plugins.glauka",
-                "plugins.multiplayer",
                 "plugins.obsidian",
                 "plugins.other-macs",
                 "plugins.phone",
                 "plugins.secrets",
                 "plugins.voice",
-                "plus.add-context",
                 "plus.add-folder",
                 "remote.access",
                 "remote.address",
@@ -522,31 +518,6 @@
                 "session.hidden",
                 "session.pinned",
                 "session.place",
-                "show.about",
-                "show.add-folder",
-                "show.agents",
-                "show.connect",
-                "show.general",
-                "show.glauka",
-                "show.installed",
-                "show.multiplayer",
-                "show.notch",
-                "show.past-prompts",
-                "show.phone",
-                "show.plugins",
-                "show.report",
-                "show.sources",
-                "show.superagent",
-                "show.tailscale",
-                "show.this-mac",
-                "show.voice",
-                "sources.calendar",
-                "sources.files",
-                "sources.gmail",
-                "sources.whatsapp",
-                "superagent.chronicle",
-                "superagent.chronicle-folder",
-                "superagent.mode",
                 "update.background",
                 "update.check",
                 "update.install",
@@ -554,12 +525,10 @@
                 "voice.journal",
                 "voice.keep-listening",
                 "voice.key",
-                "voice.key-superagent",
-                "voice.read-aloud",
-                "voice.remarks",
                 "voice.speech-model",
                 "voice.test",
-                "voice.voice"
+                "voice.voice",
+                "other"
               ]
             },
             "result": {
@@ -648,11 +617,6 @@
             ]
           },
           "own_macs": {
-            "type": "int",
-            "min": 0,
-            "max": 50
-          },
-          "people": {
             "type": "int",
             "min": 0,
             "max": 50
@@ -1163,9 +1127,6 @@
         "questions_answered": {
           "type": "count_bucket"
         },
-        "glauka_messages": {
-          "type": "count_bucket"
-        },
         "judge_runs": {
           "type": "count_bucket"
         },
@@ -1182,7 +1143,6 @@
             "secrets",
             "supervisor",
             "nudge",
-            "advisors",
             "plugin",
             "phone_push"
           ]
@@ -1270,7 +1230,6 @@
             "secrets",
             "supervisor",
             "nudge",
-            "advisors",
             "plugin",
             "phone_push",
             "beta_channel",
@@ -1339,108 +1298,6 @@
             "window",
             "phone"
           ]
-        }
-      },
-      "sample": 1,
-      "since": 1,
-      "deprecated": false
-    },
-    {
-      "name": "onboarding_step_completed",
-      "class": "A",
-      "senders": [
-        "app"
-      ],
-      "description": "An onboarding step was completed.",
-      "properties": {
-        "step": {
-          "type": "enum",
-          "values": [
-            "welcome",
-            "permissions",
-            "microphone",
-            "hooks",
-            "sources",
-            "card",
-            "notify",
-            "focus",
-            "glauka",
-            "finish"
-          ]
-        },
-        "action": {
-          "type": "enum",
-          "values": [
-            "next",
-            "skip",
-            "back",
-            "done"
-          ]
-        },
-        "duration": {
-          "type": "duration_bucket"
-        }
-      },
-      "sample": 1,
-      "since": 1,
-      "deprecated": false
-    },
-    {
-      "name": "onboarding_finished",
-      "class": "A",
-      "senders": [
-        "app"
-      ],
-      "description": "Onboarding ended.",
-      "properties": {
-        "result": {
-          "type": "enum",
-          "values": [
-            "done",
-            "abandoned"
-          ]
-        },
-        "steps_skipped": {
-          "type": "int",
-          "min": 0,
-          "max": 20
-        }
-      },
-      "sample": 1,
-      "since": 1,
-      "deprecated": false
-    },
-    {
-      "name": "learn_run_finished",
-      "class": "A",
-      "senders": [
-        "service"
-      ],
-      "description": "A learn run ended.",
-      "properties": {
-        "result": {
-          "type": "enum",
-          "values": [
-            "ok",
-            "failed",
-            "cancelled"
-          ]
-        },
-        "prompts": {
-          "type": "count_bucket"
-        },
-        "projects": {
-          "type": "count_bucket"
-        },
-        "calls_used": {
-          "type": "int",
-          "min": 0,
-          "max": 200
-        },
-        "calls_planned": {
-          "type": "int",
-          "min": 0,
-          "max": 200
         }
       },
       "sample": 1,
@@ -1547,7 +1404,6 @@
             "widget",
             "glauka",
             "phone",
-            "gallery",
             "plugin"
           ]
         },
@@ -1594,196 +1450,6 @@
         },
         "answer_time": {
           "type": "duration_bucket"
-        }
-      },
-      "sample": 1,
-      "since": 1,
-      "deprecated": false
-    },
-    {
-      "name": "glauka_message_sent",
-      "class": "A",
-      "senders": [
-        "app"
-      ],
-      "description": "A message to Glauka was sent (no content).",
-      "properties": {
-        "input": {
-          "type": "enum",
-          "values": [
-            "text",
-            "voice"
-          ]
-        },
-        "drafts_open": {
-          "type": "int",
-          "min": 1,
-          "max": 2
-        },
-        "with_look": {
-          "type": "bool"
-        }
-      },
-      "sample": 1,
-      "since": 1,
-      "deprecated": false
-    },
-    {
-      "name": "glauka_plan_finished",
-      "class": "A",
-      "senders": [
-        "service"
-      ],
-      "description": "Glauka finished planning.",
-      "properties": {
-        "result": {
-          "type": "enum",
-          "values": [
-            "ok",
-            "error"
-          ]
-        },
-        "error_class": {
-          "type": "error_class"
-        },
-        "deliveries": {
-          "type": "int",
-          "min": 0,
-          "max": 9
-        },
-        "actions": {
-          "type": "int",
-          "min": 0,
-          "max": 9
-        },
-        "spawn": {
-          "type": "bool"
-        },
-        "latency": {
-          "type": "duration_bucket"
-        },
-        "engine": {
-          "type": "enum",
-          "values": [
-            "claude",
-            "codex"
-          ]
-        }
-      },
-      "sample": 1,
-      "since": 1,
-      "deprecated": true
-    },
-    {
-      "name": "glauka_send_finished",
-      "class": "A",
-      "senders": [
-        "app"
-      ],
-      "description": "Glauka deliveries were sent.",
-      "properties": {
-        "ok": {
-          "type": "int",
-          "min": 0,
-          "max": 9
-        },
-        "failed": {
-          "type": "int",
-          "min": 0,
-          "max": 9
-        },
-        "undone": {
-          "type": "bool"
-        }
-      },
-      "sample": 1,
-      "since": 1,
-      "deprecated": true
-    },
-    {
-      "name": "look_used",
-      "class": "A",
-      "senders": [
-        "service"
-      ],
-      "description": "Look was used.",
-      "properties": {
-        "mode": {
-          "type": "enum",
-          "values": [
-            "image",
-            "text"
-          ]
-        },
-        "masked_hits": {
-          "type": "count_bucket"
-        },
-        "duration": {
-          "type": "duration_bucket"
-        }
-      },
-      "sample": 1,
-      "since": 1,
-      "deprecated": false
-    },
-    {
-      "name": "advisor_asked",
-      "class": "A",
-      "senders": [
-        "service"
-      ],
-      "description": "An advisor was asked.",
-      "properties": {
-        "advisor_kind": {
-          "type": "enum",
-          "values": [
-            "builtin",
-            "custom"
-          ]
-        },
-        "files": {
-          "type": "int",
-          "min": 0,
-          "max": 9
-        },
-        "size": {
-          "type": "count_bucket"
-        },
-        "result": {
-          "type": "enum",
-          "values": [
-            "ok",
-            "failed"
-          ]
-        },
-        "error_class": {
-          "type": "error_class"
-        },
-        "duration": {
-          "type": "duration_bucket"
-        }
-      },
-      "sample": 1,
-      "since": 1,
-      "deprecated": true
-    },
-    {
-      "name": "gallery_agent_enabled",
-      "class": "A",
-      "senders": [
-        "app"
-      ],
-      "description": "A gallery agent was turned on or off.",
-      "properties": {
-        "agent_kind": {
-          "type": "enum",
-          "values": [
-            "builtin",
-            "custom"
-          ]
-        },
-        "on": {
-          "type": "bool"
         }
       },
       "sample": 1,
@@ -1977,12 +1643,67 @@
       "deprecated": false
     },
     {
+      "name": "engine_seen",
+      "class": "A",
+      "senders": [
+        "app"
+      ],
+      "description": "The app found the superagent engine on this Mac: its version and whether its conversation is open.",
+      "properties": {
+        "version": {
+          "type": "version"
+        },
+        "open": {
+          "type": "bool"
+        }
+      },
+      "sample": 1,
+      "since": 10,
+      "deprecated": false
+    },
+    {
+      "name": "engine_open",
+      "class": "A",
+      "senders": [
+        "app"
+      ],
+      "description": "The person opened the superagent conversation from the app.",
+      "properties": {
+        "from": {
+          "type": "enum",
+          "values": [
+            "notch",
+            "card",
+            "menu",
+            "plus",
+            "owl",
+            "settings"
+          ]
+        }
+      },
+      "sample": 1,
+      "since": 10,
+      "deprecated": false
+    },
+    {
+      "name": "engine_resend",
+      "class": "A",
+      "senders": [
+        "app"
+      ],
+      "description": "The person clicked Send again on something the engine could not deliver.",
+      "properties": {},
+      "sample": 1,
+      "since": 10,
+      "deprecated": false
+    },
+    {
       "name": "multiplayer_pair_finished",
       "class": "A",
       "senders": [
         "service"
       ],
-      "description": "Multiplayer pairing ended.",
+      "description": "Pairing with another Mac of the person ended.",
       "properties": {
         "result": {
           "type": "enum",
@@ -1992,9 +1713,6 @@
             "expired",
             "failed"
           ]
-        },
-        "own_mac": {
-          "type": "bool"
         },
         "error_class": {
           "type": "error_class"
@@ -2010,16 +1728,8 @@
       "senders": [
         "service"
       ],
-      "description": "A Multiplayer request was sent (no content).",
+      "description": "A prompt was sent to another Mac of the person (no content).",
       "properties": {
-        "target": {
-          "type": "enum",
-          "values": [
-            "own_mac",
-            "person",
-            "person_agent"
-          ]
-        },
         "result": {
           "type": "enum",
           "values": [
@@ -2033,37 +1743,6 @@
           "type": "error_class"
         },
         "duration": {
-          "type": "duration_bucket"
-        }
-      },
-      "sample": 1,
-      "since": 1,
-      "deprecated": false
-    },
-    {
-      "name": "multiplayer_request_decided",
-      "class": "A",
-      "senders": [
-        "service"
-      ],
-      "description": "A Multiplayer request was decided.",
-      "properties": {
-        "decision": {
-          "type": "enum",
-          "values": [
-            "accept",
-            "decline",
-            "defer"
-          ]
-        },
-        "source": {
-          "type": "enum",
-          "values": [
-            "card",
-            "settings"
-          ]
-        },
-        "wait": {
           "type": "duration_bucket"
         }
       },
@@ -2178,7 +1857,7 @@
       "senders": [
         "service"
       ],
-      "description": "The modularos command asked to read, change or show something in modularOS. Only the key from the fixed list, the result and the reason; never the value.",
+      "description": "The modularos-app command asked to read, change or show something in modularOS. Only the key from the fixed list, the result and the reason; never the value.",
       "properties": {
         "op": {
           "type": "enum",
@@ -2186,8 +1865,6 @@
             "about.report",
             "agents.hooks",
             "agents.may-change",
-            "agents.past-prompts",
-            "agents.setup",
             "agents.terminal-app",
             "device.connected",
             "device.disconnect",
@@ -2199,9 +1876,7 @@
             "general.open-at-login",
             "general.restart",
             "glauka.comments",
-            "glauka.drum",
             "glauka.hide-from-sharing",
-            "glauka.look-shortcut",
             "glauka.never-send-images",
             "glauka.show-shortcut",
             "glauka.write-shortcut",
@@ -2226,22 +1901,26 @@
             "mac.vscode",
             "mac.warp",
             "models.calls-today",
-            "models.conversation-effort",
-            "models.conversation-model",
             "models.reading-effort",
             "models.reading-model",
             "multiplayer.accept-requests",
             "multiplayer.confirm",
-            "multiplayer.invite",
-            "multiplayer.invite-link",
-            "multiplayer.join",
             "multiplayer.listening",
+            "multiplayer.macs.compare-code",
+            "multiplayer.macs.paired",
+            "multiplayer.macs.paused",
+            "multiplayer.macs.waiting-for-them",
+            "multiplayer.macs.waiting-for-you",
+            "multiplayer.nearby",
+            "multiplayer.new-key",
             "multiplayer.on",
             "multiplayer.own-control",
             "multiplayer.pair",
             "multiplayer.reach",
             "multiplayer.reset",
             "multiplayer.tailscale",
+            "multiplayer.tailscale-identity",
+            "multiplayer.trust-new-key",
             "notch.banners",
             "notch.dots",
             "notch.interrupt-after",
@@ -2254,15 +1933,12 @@
             "owner.name",
             "plugins.codex",
             "plugins.dictation",
-            "plugins.gallery",
             "plugins.glauka",
-            "plugins.multiplayer",
             "plugins.obsidian",
             "plugins.other-macs",
             "plugins.phone",
             "plugins.secrets",
             "plugins.voice",
-            "plus.add-context",
             "plus.add-folder",
             "remote.access",
             "remote.address",
@@ -2282,28 +1958,16 @@
             "show.about",
             "show.add-folder",
             "show.agents",
-            "show.connect",
             "show.general",
             "show.glauka",
-            "show.installed",
-            "show.multiplayer",
             "show.notch",
-            "show.past-prompts",
+            "show.notifications",
+            "show.other-macs",
             "show.phone",
             "show.plugins",
             "show.report",
-            "show.sources",
-            "show.superagent",
             "show.tailscale",
-            "show.this-mac",
             "show.voice",
-            "sources.calendar",
-            "sources.files",
-            "sources.gmail",
-            "sources.whatsapp",
-            "superagent.chronicle",
-            "superagent.chronicle-folder",
-            "superagent.mode",
             "update.background",
             "update.check",
             "update.install",
@@ -2311,9 +1975,6 @@
             "voice.journal",
             "voice.keep-listening",
             "voice.key",
-            "voice.key-superagent",
-            "voice.read-aloud",
-            "voice.remarks",
             "voice.speech-model",
             "voice.test",
             "voice.voice"
@@ -2368,74 +2029,6 @@
             "claude",
             "codex",
             "other"
-          ]
-        },
-        "guide_mode": {
-          "type": "enum",
-          "values": [
-            "setup",
-            "menu",
-            "none"
-          ]
-        }
-      },
-      "sample": 1,
-      "since": 6,
-      "deprecated": false
-    },
-    {
-      "name": "guide_step_marked",
-      "class": "A",
-      "senders": [
-        "service"
-      ],
-      "description": "The modularOS guide reached a step of setup or of a talk opened from the menu. Only the step from the fixed list.",
-      "properties": {
-        "step": {
-          "type": "enum",
-          "values": [
-            "first-setup-started",
-            "scan-asked",
-            "scan-yes",
-            "scan-no",
-            "context-on",
-            "where-found",
-            "multiplayer-asked",
-            "multiplayer-yes",
-            "multiplayer-no",
-            "invite-made",
-            "setup-done",
-            "report-offered",
-            "report-sent",
-            "report-declined",
-            "menu-started",
-            "menu-setup",
-            "menu-setting",
-            "menu-people",
-            "menu-report",
-            "check-ok",
-            "check-fixed",
-            "check-failed",
-            "options-shown",
-            "path-superagent",
-            "path-multiplayer"
-          ]
-        },
-        "caller": {
-          "type": "enum",
-          "values": [
-            "guide",
-            "claude",
-            "codex",
-            "other"
-          ]
-        },
-        "guide_mode": {
-          "type": "enum",
-          "values": [
-            "setup",
-            "menu",
-            "none"
           ]
         }
       },

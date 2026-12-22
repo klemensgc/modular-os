@@ -110,12 +110,12 @@ test("cudza usługa i martwy pid: kod 6, zdanie z kliknięciem dla człowieka, �
   try {
     const foreign = await runBundle(["set", "notch.sound=on"], { pid: process.pid, port: svc.port, instanceId: INSTANCE });
     assert.equal(foreign.code, 6);
-    assert.match(foreign.err, /^modularos: [^\n]+\nnext: ask the person to click Quit in the modularOS menu, then open modularOS from Applications\.\n$/);
+    assert.match(foreign.err, /^modularos-app: [^\n]+\nnext: ask the person to click Quit in the modularOS menu, then open modularOS from Applications\.\n$/);
     assert.deepEqual(foreign.probe.filter((p) => p.startsWith("child")), []);
     assert.deepEqual(svc.requests, ["/api/health"]);
     const dead = await runBundle(["set", "notch.sound=on"], { pid: 4_000_000, port: svc.port, instanceId: INSTANCE });
     assert.equal(dead.code, 6);
-    assert.equal(dead.err, "modularos: modularOS is not running.\nnext: ask the person to open modularOS from Applications.\n");
+    assert.equal(dead.err, "modularos-app: modularOS is not running.\nnext: ask the person to open modularOS from Applications.\n");
     assert.deepEqual(dead.probe, []);
     assert.deepEqual(svc.requests, ["/api/health"]);
   } finally { await stopService(svc); }

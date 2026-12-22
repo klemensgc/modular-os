@@ -16,20 +16,20 @@ function findResources(): string {
   throw new Error("apps/macos/Resources not found above the working directory");
 }
 const RESOURCES = findResources();
-const BUILTIN = ["first-principles", "glauka", "leverage", "offer", "understanding"];
+const BUILTIN = ["glauka"];
 
 function freshHome(): string {
   return mkdtempSync(join(tmpdir(), "mo-pets-bundled-"));
 }
 
-test("bundled pets: an empty home gets Glauka and the four advisors from the app resources", () => {
+test("bundled pets: an empty home gets the owl from the app resources", () => {
   const home = freshHome();
   try {
     resetPetCache();
     const pets = listPets(0, home, RESOURCES);
     assert.deepEqual(pets.map((p) => p.id).sort(), BUILTIN);
     const names = Object.fromEntries(pets.map((p) => [p.id, p.displayName]));
-    assert.deepEqual(names, { "first-principles": "The Builder", glauka: "Glauka", leverage: "The Strategist", offer: "The Closer", understanding: "The Physicist" });
+    assert.deepEqual(names, { glauka: "Owl" });
     for (const p of pets) {
       assert.equal(p.version, 2);
       assert.equal(p.sheet, `/assets/pet/${p.id}/sheet`);

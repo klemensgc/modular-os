@@ -40,7 +40,6 @@ public enum GlaukaAtlas {
   public static let cellWidth = 192
   public static let cellHeight = 208
   public static let rowsV2 = 11
-  public static let rowsV1 = 9
   /// ≤ 8 kl./s.
   public static let minFrameMs = 125
 

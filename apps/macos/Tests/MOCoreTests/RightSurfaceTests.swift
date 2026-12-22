@@ -239,8 +239,8 @@ private func geometry(_ w: CGFloat, notch: CGFloat, notchX: CGFloat? = nil) -> N
                                     .note("prompts from this Mac are off there", strong: false)])
     #expect(help.joined(separator: " ") == RightSurface.ownOffHelp("mini"))
     #expect(RightSurface.ownOffHelp("mini")
-            == "On mini, open modularOS › Settings › Plugins › Multiplayer, then under My Macs allow prompts from this Mac.")
-    #expect(RightSurface.ownOffHelp("mini").contains(AgentCopy.settingsPath(.plugins, .multiplayer)))
+            == "On mini, open modularOS › Settings › Plugins › Other Macs, then allow prompts from this Mac.")
+    #expect(RightSurface.ownOffHelp("mini").contains(AgentCopy.settingsPath(.plugins, .otherMacs)))
     #expect(help.allSatisfy { $0.count <= SurfaceYield.bodyChars(width: SurfaceTokens.width) - 2 })
     #expect(r.s.keys?.text == "←→ Mac|esc back")
     let lines = CGFloat(rows.main.count - 1)
@@ -603,38 +603,16 @@ private func geometry(_ w: CGFloat, notch: CGFloat, notchX: CGFloat? = nil) -> N
     }
     let panel = try flat("Widget/RightSurfacePanel.swift")
     let keyboard = try flat("Widget/RightSurfaceKeyboard.swift")
-    // Okno stoi na bramce widoczności: ponowny odczyt pęku po geście (Enter w polu wątku) go nie zdejmuje.
-    // Etap 3: także karta pierwszego startu (przed włączeniem), w rozmiarze People.
-    #expect(panel.contains("RightSurfacePlacement.window(height: h, multiplayer: OwnDraftStore.multiplayerShown() || store.setup != nil, anchor: anchor, size: size)"))
+    // Okno stoi na bramce widoczności: ponowny odczyt pęku po geście go nie zdejmuje.
+    #expect(panel.contains("RightSurfacePlacement.window(height: h, multiplayer: OwnDraftStore.multiplayerShown(), anchor: anchor)"))
     #expect(!panel.contains("multiplayer: OwnDraftStore.multiplayerOn(), anchor: anchor"))
-    // People, pole wiadomości i karta pytania gasną tylko na wyłączeniu, nie w czasie odczytu pęku; sowa i znaki
-    // Maków przeczekują go (`holding`).
-    #expect(panel.contains("if peopleOpen, setup == nil, !OwnDraftStore.multiplayerShown() || (peopleModel.peers != nil"))
-    #expect(panel.contains("if !OwnDraftStore.multiplayerShown() { closeAsk(); return }"))
-    #expect(!panel.contains("if !OwnDraftStore.multiplayerOn() { closeAsk(); return }"))
-    #expect(panel.contains("let on = OwnDraftStore.multiplayerShown() && MultiplayerPane.isOn(p.input)"))
-    #expect(panel.contains("if questionOpen, !OwnDraftStore.multiplayerShown(), !questionOff { questionChanged(); return }"))
     #expect(panel.contains("let holding = { MultiplayerWiring.shared.controller.inboxHolds }"))
     #expect(panel.contains("band = OwnBandDriver(client: client, isOn: { OwnDraftStore.multiplayerOn() }, holding: holding, clock: clock)"))
-    #expect(panel.contains("people = RightPeopleDriver(client: client, isOn: { OwnDraftStore.multiplayerOn() }, holding: holding, clock: clock"))
-    let widget = try flat("Widget/WidgetController.swift")
-    #expect(widget.contains("guard var o = peopleOwl, OwnDraftStore.multiplayerShown() else { return nil }"))
     let store = try flat("Multiplayer/OwnDraftStore.swift")
     #expect(store.contains("return MultiplayerWiring.shared.controller.shownOnThisMac"))
     #expect(panel.contains("liveDriver = OwnLiveDriver(client: client, own: OwnDraftStore.shared.driver, isOn: { OwnDraftStore.multiplayerOn() }"))
     #expect(panel.contains("isOn: { OwnDraftStore.multiplayerOn() }"))
     #expect(panel.contains("RightSurfaceLink.wire(driver, to: OwnDraftStore.shared.driver"))
-    // Karta pytania nie może korzystać wprost ze skrótów sekcji Multiplayera (reset klucza, wyłączenie).
-    // Zachowanie przy wyborze agenta sprawdza MultiplayerSuperagentTests. Tutaj pilnujemy tylko trasy zdarzeń.
-    #expect(panel.contains("p.questionKey("))
-    #expect(panel.contains("if p.questionRun(k) == .close { s.closeQuestion() }"))
-    #expect(panel.contains("over({ [weak s] in s?.question }, close: { [weak s] in s?.closeQuestion() }"))
-    for direct in [".question?.key(", "p.key(", "p.press(", "p.perform(", "question?.press(", "question?.perform("] {
-      #expect(!panel.contains(direct) && !keyboard.contains(direct), "prawa powierzchnia woła \(direct) panelu Multiplayera wprost")
-    }
-    let wiring = try flat("Multiplayer/MultiplayerWiring.swift")
-    #expect(wiring.contains("guard Flags.standard.multiplayer else { return } if RightSurfaceController.shared.showQuestion(id"),
-            "klik w głowę osoby i w powiadomienie: karta po prawej tylko przy fladze")
     #expect(panel.contains("control = OwnControlDriver(client: client, isOn: { OwnDraftStore.multiplayerOn() }, clock: clock)"))
     #expect(panel.contains("var liveActions: RightSurfaceLiveActions { RightSurfaceLiveActions.wired(store.liveDriver) }"))
     #expect(!panel.contains("p.onKey ="), "klawisze okna tylko przez wire")
@@ -839,7 +817,7 @@ private func geometry(_ w: CGFloat, notch: CGFloat, notchX: CGFloat? = nil) -> N
     #expect(p.draft?.maskShownAt == p.rig.now, "maska pokazana na nowo z powrotem klawiatury")
     p.own.sendAsShown(isRepeat: false)
     #expect(p.sends == 0, "zaraz po powrocie z listy druga zgoda nic nie wysyła")
-    p.rig.now += MultiplayerQuestionPane.reconfirmPauseMs
+    p.rig.now += OwnFormat.reconfirmPauseMs
     p.own.sendAsShown(isRepeat: true)
     #expect(p.sends == 0, "powtórzenie przytrzymanego ⌘↵ nic nie wysyła")
     p.own.sendAsShown(isRepeat: false)
@@ -865,8 +843,8 @@ private func geometry(_ w: CGFloat, notch: CGFloat, notchX: CGFloat? = nil) -> N
 
   // MARK: szkic po prawej (postać Glauki wyłączona)
 
-  /// Co stoi po prawej: szkic wygrywa z podglądem i listą przy szkicu, przegrywa z listą otwartą wprost, kartą
-  /// sterowania i pytaniem; bez szkicu (`draft: false`) wszystko jak dotąd.
+  /// Co stoi po prawej: szkic wygrywa z podglądem i listą przy szkicu, przegrywa z listą otwartą wprost i kartą
+  /// sterowania; bez szkicu (`draft: false`) wszystko jak dotąd.
   @Test func draftOnTheRightIsOneThingAtATime() {
     let r = Rig()
     r.driver.draft(deployOnMini)
@@ -875,7 +853,6 @@ private func geometry(_ w: CGFloat, notch: CGFloat, notchX: CGFloat? = nil) -> N
     #expect(RightContent.pick(list: r.s, live: live, draft: true) == .draft, "Send another: pisze się w szkicu")
     #expect(RightContent.pick(list: r.s, live: live, draft: false) == .live, "z postacią Glauki bez zmian")
     #expect(RightContent.pick(list: r.s, live: nil, control: true, draft: true) == .control)
-    #expect(RightContent.pick(list: r.s, live: nil, question: true, draft: true) == .question)
     r.driver.show(peerId: mini, focus: true)
     #expect(RightContent.pick(list: r.s, live: nil, draft: true) == .list, "lista otwarta wprost (wybór innego agenta)")
   }
@@ -927,7 +904,7 @@ private func geometry(_ w: CGFloat, notch: CGFloat, notchX: CGFloat? = nil) -> N
     #expect(p.sends == 0 && p.previews == 1, "zmieniony przez maskę tekst nie wychodzi samym Enterem")
     RightDraft.press(.sendAsShown, p.own)
     #expect(p.sends == 0, "zaraz po pokazaniu maski nic")
-    p.rig.now += MultiplayerQuestionPane.reconfirmPauseMs
+    p.rig.now += OwnFormat.reconfirmPauseMs
     RightDraft.press(.sendAsShown, p.own, isRepeat: true)
     #expect(p.sends == 0, "powtórzenie klawisza nic")
     // D10 (14.12): ⌘Enter nie jest drugą zgodą; Send as shown tylko kliknięciem.

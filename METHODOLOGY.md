@@ -6,7 +6,7 @@ modularOS shows you what your agents are doing. Modular context is about what th
 files, kept in git, opened in Obsidian and in Claude Code. You curate the sources and make the calls; the agent does
 the bookkeeping. This page is version 2.0 of the method. The setup agent in the Obsidian plugin works from the same
 text, in [`onboarding-prompt.ts`](core/packages/shared/src/skills/onboarding-prompt.ts); the starter vault that the
-app's setup creates (menu bar icon › **Get started…**) lives in [`enabler/vault/starter/`](enabler/vault/starter/).
+installer can create ([INSTALL.md](INSTALL.md#obsidian)) lives in [`enabler/vault/starter/`](enabler/vault/starter/).
 
 ## Three layers
 
@@ -157,7 +157,7 @@ hubs. Retired fields (`cadence:`, `audience:`, `depends-on:`) get a warning. Jud
 
 A vault gets that guarantee only once the hooks are installed. Where they come from depends on how the vault started:
 
-- **A new vault from the app's setup** ships two of the three lines, not all three. `.claude/settings.json` runs
+- **A new vault from the installer** ships two of the three lines, not all three. `.claude/settings.json` runs
   `schema_lint.py --hook` after every Write or Edit, and `.githooks/pre-commit` stamps `updated:` and `projekt:`, then
   runs the lint on staged files; setup switches it on with `git config core.hooksPath .githooks` when it creates the
   vault. There is no CI line: the starter vault has no online copy by design. Hooks installed during a session do not

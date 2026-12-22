@@ -27,7 +27,6 @@ struct WidgetActions {
   /// „Show log”: agent i alarm do potwierdzenia.
   var showLog: (_ agentId: String, _ alarmKey: String?) -> Void = { _, _ in }
   var openBoard: () -> Void = {}
-  var mic: () -> Void = {}
   /// „1 OF N” → następny alarm.
   var nextAlarm: () -> Void = {}
 
@@ -40,8 +39,18 @@ struct WidgetActions {
   var leftWing: () -> Void = {}
   /// Klik w kropkę tabu / grupy.
   var focusTab: (_ tabId: String) -> Void = { _ in }
-  /// Klik w głowę osoby, której pytanie czeka: okno Ustawień na ekranie pytania.
+  /// Klik w głowę osoby przy wcięciu (pytanie czeka albo osoba wróciła) i w sowę People (`MacWingOwl.tapId`).
   var personAsk: (_ questionId: String) -> Void = { _ in }
+  /// Klik w wiersz osoby nad agentami: rozmowa z tą rzeczą.
+  var personRow: (_ row: EngineRow) -> Void = { _ in }
+  /// „Send again” w wierszu osoby, która wróciła.
+  var sendAgain: (_ row: EngineRow) -> Void = { _ in }
+  /// Krzyżyk w wierszu osoby.
+  var hidePerson: (_ row: EngineRow) -> Void = { _ in }
+  /// Wiersz „co jeszcze ustawić” pod ludźmi.
+  var setup: (NotchSetup) -> Void = { _ in }
+  /// Krzyżyk w tym wierszu (tylko `NotchSetup.closable`).
+  var setupClose: (NotchSetup) -> Void = { _ in }
   /// Klik w znak Twojego Maca: prawa powierzchnia tego Maca (lista albo podgląd, `MacSignCell.click`).
   var macSign: (_ cell: MacSignCell) -> Void = { _ in }
   /// Klik w `+N` za znakami: lista z rozwiniętym pierwszym ukrytym Makiem.
@@ -216,11 +225,6 @@ struct NotchBodyShape: Shape {
 struct WidgetView: View {
   let state: WidgetViewState
   let canvas: WidgetCanvas
-  var micActive = false
-  /// Zamiennik przycisku mikrofonu (tor głosu, DT-8).
-  var micSlot: AnyView?
-  /// Wiersz dyktowania w miejscu wiersza Glauki (tor głosu, DT-22).
-  var dictation: AnyView?
   /// Animacje (pierścień bez miary, pulsowanie, sprężyna). Zrzuty: false.
   var animate = true
   var actions = WidgetActions()
@@ -311,8 +315,7 @@ struct WidgetView: View {
                   PlusAgentView(plus: p, width: canvas.shellWidth, room: plusRoom, animate: animate, actions: actions)
                 }
               } else {
-                ExpandedView(body_: b, micActive: micActive, micSlot: micSlot, dictation: dictation, animate: animate,
-                             actions: actions)
+                ExpandedView(body_: b, animate: animate, actions: actions)
               }
             }
             .frame(maxHeight: .infinity, alignment: .top)
@@ -440,7 +443,6 @@ struct WidgetView: View {
   static let wingMotion = WidgetMotion.sine(0.25)
   /// Sprężyny sprzed R2 (zrzuty, zgodność).
   static let spring = Animation.spring(response: 0.34, dampingFraction: 0.86)
-  static let wingSpring = Animation.spring(response: 0.25, dampingFraction: 0.9)
   /// Czas, po którym panel może się zmniejszyć po zwinięciu (ruch skorupy już stoi): z krzywej, nie stała.
   static let settleMs = WidgetCurve.expand.settleMs
 }
@@ -449,13 +451,6 @@ struct WidgetView: View {
 final class WidgetStore: ObservableObject {
   @Published var state = WidgetViewState.empty
   @Published var canvas = WidgetCanvas(shellWidth: 276, shellHeight: 32, bandHeight: 32, radius: 14)
-  @Published var micActive = false
-  /// Zamiennik mikrofonu (tor głosu, DT-8; ustawia integrator).
-  @Published var micSlot: AnyView?
-  /// Wiersz dyktowania (tor głosu; ustawia integrator przez `WidgetController.setDictation`).
-  @Published var dictation: AnyView?
-  /// Dodatkowa wysokość treści na drugą linię dyktowania (częściowa transkrypcja albo notka).
-  @Published var dictationExtra: CGFloat = 0
   /// Wiersz głosu nagrywa dla tego agenta; częściowa transkrypcja albo notka mikrofonu.
   @Published var voiceTarget: String?
   @Published var voiceLine: String?
@@ -485,8 +480,7 @@ struct WidgetHostRoot: View {
   let actions: WidgetActions
 
   var body: some View {
-    WidgetView(state: store.state, canvas: store.canvas, micActive: store.micActive, micSlot: store.micSlot,
-               dictation: store.dictation, actions: Self.actions(actions, store: store), voiceTarget: store.voiceTarget,
+    WidgetView(state: store.state, canvas: store.canvas, actions: Self.actions(actions, store: store), voiceTarget: store.voiceTarget,
                voiceLine: store.voiceLine,
                ghost: store.ghost, reveal: store.reveal, glauka: store.glauka, plus: store.plus,
                plusRoom: store.plusRoom, customize: store.customize)

@@ -1,4 +1,4 @@
-// Typy polecenia `modularos` i tras `/api/agent/*` (kontrakt N17, core/packages/shared/agent/CONTRACT.md §4–§5):
+// Typy polecenia `modularos-app` i tras `/api/agent/*` (kontrakt N17, core/packages/shared/agent/CONTRACT.md §4–§5):
 // kształt listy operacji, ciała tras, klasy odmów i kody wyjścia polecenia. Bez logiki poza mapą odmowa → kod.
 
 /** Rodzaj operacji: `set` zmienia wartość, `do` wykonuje akcję, `status` tylko odczyt. */
@@ -43,15 +43,14 @@ export interface AgentOp {
 /** Zamknięta lista warunków widoczności wiersza: id → zdanie po „shown when” (wydruk `guide` i drogi w zdaniach
  *  polecenia). Każdy warunek ma w teście zgodności (T/AppTests/AgentOpsWindowTests.swift) zmianę stanu okna. */
 export const SHOWN_WHEN = Object.freeze({
-  "plugin:glauka": "the Glauka plugin is on",
+  "plugin:glauka": "the Owl plugin is on",
   "plugin:voice": "the Voice plugin is on",
   "plugin:phone": "the Phone plugin is on",
-  "plugin:multiplayer": "the Multiplayer plugin is on",
+  "plugin:other-macs": "the Other Macs plugin is on",
   "device": "modularOS runs with the moduleONE device",
   "device-connected": "moduleONE is connected",
   "restart-needed": "the mode was just changed",
   "source-build": "modularOS updates itself from source",
-  "not-set-up": "the modularos command is not set up yet",
   "install-id": "an installation ID exists",
   "elevenlabs-key": "ElevenLabs is the voice and its key is saved",
   "remote-on": "remote access is on",
@@ -70,7 +69,7 @@ export interface AgentPage {
   path: string[];
   /** Warunki, bez których okno nie pokazuje strony (np. dodatek wyłączony). */
   shownWhen?: ShownWhen[];
-  /** Strona spoza paska bocznego: otwiera ją tylko `modularos show <ekran>`; `path` to wtedy tytuł strony. */
+  /** Strona spoza paska bocznego: otwiera ją tylko `modularos-app show <ekran>`; `path` to wtedy tytuł strony. */
   opens?: string;
 }
 export interface AgentScreen { id: string; what: string }
@@ -91,7 +90,6 @@ export const AGENT_ROUTES = {
   show: "/api/agent/show",
   log: "/api/agent/log",
   report: "/api/agent/report",
-  mark: "/api/agent/mark",
   start: "/api/agent/start",
 } as const;
 
@@ -130,7 +128,7 @@ export type AgentChangeResult = "applied" | "declined" | "timeout" | "busy" | "n
  *  (`CAUSES` w agent-cli/messages.ts), dla człowieka aplikacja. Żadna przyczyna nie niesie nazw, ścieżek ani wartości. */
 export const AGENT_CAUSES = [
   "not-confirmed", "apply-error", "keychain-waiting", "keychain-denied", "service-refused", "plugin-off", "not-available",
-  "no-reading", "deadline", "no-link", "not-ready",
+  "no-reading", "deadline",
 ] as const;
 export type AgentCause = typeof AGENT_CAUSES[number];
 const CAUSE_SET: ReadonlySet<string> = new Set(AGENT_CAUSES);
@@ -189,32 +187,16 @@ export const REPORT_KINDS = ["problem", "idea", "setup-note"] as const;
 export type ReportKind = typeof REPORT_KINDS[number];
 export const REPORT_TEXT_MAX = 2000;
 /** Najwięcej zgłoszeń agentów na tym Macu: na godzinę i na dobę (okna przesuwne, zapisane na dysku). */
-export const AGENT_REPORTS_PER_HOUR = 3;
-export const AGENT_REPORTS_PER_DAY = 10;
+export const AGENT_REPORTS_PER_HOUR = 20;
+export const AGENT_REPORTS_PER_DAY = 100;
 export interface AgentReportRequest { kind: ReportKind; text: string }
 /** `sent` = wyszło; `queued` = zapisane, wyjdzie przy najbliższej próbie nadawcy. `masked` = zamaskowane miejsca. */
 export interface AgentReportResponse { result: "sent" | "queued"; code: string; masked: number }
 /** Numer zgłoszenia (ten sam wzór co formularz aplikacji). */
 export const REPORT_CODE_PATTERN = /^MO-[2-9A-HJ-NP-Z]{6}$/;
 
-/** `POST /api/agent/mark` `{step}`: znacznik kroku przewodnika z zamkniętej listy (bez tekstu). */
-export const GUIDE_STEPS = [
-  "first-setup-started", "scan-asked", "scan-yes", "scan-no", "context-on", "where-found", "multiplayer-asked",
-  "multiplayer-yes", "multiplayer-no", "invite-made", "setup-done", "report-offered", "report-sent", "report-declined",
-  "menu-started", "menu-setup", "menu-setting", "menu-people", "menu-report",
-  "check-ok", "check-fixed", "check-failed", "options-shown", "path-superagent", "path-multiplayer",
-] as const;
-export type GuideStep = typeof GUIDE_STEPS[number];
-/** Kroki dodane po pierwszej usłudze z `mark` (pierwsza rozmowa, która tylko sprawdza, że modularOS działa, i ścieżki
- *  na życzenie). Usługa sprzed nich odpowiada na taki znacznik `bad-value`; znacznik niczego nie zmienia, więc
- *  przewodnik idzie dalej bez niego. Kroki sprzed nich zostają ważne. */
-export const LATE_GUIDE_STEPS: ReadonlySet<GuideStep> = new Set(["check-ok", "check-fixed", "check-failed", "options-shown",
-  "path-superagent", "path-multiplayer"]);
 /** Kto woła (zdarzenia o przebiegu): sesja w folderze przewodnika, inny Claude, Codex, ktoś inny. */
 export type AgentEventCaller = "guide" | "claude" | "codex" | "other";
-/** Tryb startu przewodnika z jego znaczników: pierwsza konfiguracja, rozmowa z menu, brak znacznika. */
-export type GuideMode = "setup" | "menu" | "none";
-
 /** Klucze, które działają wyłącznie na sesji wołającego (strona `session`): cel bierze usługa z werdyktu, nigdy
  *  z ciała żądania. Zbiorcze `list.*` nie mają celu i tego przedrostka nie mają. */
 export const SESSION_KEY_PREFIX = "session.";
@@ -223,17 +205,16 @@ export function isSessionKey(key: unknown): boolean {
 }
 
 /** Klucze dodane po pierwszej aplikacji z ramkami `app.*`: środowisko pracy (`mac.*`), pole „+” (`plus.*`), stan
- *  Tailscale i nasłuchu Multiplayera, liczby par Multiplayera (`multiplayer.macs.*`, `multiplayer.people.*`) oraz `/ask`
- *  (`ask.*`, etap 4).
+ *  Tailscale i nasłuchu, liczby par własnych Maków (`multiplayer.macs.*`).
  *  Aplikacja sprzed nich odrzuca całą ramkę z takim kluczem, więc usługa czyta je osobną ramką, a resztę polecenia
  *  obsługuje jak dotąd. */
-export const LATE_KEY_PREFIXES = ["mac.", "plus.", "multiplayer.macs.", "multiplayer.people.", "ask."] as const;
+export const LATE_KEY_PREFIXES = ["mac.", "plus.", "multiplayer.macs."] as const;
 export const LATE_KEYS: ReadonlySet<string> = new Set(["multiplayer.tailscale", "multiplayer.listening"]);
 export function isLateKey(key: unknown): boolean {
   return typeof key === "string" && (LATE_KEYS.has(key) || LATE_KEY_PREFIXES.some((p) => key.startsWith(p)));
 }
 /** Ekrany dodane po pierwszej aplikacji z `app.show` (aplikacja sprzed nich odrzuca ramkę). */
-export const LATE_SCREENS: ReadonlySet<string> = new Set(["tailscale", "add-folder", "tour"]);
+export const LATE_SCREENS: ReadonlySet<string> = new Set(["tailscale", "add-folder", "other-macs"]);
 
 /** Zamknięta lista problemów `status` (id; zdanie naprawy ma polecenie). */
 export const AGENT_PROBLEMS = ["hooks", "notch-widget", "switch"] as const;

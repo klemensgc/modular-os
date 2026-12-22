@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { DOCK_SETTINGS_DEFAULTS, startDockServer, type DockBoardSettings, type GlaukaJournalHooks } from "../core/dock-server";
 import { PeerGuard } from "../core/peer-guard";
 
-/** Ścieżki pól, które czyta aplikacja (wykonawca polecenia `modularos` i okno ustawień). */
+/** Ścieżki pól, które czyta aplikacja (wykonawca polecenia `modularos-app` i okno ustawień). */
 export const APP_READS: readonly (readonly string[])[] = [
   ["settings", "terminalAppSend"],
   ["settings", "dotsSource"],

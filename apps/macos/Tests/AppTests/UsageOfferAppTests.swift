@@ -1,5 +1,5 @@
 // Propozycja dźwięku i banerów przy wcięciu przez prawdziwy kontroler widgetu i prawdziwy widok karty:
-//   · trzy przyciski karty („Not now”, „Set up with Claude”, „Turn on”) naciska prawdziwe zdarzenie myszy w oknie
+//   · przyciski karty („Not now”, „Turn on”) naciska prawdziwe zdarzenie myszy w oknie
 //     przezroczystym; Enter i spacja w tym oknie nie naciskają żadnego;
 //   · karta staje dopiero w odłożonym sprawdzeniu po linii powrotu, nie wchodzi na inne pytanie aplikacji, a „Turn on”
 //     działa dopiero po przerwie i włącza tylko to, co wyłączone;
@@ -8,10 +8,6 @@
 //   · karta nie staje, gdy agent czeka na człowieka (także w „Others”), przy nieobecności i przy otwartym polu „+”,
 //     a stojąca ustępuje agentowi, który zaczął czekać, i prośbie agenta (bez liczenia jako „Not now”);
 //   · „Not now” przeżywa restart (nowy kontroler na tym samym magazynie);
-//   · „Set up with Claude” otwiera pole przewodnika z tematem i NIC nie uruchamia: bez „Start” zero wywołań usługi
-//     i zero `spawn`; dopiero „Start” wysyła `POST /api/spawn` z tekstem tematu (zestaw `HubAddFolderTests`, bo
-//     podmienia statyczne `HubController.sources`); przy wyłączonym przełączniku sterowania albo bez Claude Code
-//     przycisku nie ma, a droga otwarcia przewodnika odmawia.
 // Bez portów, bez dźwięków, magazyn w pamięci, zegar testu.
 import AppKit
 import Foundation
@@ -23,8 +19,8 @@ import Testing
 private let day = 86_400.0
 private let t0 = 1_800_000_000.0
 
-private func offerCard(guide: Bool = true) -> UsageOfferCard {
-  UsageOfferCard(count: 4, soundOff: true, bannersOff: false, pinned: true, guide: guide)
+private func offerCard() -> UsageOfferCard {
+  UsageOfferCard(count: 4, soundOff: true, bannersOff: false, pinned: true)
 }
 
 /// Kontroler bez startu z magazynem w pamięci: pierwszy start 4 dni temu, dźwięk wyłączony, banery włączone,
@@ -49,7 +45,6 @@ private func offerCard(guide: Bool = true) -> UsageOfferCard {
     c.usageCalendar = cal
     c.usageSignals = { $0(false, true) }
     c.usageSchedule = { [unowned self] _, item in self.items.append(item) }
-    c.usageGuideAvailable = { true }
     c.usageTurnOn = { [unowned self] s, b, done in
       self.turnedOn.append((s, b))
       self.saves.append(done)
@@ -121,7 +116,7 @@ private func snapshot(waits: Bool = false, inOthers: Bool = false, away: WidgetA
 @Suite("Propozycja dźwięku i banerów · widget")
 struct UsageOfferAppTests {
   /// Karta w oknie przezroczystym; klik co 3 pt wzdłuż rzędu przycisków (od lewej): trafione przyciski w kolejności.
-  @Test func trzyPrzyciskiPrawdziwymKliknieciemBezKlawiszy() throws {
+  @Test func przyciskiPrawdziwymKliknieciemBezKlawiszy() throws {
     let a = AppAsk(offer: offerCard())
     var q = AppAskQueue()
     _ = q.offer(a, nowMs: 0, canShow: true)
@@ -146,7 +141,7 @@ struct UsageOfferAppTests {
       click(w, at: NSPoint(x: x, y: y))
       if let t = taps.first, hits.last != t { hits.append(t) }
     }
-    #expect(hits == [.notNow, .second, .button], "\(hits)")
+    #expect(hits == [.notNow, .button], "\(hits)")
     taps = []
     for (code, ch) in [(UInt16(36), "\r"), (49, " "), (76, "\u{3}"), (48, "\t")] {
       key(w, code, ch)
@@ -165,7 +160,7 @@ struct UsageOfferAppTests {
     r.runLater()
     #expect(r.cardUp)
     let face = AppAskFace.make(r.c.appAsks.queue.current!, row: nil, nowMs: r.clock, armed: true)
-    #expect(face.sentence == AgentCopy.usageOfferSentence(3) && face.second == AgentCopy.setUpWithClaude)
+    #expect(face.sentence == AgentCopy.usageOfferSentence(3))
     r.c.appAskTap(UsageOffer.askId, .button)
     r.clock += AgentCopy.buttonDelayMs - 1
     r.c.appAskTap(UsageOffer.askId, .button)
@@ -262,7 +257,7 @@ struct UsageOfferAppTests {
   /// Otwarte pole „+” przy wcięciu: karta czeka.
   @Test func otwartePolePlusWstrzymujeKarte() {
     let r = Rig()
-    r.c.plus.openExample("Sam's example")
+    r.c.plus.toggle()
     #expect(r.c.plus.state.open)
     r.showCard()
     #expect(!r.cardUp && r.items.count == 1)
@@ -297,112 +292,4 @@ struct UsageOfferAppTests {
     #expect(again.cardUp, "po 7 dniach karta wraca")
   }
 
-  /// Bez przewodnika (przełącznik albo Claude Code): karta bez „Set up with Claude”.
-  @Test func bezPrzewodnikaBezDrugiegoPrzycisku() {
-    let r = Rig()
-    r.c.usageGuideAvailable = { false }
-    r.c.usageReturned(finished: 3, waiting: 0)
-    r.runLater()
-    #expect(r.cardUp && r.c.appAsks.queue.current?.ask.second == nil)
-  }
-}
-
-private final class Service: DaemonPoster, @unchecked Sendable {
-  var calls: [(path: String, body: [String: Any])] = []
-  func postJSON(path: String, body: Data, timeoutMs: Int, completion: @escaping @Sendable (LocalHTTPResult) -> Void) {
-    let b = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
-    calls.append((path, b))
-    switch path {
-    case SuperagentSessionClient.path:
-      completion(.response(status: 200, body: Data("{\"ok\":true,\"result\":\"started\"}".utf8)))
-    default:
-      completion(.response(status: 404, body: Data()))
-    }
-  }
-}
-
-extension HubAddFolderTests {
-  /// „Set up with Claude” na karcie: pole przewodnika z tematem, bez wywołań usługi i bez `spawn`; agent rusza dopiero
-  /// po „Start”. Pada, gdy przycisk karty uruchamia agenta albo gdy pole dostaje inny tekst niż temat.
-  @Test @MainActor func setUpWithClaudeOtwieraPoleBezStartu() async throws {
-    let home = (NSTemporaryDirectory() as NSString).appendingPathComponent("mo-usage-\(UUID().uuidString.prefix(8))")
-    try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(atPath: home) }
-    let svc = Service()
-    let d = PlusAgentDriver()
-    d.poster = { svc }
-    d.deliver = { $0() }
-    d.codexOn = { false }
-    d.pickFolder = { _ in Issue.record("systemowy wybór folderu w polu przewodnika") }
-    d.openSuperagent = { req, prompt, poster, done in GuideLaunch.run(req, prompt: prompt, poster: poster, done: done) }
-    var s = HubController.Sources()
-    s.agentSwitchOn = { true }
-    s.claudeInstalled = { true }
-    s.notchReady = { true }
-    s.plusBusy = { false }
-    s.home = { home }
-    s.showList = { Issue.record("okno zamiast pola"); return nil }
-    s.openGuide = { d.openGuide($0) }
-    HubController.sources = s
-    defer { HubController.sources = HubController.Sources() }
-    let skills = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().appendingPathComponent("Resources/Skills").path
-    let g = GuideLaunch.skillSource
-    GuideLaunch.skillSource = { skills + "/modularos-guide" }
-    defer { GuideLaunch.skillSource = g }
-
-    let r = Rig()
-    r.c.usageGuideAvailable = { HubController.guideAvailable() }
-    r.c.usageGuide = { HubController.askClaudeAbout($0) }
-    r.c.usageReturned(finished: 3, waiting: 0)
-    r.runLater()
-    #expect(r.c.appAsks.queue.current?.ask.second == AgentCopy.setUpWithClaude)
-    r.clock += AgentCopy.buttonDelayMs
-    r.c.appAskTap(UsageOffer.askId, .second)
-    for _ in 0..<50 where !d.state.open { try await Task.sleep(nanoseconds: 20_000_000) }
-    #expect(d.state.open && d.state.draft == AgentCopy.usageOfferPrompt && d.state.primary == .start)
-    #expect(svc.calls.isEmpty && d.spawnCalls == 0 && d.guideLaunches == 0, "agent ruszył bez „Start”")
-    #expect(r.turnedOn.isEmpty && r.c.usageOffer.load().notNowAt != nil)
-    try await Task.sleep(nanoseconds: 100_000_000)
-    #expect(svc.calls.isEmpty && d.spawnCalls == 0, "agent ruszył później bez „Start”")
-    d.start()
-    // WP-SUPERAGENT-CC §2.2: temat idzie do sesji dnia Superagenta (stały prompt z zamkniętej listy), bez /api/spawn.
-    #expect(svc.calls.map(\.path) == [SuperagentSessionClient.path])
-    #expect(svc.calls.last?.body["prompt"] as? String == AgentCopy.usageOfferPrompt && d.spawnCalls == 0 && d.guideLaunches == 1)
-  }
-
-  /// Przełącznik sterowania wyłączony albo brak Claude Code: na karcie z prawdziwego kontrolera nie ma „Set up with
-  /// Claude”, kliknięcie drugiego przycisku nic nie robi, a droga otwarcia przewodnika odmawia bez pola, bez okna
-  /// i bez wywołań usługi. Pada, gdy którykolwiek strażnik przewodnika przepuszcza.
-  @Test(arguments: [(false, true), (true, false)]) @MainActor
-  func setUpWithClaudeBezPrzelacznikaIBezClaudeCode(switchOn: Bool, claude: Bool) async throws {
-    let svc = Service()
-    let d = PlusAgentDriver()
-    d.poster = { svc }
-    d.deliver = { $0() }
-    d.codexOn = { false }
-    var s = HubController.Sources()
-    s.agentSwitchOn = { switchOn }
-    s.claudeInstalled = { claude }
-    s.notchReady = { true }
-    s.plusBusy = { false }
-    s.home = { NSTemporaryDirectory() }
-    s.showList = { Issue.record("okno „Get started” bez przewodnika"); return nil }
-    s.openGuide = { d.openGuide($0) }
-    HubController.sources = s
-    defer { HubController.sources = HubController.Sources() }
-
-    #expect(!HubController.guideAvailable())
-    let r = Rig()
-    r.c.usageGuideAvailable = { HubController.guideAvailable() }
-    r.c.usageGuide = { HubController.askClaudeAbout($0) }
-    r.showCard()
-    #expect(r.cardUp && r.c.appAsks.queue.current?.ask.second == nil, "przycisk przewodnika bez przewodnika")
-    r.clock += AgentCopy.buttonDelayMs
-    r.c.appAskTap(UsageOffer.askId, .second)
-    #expect(r.cardUp, "drugi przycisk, którego nie ma, zadziałał")
-    #expect(!HubController.askClaudeAbout(AgentCopy.usageOfferPrompt))
-    try await Task.sleep(nanoseconds: 50_000_000)
-    #expect(!d.state.open && svc.calls.isEmpty && d.spawnCalls == 0 && d.guideLaunches == 0)
-  }
 }

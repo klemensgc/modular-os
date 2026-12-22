@@ -68,8 +68,6 @@ public struct GlaukaExtensionLayout: Equatable, Sendable {
   /// Lewa krawędź okna (punkty ekranu), tak żeby środek listy stał na środku wcięcia.
   public func windowX(notchMidX: CGFloat) -> CGFloat { notchMidX - listWidth / 2 - listX }
 
-  /// Ramki w układzie okna (y w dół).
-  public func listFrame(height: CGFloat) -> CGRect { CGRect(x: listX, y: 0, width: listWidth, height: height) }
   public func extensionFrame(height: CGFloat) -> CGRect {
     CGRect(x: extensionX, y: extensionTop, width: width, height: min(height, Self.maxExtensionHeight))
   }
@@ -81,20 +79,6 @@ public struct GlaukaExtensionLayout: Equatable, Sendable {
 
   /// Środek kropki wiersza listy.
   public var dotX: CGFloat { listX + Self.dotInset }
-}
-
-/// Ruch wysunięcia: 24 pt → 0 i przezroczystość 0 → 1 w 0,18 s (easeInEaseOut); przy „Reduce Motion” samo przenikanie.
-public enum GlaukaExtensionMotion {
-  public static let distance: CGFloat = 12
-  public static let seconds: Double = 0.18
-
-  /// Przesunięcie w osi x przy postępie `p` (0 = schowane pod krawędzią listy, 1 = na miejscu).
-  public static func offset(progress p: Double, reduceMotion: Bool) -> CGFloat {
-    guard !reduceMotion else { return 0 }
-    return CGFloat(1 - min(max(p, 0), 1)) * distance
-  }
-
-  public static func opacity(progress p: Double) -> Double { min(max(p, 0), 1) }
 }
 
 // MARK: - zrzuty ekranu
@@ -112,8 +96,8 @@ public enum GlaukaShareVisibility: Equatable, Sendable {
     }
   }
 
-  public static let settingTitle = "Hide Glauka from screenshots and screen sharing"
-  public static let settingSub = "Her drafts and the owl stay out of screenshots, recordings and shared screens. Secrets are always hidden."
+  public static let settingTitle = "Hide the owl from screenshots and screen sharing"
+  public static let settingSub = "The owl and its field stay out of screenshots, recordings and shared screens. Secrets are always hidden."
 }
 
 /// Look: okno do zrzutu — pierwsze od przodu, warstwa 0, NIE z procesu modularOS, widoczne, nie drobne.
@@ -147,33 +131,3 @@ public enum GlaukaLookFront {
 }
 
 // MARK: - kontrast listy
-
-/// Kontrast tekstu w liście karty (WCAG 2): przygaszony wiersz nieosiągalnego agenta zostaje czytelny (≥ 4,5:1 na tle
-/// karty); „nieosiągalny” znaczy szara kropka, nie blady tekst.
-public enum GlaukaContrast {
-  /// Tło karty (skorupa) i tekst przygaszonego wiersza (token `dim`).
-  public static let cardBackground: UInt32 = 0x000000
-  public static let dimmedText: UInt32 = 0x948E86
-  public static let minimum = 4.5
-  /// Krycie przygaszonego wiersza: tekst się nie blaknie.
-  public static let dimmedRowOpacity = 1.0
-
-  public static func luminance(_ rgb: UInt32) -> Double {
-    func ch(_ v: UInt32) -> Double {
-      let c = Double(v & 0xFF) / 255
-      return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
-    }
-    return 0.2126 * ch(rgb >> 16) + 0.7152 * ch(rgb >> 8) + 0.0722 * ch(rgb)
-  }
-
-  /// Kontrast koloru `fg` z kryciem `alpha` na tle `bg`.
-  public static func ratio(_ fg: UInt32, on bg: UInt32, alpha: Double = 1) -> Double {
-    func mix(_ shift: UInt32) -> UInt32 {
-      let f = Double((fg >> shift) & 0xFF), b = Double((bg >> shift) & 0xFF)
-      return UInt32((f * alpha + b * (1 - alpha)).rounded()) << shift
-    }
-    let c = mix(16) | mix(8) | mix(0)
-    let a = luminance(c), b = luminance(bg)
-    return (max(a, b) + 0.05) / (min(a, b) + 0.05)
-  }
-}

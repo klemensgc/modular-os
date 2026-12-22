@@ -44,7 +44,7 @@ struct NazwyAgentowTests {
 
   @Test func pytanieSzesteINazwaWZapisie() {
     #expect(CustomizeQuestion.name.rawValue == 6 && CustomizeQuestion.name.title == "How are agents named?")
-    #expect(CustomizeQuestion.name.answer(.default) == "Project · task", "domyślnie jak dotąd")
+    #expect(CustomizeQuestion.name.selected(.default) == CustomizeQuestion.name.options[0].value, "domyślnie jak dotąd")
     var l = NotchLayout.default
     l = CustomizeQuestion.name.choosing("task", in: l)
     #expect(l.naming == .task && !l.row.project && l.row.task)
@@ -84,16 +84,16 @@ struct NazwyAgentowTests {
   }
 
   @Test func podswietlenieIPodgladNaProbe() {
-    var w = CustomizeState(mode: .full)
+    var w = CustomizeState()
     let l = NotchLayout.default
     // Od strony pytań: „Task only” na próbę, pierścień wokół nazwy, podpowiedź za próbą.
     w.hover(CustomizeLink(.name, part: "task"))
     #expect(w.preview(l).naming == .task && w.previewing && w.mark(l) == .name)
     #expect(w.hint(.name, l) == "Just what the agent works on. Longer names fit.")
-    #expect(w.on(.name, l) && w.lit(.name, part: "task", l))
+    #expect(w.on(.name) && w.lit(.name, part: "task"))
     // Od strony wcięcia: nazwa wskazuje pytanie 6, ale wiersze nie skaczą pod kursorem.
     w.hover(CustomizeMark.name.link)
-    #expect(w.on(.name, l) && w.preview(l) == l && !w.previewing)
+    #expect(w.on(.name) && w.preview(l) == l && !w.previewing)
     // Całe pytanie: pierścień bez próby.
     w.hover(CustomizeLink(.name))
     #expect(w.mark(l) == .name && w.preview(l) == l)
@@ -185,16 +185,13 @@ struct NazwyAgentowTests {
     #expect(names["c:1"] == nil && names["c:2"] != nil)
   }
 
-  @Test func menuSygnetuIKartaMultiplayera() {
+  @Test func menuSygnetu() {
     let st = WidgetSessionNamesStore(path: nil, nowMs: t0)
     var snap = AgentsSnapshot(now: t0, agents: [agent("c:1", sid: "S1", group: "needs")])
     snap.mine = WidgetMine(visible: ["c:1"], others: [])
     st.set(rowId: "c:1", in: snap, name: "Login bug", nowMs: t0)
     let named = snap.withNames(st.value)
     #expect(MenuAgents.from(named).waiting.map(\.name) == ["Login bug"])
-    // Karta prośby z Multiplayera niesie nazwę od usługi: dopasowanie idzie po nazwie automatycznej.
-    #expect(RightRequest.doing("Fix the login form", agents: named.agents) != nil)
-    #expect(RightRequest.doing("Login bug", agents: named.agents) == nil)
   }
 
   @Test func kluczWierszaPrzechodziNaSesjeIPorzadek() {

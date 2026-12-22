@@ -174,7 +174,7 @@ test("okno Maca: każde cursor:none oraz user-select/touch-action:none z html,bo
   }
   // każdy selektor z cursor:none (html, body, pola kart, czatu i zwierzaka — i każdy przyszły) ma regułę okna z widocznym kursorem
   const hidden = rules.filter((r) => r.decls.cursor === "none").flatMap((r) => r.selectors).filter((s) => !s.startsWith("html[data-surface"));
-  assert.ok(hidden.length >= 6, `za mało selektorów z cursor:none: ${hidden.join(" | ")}`);
+  assert.ok(hidden.length >= 5, `za mało selektorów z cursor:none: ${hidden.join(" | ")}`);
   for (const s of hidden) {
     const v = valueFor(rules, inWindow(s), "cursor");
     assert.ok(v && v !== "none", `brak kursora w oknie dla „${s}”`);
@@ -311,16 +311,16 @@ test("głos: pięć bramek mikrofonu i wygląd #m-mic przez voiceOk(); transcrip
   assert.match(fnSrc(main, "micHtml"), /^  function micHtml\(\) \{ return '<span class="amic' \+ \(voiceOk\(\) \? "" : " dim"\) \+ '"' \+ micTitle\(\) \+ ' data-aact="mic"/);
   // bramka 2: recStart — najpierw voiceOk, przy hoście tor natywny, dopiero potem (bez hosta) getUserMedia
   const rs = fnSrc(main, "recStart");
-  assert.match(rs, /^  function recStart\(\) \{\n    if \(rec\) return;\n    if \(!voiceOk\(\)\) \{ note\(voiceWhy\(\)\); return; \}\n    if \(moHost\(\)\) \{ recStartNative\(\); return; \}/);
+  assert.match(rs, /^  function recStart\(\) \{\n    if \(rec\) return;\n    if \(!voiceOk\(\)\) \{ toast\(voiceWhy\(\)\); return; \}\n    if \(moHost\(\)\) \{ recStartNative\(\); return; \}/);
   assert.equal([...code.matchAll(/getUserMedia\(/g)].length, 1, "getUserMedia poza recStart");
   assert.ok(rs.indexOf("getUserMedia(") > rs.indexOf("recStartNative()"), "getUserMedia przed gałęzią hosta");
   assert.ok(!/getUserMedia|MediaRecorder/.test(fnSrc(main, "recStartNative")));
   // bramka 3: micDownOn (mikrofony czatu, zwierzaka i karty)
-  assert.match(fnSrc(main, "micDownOn"), /\n    press\(el\);\n    if \(!voiceOk\(\)\) \{ micDown = null; note\(voiceWhy\(\)\); return; \}\n/);
+  assert.match(fnSrc(main, "micDownOn"), /\n    press\(el\);\n    if \(!voiceOk\(\)\) \{ micDown = null; toast\(voiceWhy\(\)\); return; \}\n/);
   // bramki 4 i 5: przycisk modułu (karta decyzji, Master)
   const dok = main.slice(main.indexOf("window.__dokButton = function"), main.indexOf("band gestures"));
   assert.ok(dok.length > 200);
-  assert.equal(dok.split('if (!voiceOk()) { micDown = null; note(voiceWhy()); return "no-whisper"; }').length - 1, 2);
+  assert.equal(dok.split('if (!voiceOk()) { micDown = null; toast(voiceWhy()); return "no-whisper"; }').length - 1, 2);
   // wygląd #m-mic w Masterze idzie za tym samym stanem
   assert.match(fnSrc(main, "renderChat"), /\n    micDim\(\);\n/);
   const dim = fnSrc(main, "micDim");
@@ -387,7 +387,7 @@ test("most głosu: rec.native, start/stop/cancel z rid przez jeden handler, __mo
   const start = fnSrc(main, "recStartNative");
   assert.match(start, /var me = rec = \{ native: true, rid: voiceRid\(\), which: micFor, startedAt: Date\.now\(\), ask: micFor === "ask" && askCur \? askCur\.rid : null/);
   assert.match(start, /moPost\(\{ voice: "start", rid: me\.rid, which: me\.which, lang: voiceLang\(\), context: voiceContext\(\[\]\) \}\)/);
-  assert.match(start, /\{ rec = null; note\(tr\("voice\.err\.engine-failed"\)\); return; \}/);
+  assert.match(start, /\{ rec = null; toast\(tr\("voice\.err\.engine-failed"\)\); return; \}/);
   assert.match(start, /if \(vpend\) return;/);
   assert.match(start, /setTimeout\(function \(\) \{ if \(rec === me\) recStop\(\); \}, MO_CAPS\.voiceInfo\.maxMs \+ 3000\)/);
   // stop i odrzucenie: ten sam rid; odrzucenie bez wyniku
@@ -397,7 +397,7 @@ test("most głosu: rec.native, start/stop/cancel z rid przez jeden handler, __mo
   // po "stop" nagranie czeka w vpend i liczy się do transcribing (askPump trzyma kartę); każde zakończenie odejmuje; strażnik 2 min
   const pend = fnSrc(main, "voicePending");
   assert.match(pend, /vpend = me; transcribing\+\+;/);
-  assert.match(pend, /if \(vpend === me\) \{ voiceCancel\(me\); note\(tr\("voice\.err\.engine-failed"\)\); \} \}, VOICE_FINISH_MS\)/);
+  assert.match(pend, /if \(vpend === me\) \{ voiceCancel\(me\); toast\(tr\("voice\.err\.engine-failed"\)\); \} \}, VOICE_FINISH_MS\)/);
   assert.match(main, /var vpend = null, VOICE_FINISH_MS = 120000;/);
   assert.match(fnSrc(main, "voiceEnd"), /if \(vpend === me\) \{ vpend = null; transcribing = Math\.max\(0, transcribing - 1\); \}/);
   assert.match(main, /if \(askCur \|\| !askQueue\.length \|\| Date\.now\(\) < askHold \|\| mbusy \|\| rec \|\| transcribing \|\| hueDrag\)/);
@@ -415,7 +415,7 @@ test("most głosu: rec.native, start/stop/cancel z rid przez jeden handler, __mo
   assert.match(mv, /var me = rec && rec\.native && rec\.rid === e\.rid \? rec : vpend && vpend\.rid === e\.rid \? vpend : null;\n      if \(!me\) return;/);
   assert.match(mv, /if \(e\.state === "busy"\) \{ if \(me === rec\) voicePending\(me\); return; \}/);
   // GLAUKA-ROZMOWA §7.3: the follow-up take (me.auto) ends quietly; every other take says it heard nothing
-  assert.match(mv, /if \(text\) voiceText\(me\.which, me\.ask, text\); else if \(!me\.auto\) note\(tr\("voice\.err\.nothing-heard"\)\);/);
+  assert.match(mv, /if \(text\) voiceText\(me\.which, me\.ask, text\); else if \(!me\.auto\) toast\(tr\("voice\.err\.nothing-heard"\)\);/);
   assert.match(mv, /if \(text && e\.error === "too-long"\) toast\(voiceErr\("too-long"\)\);/);
   assert.match(mv, /if \(e\.state === "error" \|\| e\.state === "idle"\) \{\n        voiceEnd\(me\); micIdle\(\);/);
   // "rec" and "partial" change nothing (WP-SUPERAGENT-CC §16.3: the conversation screen with its live words is gone)
@@ -462,7 +462,7 @@ test("ambient: w oknie Maca domyślnie wyłączony (K0-29b), przełącznik lokal
   // jedyne samoczynne wejście w wygaszacz (bezczynność) idzie przez ambAuto(); gesty i ?ambient=1 bez zmian
   assert.equal(main.split("Date.now() - lastTouch > ambientAfter").length - 1, 1);
   // WP-FOCUS F2 (K0-56): ani tarcza, ani alarm nie oddają ekranu wygaszaczowi (focusHold)
-  assert.match(main, /\n    if \(!ambient && ambAuto\(\) && !focusHold\(\) && !askCur && !sheetId && !mbusy && !rec && !typing\(\) && !petLive\(\) && data && ambientAfter != null && Date\.now\(\) - lastTouch > ambientAfter\) setAmbient\(true\);\n/);
+  assert.match(main, /\n    if \(!ambient && ambAuto\(\) && !focusHold\(\) && !askCur && !sheetId && !mbusy && !rec && !typing\(\) && data && ambientAfter != null && Date\.now\(\) - lastTouch > ambientAfter\) setAmbient\(true\);\n/);
   // przełącznik: wiersz tylko w oknie, obsługa w tej przeglądarce — bez POST i bez zmiany ambientAfter
   assert.match(fnSrc(main, "renderSettings"), /\(SURFACE === "window" \? '<div class="srow" data-set="ambwin"><div class="lb">' \+ esc\(tr\("amb\.window"\)\) \+ "<\/div>" \+ swHtml\(ambWin\) \+ "<\/div>" : ""\) \+/);
   assert.equal(main.split('data-set="ambwin"').length - 1, 1);
@@ -786,7 +786,7 @@ test("kilka przebiegów — tarcza bierze biegnący z najświeższym ruchem (upd
   assert.match(focusCss(), /\.fd \.fxn:empty\{display:none\}/);
 });
 
-test("FOCUS-WF: tarcza śledzi workflow — biegnący przebieg, potem jego koniec (ok / porażka) do OK; nowa tura agenta go zostawia; faza jak w widgecie", () => {
+test("FOCUS-WF: tarcza śledzi workflow — biegnący przebieg, potem jego koniec (ok / porażka) do OK; nowa tura agenta go zostawia; liczba = agenci, pierścień = fazy", () => {
   const main = mainScript();
   const c = fnCtx(main, ["fdStart", "wfFocus", "wfPhase", "wfFrac", "clipT"], "var data = { now: 1e12 };") as any;
   const ph = (title: string, total: number, done: number, running: number) => ({ title, total, done, running });
@@ -795,7 +795,11 @@ test("FOCUS-WF: tarcza śledzi workflow — biegnący przebieg, potem jego konie
   const a = (group: string, workflows: unknown[], elapsedMs: number | null = 6e5) => ({ id: "p:0:4", group, elapsedMs, workflows });
   // biegnie: także gdy tura sesji skończona (done / idle)
   for (const g of ["working", "done", "idle"]) assert.equal(c.wfFocus(a(g, [wf({})])).end, null, g);
-  assert.deepEqual([c.wfPhase(wf({})).idx, c.wfPhase(wf({})).n], [2, 4], "faza 2/4: pierwsza z biegnącym agentem (WidgetWorkflow.currentPhase)");
+  assert.deepEqual([c.wfPhase(wf({})).idx, c.wfPhase(wf({})).n], [2, 4], "faza 2/4: pierwsza z biegnącym agentem");
+  // dwie fazy naraz: obie dokładają swój udział do pierścienia
+  const par = c.wfPhase(wf({ phases: [ph("Silnik", 2, 1, 1), ph("Aplikacja", 4, 1, 3), ph("Koniec", 0, 0, 0)] }));
+  assert.deepEqual([par.run, par.cur], [2, 0]);
+  assert.equal(Math.round(c.wfFrac(par) * 1000), 250, "(1/2 + 1/4) / 3");
   assert.equal(c.wfPhase(wf({ phases: [ph("A", 1, 1, 0), ph("B", 1, 1, 0), ph("C", 0, 0, 0)] })).idx, 2, "między fazami: liczba domkniętych");
   // pierścień: Zwiad domknięty + 1/3 Projektu z 4 faz; start Wdrożenia (więcej pod-agentów) nie cofa wskazania
   const f1 = c.wfFrac(c.wfPhase(wf({}))), f2 = c.wfFrac(c.wfPhase(wf({ phases: [ph("Zwiad", 2, 2, 0), ph("Projekt", 3, 3, 0), ph("Wdrożenie", 4, 0, 4), ph("Weryfikacja", 0, 0, 0)] })));
@@ -817,7 +821,8 @@ test("FOCUS-WF: tarcza śledzi workflow — biegnący przebieg, potem jego konie
   const fd = fnSrc(main, "fdFill");
   assert.match(fd, /if \(W && st !== "needs"\) st = wend \? \(wend\.end === "fail" \? "fail" : "done"\) : "work";/);
   assert.match(fd, /var btns = st === "done" \|\| st === "fail"/);
-  assert.match(fd, /if \(P\.n\) \{ val = P\.idx \+ "\/" \+ P\.n;/);
+  assert.match(fd, /val = dn \+ "\/" \+ tot; lab = "agents";/, "liczba = skończeni z uruchomionych agentów, jak w Claude Code");
+  assert.doesNotMatch(fd, /val = P\.idx/);
   assert.match(fd, /frac = P\.n \? wfFrac\(P\) : dn \/ tot;/, "pierścień = fazy domknięte + udział bieżącej (nie cofa się przy starcie fazy)");
   // arkusz: stan porażki ma przyciski, bez faz; alarm porażki czerwony
   const css = focusCss();

@@ -1,4 +1,4 @@
-// HTTP polecenia `modularos` do usługi: zawsze 127.0.0.1, nagłówek `X-MC-Dock: 1`, ciało JSON. Na wzór
+// HTTP polecenia `modularos-app` do usługi: zawsze 127.0.0.1, nagłówek `X-MC-Dock: 1`, ciało JSON. Na wzór
 // src/mo/client.ts. Ciała odpowiedzi nie są nigdzie logowane: idą wyłącznie do sprawdzenia i maskowania w main.ts.
 import { request as httpRequest } from "node:http";
 

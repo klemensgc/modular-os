@@ -181,4 +181,6 @@ echo "  Attach these files to release v$VER in $KW_REPO (not marked as pre-relea
 echo "    gh release create v$VER --repo $KW_REPO --title \"modularOS $VER\" --notes-file <notes> \\"
 if [ -n "$PATCH" ]; then echo "      \"$D/$PATCH\" \\"; fi
 echo "      \"$DMG\" \"$DMG.sha256\" \"$D/appcast.xml\""
+echo "  With the four plugin files and the engine package (engine/scripts/pack.mjs): the commands update from the same"
+echo "  releases/latest, so a release without them breaks their updates. Check all: scripts/publikacja/sprawdz-wydanie.sh v$VER"
 echo "  Check: curl -sIL $KW_FEED | head -1   and   curl -sIL $URL | head -1"

@@ -39,12 +39,6 @@ private func own(_ t: Transport, _ macs: [(String, String, String)]) -> Multipla
   }])
 }
 
-private func status() -> [String: Any] {
-  ["ok": true, "enabled": true, "listening": true, "gate": "listening", "selfAddress": "https://laptop.example.ts.net:8443",
-   "keyId": String(repeating: "A", count: 43), "words": "cedar · violin · 27", "acceptRequests": true, "reviewAnswers": false,
-   "ownControl": false, "selfLogin": "owner@example.test", "counts": ["peers": 1, "inbox": 1, "outbox": 0]]
-}
-
 private func peer(_ id: String, _ name: String, state: String = "active", same: Bool = false) -> [String: Any] {
   ["peerId": id, "login": same ? "owner@example.test" : "\(name.lowercased())@example.test", "displayName": name,
    "address": "https://\(name.lowercased()).example.ts.net:8443", "state": state, "keyId": String(repeating: "B", count: 43),
@@ -66,7 +60,7 @@ private func macsIn(_ s: WidgetViewState) -> (cells: [MacWingCell], more: Int) {
 }
 
 @Suite struct NotchVisibilityTests {
-  @Test func domyslnieKropkiObokWcieciaAWyborPrzetrwaRestart() throws {
+  @Test func domyslnieKropkiObokWcieciaAWyborPrzetrwaRestart() {
     let defaults = Defaults()
     let store = NotchVisibilityStore(storage: defaults.d)
     var changes = 0
@@ -76,11 +70,8 @@ private func macsIn(_ s: WidgetViewState) -> (cells: [MacWingCell], more: Int) {
     store.toggle(.position)
     #expect(changes == 1 && NotchVisibilityStore(storage: defaults.d).keepMenuBarClear)
     store.removeObserver(id)
-    store.setPeople(hidden: true)
-    let m = try #require(NotchMenu.make(people: true, macs: [], macsOn: true, visibility: store.value))
-    #expect(m.items.map(\.checked) == [false] && store.keepMenuBarClear)
     store.toggle(.position)
-    #expect(!store.keepMenuBarClear && store.value.peopleHidden && changes == 1)
+    #expect(!store.keepMenuBarClear && changes == 1)
     #expect(!NotchVisibilityStore(storage: defaults.d).keepMenuBarClear)
   }
 
@@ -125,28 +116,27 @@ private func macsIn(_ s: WidgetViewState) -> (cells: [MacWingCell], more: Int) {
     var changes = 0
     store.observe { changes += 1 }
     let base = WidgetViewState.empty
-    let owl = MacWingOwl()
     let two = [cell(pMini, "1", "Mac mini"), cell(pStudio, "2", "Studio")]
-    let all = base.withPeers(two, owl: owl, budget: 400, visibility: store.value)
-    #expect(macsIn(all).cells == [.mac(two[0]), .mac(two[1]), .owl(owl)], "wszystko widać: pas jak dotąd")
-    #expect(all == base.withPeers(two, owl: owl, budget: 400), "bez ukryć ta sama droga co przed zmianą")
+    let all = base.withPeers(two, budget: 400, visibility: store.value)
+    #expect(macsIn(all).cells == [.mac(two[0]), .mac(two[1])], "wszystko widać: pas jak dotąd")
+    #expect(all == base.withPeers(two, budget: 400), "bez ukryć ta sama droga co przed zmianą")
 
     store.setMac(pMini, hidden: true)
     #expect(changes == 1)
-    let one = base.withPeers(two, owl: owl, budget: 400, visibility: store.value)
-    #expect(macsIn(one).cells == [.mac(two[1]), .owl(owl)], "Studio zostaje z etykietą 2, sowa za nim")
+    let one = base.withPeers(two, budget: 400, visibility: store.value)
+    #expect(macsIn(one).cells == [.mac(two[1])], "Studio zostaje z etykietą 2")
     #expect(one.rightWing < all.rightWing)
 
     // Restart: nowy magazyn czyta ten sam zapis.
     let again = NotchVisibilityStore(storage: box.d)
-    #expect(again.value.hiddenMacs == [pMini] && !again.value.peopleHidden)
+    #expect(again.value.hiddenMacs == [pMini])
 
     // Pięć Maków w wąskim budżecie: ukrycie dwóch zmniejsza `+N`.
     let five = (1...5).map { cell("peer_00000000000000\(20 + $0)", "\($0)", "Mac \($0)") }
     let budget = MacWing.cellsWidth(3)
-    let before = base.withPeers(five, owl: nil, budget: budget, visibility: NotchVisibility())
+    let before = base.withPeers(five, budget: budget, visibility: NotchVisibility())
     let hid = NotchVisibility(hiddenMacs: [five[0].peerId, five[1].peerId])
-    let after = base.withPeers(five, owl: nil, budget: budget, visibility: hid)
+    let after = base.withPeers(five, budget: budget, visibility: hid)
     #expect(macsIn(before).more > 0 && macsIn(after).more == 0 && macsIn(after).cells.count == 3)
 
     again.toggle(.mac(pMini))
@@ -184,167 +174,52 @@ private func macsIn(_ s: WidgetViewState) -> (cells: [MacWingCell], more: Int) {
     #expect(store.value.hiddenMacs.isEmpty && NotchVisibilityStore(storage: box.d).value.hiddenMacs.isEmpty)
   }
 
-  /// Hide zawsze chowa: ukryta sowa nie wraca ani przy pytaniu od osoby, ani przy prośbie do agenta (prawdziwy odczyt
-  /// skrzynki `MultiplayerInboxWatch`), ani przy prośbie o sparowanie (`RightPeople` z zaproszeniem od osoby). Bez
-  /// ukrycia sowa stoi z tym samym licznikiem; `waiting` liczy jak dotąd, a `waitingCount` (licznik w pasku menu) daje
-  /// tę samą liczbę z ukryciem i bez.
-  @Test func ukrytaSowaNieWracaGdyCosCzeka() {
-    let hidden = NotchVisibility(peopleHidden: true)
-    let shown = NotchVisibility()
-    let base = WidgetViewState.empty
-    #expect(hidden.owl(MacWingOwl(dot: true)) == nil)
-    #expect(base.withPeers([], owl: MacWingOwl(), budget: 400, visibility: hidden) == base, "nic nie czeka: pas bez sowy")
-
-    func count(kind: String) -> Int {
-      let t = FakeMPBodyTransport()
-      t.ok("GET status", status())
-      t.ok("GET peers", ["ok": true, "peers": [peer(pNora, "Nora")]])
-      t.ok("GET inbox", ["ok": true, "inbox": [
-        ["id": "mpt_000000000000000000000001", "peerId": pNora, "from": ["displayName": "Nora", "login": "nora@example.test"],
-         "kind": kind, "state": "received", "remainingMs": 600_000, "quoteHead": "Which endpoint?", "deliveredAt": t0,
-         "seenAt": NSNull()] as [String: Any]]])
-      let w = MultiplayerInboxWatch(client: MultiplayerClient(transport: t), notifier: SpyNotifier(), isOn: { true })
-      w.tick()
-      return w.band?.count ?? 0
-    }
-    var people = RightPeople()
-    people.peers(.success(peers([peer(pNora, "Nora")])))
-    for kind in ["ask-person", "ask-agent"] {
-      let n = count(kind: kind)
-      var o = people.owl(count: 0)!
-      o.count = n
-      #expect(n == 1 && NotchVisibility.waiting(o), "\(kind): coś czeka")
-      #expect(hidden.owl(o) == nil && base.withPeers([], owl: o, budget: 400, visibility: hidden) == base,
-              "\(kind): ukryta sowa nie wraca")
-      #expect(macsIn(base.withPeers([], owl: o, budget: 400, visibility: shown)).cells == [.owl(o)],
-              "\(kind): bez ukrycia sowa z licznikiem 1")
-      #expect(NotchVisibility.waitingCount(asks: n, pairing: o.pairing, multiplayerOn: true) == 1)
-    }
-    #expect(hidden.owl(people.owl(count: 0)) == nil)
-    people.peers(.success(peers([peer(pNora, "Nora"), peer("peer_0000000000000014", "Sam", state: "invited-in")])))
-    let asks = people.owl(count: 0)!
-    #expect(asks.pairing && asks.count == 0 && NotchVisibility.waiting(asks))
-    #expect(base.withPeers([], owl: asks, budget: 400, visibility: hidden) == base, "prośba o sparowanie: sowa nie wraca")
-    #expect(macsIn(base.withPeers([], owl: asks, budget: 400, visibility: shown)).cells == [.owl(asks)])
-    #expect(NotchVisibility.waitingCount(asks: 0, pairing: asks.pairing, multiplayerOn: true) == 1)
-    // Pytanie i karta osoby naraz: 2; bez Multiplayera zero.
-    #expect(NotchVisibility.waitingCount(asks: 1, pairing: true, multiplayerOn: true) == 2)
-    #expect(NotchVisibility.waitingCount(asks: 3, pairing: true, multiplayerOn: false) == 0)
-    #expect(NotchVisibility.waitingCount(asks: -1, pairing: false, multiplayerOn: true) == 0)
-    // Ukryte Maki działają jak dotąd: sowa ukryta, znak Maca też, widoczny Mac zostaje.
-    let both = NotchVisibility(hiddenMacs: [pMini], peopleHidden: true)
-    let two = [cell(pMini, "1", "Mac mini"), cell(pStudio, "2", "Studio")]
-    #expect(macsIn(base.withPeers(two, owl: asks, budget: 400, visibility: both)).cells == [.mac(two[1])])
-    // Zaproszenie od własnego Maca to nie prośba osoby.
-    people.peers(.success(peers([peer(pNora, "Nora"), peer(pMini, "Studio", state: "invited-in", same: true)])))
-    #expect(people.owl(count: 0)?.pairing == false)
-  }
-
-  /// Sekcja „Visible in the notch” okna „Customize your notch” (dawne podmenu, WP-NOTCH-DOPASOWANIE §8.4): People,
-  /// potem Maki w kolejności z Ustawień; zaznaczony = widać; klik przełącza (te same klucze); przy wyłączonym dodatku
+  /// Sekcja „Visible in the notch” okna „Customize your notch” (dawne podmenu, WP-NOTCH-DOPASOWANIE §8.4): Maki w kolejności z Ustawień; zaznaczony = widać; klik przełącza (te same klucze); przy wyłączonym dodatku
   /// Other Macs Maki nieaktywne z jednym zdaniem; bez par i bez Multiplayera sekcji nie ma. W menu ikony podmenu już nie
   /// ma: stoi tam „Customize notch…”.
   @Test func sekcjaVisibleInTheNotchWOknie() {
     let macs = [NotchMenu.Mac(peerId: pMini, name: "Mac mini"), NotchMenu.Mac(peerId: pStudio, name: "Studio")]
-    #expect(NotchMenu.make(people: false, macs: [], macsOn: true, visibility: NotchVisibility()) == nil)
-    let v = NotchVisibility(hiddenMacs: [pStudio], peopleHidden: false)
-    let m = NotchMenu.make(people: true, macs: macs, macsOn: true, visibility: v)!
-    #expect(m.items.map(\.title) == ["People", "Mac mini", "Studio"])
-    #expect(m.items.map(\.checked) == [true, true, false] && m.items.allSatisfy(\.enabled) && m.note == nil)
-    let off = NotchMenu.make(people: true, macs: macs, macsOn: false, visibility: v)!
-    #expect(off.items.map(\.enabled) == [true, false, false] && off.note == NotchVisibilityCopy.macsOff)
-    #expect(NotchMenu.make(people: false, macs: macs, macsOn: false, visibility: v)?.items.count == 2)
+    #expect(NotchMenu.make(macs: [], macsOn: true, visibility: NotchVisibility()) == nil)
+    let v = NotchVisibility(hiddenMacs: [pStudio])
+    let m = NotchMenu.make(macs: macs, macsOn: true, visibility: v)!
+    #expect(m.items.map(\.title) == ["Mac mini", "Studio"])
+    #expect(m.items.map(\.checked) == [true, false] && m.items.allSatisfy(\.enabled) && m.note == nil)
+    let off = NotchMenu.make(macs: macs, macsOn: false, visibility: v)!
+    #expect(off.items.map(\.enabled) == [false, false] && off.note == NotchVisibilityCopy.macsOff)
+    #expect(NotchMenu.make(macs: macs, macsOn: false, visibility: v)?.items.count == 2)
 
     let box = Defaults()
     let store = NotchVisibilityStore(storage: box.d)
     store.toggle(m.items[0].target)
-    store.toggle(m.items[2].target)
-    #expect(store.value == NotchVisibility(hiddenMacs: [pStudio], peopleHidden: true))
-    store.toggle(.people)
-    #expect(!store.value.peopleHidden)
+    store.toggle(m.items[1].target)
+    #expect(store.value == NotchVisibility(hiddenMacs: [pMini, pStudio]))
 
     // Własne Maki z listy par przy wyłączonym dodatku: aktywne pary, które nie są osobami.
     let own = NotchMenu.ownMacs(peers: peers([peer(pMini, "Mac mini", same: true), peer(pNora, "Nora"),
-                                              peer(pStudio, "Studio", state: "paused", same: true)]), intents: [:])
+                                              peer(pStudio, "Studio", state: "paused", same: true)]))
     #expect(own == [NotchMenu.Mac(peerId: pMini, name: "Mac mini")])
 
     // Bez Multiplayera sekcji nie ma; zapis na tych samych kluczach co dawne podmenu.
-    #expect(NotchMenu.build(multiplayerOn: false, macsPlugin: true, bandMacs: macs, peers: nil, intents: [:], people: true,
+    #expect(NotchMenu.build(multiplayerOn: false, macsPlugin: true, bandMacs: macs, peers: nil,
                             store: store) == nil)
-    #expect(NotchVisibilityStore.macsKey == "notch.hiddenMacs" && NotchVisibilityStore.peopleKey == "notch.peopleHidden")
+    #expect(NotchVisibilityStore.macsKey == "notch.hiddenMacs")
     #expect(CustomizeNotchCopy.visibleTitle == "Visible in the notch")
     // Menu ikony: „Customize notch…” zamiast podmenu, przy parze i bez.
     let e = StatusMenuLayout.entries(StatusMenuInput())
     #expect(e.contains(.customizeNotch) && StatusMenuLayout.customizeNotch == "Customize notch…")
   }
-  /// Ukryta sowa i zaproszenie od osoby przy wyłączonym przyjmowaniu pytań od ludzi: strona Ustawień go nie pokazuje
-  /// w „Waiting for you”, więc nic nie czeka; po włączeniu przyjmowania zaproszenie stoi w „Waiting for you”, czeka
-  /// (licznik w pasku menu), a ukryta sowa i tak nie wraca. Prawdziwe odczyty `RightPeopleDriver` (`GET status`,
-  /// `GET peers`) przez atrapę usługi.
-  @Test func wstrzymaneZaproszenieNiePrzywracaSowy() {
-    let hidden = NotchVisibility(peopleHidden: true)
-    let t = Transport()
-    var now: Double = 0
-    let d = RightPeopleDriver(client: MultiplayerClient(transport: t), isOn: { true }, clock: { now })
-    var st = status()
-    st["acceptRequests"] = false
-    t.replies["GET status"] = t.json(st)
-    t.replies["GET peers"] = t.json(["ok": true, "peers": [peer(pNora, "Nora"), peer("peer_0000000000000014", "Sam", state: "invited-in")]])
-    t.replies["GET outbox"] = t.json(["ok": true, "outbox": [[String: Any]]()])
-    d.tick()
-    #expect(t.calls.contains("GET status") && t.calls.contains("GET peers"))
-    let off = d.model.owl(count: 0)!
-    #expect(!off.pairing && !NotchVisibility.waiting(off) && hidden.owl(off) == nil, "wstrzymane zaproszenie: nic nie czeka")
-    // Ta sama strona Ustawień: w „Waiting for you” nie ma karty osoby.
-    func waitingPeople(_ accept: Bool) -> Int {
-      let s = MultiplayerStatus(enabled: true, listening: true, gate: "listening", acceptRequests: accept)
-      var i = MultiplayerPaneInput(vault: .empty, status: s, peers: d.model.peers ?? [], command: "", thisMac: "")
-      i.intents = d.model.intents
-      let split = MultiplayerPane.split(i)
-      return MultiplayerSettingsClassic.lists(i, s, macs: split.macs, people: split.people).waiting.filter { $0.kind == .person }.count
-    }
-    #expect(waitingPeople(false) == 0)
-
-    st["acceptRequests"] = true
-    t.replies["GET status"] = t.json(st)
-    now = RightPeople.restMs
-    d.tick()
-    let on = d.model.owl(count: 0)!
-    #expect(waitingPeople(true) == 1 && on.pairing && NotchVisibility.waiting(on), "zaproszenie w Waiting for you: czeka")
-    #expect(hidden.owl(on) == nil && NotchVisibility().owl(on) == on, "ukryta sowa nie wraca; bez ukrycia stoi")
-
-    // Porównanie kodów z osobą (karta w „Waiting for you”) też czeka na człowieka.
-    t.replies["GET peers"] = t.json(["ok": true, "peers": [peer(pNora, "Nora"), peer("peer_0000000000000014", "Sam", state: "unconfirmed")]])
-    now = 2 * RightPeople.restMs
-    d.tick()
-    #expect(d.model.owl(count: 0)?.pairing == true)
-    // Nic nie czeka: sowa znowu schodzi.
-    t.replies["GET peers"] = t.json(["ok": true, "peers": [peer(pNora, "Nora")]])
-    now = 3 * RightPeople.restMs
-    d.tick()
-    #expect(hidden.owl(d.model.owl(count: 0)) == nil)
-  }
-
   /// Usunięta para czyści wpis ukrycia także przy wyłączonym dodatku Other Macs (`GET own` nie jest wtedy czytany):
-  /// sekcja „Visible in the notch” okna „Customize your notch” czyści go odczytem wszystkich par (`GET peers` przez `RightPeopleDriver`). Para
+  /// sekcja „Visible in the notch” okna „Customize your notch” czyści go odczytem wszystkich par (`GET peers`). Para
   /// w innym stanie zostaje; brak odczytu niczego nie zmienia.
   @Test func usunietaParaCzysciPrzyWylaczonymDodatku() {
     let box = Defaults()
     let store = NotchVisibilityStore(storage: box.d)
     store.setMac(pStudio, hidden: true)
-    let t = Transport()
-    var now: Double = 0
-    let d = RightPeopleDriver(client: MultiplayerClient(transport: t), isOn: { true }, clock: { now })
-    store.forget(peers: d.model.peers)
+    store.forget(peers: nil)
     #expect(store.value.hiddenMacs == [pStudio], "przed odczytem par nic nie znika")
-    t.replies["GET peers"] = t.json(["ok": true, "peers": [peer(pMini, "Mini", same: true), peer(pStudio, "Studio", state: "paused", same: true)]])
-    d.tick()
-    store.forget(peers: d.model.peers)
+    store.forget(peers: peers([peer(pMini, "Mini", same: true), peer(pStudio, "Studio", state: "paused", same: true)]))
     #expect(store.value.hiddenMacs == [pStudio], "para wstrzymana zostaje")
-    t.replies["GET peers"] = t.json(["ok": true, "peers": [peer(pMini, "Mini", same: true)]])
-    now = RightPeople.restMs
-    d.tick()
-    store.forget(peers: d.model.peers)
+    store.forget(peers: peers([peer(pMini, "Mini", same: true)]))
     #expect(store.value.hiddenMacs.isEmpty && NotchVisibilityStore(storage: box.d).value.hiddenMacs.isEmpty)
   }
 
@@ -358,14 +233,14 @@ private func macsIn(_ s: WidgetViewState) -> (cells: [MacWingCell], more: Int) {
     store.setMac(pStudio, hidden: true)
     store.setMac(pMini, hidden: true)
     let list = peers([peer(pMini, "Mini", same: true)])
-    #expect(NotchMenu.build(multiplayerOn: false, macsPlugin: false, bandMacs: [], peers: list, intents: [:], people: false,
+    #expect(NotchMenu.build(multiplayerOn: false, macsPlugin: false, bandMacs: [], peers: list,
                             store: store) == nil)
     #expect(store.value.hiddenMacs == [pMini, pStudio], "bez Multiplayera nic nie znika")
     let on = NotchMenu.build(multiplayerOn: true, macsPlugin: true, bandMacs: [NotchMenu.Mac(peerId: pMini, name: "Mini")],
-                             peers: list, intents: [:], people: false, store: store)
+                             peers: list, store: store)
     #expect(store.value.hiddenMacs == [pMini, pStudio], "przy włączonym dodatku wpisy czyści GET own")
     #expect(on?.items.map(\.enabled) == [true])
-    let off = NotchMenu.build(multiplayerOn: true, macsPlugin: false, bandMacs: [], peers: list, intents: [:], people: false,
+    let off = NotchMenu.build(multiplayerOn: true, macsPlugin: false, bandMacs: [], peers: list,
                               store: store)
     #expect(store.value.hiddenMacs == [pMini], "wpis usuniętej pary znika przy budowie sekcji")
     #expect(NotchVisibilityStore(storage: box.d).value.hiddenMacs == [pMini], "zapisane w ustawieniach")

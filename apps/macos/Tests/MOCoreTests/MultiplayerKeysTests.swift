@@ -41,7 +41,6 @@ import Testing
     let ret = KeyEquivalent.return.character
     #expect(MPKeyRoute.of(.from(key: ret, characters: "\r"), textField: true) == .press(.enter))
     #expect(MPKeyRoute.of(.from(key: ret, characters: "\r", command: true), textField: true) == .press(.cmdEnter))
-    #expect(MPKeyRoute.of(.from(key: ret, characters: "\r", shift: true), textField: true) == .press(.shiftEnter))
     #expect(MPKeyRoute.of(.from(key: ret, characters: "\r", command: true, isRepeat: true), textField: true) == .swallow)
     let del = KeyEquivalent.delete.character
     #expect(MPKeyRoute.of(.from(key: del, characters: "\u{7F}"), textField: true) == .backspace)

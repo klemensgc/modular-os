@@ -44,7 +44,7 @@ struct EngineLogo: View {
 
   /// Obraz do pozycji menu silników (12 pt). Claude w kolorze znaku, Codex jako szablon (kolor tekstu menu, wyszarzony
   /// razem z pozycją).
-  static func menuImage(_ e: WidgetEngine, enabled: Bool = true, size: CGFloat = WidgetRowFaceLayout.logo) -> NSImage? {
+  static func menuImage(_ e: WidgetEngine, size: CGFloat = WidgetRowFaceLayout.logo) -> NSImage? {
     guard let cg = cgPath(e) else { return nil }
     let img = NSImage(size: NSSize(width: size, height: size), flipped: true) { rect in
       guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
@@ -52,7 +52,7 @@ struct EngineLogo: View {
       var t = CGAffineTransform(scaleX: s, y: s)
       guard let p = cg.copy(using: &t) else { return false }
       ctx.addPath(p)
-      ctx.setFillColor(e == .claude ? WidgetTokens.claudeMark.cg(enabled ? 1 : 0.4) : CGColor(gray: 0, alpha: 1))
+      ctx.setFillColor(e == .claude ? WidgetTokens.claudeMark.cg(1) : CGColor(gray: 0, alpha: 1))
       ctx.fillPath()
       return true
     }

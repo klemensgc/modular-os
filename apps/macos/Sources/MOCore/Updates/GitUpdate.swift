@@ -551,8 +551,6 @@ public enum GitUpdateCopy {
   public static let cancelling = "Cancelling… Waiting for the updater to stop. Until it confirms, the update may still finish."
   /// Nie udało się zapisać znacznika anulowania: skrypt go nie zobaczy.
   public static let cancelNotDelivered = "Could not cancel: the updater did not get the request and keeps going."
-  public static let quitBusyTitle = "Restart modularOS now?"
-  public static let quitBusyConfirm = "Restart Now"
 
   public static let failedTitle = "The update didn't finish"
   public static let copyDetails = "Copy Details"
@@ -596,7 +594,7 @@ public enum GitUpdateCopy {
   public static func sentence(errorClass: String?) -> String {
     switch errorClass {
     case "offline": return "Can't reach GitHub. Check your connection and try again."
-    case "dostep": return "GitHub didn't let this Mac read the modularOS code. Sign in again: open Get started… from the menu bar, then More › Repair this install › Open."
+    case "dostep": return "GitHub didn't let this Mac read the modularOS code. Sign in again: run gh auth login in Terminal, then try again."
     case "klon-obcy": return "The updater's copy of the code points to another repository. Delete it and try again."
     case "repo": return "The registered modularOS repository name looks wrong."
     case "galaz": return "The update channel's branch name looks wrong. See it with: bash ~/modularos/start.sh channel"
@@ -614,7 +612,7 @@ public enum GitUpdateCopy {
     case "uruchomienie": return "The updater didn't start. Try again, or update by hand (see the Update section of INSTALL.md)."
     case "przygotowanie": return "modularOS couldn't prepare the update folder or its log. Your current version is untouched."
     case "sdk": return "Apple's developer tools on this Mac can't build modularOS: their macOS SDK needs the full Xcode, and no macOS 26 SDK is installed. Install Xcode from the App Store, or Command Line Tools for Xcode 26 from developer.apple.com/download/all, then try again. Your current version is untouched."
-    case "narzedzia": return "Some build tools are missing. Install them from Get started… in the menu bar (More › Repair this install › Open), then try again."
+    case "narzedzia": return "Some build tools are missing. Run bash ~/modularos/start.sh in Terminal, then try again."
     case "miejsce": return "There isn't enough free disk space to update. Your current version is untouched."
     case "brak-gotowej": return "There's no prepared update to install. modularOS will prepare it again."
     case "brak-kopii": return "There's no earlier version in ~/modularOS-kopie to go back to."

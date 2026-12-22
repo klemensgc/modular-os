@@ -435,18 +435,10 @@ mark.hid { display: inline-block; font: 400 13px/18px var(--mo-mono); background
 .fmore { align-self: flex-start; }
 .me.tu > .fmore { align-self: flex-end; }
 .dmore.hid { padding-left: 14px; }
-/* Glauka na telefonie: brief nad listą, wątek, karta szkicu, karta agenta */
+/* Glauka na telefonie: brief nad listą, karta agenta */
 .briefw { max-width: 34em; text-align: left; }
 .brief { font-size: 16px; line-height: 23px; color: var(--mo-tx2); }
 .briefw .m { display: block; margin-top: 4px; white-space: normal; }
-.gth { flex: none; display: flex; flex-direction: column; gap: 10px; }
-.gl { align-self: flex-start; max-width: 92%; padding: 0 6px; }
-.gl > p { white-space: pre-wrap; }
-.gl .gst { color: var(--mo-dim); }
-.gl ul { margin-top: 6px; font-size: 15px; line-height: 21px; color: var(--mo-tx2); }
-.gl li + li { margin-top: 2px; }
-.card.gd .glauka.sm { margin: -2px 0; }
-.card.gd .gp { margin-bottom: 13px; font: 400 14px/21px var(--mo-mono); color: var(--mo-tx); white-space: pre-wrap; overflow-wrap: anywhere; }
 .gcard { flex: none; margin: 0 14px 6px; padding: 10px 14px; border-radius: 18px; background: var(--mo-screen); }
 .gcard p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 15px; line-height: 20px; color: var(--mo-tx2); }
 .gcard .gct { -webkit-line-clamp: 1; font: 600 16px/22px var(--mo-sans); color: var(--mo-tx); }

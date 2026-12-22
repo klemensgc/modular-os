@@ -57,7 +57,7 @@ private let teraz: Int64 = 1_700_000_000_000
 
     // Start: jednorazowe wyłączenie przed okablowaniem; Multiplayer je omija.
     #expect(plugins.disableAllOnce())
-    #expect(plugins.isOn(.multiplayer) && !plugins.isOn(.phone))
+    #expect(plugins.isOn(.otherMacs) && !plugins.isOn(.phone))
     #expect(pek.calls == 0 && pek.inner.items == dane, "jednorazowe wyłączenie nie sięga do pęku")
 
     let rSink = LinesSink(), http = FakeRemoteHTTP()
@@ -71,7 +71,7 @@ private let teraz: Int64 = 1_700_000_000_000
 
     // Multiplayer z przełącznikiem zapisanym gestem w becie 9: działa dalej, bez nowego klucza i bez nowej pary.
     let mpSink = LinesSink()
-    let mp = MultiplayerController(vault: mpVault, sink: mpSink, flag: { plugins.isOn(.multiplayer) },
+    let mp = MultiplayerController(vault: mpVault, sink: mpSink, flag: { plugins.isOn(.otherMacs) },
                                    displayName: { "Studio Mac" }, checkBundle: { $0(.allow) }, panelShipped: true)
     mp.helloSent()
     #expect(mpSink.lines.last?["enabled"] as? Bool == true)
@@ -80,7 +80,7 @@ private let teraz: Int64 = 1_700_000_000_000
     // Człowiek włącza Phone w Plugins; drugi start niczego nie wyłącza.
     plugins.set(.phone, true)
     #expect(!Plugins(storage: flagi).disableAllOnce())
-    #expect(plugins.isOn(.phone) && plugins.isOn(.multiplayer))
+    #expect(plugins.isOn(.phone) && plugins.isOn(.otherMacs))
   }
 
   /// Linia zgody: dodatek Multiplayer włączony od razu nie otwiera nasłuchu ani nie zapisuje `switch-v1`. Usługa
@@ -90,12 +90,12 @@ private let teraz: Int64 = 1_700_000_000_000
     let flagi = Flagi()
     let plugins = Plugins(storage: flagi)
     #expect(plugins.disableAllOnce())
-    #expect(plugins.isOn(.multiplayer))
+    #expect(plugins.isOn(.otherMacs))
 
     let pek = Pek()
     let vault = MultiplayerVault(store: pek, now: { teraz }, generate: { MultiplayerPrivateJWK.generate() })
     let sink = LinesSink()
-    let mp = MultiplayerController(vault: vault, sink: sink, flag: { plugins.isOn(.multiplayer) },
+    let mp = MultiplayerController(vault: vault, sink: sink, flag: { plugins.isOn(.otherMacs) },
                                    displayName: { "Studio Mac" }, checkBundle: { $0(.allow) }, panelShipped: true)
     mp.helloSent()
     mp.refresh()
@@ -117,10 +117,10 @@ private let teraz: Int64 = 1_700_000_000_000
     // Klucz z przerwanego włączenia (bez przełącznika) też nie wychodzi i nie włącza nasłuchu.
     let pek2 = Pek()
     let v2 = MultiplayerVault(store: pek2, now: { teraz }, generate: { MultiplayerPrivateJWK.generate() })
-    #expect(v2.enable().isSuccess)
-    #expect(v2.disable().isSuccess)
+    #expect((try? v2.enable().get()) != nil)
+    #expect((try? v2.disable().get()) != nil)
     let sink2 = LinesSink()
-    let mp2 = MultiplayerController(vault: v2, sink: sink2, flag: { plugins.isOn(.multiplayer) },
+    let mp2 = MultiplayerController(vault: v2, sink: sink2, flag: { plugins.isOn(.otherMacs) },
                                     displayName: { "Studio Mac" }, checkBundle: { $0(.allow) }, panelShipped: true)
     mp2.helloSent()
     #expect(sink2.lines.filter { $0["t"] as? String == "multiplayer.key" }.isEmpty)
@@ -156,7 +156,7 @@ private let teraz: Int64 = 1_700_000_000_000
     // Multiplayer działa, wyłączenie wysyła jedno `enabled:false`, ponowne włączenie ten sam klucz.
     let mpVault = MultiplayerVault(store: pek, now: { teraz }, generate: { MultiplayerPrivateJWK.generate() })
     let mpSink = LinesSink()
-    let mp = MultiplayerController(vault: mpVault, sink: mpSink, flag: { plugins.isOn(.multiplayer) },
+    let mp = MultiplayerController(vault: mpVault, sink: mpSink, flag: { plugins.isOn(.otherMacs) },
                                    displayName: { "Studio Mac" }, checkBundle: { $0(.allow) }, panelShipped: true)
     mp.helloSent()
     #expect(mp.enableFromPanel() == nil)
@@ -165,7 +165,7 @@ private let teraz: Int64 = 1_700_000_000_000
     #expect(jwk["x"] == identity.jwk.x)
     #expect(mpSink.lines.last?["enabled"] as? Bool == true)
     let pary = pek.inner.items
-    plugins.set(.multiplayer, false)
+    plugins.set(.otherMacs, false)
     mpSink.lines.removeAll()
     mp.refresh()
     #expect(mpSink.types == ["multiplayer.state"])
@@ -174,7 +174,7 @@ private let teraz: Int64 = 1_700_000_000_000
     mp.refresh()
     #expect(mpSink.lines.isEmpty, "wyłączony nie wysyła dalej")
     // Ponowne włączenie: to samo dziecko ma już ten klucz, wraca `enabled:true` bez nowej pary.
-    plugins.set(.multiplayer, true)
+    plugins.set(.otherMacs, true)
     mp.refresh()
     #expect(mpSink.lines.last?["enabled"] as? Bool == true)
     #expect(mpSink.lines.compactMap { ($0["jwk"] as? [String: String])?["x"] }.allSatisfy { $0 == identity.jwk.x })

@@ -95,7 +95,7 @@ import Testing
     let box = TrailBox()
     let ex = AppOpsExecutor(backend: backend, switchOn: { true }, presenter: { nil },
                             trail: { box.lines.append(AppOpsExecutor.trailText($0.caller, AppOpsChange(key: $0.key, value: $0.value))) },
-                            changes: log, show: AppShow(opener: Opener(), storage: Flags(), hubFlags: Flags(), now: { Date() }),
+                            changes: log, show: AppShow(opener: Opener(), storage: Flags(), now: { Date() }),
                             now: { Date(timeIntervalSince1970: 1_800_000_000) })
     ex.scheduleDeadline = { _, _ in }
     return Rig(c: c, posts: posts, ex: ex, log: log, trails: { box.lines })
@@ -141,7 +141,7 @@ import Testing
     #expect(out?["result"] as? String == "applied", "\(String(describing: out))")
     #expect(r.posts.follows.map(\.0) == ["agent:S-NOTES-003"] && r.posts.follows.map(\.1) == [true])
     let undo = (out?["results"] as? [[String: Any]])?.compactMap { $0["undo"] as? String }
-    #expect(undo == ["modularos set session.pinned=off"])
+    #expect(undo == ["modularos-app set session.pinned=off"])
     #expect(r.log.entries.map { "\($0.key)=\($0.value) \($0.result)" } == ["session.pinned=on applied"])
     #expect(read(r, ["session.pinned"], from: from("S-NOTES-003")) == ["session.pinned": "on"])
     #expect(read(r, ["session.pinned"], from: from("S-MAIN-0002")) == ["session.pinned": "off"], "inna sesja nietknięta")

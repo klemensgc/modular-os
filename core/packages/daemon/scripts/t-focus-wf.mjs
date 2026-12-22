@@ -2,7 +2,7 @@
 // (fetch: GET /api/agents z polami watched/alarms/workflows, POST /api/watch i /api/alarm/ack) — bez demona, bez portu, bez sieci.
 // Scenariusz: obserwowany agent prowadzi workflow 4 fazy; jego tura się skończyła (grupa done/idle), przebieg biegnie.
 //   1. przeładowanie strony z obserwowanym → tarcza od razu (nie ekran główny);
-//   2. postęp na bieżąco: faza 2/4 → 3/4, pod-agenci, pierścień;
+//   2. postęp na bieżąco: skończeni z uruchomionych agentów (jak w Claude Code), faza, pierścień; trzy fazy naraz = 0/3;
 //   3. host Obsidiana łączy się od nowa (np. co kilkadziesiąt sekund): wiersz p:0:4 znika na ~2 s, sesja widoczna jako c:<sid>,
 //      potem wiersza nie ma wcale — tarcza ani razu nie schodzi z ekranu;
 //   4. ręczne wyjście (zakładka Agents) działa; minuta bez dotyku → z powrotem na tarczę; wygaszacz nie przykrywa ekranu głównego;
@@ -100,6 +100,8 @@ function scene(step, over = {}) {
   var cur = step.phase, phases = P.map(function (p, i) {
     var t = i < cur ? p[1] : i === cur ? p[1] : 0, d = i < cur ? p[1] : i === cur ? step.inPhase : 0;
     if (step.end) { d = i <= cur ? (i < cur ? p[1] : step.inPhase) : 0; }
+    // three phases at once, one agent each, none finished
+    if (step.parallel) return { title: p[0], total: i < 3 ? 1 : 0, done: 0, running: i < 3 ? 1 : 0 };
     return { title: p[0], total: t, done: d, running: step.end || i !== cur ? 0 : t - d };
   });
   var total = phases.reduce(function (s, p) { return s + p.total; }, 0), done = phases.reduce(function (s, p) { return s + p.done; }, 0);
@@ -176,20 +178,26 @@ async function run(cdp, url, report) {
     await poll();
     let v = await ev(VIEW);
     check('1. przeładowanie z obserwowanym agentem (tura skończona, workflow biegnie) → tarcza od razu, nie ekran główny', v.focus && !v.overview, JSON.stringify(v));
-    check('1. tarcza pokazuje przebieg: faza 2/4, nie „Done”', v.val === '2/4' && v.lab === 'phases' && v.cls === 'fd s-work', `${v.val} ${v.lab} ${v.cls}`);
+    check('1. tarcza pokazuje przebieg: 3/5 agentów, nie „Done”', v.val === '3/5' && v.lab === 'agents' && v.cls === 'fd s-work', `${v.val} ${v.lab} ${v.cls}`);
     // 2. progress, live
     await ev(scene({ phase: 1, inPhase: 1, tool: 'Read dock-page.ts' }));
     await poll();
     v = await ev(VIEW);
-    check('2. faza 2/4: bieżąca faza z tytułem i pod-agentami, narzędzie', v.val === '2/4' && /^Design1\/2 agents · Read dock-page\.ts$/.test(v.step) && /✓Recon/.test(v.phases) && /Design 1\/2/.test(v.phases), `${v.step} | ${v.phases}`);
+    check('2. bieżąca faza z tytułem, narzędzie; agenci fazy na liście faz', v.val === '4/5' && /^DesignRead dock-page\.ts$/.test(v.step) && /✓Recon/.test(v.phases) && /Design 1\/2/.test(v.phases), `${v.step} | ${v.phases}`);
     check('2. meta: nazwa workflowu, pod-agenci razem, czas', /^modularos-focus-wf · 4\/5 agents · \d+m/.test(v.meta), v.meta);
     const off1 = v.off;
     await shot('1-faza-2-z-4');
     await ev(scene({ phase: 2, inPhase: 2, tool: 'Edit focus.ts' }));
     await poll();
     v = await ev(VIEW);
-    check('2. faza 3/4: odświeżenie przy zmianie, pierścień idzie dalej', v.val === '3/4' && /^Build2\/4 agents · Edit focus\.ts$/.test(v.step) && v.off < off1, `${v.val} ${v.step} off ${off1}→${v.off}`);
+    check('2. następna faza: odświeżenie przy zmianie, pierścień idzie dalej', v.val === '7/9' && /^BuildEdit focus\.ts$/.test(v.step) && v.off < off1, `${v.val} ${v.step} off ${off1}→${v.off}`);
     await shot('2-faza-3-z-4');
+    await ev(scene({ phase: 0, inPhase: 0, parallel: true, tool: 'Bash Build the engine' }));
+    await poll();
+    v = await ev(VIEW);
+    check('2. trzy fazy naraz: 0/3 agents, bez nazwy jednej fazy przy czynności, wszystkie trzy na liście', v.val === '0/3' && v.lab === 'agents' && v.step === 'Bash Build the engine'
+      && /Recon 0\/1/.test(v.phases) && /Design 0\/1/.test(v.phases) && /Build 0\/1/.test(v.phases), `${v.val} ${v.step} | ${v.phases}`);
+    await shot('2a-trzy-fazy-naraz');
     // 3. the host reconnects: the row is gone for two reads, the same session shows as c:<sid>; then nothing at all. The dial is put up
     // first by hand (the Following chip) when the page did not open on it (the page before 14.11), so this step stands on its own
     if (!(await ev(VIEW)).focus) { await tap('#ovfocus'); await sleep(300); }
@@ -204,12 +212,12 @@ async function run(cdp, url, report) {
     await shot('2b-po-przerwie-hosta');
     check(`3. host łączy się od nowa (wiersz jako c:<sid> ${seenA.length} odczytów ekranu, potem bez wiersza ${seenB.length}): tarcza ani razu nie zeszła`,
       [...seenA, ...seenB, ...seenC].every(Boolean), `c:${seenA.filter((x) => !x).length} brak:${seenB.filter((x) => !x).length} po:${seenC.filter((x) => !x).length}`);
-    check('3. po powrocie wiersza postęp dalej (3/4, 3/4 agents)', v.focus && v.val === '3/4' && /Build3\/4 agents/.test(v.step), `${v.val} ${v.step}`);
+    check('3. po powrocie wiersza postęp dalej (8/9)', v.focus && v.val === '8/9' && /^Build/.test(v.step), `${v.val} ${v.step}`);
     // 4. manual exit still works; a minute without a touch → back to the dial; no saver over the home screen meanwhile
     await tap('.tab[data-tab="agents"]');
     await sleep(300);
     v = await ev(VIEW);
-    check('4. ręczne wyjście (zakładka Agents) → ekran główny z chipem postępu', !v.focus && v.overview && v.watching && v.chip === 'Following · 3/4', JSON.stringify({ focus: v.focus, overview: v.overview, chip: v.chip }));
+    check('4. ręczne wyjście (zakładka Agents) → ekran główny z chipem postępu', !v.focus && v.overview && v.watching && v.chip === 'Following · 8/9', JSON.stringify({ focus: v.focus, overview: v.overview, chip: v.chip }));
     await shot('3-reczne-wyjscie-chip');
     await ev('window.__fw.skip(31000)');
     await sleep(1300);
@@ -218,7 +226,7 @@ async function run(cdp, url, report) {
     await ev('window.__fw.skip(30000)');
     await sleep(1300);
     v = await ev(VIEW);
-    check('4. minuta bez dotyku → z powrotem tarcza (nie zegar)', v.focus && !v.ambient && v.val === '3/4', JSON.stringify({ focus: v.focus, ambient: v.ambient, val: v.val }));
+    check('4. minuta bez dotyku → z powrotem tarcza (nie zegar)', v.focus && !v.ambient && v.val === '8/9', JSON.stringify({ focus: v.focus, ambient: v.ambient, val: v.val }));
     // 5. the end: completed — the session reads the result (working), the end stays on the dial with OK
     await ev(scene({ phase: 3, inPhase: 2, end: 'completed' }, { group: 'working', elapsedMs: 3000 }));
     await poll();

@@ -55,14 +55,11 @@ import Testing
     #expect(h == CGPoint(x: 556 - 8 - 52, y: 912 - 3 - 56))
   }
 
-  /// Test 21 i punkt 6: uproszczony znak sowy, rysunek archetypu i inicjały w kole nie wracają.
+  /// Test 21 i punkt 6: uproszczony znak sowy i rysunek archetypu nie wracają.
   @Test func noSimplifiedOwlMark() throws {
     let all = try Self.allSources()
     #expect(!all.contains("GlaukaMedallionMini"), "koło z dwiema kropkami")
     #expect(!all.contains("GlaukaArchetypeSketch"), "płaski rysunek archetypu")
-    let head = try Self.source("Sources/moduleONE/Widget/GlaukaAdvisorHead.swift")
-    #expect(!head.contains("advisor.initials"), "inicjały w kole")
-    #expect(!head.contains("Circle()"))
   }
 
   /// Punkt 4: rozszerzenie nigdy po prawej.
@@ -77,19 +74,6 @@ import Testing
         #expect(l.extensionX + l.width <= l.listX, "rozszerzenie na lewo od listy")
         #expect(l.width <= GlaukaExtensionLayout.maxWidth)
       }
-    }
-  }
-
-  /// Punkt 8: wbudowani doradcy mają prawdziwe arkusze i nazwy archetypów.
-  @Test func builtinAdvisorsHaveRealSheets() throws {
-    for id in ["first-principles", "understanding", "offer", "leverage"] {
-      let dir = Self.root.appendingPathComponent("Resources/Advisors/\(id)")
-      let look = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("look.json"))) as? [String: Any]
-      #expect(look?["id"] as? String == id)
-      let rows = look?["realRows"] as? [Int] ?? []
-      #expect(rows.contains(0) && rows.contains(3) && rows.contains(6) && rows.contains(7))
-      let size = (try? FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent("sheet.webp").path)[.size] as? Int) ?? 0
-      #expect(size > 1_000_000, "pełny arkusz, nie płaski rysunek")
     }
   }
 }

@@ -1,7 +1,6 @@
 /** Archiwum pracy (`work-archive.ts`): wpis z karty, sesja krótka pominięta, sekret i projekt prywatny = same fakty, treść
- *  z transkryptu bez mocy Markdownu, retencja, usuwanie z zakresem i liczbą widzianą w pytaniu; vault: przegląd notatek
- *  pomija `work/`, „Delete vault” pyta osobno o notatki i historię pracy; trasa `/api/glauka/work` tylko dla człowieka.
- *  Dane zmyślone, katalogi tymczasowe, zero `claude -p`. */
+ *  z transkryptu bez mocy Markdownu, retencja, usuwanie z zakresem i liczbą widzianą w pytaniu; dowiązania i potoki
+ *  nietknięte.  Dane zmyślone, katalogi tymczasowe, zero `claude -p`. */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -10,12 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cardId, emptyCard, type AgentCard } from "./agent-card";
 import { lintFile } from "./glauka-vault-lint";
-import { Vault } from "./glauka-vault";
-import { dummyVaultModel } from "./glauka-vault-model";
 import { WorkArchive, WORK_RETENTION_MS, localDay, workArchiveFor, type WorkInput } from "./work-archive";
-import { Commander } from "./commander";
-import { startDockServer, type DockServerHooks } from "./dock-server";
-import { PeerGuard } from "./peer-guard";
 import { rmTemp } from "../testing/rm-temp";
 
 const NOW = Date.UTC(2030, 0, 15, 12, 0, 0);
@@ -100,7 +94,7 @@ test("silny sekret w transkrypcie (karta z faktów), w polu modelu albo w pozycj
     const text = readFileSync(e.path, "utf8");
     assert.ok(!text.includes("sk-ant"), "sekret nie trafił na dysk");
     assert.ok(!text.includes("Sign-up form"), "pola modelu nie trafiły na dysk");
-    assert.match(text, /This session contained a secret\. Glauka kept the facts only\./);
+    assert.match(text, /This session contained a secret\. modularOS kept the facts only\./);
   }
   for (const f of allFiles(vault)) assert.ok(!readFileSync(f, "utf8").includes("sk-ant"), f);
 });
@@ -111,7 +105,7 @@ test("projekt prywatny = wpis z samych faktów (bez celu, zrobionego i nazw plik
   assert.ok(e);
   assert.equal(e.facts, "private");
   const text = readFileSync(e.path, "utf8");
-  assert.match(text, /Private project\. Glauka kept the facts only\./);
+  assert.match(text, /Private project\. modularOS kept the facts only\./);
   assert.ok(!text.includes("signup.ts") && !text.includes("Cut the sign-up"));
   assert.match(text, /^files: 2$/m);
 });
@@ -235,77 +229,15 @@ test("usuwanie i zapis ruszają tylko wpisy, które archiwum odczytało: plik cz
   assert.deepEqual(await a.remove({ confirm: true, scope: "all", expect: 1 }), { deleted: 1 });
   survives("po usunięciu wszystkiego");
   assert.equal(readFileSync(join(vault, "work", ".gitignore"), "utf8"), "*\n", "osłona przed gitem zostaje, póki w work/ coś jest");
-  assert.equal((await a.removeAll()).deleted, 0);
+  assert.equal((await a.remove({ confirm: true, scope: "all", expect: 0 })).deleted, 0);
   survives("po „Delete vault” z historią pracy");
-  assert.equal((await a.counts()).entries, 0, "liczba w pytaniu = to, co zniknie");
+  assert.equal((await a.list()).total, 0, "liczba w pytaniu = to, co zniknie");
 
   // Bez plików człowieka znika wszystko, łącznie z pustymi katalogami.
   rmSync(mine); rmSync(mineMonth); rmSync(led.path);
   await a.file(input(SID));
   assert.deepEqual(await a.remove({ confirm: true, scope: "all", expect: 1 }), { deleted: 1 });
   assert.ok(!existsSync(join(vault, "work")));
-});
-
-test("vault: przegląd notatek pomija work/; „Delete vault” domyślnie zostawia historię pracy, osobno usuwa ją albo notatki", async () => {
-  const root = tmp();
-  const vaultDir = join(root, "autopilot", "vault");
-  mkdirSync(join(vaultDir, "topics"), { recursive: true });
-  writeFileSync(join(vaultDir, "topics", "storefront.md"), "---\ntitle: \"Storefront\"\ntype: topic\n---\n\n# Storefront\n\n## State\n\nShop.\n\n## Log\n\n- built\n");
-  writeFileSync(join(vaultDir, "START.md"), "# START\n\nstorefront notes\n");
-  const collection = { consent: async () => true, readAll: async () => [] } as never;
-  const v = new Vault({ autopilotDir: join(root, "autopilot"), collection, model: dummyVaultModel, now: () => NOW });
-  const e = await v.work.file(input(SID));
-  assert.ok(e);
-  assert.match(readFileSync(e.path, "utf8"), /^topic: "\[\[topics\/storefront\]\]"$/m, "temat z istniejącej notatki projektu (kod)");
-  const list = await v.list();
-  assert.deepEqual(list.map((f) => f.rel).sort(), ["START.md", "topics/storefront.md"], "list() bez work/");
-  assert.ok(!(await v.pick("sign-up form storefront two steps", 5, 12_000)).some((p) => p.rel.startsWith("work/")));
-  await assert.rejects(v.read({ rel: e.rel }), (x: any) => x.status === 400);
-  const st = await v.status() as any;
-  assert.deepEqual(st.counts, { topics: 1, preferences: 0, decisions: 0 });
-  assert.equal(st.work.entries, 1);
-  await assert.rejects(v.remove({ confirm: true, notes: false }), (x: any) => x.code === "nothing-chosen");
-  assert.deepEqual(await v.remove({ confirm: true }), { notes: true, work: null });
-  assert.ok(!existsSync(join(vaultDir, "topics")) && !existsSync(join(vaultDir, "START.md")));
-  assert.ok(existsSync(e.path), "domyślnie historia pracy zostaje");
-  writeFileSync(join(vaultDir, "START.md"), "# START\n");
-  assert.deepEqual(await v.remove({ confirm: true, notes: false, work: true }), { notes: false, work: 1 });
-  assert.ok(!existsSync(join(vaultDir, "work")));
-  assert.ok(existsSync(join(vaultDir, "START.md")), "same notatki zostały");
-  await v.work.file(input(SID2));
-  assert.deepEqual(await v.remove({ confirm: true, notes: true, work: true }), { notes: true, work: 1 });
-  assert.ok(!existsSync(vaultDir), "pusty vault znika");
-  // Plik człowieka w work/ przetrwa „Delete vault” z obiema decyzjami; znikają notatki i wpis.
-  const e3 = await v.work.file(input(SID3));
-  assert.ok(e3);
-  const mine = join(vaultDir, "work", "storefront", "my-notes.md");
-  writeFileSync(mine, "keep me\n");
-  writeFileSync(join(vaultDir, "START.md"), "# START\n");
-  assert.deepEqual(await v.remove({ confirm: true, notes: true, work: true }), { notes: true, work: 1 });
-  assert.ok(existsSync(mine) && !existsSync(e3.path) && !existsSync(join(vaultDir, "START.md")));
-});
-
-test("vault: „Delete vault” z notatkami i historią pracy — nieudane usunięcie notatek zostawia historię pracy", async () => {
-  const { chmod } = await import("node:fs/promises");
-  const root = tmp();
-  const vaultDir = join(root, "autopilot", "vault");
-  mkdirSync(join(vaultDir, "topics"), { recursive: true });
-  writeFileSync(join(vaultDir, "topics", "storefront.md"), "# Storefront\n");
-  writeFileSync(join(vaultDir, "START.md"), "# START\n");
-  const collection = { consent: async () => true, readAll: async () => [] } as never;
-  const v = new Vault({ autopilotDir: join(root, "autopilot"), collection, model: dummyVaultModel, now: () => NOW });
-  const e = await v.work.file(input(SID));
-  assert.ok(e);
-  await chmod(join(vaultDir, "topics"), 0o500); // notatki nie da się usunąć
-  try {
-    await assert.rejects(v.remove({ confirm: true, notes: true, work: true }), (x: any) => x.status === 500 && x.code === "delete-failed");
-  } finally { await chmod(join(vaultDir, "topics"), 0o700); }
-  try {
-    assert.ok(existsSync(e.path), "historia pracy zostaje, gdy notatki nie zniknęły");
-    assert.equal((await v.status() as any).work.entries, 1);
-    assert.deepEqual(await v.remove({ confirm: true, notes: true, work: true }), { notes: true, work: 1 });
-    assert.ok(!existsSync(vaultDir));
-  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test("zasiew karty z wpisu przy wznowieniu: pola z wpisu, bez kursora; wpis z faktów zasiewa kartę z faktów", async () => {
@@ -320,47 +252,12 @@ test("zasiew karty z wpisu przy wznowieniu: pola z wpisu, bez kursora; wpis z fa
   assert.equal(await a.seedCard("w_ffffffff"), null);
 });
 
-async function http(guard: PeerGuard) {
+/** Archiwum w katalogu tymczasowym; `work` = lista albo usuwanie z zakresem. */
+function rig() {
   const root = tmp();
-  const commander = new Commander({ bin: null, listAgents: () => [], deliver: async () => ({ ok: false, message: "never" }),
-    planner: async () => ({ reply: "x", deliveries: [] }), galleryHome: root, promptSources: { claudeDir: join(root, "c"), codexDir: join(root, "x") }, glaukaVaultModel: "dummy",
-    glauka: { readDay: async () => ({ entries: [], state: "empty" }), journalOn: () => true, journalDir: join(root, "journal") } });
-  const hooks: DockServerHooks = { listAgents: () => [], focusAgent: () => "gone", master: () => ({ judge: false, nudges: false }),
-    setMaster: async () => ({ judge: false, nudges: false }), nudgeAction: () => false, commander: () => commander };
-  const server = await startDockServer(0, hooks, { peerGuard: guard });
-  const base = `http://127.0.0.1:${server.port}`;
-  const headers = { "Content-Type": "application/json", "X-MC-Dock": "1", Origin: base };
-  const post = async (path: string, body: unknown) => { const r = await fetch(base + path, { method: "POST", headers, body: JSON.stringify(body) }); return { status: r.status, j: await r.json() as any }; };
   const archive = workArchiveFor(join(root, "autopilot", "vault"));
-  return { post, archive, close: () => { commander.close(); server.close(); rmTemp(root); } };
+  return { archive, total: async () => (await archive.list()).total, close: () => rmTemp(root) };
 }
-
-test("POST /api/glauka/work: człowiek widzi listę i usuwa z zakresem; agent i nieustalony klient = 403, nic nie znika", async () => {
-  const s = await http(PeerGuard.fixed("human"));
-  try {
-    await s.archive.file(input(SID));
-    await s.archive.file(input(SID2, {}, { topic: "October export" }));
-    const l = await s.post("/api/glauka/work", { op: "list" });
-    assert.equal(l.status, 200); assert.equal(l.j.total, 2);
-    assert.deepEqual(l.j.projects, [{ slug: "storefront", name: "storefront", count: 2 }]);
-    assert.equal(l.j.entries[0].rel, undefined);
-    assert.equal((await s.post("/api/glauka/work", { op: "delete", confirm: true, scope: "project", project: "storefront", expect: 1 })).status, 409);
-    const d = await s.post("/api/glauka/work", { op: "delete", confirm: true, scope: "entry", id: cardId("claude", SID) });
-    assert.equal(d.status, 200); assert.equal(d.j.deleted, 1); assert.equal(d.j.total, 1);
-    assert.equal((await s.post("/api/glauka/work", { op: "nope" })).status, 400);
-  } finally { s.close(); }
-  for (const [guard, err] of [[PeerGuard.fixed("agent"), "agent-caller"], [PeerGuard.fixed({ pid: null, kind: "unknown", reason: "lsof-error" } as never), "peer-unknown"]] as const) {
-    const t = await http(guard);
-    try {
-      await t.archive.file(input(SID));
-      for (const body of [{ op: "list" }, { op: "delete", confirm: true, scope: "all", expect: 1 }]) {
-        const r = await t.post("/api/glauka/work", body);
-        assert.equal(r.status, 403); assert.equal(r.j.error, err);
-      }
-      assert.equal((await t.archive.list()).total, 1, "agent niczego nie usunął");
-    } finally { t.close(); }
-  }
-});
 
 /** Drzewo bez podążania za dowiązaniami: ścieżka → treść pliku, `dir` albo `-> cel`. */
 function snapshot(dir: string): Record<string, string> {
@@ -392,8 +289,8 @@ async function userFolder(parent: string, name: string): Promise<string> {
   return dir;
 }
 
-test("dowiązany katalog notatek: „Delete vault”, usuwanie historii pracy i „Delete everything…” zabierają najwyżej samo dowiązanie, nigdy pliki celu", async () => {
-  const s = await http(PeerGuard.fixed("human"));
+test("dowiązany katalog notatek: usuwanie historii pracy nie rusza plików celu", async () => {
+  const s = rig();
   const outside = tmp();
   try {
     const target = await userFolder(outside, "Notes in iCloud");
@@ -406,34 +303,14 @@ test("dowiązany katalog notatek: „Delete vault”, usuwanie historii pracy i 
       assert.ok(lstatSync(vaultDir).isSymbolicLink(), "katalog notatek jest dowiązaniem");
     };
     relink();
-    // Zakładka Work: usuwanie wpisu i całości z liczbą, którą pokazała lista.
-    const l = await s.post("/api/glauka/work", { op: "list" });
-    assert.equal(l.j.total, 0, "przez dowiązanie archiwum nie widzi wpisów: liczba w pytaniu = to, co zniknie");
-    for (const e of l.j.entries ?? []) await s.post("/api/glauka/work", { op: "delete", confirm: true, scope: "entry", id: e.id });
-    const n = (await s.post("/api/glauka/work", { op: "list" })).j.total ?? 0;
-    await s.post("/api/glauka/work", { op: "delete", confirm: true, scope: "all", expect: n });
-    assert.deepEqual(snapshot(target), before, "usuwanie w zakładce Work nie przeszło przez dowiązanie");
-    // „Delete vault” z obiema decyzjami: znika samo dowiązanie (jak przed archiwum).
-    const both = await s.post("/api/glauka/vault", { op: "delete", confirm: true, notes: true, work: true });
-    assert.equal(both.status, 200);
-    assert.deepEqual(snapshot(target), before, "Delete vault (notes + work) nie opróżnił folderu człowieka");
-    assert.ok(gone(vaultDir), "znika samo dowiązanie");
-    relink();
-    assert.equal((await s.post("/api/glauka/vault", { op: "delete", confirm: true })).status, 200);
-    assert.deepEqual(snapshot(target), before, "Delete vault (domyślnie) nie opróżnił folderu człowieka");
-    relink();
-    await s.post("/api/glauka/vault", { op: "delete", confirm: true, notes: false, work: true });
-    assert.deepEqual(snapshot(target), before, "Delete vault (sama historia pracy) nie przeszedł przez dowiązanie");
-    // „Delete everything…” w kroku Learn.
-    relink();
-    const d = await s.post("/api/onboarding", { op: "learn-delete", notes: true, work: true });
-    assert.equal(d.status, 200);
-    assert.deepEqual(snapshot(target), before, "Delete everything… nie opróżnił folderu człowieka");
+    assert.equal(await s.total(), 0, "przez dowiązanie archiwum nie widzi wpisów");
+    await s.archive.remove({ confirm: true, scope: "all", expect: 0 });
+    assert.deepEqual(snapshot(target), before, "usuwanie nie przeszło przez dowiązanie");
   } finally { s.close(); rmTemp(outside); }
 });
 
 test("dowiązania wewnątrz vaultu: podkatalog i plik w work/, samo work/ i katalog notatek jako dowiązanie zostają nietknięte przy zapisie i każdym usuwaniu", async () => {
-  const s = await http(PeerGuard.fixed("human"));
+  const s = rig();
   const outside = tmp();
   try {
     const vaultDir = s.archive.vaultDir;
@@ -472,16 +349,14 @@ test("dowiązania wewnątrz vaultu: podkatalog i plik w work/, samo work/ i kata
     intact("zapis kolejnego wpisu");
     linksStay("zapis kolejnego wpisu");
     assert.ok(!(await s.archive.list()).entries.some((e) => e.id === "w_00c0ffee"), "dowiązany plik nie jest wpisem");
-    assert.equal((await s.post("/api/glauka/work", { op: "delete", confirm: true, scope: "entry", id: e1.id })).status, 200);
+    await s.archive.remove({ confirm: true, scope: "entry", id: e1.id });
     intact("usunięcie wpisu");
-    const n = (await s.post("/api/glauka/work", { op: "list" })).j.total;
-    assert.equal((await s.post("/api/glauka/work", { op: "delete", confirm: true, scope: "all", expect: n })).status, 200);
+    const n = await s.total();
+    await s.archive.remove({ confirm: true, scope: "all", expect: n });
     intact("usunięcie całej historii");
     linksStay("usunięcie całej historii");
     await s.archive.file(input(SID3));
-    assert.equal((await s.post("/api/glauka/vault", { op: "delete", confirm: true, notes: true, work: true })).status, 200);
-    intact("Delete vault z obiema decyzjami");
-    assert.ok(gone(join(vaultDir, "topics")), "dowiązanie tematów znika jako dowiązanie");
+    intact("zapis po usunięciu całości");
 
     // Samo work/ jako dowiązanie do folderu z historią pracy zapisaną wcześniej.
     const workTarget = join(await userFolder(outside, "Old vault"), "work");
@@ -489,17 +364,15 @@ test("dowiązania wewnątrz vaultu: podkatalog i plik w work/, samo work/ i kata
     mkdirSync(vaultDir, { recursive: true });
     for (const p of ["work"]) if (!gone(join(vaultDir, p))) rmSync(join(vaultDir, p), { recursive: true, force: true });
     symlinkSync(workTarget, join(vaultDir, "work"));
-    const m = (await s.post("/api/glauka/work", { op: "list" })).j.total ?? 0;
+    const m = await s.total();
     assert.equal(m, 0, "work/ jako dowiązanie: archiwum puste");
-    await s.post("/api/glauka/work", { op: "delete", confirm: true, scope: "all", expect: m });
-    await s.post("/api/glauka/vault", { op: "delete", confirm: true, notes: false, work: true });
-    await s.post("/api/glauka/vault", { op: "delete", confirm: true, notes: true, work: true });
+    await s.archive.remove({ confirm: true, scope: "all", expect: m });
     assert.deepEqual(snapshot(outside), before2, "work/ jako dowiązanie: nic w celu nie zniknęło");
   } finally { s.close(); rmTemp(outside); }
 });
 
 test("potok nazwany pod nazwą indeksu, osłony i wpisu: zapis i usuwanie nie zawisają; potok pod nazwą indeksu i wpisu zostaje", async () => {
-  const s = await http(PeerGuard.fixed("human"));
+  const s = rig();
   try {
     const e = await s.archive.file(input(SID));
     assert.ok(e);
@@ -509,26 +382,10 @@ test("potok nazwany pod nazwą indeksu, osłony i wpisu: zapis i usuwanie nie za
     for (const p of fifos) { rmSync(p, { force: true }); execFileSync("mkfifo", [p]); }
     const within5s = <T>(p: Promise<T>, what: string) => Promise.race([p, new Promise<never>((_, no) => { const t = setTimeout(() => no(new Error(`zawisło: ${what}`)), 5000); t.unref(); })]);
     assert.ok(await within5s(s.archive.file(input(SID2, {}, { topic: "October export" })), "zapis wpisu"));
-    const l = await within5s(s.post("/api/glauka/work", { op: "list" }), "lista");
-    assert.equal(l.j.total, 2, "potok nie jest wpisem");
-    assert.equal((await within5s(s.post("/api/glauka/work", { op: "delete", confirm: true, scope: "all", expect: 2 }), "usuwanie")).status, 200);
+    assert.equal(await within5s(s.total(), "lista"), 2, "potok nie jest wpisem");
+    await within5s(s.archive.remove({ confirm: true, scope: "all", expect: 2 }), "usuwanie");
     for (const p of fifos.filter((x) => !x.endsWith(".gitignore"))) assert.ok(lstatSync(p).isFIFO(), `potok zostaje: ${p.slice(work.length + 1)}`);
     assert.equal(readFileSync(join(work, ".gitignore"), "utf8"), "*\n", "osłona przed gitem odtworzona zamiast potoku");
   } finally { s.close(); }
 });
 
-test("„Delete everything…” po stronie usługi: bez pola work i z samym notes historia pracy zostaje; work: true ją usuwa", async () => {
-  const s = await http(PeerGuard.fixed("human"));
-  try {
-    const e = await s.archive.file(input(SID));
-    assert.ok(e);
-    for (const body of [{ op: "learn-delete" }, { op: "learn-delete", notes: true }, { op: "learn-delete", notes: true, work: false }]) {
-      assert.equal((await s.post("/api/onboarding", body)).status, 200, JSON.stringify(body));
-      assert.ok(existsSync(e.path), `historia pracy zostaje: ${JSON.stringify(body)}`);
-    }
-    assert.equal((await s.post("/api/onboarding", { op: "learn-delete", notes: false })).status, 400, "nic nie wybrane");
-    assert.ok(existsSync(e.path));
-    assert.equal((await s.post("/api/onboarding", { op: "learn-delete", notes: false, work: true })).status, 200);
-    assert.ok(!existsSync(e.path), "work: true usuwa wpis");
-  } finally { s.close(); }
-});

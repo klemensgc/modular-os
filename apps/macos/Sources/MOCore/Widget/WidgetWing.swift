@@ -6,7 +6,7 @@
 // - pracuje → `progress`: cienka linia wypełnia się z postępem (zadania `tasks` done/total), obok po lewej mała
 //   liczba mono „3/5”; przy każdej akcji agenta (zmiana `lastActive`, `detail`, postępu) na czole linii zapala się
 //   iskra (`WidgetWingPulse.seq` rośnie). Bez listy zadań: pusta linia z samą iskrą, bez liczby;
-// - workflow (obserwowany prowadzi fazy i pod-agentów) → ta sama linia; liczba = fazy („2/4”), linia = domknięte
+// - workflow (obserwowany prowadzi fazy i pod-agentów) → ta sama linia; liczba = agenci („4/9”), linia = domknięte
 //   fazy plus udział bieżącej (WIDGET-FAZY 14.11, wzór tarczy modułu), więc start następnej fazy jej nie cofa, a
 //   `WidgetWingPulse` trzyma ją w obrębie przebiegu (faza, która dobiera pod-agentów, też nie cofa). Biegnący workflow
 //   trzyma linię, nawet gdy własna tura sesji jest `done`/`idle` (jak tarcza; pytanie agenta ma pierwszeństwo).
@@ -26,17 +26,17 @@ import Foundation
 /// Dziś jest tylko wariant A (rekomendacja); B „Świetliki”, C „Splot”, D „Pociąg faz”, E „Fala” dochodzą jako nowe
 /// przypadki z własnym `progress(...)` i rysunkiem w `WingMotifView`, jeśli właściciel je wybierze.
 public enum WingWorkflowStyle: String, Equatable, Sendable, CaseIterable {
-  /// A: zwykła linia, liczba = fazy, linia = domknięte fazy plus udział bieżącej (`WidgetWorkflow.fraction`).
+  /// A: zwykła linia, liczba = skończeni z uruchomionych agentów, linia = domknięte fazy plus udział bieżącej (`WidgetWorkflow.fraction`).
   case minimal
 
   /// Wybrany wariant.
   public static let selected: WingWorkflowStyle = .minimal
 
-  /// Liczba i ułamek linii dla biegnącego workflowu. Bez faz z tytułem liczba spada na listę zadań (jeśli jest).
+  /// Liczba i ułamek linii dla biegnącego workflowu. Bez agentów liczba spada na listę zadań (jeśli jest).
   public func progress(_ wf: WidgetWorkflow, tasks: WidgetRing) -> (label: String?, fraction: Double) {
     switch self {
     case .minimal:
-      if let cur = wf.currentPhase { return ("\(cur)/\(wf.phases.count)", wf.fraction) }
+      if let label = WidgetWorkflowStack.label(wf) { return (label, wf.fraction) }
       if case let .measured(done, total) = tasks, total > 0 { return ("\(done)/\(total)", wf.fraction) }
       return (nil, wf.fraction)
     }
@@ -47,7 +47,7 @@ public enum WingWorkflowStyle: String, Equatable, Sendable, CaseIterable {
 public struct WingProgress: Equatable, Sendable {
   public enum Source: String, Equatable, Sendable { case tasks, workflow, none }
 
-  /// „3/5” (zadania) albo „2/4” (fazy); nil = bez liczby.
+  /// „3/5” (zadania albo agenci workflowu); nil = bez liczby.
   public var label: String?
   /// Wypełnienie 0…1; nil = pusta linia (bez listy zadań).
   public var fraction: Double?
@@ -394,12 +394,10 @@ public struct MacSignCell: Equatable, Sendable {
   }
 }
 
-/// Komórka prawego skrzydła: znak Maca, głowa osoby, której pytanie czeka, albo sowa powierzchni People.
+/// Komórka prawego skrzydła: znak Maca albo głowa osoby, której pytanie czeka.
 public enum MacWingCell: Equatable, Sendable {
   case mac(MacSignCell)
   case person(MultiplayerBandAsk)
-  /// Sowa (Multiplayer włączony i co najmniej jedna aktywna para z osobą): klik otwiera powierzchnię People.
-  case owl(MacWingOwl)
 
   /// Komórka ze stanem (zostaje pierwsza, gdy miejsca brakuje): znak stanu, otwarta powierzchnia albo pytanie osoby.
   var keep: (rank: Int, since: Double)? {
@@ -410,9 +408,6 @@ public enum MacWingCell: Equatable, Sendable {
     case .person:
       // Pytanie osoby czeka na Ciebie jak `?`; czasu doręczenia znak nie niesie, więc przy remisie zostaje pierwsze.
       return (MacMarkRank.ask.rawValue, -.infinity)
-    case .owl:
-      // Sowa nie ustępuje miejsca: jedyne wejście do People.
-      return (Int.max, -.infinity)
     }
   }
 }

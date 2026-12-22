@@ -462,6 +462,10 @@ export function finalizeDockAgents(agents: DockAgent[], now: number = Date.now()
   const sorted = agents.slice().sort((x, y) => (x.ageMs ?? 1e15) - (y.ageMs ?? 1e15));
   for (const a of sorted) {
     a.workflows = a.workflows.filter((r) => !seen.has(r.id) && !!seen.add(r.id));
+    if (a.subagents) {
+      a.subagents = a.subagents.filter((r) => !seen.has(r.id) && !!seen.add(r.id));
+      if (!a.subagents.length) delete a.subagents;
+    }
     if (a.group === "working" || a.group === "needs") continue;
     const live = a.workflows.find((r) => r.state === "running");
     const ending = live ? null : a.workflows.find((r) => typeof r.endedAt === "number" && r.endedAt <= now

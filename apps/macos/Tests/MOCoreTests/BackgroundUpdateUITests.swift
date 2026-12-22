@@ -28,13 +28,12 @@ private let avail = GitUpdateCheck(state: .available, installed: "aaaaaaa", targ
     #expect(p.lead == "12 changes, built and checked. Restarting takes a few seconds.")
     #expect(p.agents.hasPrefix("3 agents are working and 1 is waiting for you"))
     #expect(p.confirm == "Restart now" && p.cancel == "Later")
-    #expect(p.notificationBody.contains("keep running in their terminals"))
+    #expect(p.agents.contains("keep running in their terminals"))
   }
 
   @Test func pytanieBezAgentow() {
     let p = RestartPrompt.update(changes: 1, impact: .make(working: 0, waitingAgents: 0, busy: nil))
     #expect(p.agents == RestartPrompt.noAgents)
-    #expect(p.notificationBody == p.lead, "bez zdania o agentach w powiadomieniu")
     let z = RestartImpact.make(working: 0, waitingAgents: 0, busy: BusySnapshot(tasksRunning: 2, pending: 3, reachable: true))
     #expect(z == RestartImpact(working: 0, waiting: 3, tasks: 2))
   }
@@ -65,12 +64,12 @@ private let avail = GitUpdateCheck(state: .available, installed: "aaaaaaa", targ
     let r = StatusMenuLayout.entries(StatusMenuInput(update: .ready(changes: 12), version: "Version 2026-11-17 · c4f81d6"))
     #expect(r[1] == .restartToUpdate(changes: 12) && r[2] == .hint("Version 2026-11-17 · c4f81d6"))
     #expect(r[1].isAction && !r[1].dot && r[1].symbol == "arrow.clockwise.circle")
-    #expect(!StatusMenuLayout.flat(r).contains(.checkUpdates), "gotowa wersja — bez Check for Updates")
+    #expect(!r.contains(.checkUpdates), "gotowa wersja — bez Check for Updates")
     #expect(StatusMenuLayout.restartToUpdateTitle(12) == "Restart to update · 12 changes")
     let p = StatusMenuLayout.entries(StatusMenuInput(update: .preparing(changes: 12)))
     #expect(p[1] == .preparingUpdate(changes: 12) && !p[1].isAction && p[1].symbol == nil)
     #expect(StatusMenuLayout.preparingTitle(12) == "Preparing update… · 12 changes")
-    #expect(StatusMenuLayout.flat(p).contains(.checkUpdates), "w trakcie budowy sprawdzanie zostaje")
+    #expect(p.contains(.checkUpdates), "w trakcie budowy sprawdzanie zostaje")
     let f = StatusMenuLayout.entries(StatusMenuInput(update: .prepareFailed))
     #expect(f[1] == .prepareFailed && f[1].isAction && f[1].symbol == "exclamationmark.circle")
     #expect(StatusMenuLayout.prepareFailedTitle == "Couldn't prepare the update · Details")
@@ -126,11 +125,12 @@ private let avail = GitUpdateCheck(state: .available, installed: "aaaaaaa", targ
 
   @Test func okablowanie() throws {
     let g = try kod("Sources/moduleONE/Updates/GitUpdater.swift")
-    // samoczynne pytanie: powiadomienie albo okno bez aktywowania (orderFrontRegardless), nigdy NSApp.activate
-    let auto = try #require(g.range(of: "func askRestartIfDue()").flatMap { r in
-      g.range(of: "\n  }\n", range: r.upperBound..<g.endIndex).map { String(g[r.lowerBound..<$0.lowerBound]) } })
-    #expect(!auto.contains("activate") && !auto.contains("showWindow()") && auto.contains("showWindowQuietly()"))
-    #expect(g.contains("RestartPromptPolicy.shouldAsk(readyTarget: t, later: loadLater(), launchedAt: launchedAt"))
+    // Pytanie o restart ma trzy wejścia i każde to klik: menu paska, wiersz przy wcięciu, About.
+    #expect(!g.contains("UNUserNotificationCenter") && !g.contains("stageFrontRegardless"))
+    let calls = try ["Updates/GitUpdater.swift", "Widget/WidgetController.swift"].map {
+      try kod("Sources/moduleONE/" + $0).components(separatedBy: "showRestartPrompt()").count - 1
+    }
+    #expect(calls == [2, 1], "definicja i menuAction, wiersz przy wcięciu")
     #expect(g.contains("case .restartNow:") && g.contains("restartToUpdate(busyAsked: true)"))
     let w = try kod("Sources/moduleONE/Widget/WidgetController.swift")
     #expect(w.components(separatedBy: "func offerUpdateLine").count == 2)

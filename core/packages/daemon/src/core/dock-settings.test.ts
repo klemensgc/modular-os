@@ -102,7 +102,7 @@ test("pets listing keeps only valid pets and never throws", () => {
   try {
     const pets = scanPets(home);
     assert.deepEqual(pets.map((p) => p.id), ["glauka"]);
-    assert.deepEqual(listPets(0, home), [{ id: "glauka", displayName: "Glauka", description: "Synthetic owl", version: 2, sheet: "/assets/pet/glauka/sheet" }]);
+    assert.deepEqual(listPets(0, home), [{ id: "glauka", displayName: "The owl", description: "Synthetic owl", version: 2, sheet: "/assets/pet/glauka/sheet" }]);
     assert.deepEqual(scanPets(join(home, "does-not-exist")), []);
     assert.equal(petSheet("glauka", 0, home)?.contentType, "image/webp");
     for (const id of ["escape", "linked", "broken-json", "../glauka", "GLAUKA", ""]) assert.equal(petSheet(id, 0, home), null, id);

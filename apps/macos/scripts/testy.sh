@@ -184,22 +184,15 @@ ZLE=$(straznik_k032 "${PLIKI_SWIFT[@]}")
 $ZLE"
 ok "log(…) bez textContent, kCGWindowName, axTitle i interpolacji title ($(printf '%s\n' "${PLIKI_SWIFT[@]}" | grep -c .) plików; wzorce: 6 złych wykrytych, 5 dobrych przepuszczonych)"
 
-krok "Bundel: instalator „Set Up This Mac” w Contents/Resources/enabler (WP-ENABLER K-1)"
-# Funkcje z lib-app.sh (skladaj_enabler, sprawdz_uklad_enablera, sprawdz_zrodlo_enablera, sprawdz_wtyczke) na atrapach
-# w katalogu tymczasowym: zielony układ, odmowy przy braku silnika, przy testach vaulta w bundlu, przy obcym pliku
-# wtyczki i przy wersji wtyczki innej niż ostatnie wydanie. Bez budowy aplikacji, bez sieci, bez pęku kluczy.
+krok "Bundel: wtyczka Obsidiana w Contents/Resources/enabler/plugin (K-1)"
+# Funkcje z lib-app.sh (skladaj_enabler, sprawdz_uklad_enablera, sprawdz_wtyczke) na atrapach w katalogu tymczasowym:
+# zielony układ, odmowy przy obcym pliku, braku pliku i wersji innej niż ostatnie wydanie. Bez budowy, sieci i pęku kluczy.
 (
   set -euo pipefail
   # shellcheck source=lib-app.sh
   source "$EKRANIK_ROOT/scripts/lib-app.sh"
-  T="$OUT/enabler-k1"; rm -rf "$T"; mkdir -p "$T"
-  E="$T/enabler"; P="$T/plugin"; C="$T/App.app/Contents"; N=0; Z=0
-  mkdir -p "$E/bin" "$E/vault/starter/.claude" "$E/vault/lib" "$E/vault/skan/__pycache__" "$E/vault/test/fixtury" "$P" "$C/Resources"
-  printf '#!/bin/bash\necho atrapa\n' > "$E/bin/modularos-setup"; chmod 644 "$E/bin/modularos-setup"
-  for s in $ENABLER_SKRYPTY_VAULTA; do printf '#!/bin/bash\n' > "$E/vault/$s"; done
-  printf '{}\n' > "$E/vault/starter/.claude/settings.json"; printf 'x\n' > "$E/vault/lib/wspolne.sh"
-  printf 'x\n' > "$E/vault/skan/whatsapp_extract.py"; printf 'x\n' > "$E/vault/skan/__pycache__/w.cpython-39.pyc"
-  printf 'x\n' > "$E/vault/test/test-vault.sh"; printf 'x\n' > "$E/vault/.DS_Store"
+  T="$OUT/enabler-k1"; rm -rf "$T"; P="$T/plugin"; C="$T/App.app/Contents"; N=0; Z=0
+  mkdir -p "$P" "$C/Resources"
   for f in main.js styles.css mcp-server.js; do printf 'x\n' > "$P/$f"; done
   printf '{"id":"modular-context","version":"2.4.1"}\n' > "$P/manifest.json"
   printf '{"2.0.0":"0.15.0","2.10.0":"0.15.0","2.4.1":"0.15.0"}\n' > "$P/versions.json"
@@ -211,39 +204,24 @@ krok "Bundel: instalator „Set Up This Mac” w Contents/Resources/enabler (WP-
   nie sprawdz_wtyczke "$P"; zdanie "versions.json is 2.10.0"
   printf '{"2.0.0":"0.15.0","2.4.1":"0.15.0"}\n' > "$P/versions.json"
   jest sprawdz_wtyczke "$P"
-  jest sprawdz_zrodlo_enablera "$E"
-  jest skladaj_enabler "$C/Resources" "$E" "$P"
+  jest skladaj_enabler "$C/Resources" "$P"
   jest sprawdz_uklad_enablera "$C"
-  N=$((N + 1)); [ -x "$C/Resources/enabler/bin/modularos-setup" ] || { Z=$((Z + 1)); echo "  FAIL silnik bez prawa wykonania" >&2; }
-  N=$((N + 1)); [ ! -e "$C/Resources/enabler/vault/test" ] && [ ! -e "$C/Resources/enabler/vault/.DS_Store" ] \
-    && [ ! -e "$C/Resources/enabler/vault/skan/__pycache__" ] && [ -f "$C/Resources/enabler/vault/starter/.claude/settings.json" ] \
-    || { Z=$((Z + 1)); echo "  FAIL vault/ w bundlu: test/, .DS_Store albo __pycache__ zostały, albo zgubiony plik ukryty startera" >&2; }
-  mkdir -p "$C/Resources/enabler/vault/test"; printf 'x\n' > "$C/Resources/enabler/vault/test/t.sh"
-  nie sprawdz_uklad_enablera "$C"; zdanie "vault script tests do not ship in the bundle"
-  rm -rf "$C/Resources/enabler/vault/test"
+  # Dawny instalator i skrypty vaulta nie wracają do paczki.
+  mkdir -p "$C/Resources/enabler/bin"
+  nie sprawdz_uklad_enablera "$C"; zdanie "enabler/bin"
+  rmdir "$C/Resources/enabler/bin"
   printf '{}\n' > "$C/Resources/enabler/plugin/data.json"
-  nie sprawdz_uklad_enablera "$C"; zdanie "outside the installer layout"
+  nie sprawdz_uklad_enablera "$C"; zdanie "may hold only the plugin"
   rm -f "$C/Resources/enabler/plugin/data.json" "$C/Resources/enabler/plugin/main.js"
   nie sprawdz_uklad_enablera "$C"; zdanie "enabler/plugin/main.js"
-  rm -f "$E/bin/modularos-setup"
-  nie sprawdz_zrodlo_enablera "$E"; zdanie "MO_ENABLER_DIR="
-  # make-app.sh kieruje stderr do własnego dziennika przez stdout, więc tu oba strumienie idą do $T/err.
-  N=$((N + 1))
-  if env MO_ENABLER_DIR="$E" "$EKRANIK_ROOT/scripts/make-app.sh" --podpis adhoc --wyjscie "$T/ma" --core "$T/brak-core" >"$T/err" 2>&1; then
-    Z=$((Z + 1)); echo "  FAIL make-app.sh bez silnika przeszedł" >&2
-  fi
-  zdanie "missing installer engine"
-  N=$((N + 1)); [ ! -e "$T/ma/moduleONE.app" ] || { Z=$((Z + 1)); echo "  FAIL make-app.sh bez silnika złożył aplikację" >&2; }
   rm -rf "$T"
   [ "$Z" = 0 ] || { echo "  $Z z $N sprawdzeń K-1 nie przeszło" >&2; exit 1; }
   echo "  $N sprawdzeń K-1"
-) || koniec "instalator w bundlu (K-1)"
-ok "skladaj_enabler + sprawdz_uklad_enablera: bin/ 755, vault/ bez test/, plugin/ = 4 pliki; odmowy bez silnika i przy złej wersji wtyczki"
-
+) || koniec "wtyczka w bundlu (K-1)"
 krok "Bundel: lista dozwolonych wpisów obejmuje wszystko, co make-app.sh kopiuje do Contents/Resources"
-# Regresja: make-app.sh kopiował Resources/Advisors, a `sprawdz_uklad` nie miał wpisu — prawdziwa budowa
+# Regresja: make-app.sh kopiował katalog zasobów, a `sprawdz_uklad` nie miał wpisu — prawdziwa budowa
 # padała dopiero w kroku 7. Tu bez budowy: (1) każdy cel "$R/<nazwa>" z make-app.sh ma wpis Resources/<nazwa> w
-# `sprawdz_uklad`; (2) prawdziwe Resources/Advisors przechodzi `sprawdz_uklad_doradcow`, obcy plik i podkatalog nie.
+# `sprawdz_uklad`; (2) prawdziwe Resources/Pets przechodzi `sprawdz_uklad_postaci`, obcy plik nie.
 (
   set -euo pipefail
   # shellcheck source=lib-app.sh
@@ -256,15 +234,7 @@ krok "Bundel: lista dozwolonych wpisów obejmuje wszystko, co make-app.sh kopiuj
     printf '%s' "$LISTA" | grep -qF -- "$wz" || BRAK="$BRAK $cel"
   done < <(grep -o '"\$R/[A-Za-z_.$]*' "$M" | sed 's#^"\$R/##' | LC_ALL=C sort -u)
   [ -z "$BRAK" ] || { echo "  FAIL make-app.sh kopiuje do Resources bez wpisu w sprawdz_uklad:$BRAK" >&2; exit 1; }
-  T="$OUT/advisors-uklad"; rm -rf "$T"; C="$T/App.app/Contents"; mkdir -p "$C/Resources"
-  [ -d "$EKRANIK_ROOT/Resources/Advisors" ] && /usr/bin/ditto "$EKRANIK_ROOT/Resources/Advisors" "$C/Resources/Advisors"
-  sprawdz_uklad_doradcow "$C" 2>"$T/err" || { cat "$T/err" >&2; echo "  FAIL prawdziwe Resources/Advisors odrzucone" >&2; exit 1; }
-  mkdir -p "$C/Resources/Advisors/x1"; printf 'x' > "$C/Resources/Advisors/x1/notes.txt"
-  if sprawdz_uklad_doradcow "$C" 2>/dev/null; then echo "  FAIL obcy plik w Advisors przeszedł" >&2; exit 1; fi
-  rm -rf "$C/Resources/Advisors/x1"; mkdir -p "$C/Resources/Advisors/x2/sub"
-  if sprawdz_uklad_doradcow "$C" 2>/dev/null; then echo "  FAIL podkatalog w Advisors przeszedł" >&2; exit 1; fi
-  rm -rf "$C/Resources/Advisors/x2"; mkdir -p "$C/Resources/Advisors/Zla Nazwa"
-  if sprawdz_uklad_doradcow "$C" 2>/dev/null; then echo "  FAIL zła nazwa wyglądu przeszła" >&2; exit 1; fi
+  T="$OUT/zasoby-uklad"; rm -rf "$T"; C="$T/App.app/Contents"; mkdir -p "$C/Resources"
   # Wbudowane postacie: prawdziwe Resources/Pets przechodzi (Glauka musi być), obcy plik nie.
   [ -f "$EKRANIK_ROOT/Resources/Pets/glauka/pet.json" ] || { echo "  FAIL brak Resources/Pets/glauka/pet.json" >&2; exit 1; }
   /usr/bin/ditto "$EKRANIK_ROOT/Resources/Pets" "$C/Resources/Pets"
@@ -272,34 +242,9 @@ krok "Bundel: lista dozwolonych wpisów obejmuje wszystko, co make-app.sh kopiuj
   printf 'x' > "$C/Resources/Pets/glauka/notes.txt"
   if sprawdz_uklad_postaci "$C" 2>/dev/null; then echo "  FAIL obcy plik w Pets przeszedł" >&2; exit 1; fi
   rm -f "$C/Resources/Pets/glauka/notes.txt"
-  # Skill modularos-notes (Learn w Terminalu): prawdziwe Resources/Skills przechodzi, obcy plik (np. paths.json) i brak
-  # wykonywalności pomocnika nie.
-  [ -f "$EKRANIK_ROOT/Resources/Skills/modularos-notes/SKILL.md" ] || { echo "  FAIL brak Resources/Skills/modularos-notes/SKILL.md" >&2; exit 1; }
-  /usr/bin/ditto "$EKRANIK_ROOT/Resources/Skills" "$C/Resources/Skills"
-  sprawdz_uklad_skilli "$C" 2>"$T/err" || { cat "$T/err" >&2; echo "  FAIL prawdziwe Resources/Skills odrzucone" >&2; exit 1; }
-  printf '{}' > "$C/Resources/Skills/modularos-notes/paths.json"
-  if sprawdz_uklad_skilli "$C" 2>/dev/null; then echo "  FAIL paths.json w paczce przeszedł" >&2; exit 1; fi
-  rm -f "$C/Resources/Skills/modularos-notes/paths.json"; chmod 644 "$C/Resources/Skills/modularos-notes/scripts/notes"
-  if sprawdz_uklad_skilli "$C" 2>/dev/null; then echo "  FAIL niewykonywalny pomocnik przeszedł" >&2; exit 1; fi
-  chmod 755 "$C/Resources/Skills/modularos-notes/scripts/notes"
-  # Skill przewodnika (modularos-guide): jeden plik SKILL.md w paczce; dawny knowledge.md, obcy plik (np. settings.json)
-  # i brak SKILL.md nie przechodzą.
-  [ -f "$C/Resources/Skills/modularos-guide/SKILL.md" ] && [ ! -e "$C/Resources/Skills/modularos-guide/knowledge.md" ] \
-    || { echo "  FAIL Resources/Skills/modularos-guide to nie sam SKILL.md" >&2; exit 1; }
-  sprawdz_uklad_skilli "$C" 2>"$T/err" || { cat "$T/err" >&2; echo "  FAIL dwa prawdziwe skille odrzucone" >&2; exit 1; }
-  printf '{}' > "$C/Resources/Skills/modularos-guide/settings.json"
-  if sprawdz_uklad_skilli "$C" 2>/dev/null; then echo "  FAIL obcy plik w modularos-guide przeszedł" >&2; exit 1; fi
-  mv "$C/Resources/Skills/modularos-guide/settings.json" "$T/obcy-settings.json"
-  printf '# k\n' > "$C/Resources/Skills/modularos-guide/knowledge.md"
-  if sprawdz_uklad_skilli "$C" 2>/dev/null; then echo "  FAIL dawny knowledge.md w modularos-guide przeszedł" >&2; exit 1; fi
-  mv "$C/Resources/Skills/modularos-guide/knowledge.md" "$T/knowledge.md"
-  mv "$C/Resources/Skills/modularos-guide/SKILL.md" "$T/guide-SKILL.md"
-  if sprawdz_uklad_skilli "$C" 2>/dev/null; then echo "  FAIL skill przewodnika bez SKILL.md przeszedł" >&2; exit 1; fi
-  mv "$T/guide-SKILL.md" "$C/Resources/Skills/modularos-guide/SKILL.md"
-  sprawdz_uklad_skilli "$C" 2>"$T/err" || { cat "$T/err" >&2; echo "  FAIL przywrócony układ skilli odrzucony" >&2; exit 1; }
   rm -rf "$T"
 ) || koniec "lista dozwolonych wpisów Contents/Resources"
-ok "każdy cel kopiowania make-app.sh do Resources ma wpis w sprawdz_uklad; Advisors/<ref>/{card.png,look.json,sheet.webp} i Skills/{modularos-notes,modularos-guide} przechodzą, obce wpisy nie"
+ok "każdy cel kopiowania make-app.sh do Resources ma wpis w sprawdz_uklad; Pets/ przechodzi, obcy plik nie"
 
 krok "Bundel: Info.plist, entitlements i nazwa wyświetlana modularOS w Finderze (scripts/test-plist.sh, K0-87)"
 # Szablon i kopia po ustaw_pola_plist; pakiet złożony w katalogu tymczasowym pod identyfikatorem testowym ma w systemie
@@ -310,22 +255,6 @@ grep -q 'nazwa w systemie' <<<"$TP" && ! grep -q 'bez pomiaru (droga budowy)' <<
   || { printf '%s\n' "$TP" >&2; koniec "scripts/test-plist.sh z MO_TEST_NAZWA_SYSTEMOWA=1 nie zmierzył nazwy w systemie"; }
 ok "scripts/test-plist.sh: $(tail -1 <<<"$TP" | sed 's/^ *OK *//')"
 bash "$EKRANIK_ROOT/scripts/test-plist-nazwa.sh" || koniec "scripts/test-plist-nazwa.sh"
-
-krok "Struktura: okno „Set Up This Mac” bez własnego hasła, powłoki i sieci (WP-ENABLER etap 2, A-6)"
-# W plikach Setup* (Sources/**/Setup*): żadnego pola hasła (SecureField, NSSecureTextField), SUDO_ASKPASS, osascript
-# i NSAppleScript, powłoki (/bin/sh, /bin/bash, /bin/zsh, -c), trybu pomijania pozwoleń Claude Code, URLSession ani
-# adresu http(s) poza jednym odnośnikiem do ustawień konektorów konta Claude (otwiera go przeglądarka, nie aplikacja).
-SETUP_PLIKI=()
-while IFS= read -r p; do SETUP_PLIKI+=("$p"); done < <(find "$ZRODLA" -path '*Setup*' -name '*.swift' | LC_ALL=C sort)
-[ ${#SETUP_PLIKI[@]} -ge 15 ] || koniec "za mało plików Setup* (${#SETUP_PLIKI[@]})"
-ZLE=$(grep -nE 'SecureField|NSSecureTextField|SUDO_ASKPASS|osascript|NSAppleScript|"/bin/(ba|z)?sh"|bypassPermissions|dangerously|URLSession|with administrator privileges' \
-  "${SETUP_PLIKI[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)
-[ -z "$ZLE" ] || koniec "Zakazana konstrukcja w kodzie Setup:
-$ZLE"
-ADRESY=$(grep -nhoE 'https?://[A-Za-z0-9./_-]+' "${SETUP_PLIKI[@]}" | sed 's/^[0-9]*://' | LC_ALL=C sort -u || true)
-[ "$ADRESY" = "https://claude.ai/settings/connectors" ] || koniec "Adresy sieciowe w kodzie Setup spoza listy:
-$ADRESY"
-ok "${#SETUP_PLIKI[@]} plików Setup*: bez pola hasła, SUDO_ASKPASS, osascript, powłoki, trybu pomijania pozwoleń i sieci (poza odnośnikiem do konektorów Claude)"
 
 krok "Struktura: przycisk „Install” w oknie Secrets wskazuje plik, który make-app.sh kopiuje do pakietu (sejf, szlif 2)"
 SCIEZKA_MO=$(grep -oE 'launcherInBundle = "[^"]+"' "$ZRODLA/moduleONE/Vault/VaultSettingsView.swift" | sed 's/.*= "//; s/"$//')

@@ -1,7 +1,7 @@
 // Koniec ważnego workflowu (R3 S3, kontrakt R3 §3.4, §9.2): księgę końców liczy demon (`workflowEnds`,
 // najnowszy pierwszy; „ważny” = przebieg ≥ 60 s sesji z `mine`; „obejrzane” liczy WYŁĄCZNIE demon z sześciu dróg).
 // Kierunek A (WP-MINIMAL-A §4.7, §6.2): nowy nieobejrzany wpis → linia samoczynna na 4 s („Wave 12 · Finished 14:33 ·
-// 4/4 phases · 11/11 agents”, porażka czerwona), bez OK i bez Open; w pasie zostaje znak końca (WIDGET-R4: zielony
+// 11/11 agents”, porażka czerwona), bez OK i bez Open; w pasie zostaje znak końca (WIDGET-R4: zielony
 // ptaszek „✓ 3/3”, porażka czerwony krzyżyk „✕ 2/3”) do wejścia w terminal. Upływ linii niczego nie wysyła; ukończony i nieobejrzany po 10 min potwierdza się sam
 // (`via: "ok"`), porażka nigdy.
 import CoreGraphics
@@ -57,14 +57,18 @@ public struct WidgetWorkflowEnd: Equatable, Sendable {
     return agentsTotal > 0 ? min(1, max(0, Double(agentsDone) / Double(agentsTotal))) : 0
   }
 
-  /// Liczba przy znaku końca w pasie (WIDGET-R4: gotowy workflow = zielony ptaszek z „x/x”):
-  /// domknięte fazy z wszystkich („3/3”; porażka: „2/3” — tyle faz się domknęło), bez faz agenci,
-  /// bez obu nic (sam glif).
+  /// Liczba przy znaku końca w pasie (WIDGET-R4: gotowy workflow = zielony ptaszek z „x/x”): skończeni z uruchomionych
+  /// agentów, jak przy biegnącym i w Claude Code; bez agentów domknięte fazy, bez obu nic (sam glif).
   public var bandLabel: String? {
-    if phasesTotal > 0 { return "\(min(phasesDone, phasesTotal))/\(phasesTotal)" }
     if agentsTotal > 0 { return "\(min(agentsDone, agentsTotal))/\(agentsTotal)" }
+    if phasesTotal > 0 { return "\(min(phasesDone, phasesTotal))/\(phasesTotal)" }
     return nil
   }
+
+  /// Słowo do `bandLabel`.
+  public var bandUnit: String { agentsTotal > 0 || phasesTotal == 0 ? "agents" : "phases" }
+  /// „11/11 agents”; nil = bez liczby.
+  public var countText: String? { bandLabel.map { "\($0) \(bandUnit)" } }
 }
 
 extension AgentsSnapshot {
@@ -111,20 +115,26 @@ public enum WidgetWorkflowEnds {
     return (h < 10 ? "0\(h)" : "\(h)") + ":" + (m < 10 ? "0\(m)" : "\(m)")
   }
 
-  /// Zdanie linii: „Finished 14:33 · 4/4 phases · 11/11 agents” / „Failed 14:33 · 2/4 phases · 6/9 agents”.
+  /// Zdanie linii: „Finished 14:33 · 11/11 agents” / „Failed 14:33 · 6/9 agents” (ta sama liczba co znak w pasie).
   public static func sentence(_ e: WidgetWorkflowEnd, timeZone: TimeZone = .current) -> String {
-    let at = clock(e.endedAt, timeZone: timeZone)
-    var parts: [String]
-    if e.failed {
-      parts = ["Failed \(at)"]
-      // WIDGET-R4: ta sama liczba co znak w pasie („✕ 2/3”) — domknięte fazy z wszystkich.
-      if e.phasesTotal > 0 { parts.append("\(min(e.phasesDone, e.phasesTotal))/\(e.phasesTotal) phases") }
-    } else {
-      parts = ["Finished \(at)"]
-      if e.phasesTotal > 0 { parts.append("\(e.phasesDone)/\(e.phasesTotal) phases") }
+    ([(e.failed ? "Failed " : "Finished ") + clock(e.endedAt, timeZone: timeZone)] + (e.countText.map { [$0] } ?? []))
+      .joined(separator: " · ")
+  }
+
+  /// Po tym końcu w tej samej rozmowie ruszył nowy przebieg i nadal biegnie: znak końca ustępuje mu od razu. Przebieg
+  /// wznowiony ma to samo `id` co jego poprzedni koniec, więc koniec biegnącego przebiegu zawsze jest nieaktualny.
+  static func superseded(at endedAt: Double, id: String, row a: WidgetAgent?) -> Bool {
+    guard let a else { return false }
+    return a.workflowRuns.contains { $0.isRunning && ($0.id == id || (endedAt > 0 && ($0.startedAt ?? 0) >= endedAt)) }
+  }
+
+  /// Końce, które wolno jeszcze pokazać w pasie i w liście (księga demona bez wypartych). Rozmowa po `sessionId`:
+  /// po przeładowaniu hosta ma inne `rowId` niż w chwili końca.
+  public static func current(_ m: WidgetModel) -> [WidgetWorkflowEnd] {
+    (m.workflowEnds ?? []).filter { e in
+      let row = e.sessionId.isEmpty ? nil : m.rows.values.first { $0.sessionId == e.sessionId }
+      return !superseded(at: e.endedAt, id: e.id, row: row ?? m.rows[e.rowId])
     }
-    if e.agentsTotal > 0 { parts.append("\(e.agentsDone)/\(e.agentsTotal) agents") }
-    return parts.joined(separator: " · ")
   }
 
   /// Koniec przerywa (linia samoczynna), chyba że alarm „done” tego wiersza jest cichy (tura < progu demona).

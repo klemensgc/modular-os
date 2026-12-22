@@ -95,8 +95,6 @@ struct StronyUstawieniaTests {
     #expect(WidgetR3Context().sides == .dotsFollowing && WidgetViewState.empty.sides == .dotsFollowing)
     #expect(WidgetSettings.defaults.sides == .dotsFollowing && CustomizePaneState().sides == .dotsFollowing)
     #expect(WidgetSettings.defaults.sidesChoice == nil)
-    // Settings › Customize › Layout: domyślny segment pierwszy.
-    #expect(CustomizePane.layoutOptions.first?.id == "dots-following")
     #expect(WidgetSides.followingDots.followSide == .left && WidgetSides.followingDots.dotsSide == .right)
   }
 
@@ -159,7 +157,7 @@ struct StronyLustroTests {
     let a = band(m, ["p:1"], .dotsFollowing)
     #expect(a.sides == .dotsFollowing && a.leftKind == .focus)
     guard case let .followRows(l, mirrored) = a.right.first else { Issue.record("wiersz przy kamerze"); return }
-    #expect(mirrored && l.first?.label == "1/3")
+    #expect(mirrored && l.first?.label == "0/6")
     #expect(!a.left.isEmpty && !a.left.contains { if case .followRows = $0 { return true }; return false })
     expectMirror(a, band(m, ["p:1"], .followingDots), "workflow w toku")
     // pas identyczny w spoczynku i po rozwinięciu w obu układach.
@@ -198,14 +196,14 @@ struct StronyLustroTests {
     expectMirror(a, band(m, ["p:1"], .followingDots), "stos")
   }
 
-  /// Znak końca „✓ 3/3” (jeden przebieg) stoi przy kamerze po prawej; śledzony jako mała kropka na zewnątrz.
+  /// Znak końca z liczbą agentów (jeden przebieg) stoi przy kamerze po prawej; śledzony jako mała kropka na zewnątrz.
   @Test func koniecWorkflowuZPrawej() {
     let done = run("wf_r", "review", running: false, phase: 3, at: now - 5_000)
     let m = model([agent("p:1", "Deck", [done])], ends: [end(done, row: "p:1")])
     let a = band(m, ["p:1"], .dotsFollowing)
     #expect(a.leftKind == .workflowEnd)
     guard case let .endMark(id, hue, label, seen) = a.right.first else { Issue.record("znak przy kamerze"); return }
-    #expect(id == "wf_r" && hue == .green && label == "3/3" && !seen)
+    #expect(id == "wf_r" && hue == .green && label == "6/6" && !seen)
     if case .loser = a.right.last {} else { Issue.record("przegrany na zewnątrz (prawy koniec)") }
     expectMirror(a, band(m, ["p:1"], .followingDots), "koniec")
   }
@@ -219,27 +217,6 @@ struct StronyLustroTests {
     #expect(a.tabHover?.side == .right && a.tabHover?.x == 640 && a.tabHover?.tabId == "wing")
     #expect(band(m, ["p:1"], .followingDots, interaction: i).tabHover?.side == .left)
     #expect(band(m, ["p:1"], .dotsFollowing, reason: .hover, interaction: i).tabHover == nil)
-  }
-
-  /// Ścieżka przewodnika (demon bez `follow`): linie skupienia po prawej, kropki tabów po lewej, nazwa pod kropką
-  /// po lewej; lustro dawnego układu.
-  @Test func r3PrzewodnikLustro() {
-    let f = GuideDemo.frame(scene: .focus, elapsedMs: 2_200)
-    let m = WidgetModel(snapshot: f.snapshot).applying(pins: f.interaction.pinOverrides, snapshot: f.snapshot)
-    func st(_ sides: WidgetSides, hover: String? = nil) -> WidgetViewState {
-      var r3 = WidgetR3Context(focus: f.focus ?? m.focusMode, petActive: f.petActive)
-      r3.sides = sides
-      var i = f.interaction
-      i.tabHover = hover
-      return WidgetViewState.make(model: m, reason: nil, flow: AlarmFlow(), link: .up, interaction: i, r3: r3)
-    }
-    let a = st(.dotsFollowing), b = st(.followingDots)
-    #expect(a.right.contains { if case .focusLines = $0 { return true }; return false })
-    #expect(a.left.contains { if case .tab = $0 { return true }; if case .gap = $0 { return true }; return false })
-    expectMirror(a, b, "przewodnik")
-    let h = st(.dotsFollowing, hover: "t2")
-    #expect(h.tabHover?.side == .left && h.tabHover?.tabId == "t2")
-    #expect(st(.followingDots, hover: "t2").tabHover?.side == .right)
   }
 
   /// Starszy demon bez `mine` nie zna stron: dawny pas bez zmian, `sides` mówi kontrolerowi o kropkach po prawej.

@@ -51,7 +51,7 @@ private func end(_ id: String, seen: Bool) -> WidgetWorkflowEnd {
     let f = try #require(s.follow)
     #expect(f.max == 5)
     #expect(f.items.map(\.name) == ["Deck", "Backlog", "Writing", "Invoices"])        // kolejność `at`
-    #expect(f.items[0].kind == .agent && f.items[0].id == "p:0:1" && f.items[0].progress?.label == "2/4")
+    #expect(f.items[0].kind == .agent && f.items[0].id == "p:0:1" && f.items[0].progress?.label == "5/11")
     #expect(f.items[1].kind == .group && f.items[1].id == "tab:t_aaaaaaa1" && f.items[1].state == .needs)
     #expect(f.items[3].progress == WidgetFollowProgress(kind: .tasks, label: "3/5", fraction: 0.6))
     #expect(f.contains("p:0:1") && f.contains("agent:5f0c1a2b-0000-4000-8000-000000000001") && !f.contains("p:0:4"))
@@ -433,7 +433,6 @@ private func end(_ id: String, seen: Bool) -> WidgetWorkflowEnd {
     #expect(CustomizePane.dotsOptions(pluginConnected: false).map(\.enabled) == [true, false, true, true])
     #expect(CustomizePane.dotsOptions(pluginConnected: true).map(\.label) == ["Auto", "Obsidian tabs", "Projects", "Agents"])
     #expect(CustomizePane.now(.obsidianTabs) == "Now: Obsidian tabs")
-    #expect(CustomizePane.layoutOptions.map(\.label) == ["Dots · Following", "Following · Dots"])   // domyślny pierwszy
     #expect(WidgetFollowCopy.count(3) == "3 pinned.")
     #expect(CustomizePane.folders(1) == "1 folder" && CustomizePane.folders(2) == "2 folders")
     let d = CustomizeProjectDraft(name: " Telemetry ", folders: ["/HOME/a", "/HOME/b"])

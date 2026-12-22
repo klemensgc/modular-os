@@ -31,10 +31,6 @@ export const TAP_EVENTS: Readonly<Record<string, { event: string; properties: Re
 /** Liczniki z linii dziennika. Wartość pola sprawdzana wobec stałego zbioru; nic z linii nie jest kopiowane. */
 export const TAP_COUNTERS: Readonly<Record<string, (f: TapFields) => UsageCounter | null>> = {
   "spawn.start": (f) => (f.provider === "codex" ? "sessions_codex" : f.provider === "claude" ? "sessions_claude" : null),
-  // WP-SUPERAGENT-CC §16.3: od 2.10.0 licznik liczy wiadomości do Superagenta (sowa, Look, doradca, telefon, „+”), nie
-  // wysłane szkice Glauki (`glauka.send` zniknęło razem z kolejką szkiców). People i kliknięcia bez tekstu się nie liczą.
-  "superagent.session.post": (f) => (typeof f.from === "string" && ["owl", "look", "advisor", "phone", "plus"].includes(f.from)
-    && typeof f.result === "string" && ["sent", "started", "resumed"].includes(f.result) ? "glauka_messages" : null),
 };
 
 export function isErrorLine(name: string): boolean {

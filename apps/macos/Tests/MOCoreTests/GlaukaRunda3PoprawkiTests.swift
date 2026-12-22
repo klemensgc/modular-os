@@ -133,17 +133,4 @@ import Testing
     let view = try Self.source("Sources/moduleONE/Widget/GlaukaPetView.swift")
     #expect(!view.contains(".onKeyPress(keys: [.upArrow, .downArrow]"))
   }
-
-  /// K6: siatka 6 kolumn, sekcje, podpisy przełącznika.
-  @Test func galleryGrid() throws {
-    #expect(GalleryGrid.columns == 6)
-    #expect(GalleryGrid.figure.width == 96 && GalleryGrid.figure.height == 104)
-    #expect(GalleryGrid.toggleLabel(.host) == "always on")
-    let s = GalleryGrid.sections(GalleryModel())
-    #expect(s.first?.title == "HOST" && s.first?.ids == [Advisor.hostId])
-    #expect(s.contains { $0.title.hasPrefix("ADVISORS · ") && $0.title.hasSuffix(" IN THE MENU") })
-    let view = try Self.source("Sources/moduleONE/Glauka/GalleryAgentsView.swift")
-    #expect(view.contains("LazyVGrid(columns: cols"))
-    #expect(view.contains("‹ All agents"))
-  }
 }

@@ -242,7 +242,6 @@ private let main40 = "1f2e3d4c5b6a8a1b2c3d4e5f60718293a4b5c6d7"
     #expect(GitUpdateCopy.remaining(elapsed: 400, firstBuild: false, stage: .building).hasPrefix("A minute or two left"))
     #expect(GitUpdateCopy.remaining(elapsed: 70, firstBuild: false, stage: .swapping) == "Almost done (1 minute so far).")
     #expect(GitUpdateCopy.exitedEarly(code: 127).contains("exit code 127"))
-    #expect(GitUpdateCopy.sentence(errorClass: "narzedzia").contains(HubCopy.menuItem + " in the menu bar"))
   }
 
   // MARK: kanał aktualizacji

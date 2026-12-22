@@ -371,20 +371,3 @@ test("odpowiedź na pytanie odrzucona (409 changed) po wpisaniu nowego tekstu: p
   assert.match(page.say(), /Not sent\. This question changed\./);
 });
 
-test("pytanie do Glauki: błąd sieci przy niepustym polu zostawia pole nietknięte, a pytanie w rozmowie jako nieudane", async (t) => {
-  const { net, page } = await setup(t);
-  let release!: () => void;
-  net.hold = { kind: "glauka.ask", until: new Promise((r) => { release = r; }), drop: true };
-  page.type("what is blocking Docs?");
-  page.ctx.submitCompose({ id: "glauka", name: "Glauka", glauka: true }, page.input(), new N("button"), "prompt");
-  assert.equal(page.input().value, "", "pole czyste po wysłaniu");
-  page.type("and Deck?");
-  page.input().selectionStart = 3; page.input().selectionEnd = 3;
-  release();
-  const failed = () => { const th = new N("div"); page.ctx.GL.thread(th); return th.find((n) => n.getAttribute("data-g") === "failed"); };
-  await until(() => !!failed(), "pytanie oznaczone jako nieudane");
-  assert.equal(page.input().value, "and Deck?");
-  assert.deepEqual([page.input().selectionStart, page.input().selectionEnd], [3, 3]);
-  const th = new N("div"); page.ctx.GL.thread(th);
-  assert.match(th.text(), /what is blocking Docs\?/);
-});

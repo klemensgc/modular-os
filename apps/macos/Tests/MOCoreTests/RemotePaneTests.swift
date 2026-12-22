@@ -190,7 +190,7 @@ func shape(_ rows: [RemoteRow]) -> [String] {
     #expect(!SettingsSection.visible().contains(.remote))
     #expect(!SettingsSection.visible(remote: false).contains(.remote))
     #expect(SettingsSection.visible(remote: true).map(\.title)
-            == ["General", "Glauka", "Models", "Customize", "Notifications", "Voice", "Claude Code", "Remote access", "Mode & device", "Plugins", "About"])     // + F4-APP „Glauka” po „General”
+            == ["General", "This Mac", "Owl", "Models", "Customize", "Notifications", "Voice", "Agents", "Remote access", "Other Macs", "Mode & device", "Plugins", "About"])     // + F4-APP „Glauka” po „General”
     let all = SettingsSection.visible(remote: true)
     #expect(all.firstIndex(of: .remote) == all.firstIndex(of: .claude)! + 1)
     #expect(SettingsSection(rawValue: "remote") == .remote)

@@ -497,7 +497,7 @@ struct MinimalAConfirmTests {
     let failed = WidgetLines.endLine(WidgetWorkflowEnd(id: "f", rowId: "r", outcome: .failed, endedAt: 0, phasesDone: 2,
                                                        phasesTotal: 4, agentsDone: 6, agentsTotal: 9),
                                      timeZone: TimeZone(identifier: "UTC")!)
-    #expect(failed.sentence == "Failed 00:00 · 2/4 phases · 6/9 agents" && failed.hue == .red)
+    #expect(failed.sentence == "Failed 00:00 · 6/9 agents" && failed.hue == .red)
   }
 }
 
@@ -567,7 +567,7 @@ struct MinimalASourceTests {
     let cap = try String(contentsOf: sources.appendingPathComponent("moduleONE/Widget/GlaukaCapsuleView.swift"), encoding: .utf8)
     #expect(cap.contains("static let height: CGFloat = 36") && cap.contains("static let button: CGFloat = 38")
             && cap.contains("static let fieldWidth: CGFloat = 304") && cap.contains("static let fieldHeight: CGFloat = 38")
-            && cap.contains("static let fieldCorner: CGFloat = 14") && cap.contains("2 * button"))
+            && cap.contains("static let fieldCorner: CGFloat = 14"))
     #expect(view.contains("static let segmentHeight: CGFloat = 28") && view.contains("static let inset: CGFloat = 4")
             && view.contains("static let bubbleWidth: CGFloat = 348"))
     for name in ["GlaukaPetPanel.swift", "GlaukaPetController.swift"] {
@@ -701,7 +701,7 @@ struct MinimalAMacSignTests {
       let budget = SurfaceTokens.macWingBudget(screenWidth: w)
       #expect(budget == 168)
       for (macs, person, wing) in [(2, true, CGFloat(97)), (4, true, 167), (5, false, 167), (5, true, 155), (6, true, 155), (1, false, 27)] {
-        let s = WidgetViewState.empty.withMacs(cells(macs), person: person ? nora : nil, budget: budget)
+        let s = WidgetViewState.empty.withPeers(cells(macs), person: person ? nora : nil, budget: budget)
         #expect(s.rightWing == wing, "\(w): \(macs) Maków\(person ? " i osoba" : "") → \(wing) pt")
         let rw = g.wingWidth(s.rightWing)
         let shell = g.expandedShell(left: left, right: rw)
@@ -715,7 +715,7 @@ struct MinimalAMacSignTests {
     }
     // Przy 1280 pt i pełnym skrzydle (167 pt) prawa powierzchnia ma 319 pt (tabela położenia).
     let g = try #require(NotchGeometry(screen: screen(1280)))
-    let full = WidgetViewState.empty.withMacs(cells(4), person: nora, budget: 168)
+    let full = WidgetViewState.empty.withPeers(cells(4), person: nora, budget: 168)
     let r = RightSurfacePlacement.frame(RightSurfaceAnchor(geometry: g, leftWing: left, rightWing: full.rightWing), height: 0).rect
     #expect(r.width == 319 && 1280 - r.maxX == 8)
   }

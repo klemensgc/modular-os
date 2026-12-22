@@ -2,6 +2,67 @@
 
 One entry per public release. Fixes that came from a pull request link to it.
 
+## 3.0.2
+
+modularOS is now two parts: a few commands inside Claude Code and Codex, and the app on top.
+
+### New
+
+- **Install with one sentence.** Paste the text from the README into Claude Code or Codex. It tells you what will change
+  and starts after your yes. By hand: INSTALL.md.
+- **`/ask`, `/superagent` and `/send-file`** (`$` in Codex). Ask a person, get the answer they approved, send a file of
+  any size straight to their Mac. Your superagent is an ordinary Claude Code or Codex conversation; it receives questions,
+  drafts answers and builds a knowledge base from your own prompts, on your Mac.
+- **Undelivered things wait.** If the other Mac is away, a question, answer or file goes out by itself when it is back
+  within 24 hours. Later the notch says “Send again”.
+- **Trusted people.** Text answers to a person you chose can go out without your yes. You see each one, and files always
+  ask.
+- **A question closed without an answer.** When you close somebody's question, they see that it is closed, without a
+  reason. Nobody waits for an answer that will not come.
+- **People at the notch.** Who waits for you stands above your agents; a click opens the question. An answer leaves the
+  notch once your conversation has shown it.
+- **`modularos doctor`** says in plain words what is wrong, and `modularos update` gets the newest version. The commands
+  update themselves once a day, after checking the signature.
+
+### Changed
+
+- **Glauka is now the superagent and the owl.** The superagent is your conversation. The owl on the desktop is an add-on
+  that passes your words to it. If you had the owl on, it stays on.
+- **The app's command is `modularos-app`,** for example `modularos-app set notch.sound=off`. The name `modularos` belongs to
+  the new commands.
+- **Connecting is one button** in **Settings › Agents**, with a preview and **Undo**. The app opens no window by itself.
+- **Your other Macs** have one page, **Settings › Plugins › Other Macs**. Macs you had paired stay paired.
+
+### Removed
+
+- **Multiplayer between people:** the People window, invite links, roles and **Always for**. `/ask` replaces it; the other
+  person needs modularOS 3.0. Old conversations are not moved.
+- **Get started, Repair, Health Check, Learn how you work, Agent Gallery and the advisors, the guide.** Your superagent and
+  `modularos doctor` do that work now. Notes the guide wrote stay in your home folder; **Settings › General** shows where.
+- **The daily Superagent session** that the app opened in Terminal, and asking it from the phone. The phone still answers and
+  prompts your agents.
+- **The voice switches** for reading replies and remarks aloud. The owl reads the answer when you ask by voice.
+
+## 2.14.4
+
+### Reports
+
+- **Higher report limit.** Reports to the modularOS team, from **Report a problem…** and from your agents
+  (`modularos report`), are now limited to 20 an hour and 100 a day per Mac, up from 5 an hour and 20 a day for
+  yours and 3 an hour and 10 a day for your agents'.
+
+## 2.14.3
+
+### The notch
+
+- **Black notch.** A new option for a screen without a notch (an external display, or a Mac without one): a black
+  notch the size of a MacBook's sits in the middle of the top edge, as tall as the menu bar, and the widget opens
+  from it just as on a MacBook. With agent dots it widens to fit them, as on a MacBook. Like a real notch it covers
+  the middle of the menu bar, so an app with a very long menu can lose a few items there, and it stays on top of
+  full-screen apps too. **Black notch** is off by default; turn it on in Settings › Notch (`modularos show notch`
+  opens that page), in the widget's right-click menu or at the top of the customize panel. One setting covers every
+  screen without a notch; it stays on this Mac, and your agents cannot change it.
+
 ## 2.14.2
 
 ### The list under the notch
@@ -1134,7 +1195,7 @@ Keyboard shortcuts still work, but the lines that list them are hidden.
 - An installation updates from the repository it was installed from. To switch it to this one, run
   `bash ~/modularos/start.sh channel set klemensgc/modular-os` once.
 - The Codex transcript and sending to a Codex session on the phone are not in this beta. What works where for Claude
-  Code and for Codex: [TESTING.md](TESTING.md#claude-code-and-codex-what-works-where).
+  Code and for Codex: TESTING.md.
 
 ## 1.0.0-beta.8
 
@@ -1201,7 +1262,7 @@ Keyboard shortcuts still work, but the lines that list them are hidden.
 - An installation updates from the repository it was installed from. To switch it to this one, run
   `bash ~/modularos/start.sh channel set klemensgc/modular-os` once.
 - The Codex transcript and sending to a Codex session on the phone are not in this beta. What works where for Claude
-  Code and for Codex: [TESTING.md](TESTING.md#claude-code-and-codex-what-works-where).
+  Code and for Codex: TESTING.md.
 
 ## 1.0.0-beta.7
 
@@ -1244,7 +1305,7 @@ Keyboard shortcuts still work, but the lines that list them are hidden.
 - An installation updates from the repository it was installed from. To switch it to this one, run
   `bash ~/modularos/start.sh channel set klemensgc/modular-os` once.
 - The Codex transcript and sending to a Codex session on the phone are not in this beta. What works where for Claude
-  Code and for Codex: [TESTING.md](TESTING.md#claude-code-and-codex-what-works-where).
+  Code and for Codex: TESTING.md.
 
 ## 1.0.0-beta.6
 

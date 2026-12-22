@@ -119,16 +119,6 @@ struct UsageOfferTests {
     #expect(UsageOffer.decide(s, now: back, calendar: cal, free()) == .offer(count: 3))
   }
 
-  /// „Set up with Claude” to też 7 dni ciszy (człowiek zajął się tym z przewodnikiem).
-  @Test func setUpSiedemDni() {
-    let now = t0 + 5 * day
-    var s = state(now: now, count: 3)
-    UsageOffer.answered(&s, .setUp, now: now)
-    let t = now + 2 * day
-    UsageOffer.counted(&s, finished: 3, waiting: 0, now: t, calendar: cal)
-    #expect(UsageOffer.decide(s, now: t, calendar: cal, free()) == .none)
-  }
-
   /// Zapis trwały: nowy magazyn na tym samym `FlagStorage` (restart aplikacji) widzi „Not now” i pierwszy start.
   @Test func ciszaPrzezywaRestart() {
     let mem = MemoryFlagStorage()
@@ -210,38 +200,29 @@ struct UsageOfferTests {
 
   // MARK: karta w kolejce pytań
 
-  private func card(pinned: Bool = true, guide: Bool = true) -> UsageOfferCard {
-    UsageOfferCard(count: 3, soundOff: true, bannersOff: false, pinned: pinned, guide: guide)
+  private func card(pinned: Bool = true) -> UsageOfferCard {
+    UsageOfferCard(count: 3, soundOff: true, bannersOff: false, pinned: pinned)
   }
 
   @Test func tekstyKartyZAgentCopy() {
     let a = AppAsk(offer: card())
     #expect(AppAskFace.fromList(a))
     #expect(a.sentence == AgentCopy.usageOfferSentence(3) && a.sentence.contains("3"))
-    #expect(a.button == AgentCopy.usageOfferTurnOn && a.second == AgentCopy.setUpWithClaude)
+    #expect(a.button == AgentCopy.usageOfferTurnOn)
     var forged = a
     forged.card = "Allow remote access?"
     #expect(!AppAskFace.fromList(forged), "karta aplikacji ze zmienionym tekstem nie staje")
-    #expect(AppAsk(offer: card(guide: false)).second == nil, "bez przewodnika bez drugiego przycisku")
     #expect(AppAsk(offer: card(pinned: false)).card.hasSuffix(" They only work for agents you pin."))
     #expect(!AppAsk(offer: card(pinned: true)).card.contains("pin."))
     let f = AppAskFace.make(AppAskEntry(ask: a, offeredMs: 0, deadlineMs: 120_000, armedFromMs: 1000), row: nil,
                             nowMs: 0, armed: false)
-    #expect(f.sentence == a.sentence && f.second == AgentCopy.setUpWithClaude && f.name == AppAskFace.standaloneName)
+    #expect(f.sentence == a.sentence && f.name == AppAskFace.standaloneName)
     #expect(f.folder == nil)
   }
 
-  /// Prośba agenta z drugim przyciskiem nie staje (drugi przycisk ma tylko karta aplikacji).
-  @Test func drugiPrzyciskTylkoKartaAplikacji() {
-    var a = AppAsk(id: "a1", from: AppOpsCaller(sid8: "sess0001", agent: .claude, folder: "site"),
-                   spec: AgentOperations.spec(.remoteAccess))
-    a.second = "Set up with Claude"
-    #expect(!AppAskFace.fromList(a))
-  }
-
-  /// Oba przyciski dopiero po `AgentCopy.buttonDelayMs`; „Not now” od razu; termin to brak kliknięcia.
+  /// Przycisk dopiero po `AgentCopy.buttonDelayMs`; „Not now” od razu; termin to brak kliknięcia.
   @Test func przerwaPrzedPrzyciskamiITermin() {
-    for choice in [AppAskChoice.button, .second] {
+    for choice in [AppAskChoice.button] {
       var got: [AppAskResolved] = []
       var clock = 10_000
       let desk = AppAskDesk(now: { clock }, canShow: { true })
@@ -256,9 +237,8 @@ struct UsageOfferTests {
     var got: [AppAskResolved] = []
     var clock = 10_000
     let desk = AppAskDesk(now: { clock }, canShow: { true })
-    desk.offer(AppAsk(offer: card(guide: false))) { got.append($0) }
+    desk.offer(AppAsk(offer: card())) { got.append($0) }
     clock += 2_000
-    #expect(!desk.tap(UsageOffer.askId, .second), "karta bez drugiego przycisku")
     clock += AgentCopy.askSeconds * 1000
     desk.tick()
     #expect(got == [AppAskResolved(id: UsageOffer.askId, answer: .timeout)])

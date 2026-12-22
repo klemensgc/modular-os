@@ -87,8 +87,6 @@ export function toA2ATask(raw: InboundTask, share: Shareable = { answer: true, d
   };
 }
 
-export const taskJson = (t: InboundTask): unknown => Task.toJSON(toA2ATask(t));
-
 /** Sender side: what we read back from GetTask (already parsed by the SDK). */
 export interface RemoteTaskView {
   id: string;

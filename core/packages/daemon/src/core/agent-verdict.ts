@@ -14,7 +14,7 @@ import { dirname } from "node:path";
 import { agentInProc, defaultEnvOf, type PeerInfo, type PeerProcTable } from "./peer-guard";
 import { shellSplit } from "../hooks/shell";
 import type { ProcInfo } from "../proc-table";
-import { descendantsOf, processTable, runPs, type ProcRow, type PsRun } from "../multiplayer/proc-tree";
+import { descendantsOf, processTable, runPs, type ProcRow, type PsRun } from "./proc-tree";
 
 export type AgentRoute = "state" | "change" | "show" | "log";
 export type VerdictRefusal = "remote" | "unknown-caller" | "use-command" | "service-spawned" | "foreign-turn" | "switch-off";

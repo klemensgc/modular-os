@@ -7,7 +7,7 @@
 //   · `WidgetLineText.sentence` — jedno zdanie statusu: pierwsze zdanie, a u czekającego ostatnie pytanie (to ono jest
 //     prośbą), bez znaczników Markdown, najwyżej `sentenceMax` znaków; wielokropek zawsze NA KOŃCU;
 //   · `WidgetWingLabel` — etykieta pod pasem przy najechaniu na stronę śledzonych i kropki grup: kto i co się dzieje
-//     („Deck · phase 2 of 4 · 5/11 agents”, „Following: Deck — working”).
+//     („Workflow running · build · 5/11 agents”, „Following: Deck — working”).
 // Czysta logika, testy bez AppKit. Teksty widoczne po angielsku (jak cały widget).
 import Foundation
 
@@ -195,7 +195,9 @@ public enum WidgetWingLabel {
   /// Tekst etykiety dla elementu pod kursorem; nil = nic do powiedzenia (pozycja zniknęła z migawki).
   public static func text(_ h: WidgetWingHover, follow: WidgetFollowState, model m: WidgetModel) -> String? {
     switch h.target {
-    case let .follow(id): return follow.item(id).map { self.follow($0, model: m, max: h.maxChars ?? max) }
+    case let .follow(id):
+      if let it = follow.item(id) { return self.follow(it, model: m, max: h.maxChars ?? max) }
+      return WidgetLiveWork.item(m.rows[id]).map { self.follow($0, model: m, max: h.maxChars ?? max, followed: false) }
     case let .end(id): return m.workflowEnds?.first { $0.id == id }.map { end($0) }
     }
   }
@@ -226,9 +228,11 @@ public enum WidgetWingLabel {
     }
   }
 
-  /// Pozycja śledzona: postęp workflowu („Deck · phase 2 of 4 · 5/11 agents”), zadania („Invoices · Parse PDF · 3/5”),
-  /// inaczej stan słowami („Following: Deck — working”).
-  public static func follow(_ it: WidgetFollowItem, model m: WidgetModel, max: Int = WidgetWingLabel.max) -> String {
+  /// Pozycja śledzona: postęp workflowu („Workflow running · build · 5/11 agents”), zadania („Invoices · Parse PDF ·
+  /// 3/5”), agenci w tle („Agent running · Check the docs”), inaczej stan słowami („Following: Deck — working”).
+  /// `followed` = false: rozmowa nieśledzona (biegnąca praca na wolnej stronie), bez przedrostka „Following:”.
+  public static func follow(_ it: WidgetFollowItem, model m: WidgetModel, max: Int = WidgetWingLabel.max,
+                            followed: Bool = true) -> String {
     let name = it.name.isEmpty ? (it.kind == .agent ? "Agent" : "Group") : it.name
     guard it.present else { return WidgetLineText.clip("Following: \(name) — not open", max: max) }
     let row = m.rows[it.kind == .agent ? it.id : (it.urgentId ?? "")]
@@ -241,16 +245,11 @@ public enum WidgetWingLabel {
       var parts = [name]
       switch p.kind {
       case .workflow:
-        // Znak mówi, czym jest: „Workflow running · <nazwa workflowu> · phase 1 of 2”.
+        // Znak mówi, czym jest: „Workflow running · <nazwa workflowu> · 0/3 agents”.
         let wf = WidgetWorkflowStack.run(it, model: m) ?? row.flatMap { WidgetModel.focusWorkflow($0, now: m.daemonNow) }
-        var tail: String?
-        if let wf {
-          if let c = wf.currentPhase, !wf.phases.isEmpty { tail = "phase \(c) of \(wf.phases.count)" }
-          else if wf.total > 0 { tail = "\(wf.done)/\(wf.total) agents" }
-        } else if let l = p.label {
-          tail = "phase \(l.replacingOccurrences(of: "/", with: " of "))"
-        }
-        // Nazwa skraca się całymi słowami tak, by stan („phase 1 of 2”) zawsze się zmieścił.
+        // Bez wiersza przebiegu nie wiadomo, co liczy demon: sama liczba, bez słowa.
+        let tail = wf.map { w in WidgetWorkflowStack.label(w).map { "\($0) agents" } } ?? p.label
+        // Nazwa skraca się całymi słowami tak, by stan („0/3 agents”) zawsze się zmieścił.
         let wfName = WidgetLineText.flatten(wf?.name ?? "")
         let room = Swift.min(32, Swift.max(8, max - runningWord.count - 3 - (tail.map { $0.count + 3 } ?? 0)))
         parts = [runningWord, wfName.isEmpty ? WidgetLineText.name(name, max: room) : workflowName(wfName, max: room)]
@@ -261,8 +260,13 @@ public enum WidgetWingLabel {
       }
       if parts.count > 1 { return WidgetLineText.clip(parts.joined(separator: " · "), max: max) }
     }
+    let crew = WidgetLiveWork.crew(it, model: m)
+    if let one = crew.first, it.state != .needs, it.state != .stuck {
+      let what = crew.count == 1 ? "Agent running · \(one.title)" : "\(crew.count) agents running · \(name)"
+      return WidgetLineText.clip(what, max: max)
+    }
     let codex = it.kind == .agent && row?.waitsInCodex == true
-    return WidgetLineText.clip("Following: \(name) — \(stateWord(it.state, codex: codex))", max: max)
+    return WidgetLineText.clip("\(followed ? "Following: " : "")\(name) — \(stateWord(it.state, codex: codex))", max: max)
   }
 
   static let runningWord = "Workflow running"
@@ -278,12 +282,14 @@ public enum WidgetWingLabel {
     return String(head[..<cut]) + "…"
   }
 
-  /// Znak końca workflowu słowami: „Workflow finished · Deck”, „Workflow failed · Deck”; bez nazwy samo
-  /// „Workflow finished”.
+  /// Znak końca workflowu słowami: „Workflow finished · Deck · 2/2 agents”, „Workflow failed · Deck · 1/3 agents”;
+  /// bez nazwy „Workflow finished · 2/2 agents”.
   public static func end(_ e: WidgetWorkflowEnd) -> String {
     let word = e.failed ? "Workflow failed" : "Workflow finished"
     let n = WidgetLineText.flatten(e.name)
-    return WidgetLineText.clip(n.isEmpty ? word : "\(word) · \(workflowName(n, max: max - word.count - 3))", max: max)
+    let tail = e.countText.map { " · \($0)" } ?? ""
+    let head = n.isEmpty ? word : "\(word) · \(workflowName(n, max: max - word.count - 3 - tail.count))"
+    return WidgetLineText.clip(head + tail, max: max)
   }
 
   /// Kropka grupy (tab, projekt): „Backlog — waiting for you”; śledzona z przedrostkiem „Following:”.

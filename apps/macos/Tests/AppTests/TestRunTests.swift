@@ -153,9 +153,7 @@ struct TestRunTests {
     }
     let shared = files.filter { $0.value.count > 1 }.map { "\($0.key): \($0.value.sorted())" }
     #expect(shared.isEmpty, "\(shared)")
-    #expect(files["wizard"] == ["HubWindow.swift"])
-    #expect(files["guide"] == ["OnboardingWindow.swift"])
-    for k in ["report", "glaukaPermissions", "gallery", "desk", "vault"] { #expect(files[k] != nil, "\(k)") }
+    for k in WindowKind.allCases.map({ "\($0)" }) { #expect(files[k] != nil, "\(k)") }
   }
 }
 
@@ -174,14 +172,12 @@ enum WysuniecieOkien {
     "CustomizeNotchMode.swift": (["stageFrontRegardless("], "panel pytań obok wcięcia, nieaktywujący, nigdy kluczowy"),
     "GlaukaPetPanel.swift": (["stageFrontRegardless("], "postać Glauki, panel nieaktywujący"),
     "GlaukaPetController.swift": (["stageFrontRegardless("], "panele Glauki, nieaktywujące"),
-    "UpdateCard.swift": (["stageFrontRegardless("], "karta aktualizacji pod wcięciem, panel nieaktywujący"),
     "VaultAskPanel.swift": (["stageFrontRegardless("], "pytanie Sejfu, panel nieaktywujący"),
     "Pulpit.swift": (["stageFrontRegardless("], "panele Pulpitu, nieaktywujące"),
     "Dyktowanie.swift": (["stageFrontRegardless("], "pigułka dyktowania, panel nieaktywujący"),
     "ModuleBoard.swift": (["stageFrontRegardless("], "panel tablicy na ekranie modułu"),
     "BoardKeyboard.swift": (["stageFrontRegardless(", "stageKeyAndFront("],
                             "niewidoczny KeyDrop i powrót klawiatury do własnego okna, które ją przed chwilą miało"),
-    "GitUpdater.swift": (["stageFrontRegardless("], "okno aktualizacji w trybie cichym: na wierzchu bez aktywacji"),
   ]
 
   /// Gołe wysunięcia (poza przełącznikiem i oknem migawki poza ekranami) i gołe aktywacje (tylko w przełączniku).

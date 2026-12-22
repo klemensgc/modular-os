@@ -1,35 +1,25 @@
 /** Tryb uprawnień startu (spawn.ts `guideSpawnMode`, DockCore.spawnNow) od 2.10.0 (WP-SUPERAGENT-CC §7.3, P3-N4):
  *  `POST /api/spawn` nie daje żadnej sesji flagi trybu, także w folderze przewodnika (dawne `--permission-mode auto`
- *  zniknęło); pole `permissionMode` z jakąkolwiek wartością = 400. Sesję Superagenta otwiera wyłącznie trasa sesji
- *  (`superagent-session.ts`, zawsze `--permission-mode manual`). Wyłącznie atrapy: host z caps, atrapa Terminal.app,
+ *  zniknęło); pole `permissionMode` z jakąkolwiek wartością = 400. Rozmowę superagenta otwiera silnik. Wyłącznie atrapy: host z caps, atrapa Terminal.app,
  *  ścieżki binarek nieuruchamiane, dom w katalogu tymczasowym. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { GUIDE_AUTO_MIN_CLAUDE, GUIDE_HOOK_MATCHER, guideHookUrl, parseSpawnRequest } from "./spawn";
-import { GUIDE_SHELL_TOOLS } from "./guide-bash-guard";
+import { mkdirSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
+import { parseSpawnRequest } from "./spawn";
 import { CODEX_AUTO_FLAGS, spawnCommand } from "../terminal-app";
 import { CapsHost, spawnRig } from "../testing/caps-host";
 
 const SID = "8c1e0000-1111-4222-8333-000000000001";
 
-/** Reguły folderu przewodnika tak, jak pisze je aplikacja (AgentGuideSkill.settingsJSON z hookiem strażnika). */
-function guideSettings(port: number | null, matcher = "Bash|Monitor"): string {
-  const permissions = { defaultMode: "default", blockReadsOutsideWorkingDirectories: true, allow: ["Bash(modularos status)"], deny: ["Bash(curl:*)"] };
-  if (port === null) return JSON.stringify({ permissions }, null, 2);
-  return JSON.stringify({ permissions, hooks: { PreToolUse: [{ matcher, hooks: [{ type: "http", url: guideHookUrl(port), timeout: 10, headers: { "X-MC-Dock": "1" } }] }] } }, null, 2);
-}
-
 /** Rig spawn z folderem przewodnika w domu rigu i projektem na ten folder. */
-async function guideRig(t: { after(fn: () => void): void }, o: { port?: number | null; terminal?: boolean; host?: CapsHost; codex?: boolean; matcher?: string } = {}) {
+async function guideRig(t: { after(fn: () => void): void }, o: { terminal?: boolean; host?: CapsHost } = {}) {
   let home = "";
-  const r = await spawnRig(t, { terminal: o.terminal ?? true, codex: o.codex ?? true, ...(o.host ? { host: o.host } : {}),
+  const r = await spawnRig(t, { terminal: o.terminal ?? true, codex: true, ...(o.host ? { host: o.host } : {}),
     deps: { guideHome: () => home } });
   home = r.H;
   const guide = join(r.H, "modularOS-guide");
-  mkdirSync(join(guide, ".claude"), { recursive: true });
-  writeFileSync(join(guide, ".claude", "settings.json"), guideSettings(o.port === undefined ? r.core.port : o.port, o.matcher));
+  mkdirSync(guide, { recursive: true });
   const g = await r.projects.group({ name: "Guide", cwd: guide }, () => []);
   return { ...r, guide, guideProject: g.id };
 }
@@ -48,10 +38,7 @@ test("parseSpawnRequest: permissionMode nie ma żadnej dozwolonej wartości; bra
 });
 
 test("spawnCommand: tylko --permission-mode manual albo auto (§21), nigdy pomijanie uprawnień; Codex auto = preset piaskownicy", () => {
-  assert.equal(spawnCommand("/u/p", "/opt/c/claude", "claude", SID, "Hi", "Superagent · 14.12", "manual", "/d/superagent/settings.json"),
-    `cd '/u/p' && '/opt/c/claude' --session-id ${SID} --permission-mode manual --settings '/d/superagent/settings.json' -n 'Superagent · 14.12' 'Hi'`);
-  assert.equal(spawnCommand("/u/p", "/opt/c/claude", "claude", SID, "Hi", "Superagent · 14.12", "auto", "/d/superagent/settings.json"),
-    `cd '/u/p' && '/opt/c/claude' --session-id ${SID} --permission-mode auto --settings '/d/superagent/settings.json' -n 'Superagent · 14.12' 'Hi'`);
+  assert.equal(spawnCommand("/u/p", "/opt/c/claude", "claude", SID, "Hi", "Guide", "manual"), `cd '/u/p' && '/opt/c/claude' --session-id ${SID} --permission-mode manual -n 'Guide' 'Hi'`);
   assert.equal(spawnCommand("/u/p", "/opt/c/claude", "claude", SID, "Hi", null, "auto"), `cd '/u/p' && '/opt/c/claude' --session-id ${SID} --permission-mode auto 'Hi'`);
   assert.equal(spawnCommand("/u/p", "/opt/c/claude", "claude", SID, "Hi", "Guide"), `cd '/u/p' && '/opt/c/claude' --session-id ${SID} -n 'Guide' 'Hi'`);
   assert.equal(spawnCommand("/u/p", "/opt/c/codex", "codex", null, "Hi", null, "manual"), null, "Codex bez trybu manual");
@@ -59,42 +46,17 @@ test("spawnCommand: tylko --permission-mode manual albo auto (§21), nigdy pomij
     `cd '/u/p' && '/opt/c/codex' --sandbox workspace-write --ask-for-approval on-request 'Hi'`);
   assert.deepEqual([...CODEX_AUTO_FLAGS], ["--sandbox", "workspace-write", "--ask-for-approval", "on-request"]);
   assert.ok(!/danger|bypass|yolo|full-auto|never/.test(CODEX_AUTO_FLAGS.join(" ")));
-  assert.equal(spawnCommand("/u/p", "/opt/c/codex", "codex", null, "Hi", null, "auto", "/d/s.json"), null, "Codex bez profilu");
   for (const m of ["bypassPermissions", "dontAsk", "acceptEdits", "AUTO", "plan"]) {
     assert.equal(spawnCommand("/u/p", "/opt/c/claude", "claude", SID, "Hi", null, m as "manual"), null, m);
   }
-  assert.equal(spawnCommand("/u/p", "/opt/c/claude", "claude", SID, "Hi", null, "manual", "rel/settings.json"), null, "profil tylko po ścieżce absolutnej");
-  assert.equal(spawnCommand("/u/p", "/opt/c/claude", "claude", SID, "Hi", null, "manual", "/a\nb"), null, "profil bez znaków sterujących");
 });
 
-test("§21 GUIDE_AUTO_MIN_CLAUDE usługi = AgentGuideSkill.autoModeMinClaude aplikacji", () => {
-  const root = process.env.MC_DAEMON_ROOT ?? resolve(__dirname, "..", "..");
-  const swift = readFileSync(resolve(root, "../../../apps/macos/Sources/MOCore/Hub/AgentGuideSkill.swift"), "utf8");
-  const m = /static let autoModeMinClaude = "([^"]+)"/.exec(swift);
-  assert.ok(m, "stała w pliku aplikacji");
-  assert.equal(m![1], GUIDE_AUTO_MIN_CLAUDE);
-});
-
-test("matcher hooka strażnika usługi = AgentGuideSkill.hookMatcher aplikacji (Bash i Monitor)", () => {
-  const root = process.env.MC_DAEMON_ROOT ?? resolve(__dirname, "..", "..");
-  const swift = readFileSync(resolve(root, "../../../apps/macos/Sources/MOCore/Hub/AgentGuideSkill.swift"), "utf8");
-  const m = /static let hookMatcher = "([^"]+)"/.exec(swift);
-  assert.ok(m, "stała w pliku aplikacji");
-  assert.equal(m![1], GUIDE_HOOK_MATCHER);
-  assert.deepEqual(GUIDE_HOOK_MATCHER.split("|"), [...GUIDE_SHELL_TOOLS]);
-});
-
-test("P3-N4: spawn w folderze przewodnika przez Terminal.app = bez flagi trybu, także z dawnymi regułami folderu (hook, port)", async (t) => {
-  for (const port of [undefined, null, 47961] as const) {
-    const version = String(port);
-    const r = await guideRig(t, { port });
-    const out = await r.spawn({ project: r.guideProject, prompt: "/modularos-guide Hi! Help me set up modularOS.", name: "Guide" });
-    assert.equal(out.target, "terminal", String(version));
-    const cmd = r.term.opened[0]!;
-    assert.doesNotMatch(cmd, /--permission-mode|bypassPermissions|dontAsk|dangerously-skip-permissions|acceptEdits/, `${version}: ${cmd}`);
-    const start = r.logs.find(([e]) => e === "spawn.start")![1]!;
-    assert.ok(!("mode" in start), "audyt bez trybu");
-  }
+test("P3-N4: spawn w folderze przewodnika przez Terminal.app = bez flagi trybu", async (t) => {
+  const r = await guideRig(t);
+  const out = await r.spawn({ project: r.guideProject, prompt: "/modularos-guide Hi! Help me set up modularOS.", name: "Guide" });
+  assert.equal(out.target, "terminal");
+  assert.doesNotMatch(r.term.opened[0]!, /--permission-mode|bypassPermissions|dontAsk|dangerously-skip-permissions|acceptEdits/);
+  assert.ok(!("mode" in r.logs.find(([e]) => e === "spawn.start")![1]!), "audyt bez trybu");
 });
 
 test("P3-N4: permissionMode w POST /api/spawn = 400 w folderze przewodnika i poza nim; nic nie startuje", async (t) => {

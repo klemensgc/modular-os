@@ -7,9 +7,9 @@
 // powstać wyłącznie wpis przełącznika z `enabled:false`, gdy aplikacja zobaczy wyłączenie (plik blokady, `enabled:false`
 // w pliku stanu, `offSeen` usługi): kierunek bezpieczny, bez danych. Start aplikacji, odczyt stanu usługi w tle i
 // raport awarii z `~/Library/Logs/DiagnosticReports` prowadzi `TelemetryLifecycle` (MOCore, tam reguły i testy);
-// tu stoją tylko jego zależności z AppKit. Raporty są domyślnie włączone od chwili pokazania informacji: przy
-// pierwszym uruchomieniu to linia na pierwszym ekranie „Get started”, a instalacji, która jej nie widziała, okno
-// pokazuje ją na „What's new” przy najbliższym starcie (tylko w budowie, która zbiera). Zgłoszenia „report a problem” idą przez
+// tu stoją tylko jego zależności z AppKit. Raporty są domyślnie włączone od chwili pokazania informacji: do tego
+// czasu karta pod wcięciem ma jeden cichy wiersz „Usage and error reports”, a informacją jest strona Settings › About
+// (zdania przy przełączniku). Żadne okno nie otwiera się samo. Zgłoszenia „report a problem” idą przez
 // `TelemetryReportClient` (ten sam transport i pęk kluczy); po odpowiedzi usługi aplikacja sprawdza raz na życie, czy
 // któryś z jej numerów został naprawiony, i mówi o tym jedną linią w widgecie. Log tylko klasami. Wątek główny.
 // Pęk kluczy telemetrii nie jest czytany na wątku głównym: oba konta czyta raz na przebieg aplikacji
@@ -81,11 +81,9 @@ final class TelemetryWiring {
   private let sink = SupervisorFrameSink()
   /// Pęk kluczy telemetrii czytany w tle (nil przed `install`).
   private var keychain: PrefetchedSecretStore?
-  /// Okno „Set Up” na „What's new” z informacją o raportach otwiera się samo najwyżej raz w życiu aplikacji.
-  private var noticeOpened = false
   private var observers: [UUID: () -> Void] = [:]
 
-  /// Zmiana stanu raportów (odpowiedź usługi, gest, informacja pokazana): Ustawienia i okno „Set Up” odświeżają się.
+  /// Zmiana stanu raportów (odpowiedź usługi, gest, informacja pokazana): Ustawienia i karta pod wcięciem odświeżają się.
   @discardableResult func observe(_ f: @escaping () -> Void) -> UUID {
     let id = UUID()
     observers[id] = f
@@ -132,7 +130,6 @@ final class TelemetryWiring {
       }, log: { log($0) })
     life.onAnswer = { [weak self] active in
       if active != nil { self?.checkResolved() }
-      if active == true { self?.showNoticeIfNeeded() }
     }
     lifecycle = life
     let transport = LoopbackTelemetryTransport(port: { paths.port })
@@ -169,12 +166,11 @@ final class TelemetryWiring {
     return .none
   }
 
-  /// Wiersze „Is it working” okna Stanu jako para identyfikator + poziom (bez etykiet i szczegółów).
+  /// Usługa i hooki jako para identyfikator + poziom (bez etykiet i szczegółów).
   static func reportStatus() -> [[String: String]] {
-    StatusModel.shared.healthRows.compactMap { r in
-      guard r.id.hasPrefix("health."), [.ok, .warn, .fail].contains(r.level) else { return nil }
-      return ["id": String(r.id.dropFirst(7)), "level": r.level.rawValue]
-    }
+    let service = StatusRules.supervisor(StatusModel.supervisor?.state).0
+    let hooks = StatusRules.hooks(HooksMonitor.shared.snapshot.verdict).0
+    return [("service", service), ("hooks", hooks)].filter { $0.1 != .info }.map { ["id": $0.0, "level": $0.1.rawValue] }
   }
 
   /// Raz na życie aplikacji, po odpowiedzi usługi: własne numery naprawione w wydaniach → jedna linia w widgecie.
@@ -214,19 +210,11 @@ final class TelemetryWiring {
     }
   }
 
-  /// Informacja o raportach dla instalacji, która jej nie widziała i nie ma jej na ekranie (aktualizacja, instalacja
-  /// przez agenta, okno „Get started” zamknięte od razu): okno „Get started” na „What's new” z jednym wierszem. Tylko
-  /// w budowie, która zbiera, raz w życiu aplikacji, nie przy otwartym oknie „Get started” (jego pierwszy ekran ma
-  /// własną linię informacji) i nie przy pierwszym uruchomieniu przed Connect (wtedy przy najbliższym starcie). Zapis
-  /// „informacja pokazana” robi okno w chwili, gdy wiersz stanął na ekranie.
-  private func showNoticeIfNeeded() {
-    guard !noticeOpened, let client, client.noticeNeeded, !HubWindow.isOpen,
-          FirstRun.connectDone(storage: UserDefaults.standard) || lifecycle?.firstLaunch == false else { return }
-    noticeOpened = true
-    log("tel.notice open whats-new")
-    // Zdarzenie usługi, nie człowiek: okno widoczne bez kradzieży klawiatury (kliknięcie sprzed chwili tego nie zmienia).
-    WindowRegistry.shared.raising(.programmatic, source: .service) { HubWindow.show(.whatsNew) }
-  }
+  /// Informacja o raportach czeka na pokazanie (budowa, która zbiera): wiersz w karcie pod wcięciem.
+  var noticeNeeded: Bool { client?.noticeNeeded == true }
+
+  /// Strona Settings › About stanęła na ekranie: zdania o raportach są widoczne, więc informacja jest pokazana.
+  func noticeShown() { if noticeNeeded { client?.acknowledgeNotice() } }
 
   /// Stan nadzorcy: awaria usługi = błąd obsługiwany i zdarzenia czekające na usługę do kolejki.
   func supervisorChanged(_ s: SupervisorState) {

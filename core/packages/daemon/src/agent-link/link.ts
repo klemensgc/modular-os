@@ -1,8 +1,11 @@
 /** `dockd agent-link install|uninstall|status`: dwa pliki dla agentów, osobno od instalatora hooków (ten ma test
  *  różnicowy całego drzewa piaskownicy i zostaje bez zmian):
- *    - `command`: `<HOME>/.local/bin/modularos` (0755), skrypt z szablonu `shim.sh` (`texts.ts`),
+ *    - `command`: `<HOME>/.local/bin/modularos-app` (0755), skrypt z szablonu `shim.sh` (`texts.ts`),
  *    - `note`: `<claudeDir>/skills/modularos/SKILL.md` (0644), notka dla Claude; pomijana, gdy katalogu
  *      konfiguracji Claude nie ma (Codex dostaje tylko polecenie).
+ *
+ *  Przed 3.0 polecenie nazywało się `modularos`; dziś tę nazwę ma silnik. `install` i `refresh` zakładają
+ *  `modularos-app` i zdejmują stary skrypt, ale tylko gdy nadal ma nasz znacznik; pliku silnika nic tu nie rusza.
  *
  *  Zasady:
  *    - cudzy plik, dowiązanie albo nie-plik pod ścieżką celu (także dowiązanie w miejscu `skills/modularos`) to
@@ -11,7 +14,8 @@
  *      konfiguracji) jest dozwolony, o ile prowadzi do katalogu;
  *    - `refresh`: przepisuje wyłącznie własny skrypt bez ręcznych zmian (suma ze stanu albo treść równa szablonowi
  *      poza linią `first=`), gdy pierwszy kandydat różni się od działającej kopii; skrypt ze znacznikiem, ale
- *      zmieniony przez osobę, zostaje (`skipped`, ostrzeżenie `edited`); bez pliku niczego nie zakłada; notkę
+ *      zmieniony przez osobę, zostaje (`skipped`, ostrzeżenie `edited`); bez pliku zakłada `modularos-app` tylko
+ *      temu, kto miał polecenie sprzed 3.0 (wpis w stanie albo skrypt ze znacznikiem); notkę
  *      wcześniejszej treści bez ręcznych zmian (suma ze stanu albo treść z `NOTE_PREVIOUS`) zastępuje obecną,
  *      notka zmieniona przez osobę zostaje z ostrzeżeniem `edited`;
  *    - ścieżka pakietu z App Translocation (tymczasowa kopia macOS) nie trafia do skryptu jako kandydat;
@@ -158,10 +162,28 @@ async function isDir(path: string): Promise<boolean> {
 /** Ścieżki celów. */
 export function linkPaths(home: string, claudeDir: string): Record<LinkTarget, string> {
   return {
-    command: childPath(childPath(childPath(home, ".local"), "bin"), "modularos"),
+    command: childPath(childPath(childPath(home, ".local"), "bin"), "modularos-app"),
     note: childPath(childPath(childPath(claudeDir, "skills"), "modularos"), "SKILL.md"),
   };
 }
+
+/** Polecenie aplikacji sprzed 3.0. Od 3.0 nazwa należy do silnika. */
+export const oldCommandPath = (home: string): string => childPath(childPath(childPath(home, ".local"), "bin"), "modularos");
+
+/** Stary skrypt do zdjęcia: tylko plik z naszym znacznikiem. Zmieniony przez osobę zostaje z ostrzeżeniem. */
+async function oldCommandPlan(home: string, state: StateEntry[] | null): Promise<FilePlan | null> {
+  const path = oldCommandPath(home);
+  const before = await probe(path, "command");
+  if (before.kind !== "ours") return null;
+  const recorded = state?.find((e) => e.target === "command" && e.path === path)?.sha256;
+  const untouched = recorded === sha(before.bytes!) || matchesCommandTemplate(before.bytes!);
+  return { target: "command", path, mode: COMMAND_MODE, before, after: null, status: untouched ? "delete" : "absent",
+    createDirs: [], removeDirs: [], edited: !untouched };
+}
+
+/** Katalogi założone przez nas dla polecenia, także zapisane jeszcze przy starej nazwie. */
+const commandDirs = (state: StateEntry[] | null): string[] =>
+  [...new Set((state ?? []).filter((e) => e.target === "command").flatMap((e) => e.createdDirs))];
 
 /** Dowiązany katalog w łańcuchu i jego prawdziwy cel (podgląd pokazuje, gdzie plik naprawdę trafi). */
 export interface LinkedDir { dir: string; target: string }
@@ -233,7 +255,7 @@ interface FilePlan {
 }
 
 const side = (b: Buffer | null) => ({ exists: b !== null, sha256: b === null ? null : sha(b) });
-const NAMES: Record<LinkTarget, string> = { command: "modularos command", note: "note for Claude" };
+const NAMES: Record<LinkTarget, string> = { command: "modularos-app command", note: "note for Claude" };
 
 function fileReport(p: FilePlan, dryRun: boolean, state: LinkFileState | null = null): LinkFileReport {
   const changes: LinkChanges = { added: [], removed: [], replaced: [], legacyRemoved: 0, foreignKept: 0 };
@@ -300,7 +322,8 @@ async function installPlans(opts: LinkOptions, app: string, state: StateEntry[] 
     out.push({ target, path, mode, before, after: bytes, status: before.kind === "absent" ? "new" : same ? "unchanged" : "change",
       createDirs, removeDirs: [], edited: false, linked });
   }
-  return out;
+  const old = await oldCommandPlan(opts.home, state);
+  return old ? [...out, old] : out;
 }
 
 /** Plik ze znacznikiem bez ręcznych zmian: polecenie równe szablonowi poza linią kandydata, notka równa obecnej albo
@@ -320,6 +343,7 @@ async function uninstallPlans(opts: LinkOptions, state: StateEntry[] | null): Pr
   const out: FilePlan[] = [];
   const entries: Array<{ target: LinkTarget; path: string; sha256: string | null; createdDirs: string[] }> = state
     ?? (["command", "note"] as LinkTarget[]).map((target) => ({ target, path: paths[target], sha256: null, createdDirs: [] }));
+  const oldPath = oldCommandPath(opts.home);
   for (const e of entries) {
     const mode = e.target === "command" ? COMMAND_MODE : NOTE_MODE;
     const before = await probe(e.path, e.target);
@@ -328,14 +352,17 @@ async function uninstallPlans(opts: LinkOptions, state: StateEntry[] | null): Pr
     // przez osobę, zostaje z ostrzeżeniem `edited`.
     const ours = before.bytes !== null && (e.sha256 !== null ? sha(before.bytes) === e.sha256
       : before.kind === "ours" && untouchedTemplate(e.target, before.bytes));
+    // Pod starą nazwą plik bez znacznika należy do silnika: ani usuwany, ani zgłaszany.
     const edited = before.bytes !== null && !ours && before.kind !== "link"
-      && (e.sha256 !== null || before.kind === "ours");
+      && ((e.sha256 !== null && e.path !== oldPath) || before.kind === "ours");
     // Bez stanu jedynym katalogiem do zdjęcia jest pusty `skills/modularos` (nazwa należy do notki).
     const removeDirs = e.sha256 !== null ? [...e.createdDirs].sort((a, b) => b.length - a.length)
       : e.target === "note" ? [dirname(e.path)] : [];
     out.push({ target: e.target, path: e.path, mode, before, after: null, status: ours ? "delete" : "absent",
       createDirs: [], removeDirs: ours || e.sha256 !== null ? removeDirs : [], edited });
   }
+  const old = entries.some((e) => e.path === oldPath) ? null : await oldCommandPlan(opts.home, state);
+  if (old) out.unshift(old);
   return out;
 }
 
@@ -354,9 +381,12 @@ async function rmdirIfEmpty(path: string): Promise<void> {
 
 function installSummary(plans: FilePlan[], dryRun: boolean): string {
   const todo = plans.filter((p) => p.status === "new" || p.status === "change");
-  if (!todo.length) return "The modularos command and the note are already in place.";
+  const old = plans.find((p) => p.status === "delete");
+  if (!todo.length && !old) return "The modularos-app command and the note are already in place.";
   const what = todo.map((p) => `${NAMES[p.target]} (${p.path})`).join(" and ");
-  return dryRun ? `Would add the ${what}. Nothing was written.` : `Added the ${what}.`;
+  const parts = [...(what ? [`${dryRun ? "Would add" : "Added"} the ${what}.`] : []),
+    ...(old ? [`${dryRun ? "Would remove" : "Removed"} the old command (${old.path}).`] : [])];
+  return `${parts.join(" ")}${dryRun ? " Nothing was written." : ""}`;
 }
 
 function uninstallSummary(plans: FilePlan[], dryRun: boolean): string {
@@ -401,13 +431,23 @@ export async function runAgentLink(opts: LinkOptions, deps: LinkDeps = {}): Prom
   }, deps.lock);
 }
 
+/** Usuwa plik z planu, o ile nadal ma te same bajty. */
+async function removeOld(p: FilePlan): Promise<void> {
+  const now = await probe(p.path, p.target);
+  if (now.bytes === null || !p.before.bytes || !now.bytes.equals(p.before.bytes)) {
+    throw new LinkChangedError(`${p.path} changed while modularOS was removing it. Nothing more was removed.`);
+  }
+  await unlink(p.path);
+}
+
 async function commitInstall(opts: LinkOptions, plans: FilePlan[], deps: LinkDeps): Promise<LinkReport> {
   const old = await readState(opts.clientDir);
   const backups: BackupRecord[] = [];
   const counter = { seq: 0 };
   const entries: StateEntry[] = opts.codexOnly ? old?.filter((e) => e.target === "note") ?? [] : [];
   for (const p of plans) {
-    if (p.status === "absent") continue;
+    if (p.status === "delete") await removeOld(p);
+    if (p.status === "delete" || p.status === "absent") continue;
     if (p.status === "new" || p.status === "change") {
       for (const d of p.createDirs) await mkdirOwn(d);
       if (p.status === "change" && p.before.bytes) {
@@ -415,12 +455,12 @@ async function commitInstall(opts: LinkOptions, plans: FilePlan[], deps: LinkDep
       }
       await atomicWrite(p.path, p.after!, p.mode);
     }
-    const kept = old?.find((e) => e.path === p.path)?.createdDirs ?? [];
+    const kept = p.target === "command" ? commandDirs(old) : old?.find((e) => e.path === p.path)?.createdDirs ?? [];
     const createdDirs = [...kept, ...p.createDirs.filter((d) => !kept.includes(d))];
     entries.push({ target: p.target, path: p.path, sha256: sha(p.wanted ?? p.after!), createdDirs });
   }
   await writeState(opts.clientDir, entries);
-  const changed = plans.some((p) => p.status === "new" || p.status === "change");
+  const changed = plans.some((p) => p.status === "new" || p.status === "change" || p.status === "delete");
   return { command: "install", dryRun: false, result: changed ? "installed" : "unchanged", expect: null,
     files: plans.map((p) => fileReport(p, false)), summary: installSummary(plans, false),
     backups: backups.map((b) => b.path), warnings: editedWarnings(plans) };
@@ -428,14 +468,7 @@ async function commitInstall(opts: LinkOptions, plans: FilePlan[], deps: LinkDep
 
 async function commitUninstall(opts: LinkOptions, plans: FilePlan[]): Promise<LinkReport> {
   for (const p of plans) {
-    if (p.status === "delete") {
-      // Ponowny odczyt tuż przed usunięciem: plik nadal ma bajty z planu.
-      const now = await probe(p.path, p.target);
-      if (now.bytes === null || !p.before.bytes || !now.bytes.equals(p.before.bytes)) {
-        throw new LinkChangedError(`${p.path} changed while modularOS was removing it. Nothing more was removed.`);
-      }
-      await unlink(p.path);
-    }
+    if (p.status === "delete") await removeOld(p);
     for (const d of p.removeDirs) await rmdirIfEmpty(d);
   }
   await unlink(childPath(opts.clientDir, STATE_FILE)).catch((e) => { if (errCode(e) !== "ENOENT") throw e; });
@@ -475,13 +508,13 @@ async function linkStatus(opts: LinkOptions): Promise<LinkReport> {
     : states.every((s) => s === "installed") ? "ok"
       : states.every((s) => s === "missing") ? "not-installed" : "outdated";
   const summary = opts.codexOnly ? {
-    ok: "The modularos command is installed.", broken: "Another file blocks the modularos command.",
-    "not-installed": "The modularos command is not installed.", outdated: "The modularos command needs an update.",
+    ok: "The modularos-app command is installed.", broken: "Another file blocks the modularos-app command.",
+    "not-installed": "The modularos-app command is not installed.", outdated: "The modularos-app command needs an update.",
   }[result] : {
-    ok: "The modularos command and the note are installed.",
+    ok: "The modularos-app command and the note are installed.",
     broken: "Another program's file is where modularOS puts its command or note.",
-    "not-installed": "The modularos command and the note are not installed.",
-    outdated: "The modularos command or the note is missing or from an older modularOS.",
+    "not-installed": "The modularos-app command and the note are not installed.",
+    outdated: "The modularos-app command or the note is missing or from an older modularOS.",
   }[result as "ok" | "broken" | "not-installed" | "outdated"];
   return { command: "status", dryRun: false, result, expect: null, files, summary, backups: [], warnings: [] };
 }
@@ -489,7 +522,8 @@ async function linkStatus(opts: LinkOptions): Promise<LinkReport> {
 // ── Refresh ───────────────────────────────────────────────────────────────────────────────
 
 /** Plan `refresh`: co leży pod ścieżką polecenia i czy to nasz plik bez ręcznych zmian (suma ze stanu albo szablon
- *  poza linią kandydata). `edited` = znacznik w drugiej linii jest, ale treść zmieniła osoba. */
+ *  poza linią kandydata). `edited` = znacznik w drugiej linii jest, ale treść zmieniła osoba. `renamed` = nie ma go,
+ *  ale ta osoba miała polecenie sprzed 3.0; `old` = stary skrypt do zdjęcia. */
 async function refreshPlan(opts: LinkOptions, app: string) {
   const path = linkPaths(opts.home, opts.claudeDir).command;
   const before = await probe(path, "command");
@@ -501,13 +535,15 @@ async function refreshPlan(opts: LinkOptions, app: string) {
   const edited = before.kind === "ours" && !ours;
   const wanted = Buffer.from(commandText(appCandidate(app)), "utf8");
   const same = ours && before.bytes!.equals(wanted) && before.mode === COMMAND_MODE;
-  return { path, before, state, ours, edited, wanted, same };
+  const old = await oldCommandPlan(opts.home, state);
+  const renamed = before.kind === "absent" && (old !== null || !!state?.some((e) => e.target === "command" && e.path === oldCommandPath(opts.home)));
+  return { path, before, state, ours, edited, wanted, same, renamed, old: old?.status === "delete" ? old : null };
 }
 
-const EDITED_SUMMARY = "The modularos command was changed by hand, so it was left as it is.";
+const EDITED_SUMMARY = "The modularos-app command was changed by hand, so it was left as it is.";
 
 function refreshReport(result: LinkResult, path: string, before: Probe, after: Buffer | null, summary: string, edited = false): LinkReport {
-  const status: LinkFileStatus = result === "refreshed" ? "change" : before.bytes === null ? "absent" : "unchanged";
+  const status: LinkFileStatus = result === "refreshed" ? (before.bytes === null ? "new" : "change") : before.bytes === null ? "absent" : "unchanged";
   const plan: FilePlan = { target: "command", path, mode: COMMAND_MODE, before, after: after ?? before.bytes, status,
     createDirs: [], removeDirs: [], edited };
   return { command: "refresh", dryRun: false, result, expect: null, files: [fileReport(plan, false)], summary, backups: [],
@@ -565,33 +601,37 @@ async function refreshNote(opts: LinkOptions, deps: LinkDeps): Promise<LinkRepor
   }, deps.lock);
 }
 
-/** Skrypt przy `refresh`: pierwszy kandydat w naszym skrypcie = działający pakiet. Niczego nie zakłada (bez pliku,
- *  przy cudzym pliku i przy tymczasowej kopii pakietu — bez zapisu). */
+/** Skrypt przy `refresh`: pierwszy kandydat w naszym skrypcie = działający pakiet. Nowy plik powstaje tylko w miejsce
+ *  polecenia sprzed 3.0; cudzy plik i tymczasowa kopia pakietu = bez zapisu. */
 async function refreshCommand(opts: LinkOptions, deps: LinkDeps): Promise<LinkReport> {
   const app = checkApp(opts.app);
   const first = await refreshPlan(opts, app);
   if (isTranslocated(app)) {
-    return refreshReport("skipped", first.path, first.before, null, "modularOS runs from a temporary copy, so the modularos command was left as it is.");
+    return refreshReport("skipped", first.path, first.before, null, "modularOS runs from a temporary copy, so the modularos-app command was left as it is.");
   }
-  if (first.before.kind === "absent") return refreshReport("not-installed", first.path, first.before, null, "The modularos command is not installed, so nothing was added.");
+  if (first.before.kind === "absent" && !first.renamed) return refreshReport("not-installed", first.path, first.before, null, "The modularos-app command is not installed, so nothing was added.");
   if (first.edited) return refreshReport("skipped", first.path, first.before, null, EDITED_SUMMARY, true);
-  if (!first.ours) return refreshReport("skipped", first.path, first.before, null, "Another program's file is where modularOS puts its command, so it was left alone.");
-  if (first.same) return refreshReport("unchanged", first.path, first.before, null, "The modularos command already points to this app.");
-  if (opts.dryRun) return { ...refreshReport("refreshed", first.path, first.before, first.wanted, "Would point the modularos command to this app. Nothing was written."), dryRun: true, result: "preview" };
+  if (!first.ours && !first.renamed) return refreshReport("skipped", first.path, first.before, null, "Another program's file is where modularOS puts its command, so it was left alone.");
+  if (first.same && !first.old) return refreshReport("unchanged", first.path, first.before, null, "The modularos-app command already points to this app.");
+  if (opts.dryRun) return { ...refreshReport("refreshed", first.path, first.before, first.wanted, "Would point the modularos-app command to this app. Nothing was written."), dryRun: true, result: "preview" };
   await ensureDir(opts.clientDir);
   return withHooksLock(childPath(opts.clientDir, "hooks.lock"), async () => {
     await deps.beforeCommit?.();
     const p = await refreshPlan(opts, app);
     // Drugie sprawdzenie pod blokadą: plik mógł się zmienić między pierwszym odczytem a zapisem.
-    if (!p.ours || p.same) {
+    if ((!p.ours && !p.renamed) || (p.same && !p.old)) {
       const r: LinkResult = p.before.kind === "absent" ? "not-installed" : !p.ours ? "skipped" : "unchanged";
-      return refreshReport(r, p.path, p.before, null, "The modularos command changed meanwhile, so it was left as it is.", p.edited);
+      return refreshReport(r, p.path, p.before, null, "The modularos-app command changed meanwhile, so it was left as it is.", p.edited);
     }
-    await atomicWrite(p.path, p.wanted, COMMAND_MODE);
-    // Stan (jeśli jest) dostaje nową sumę: Undo nadal rozpozna plik. Bez stanu zostaje rozpoznanie po znaczniku.
-    if (p.state !== null && p.state.some((e) => e.target === "command" && e.path === p.path)) {
-      await writeState(opts.clientDir, p.state.map((e) => e.target === "command" && e.path === p.path ? { ...e, sha256: sha(p.wanted) } : e));
+    const createDirs = p.renamed ? (await missingDirs(opts.home, p.path, null)).missing : [];
+    for (const d of createDirs) await mkdirOwn(d);
+    if (!p.same) await atomicWrite(p.path, p.wanted, COMMAND_MODE);
+    if (p.old) await removeOld(p.old);
+    // Stan (jeśli jest) dostaje nową ścieżkę i sumę: Undo nadal rozpozna plik. Bez stanu zostaje rozpoznanie po znaczniku.
+    if (p.state?.some((e) => e.target === "command")) {
+      const entry: StateEntry = { target: "command", path: p.path, sha256: sha(p.wanted), createdDirs: [...new Set([...commandDirs(p.state), ...createDirs])] };
+      await writeState(opts.clientDir, [entry, ...p.state.filter((e) => e.target !== "command")]);
     }
-    return refreshReport("refreshed", p.path, p.before, p.wanted, "The modularos command now points to this app.");
+    return refreshReport("refreshed", p.path, p.before, p.wanted, "The modularos-app command now points to this app.");
   }, deps.lock);
 }

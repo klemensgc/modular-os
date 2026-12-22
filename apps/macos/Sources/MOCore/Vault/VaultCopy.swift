@@ -37,7 +37,6 @@ public enum VaultCopy {
     agentKind(s) + (s.cwd.map { " · " + VaultNames.shortPath($0, home: home) } ?? "")
   }
 
-  public static func agentSays(_ reason: String) -> String { "Agent says: “\(reason)”" }
   public static func runs(_ cmd: String) -> String { "Runs: \(cmd)" }
   /// Szlif 5: wołający bez agenta w łańcuchu procesów. Agent może sam otworzyć okno Terminala — wtedy też tak wygląda.
   public static let humanCheck = "Did you type this yourself? If not, click Deny."
@@ -62,13 +61,9 @@ public enum VaultCopy {
 
   public static let notifyTitle = "An agent is asking for a secret"
   public static let notifyBody = "Look under the notch to allow or deny it."
-  /// Jedyne zdanie o prośbie, które może trafić do modelu (Glauka): bez nazw sekretów i agentów.
-  public static let modelLine = "An agent is asking for a secret."
-  public static func glaukaLine(_ headline: String) -> String { "\(headline). The question is under the notch." }
 
   // Okno
   public static let addSecret = "Add a secret"
-  public static let editSecret = "Edit secret"
   public static let search = "Search by name or label"
   public static let emptyList = "No secrets yet. Add one, or import from 1Password or Bitwarden."
   public static let keepValue = "Leave empty to keep the current value"
@@ -123,7 +118,6 @@ public enum VaultCopy {
   }
   public static let touchIDToAllow = "Require Touch ID to allow"
   public static let installMo = "Install the mo command"
-  public static let opShim = "Use mo for op commands"
   public static let opShimLater = "Off. Turn it on only after mo has worked for a few days. See docs/SEJF.md."
   public static let notRunning = "modularOS agent service is not running. Agents can't ask for secrets right now."
   /// Szlif 13: funkcja wyłączona to nie awaria usługi.
@@ -154,7 +148,6 @@ public enum VaultCopy {
   /// Szlif 10: krok po imporcie.
   public static let deleteExportTitle = "Delete the export file?"
   public static let deleteExportBody = "It holds the exported passwords as plain text. If Time Machine ran while it was on disk, a copy may still be in your backup."
-  public static let keepFile = "Keep"
   public static let deleteFile = "Delete file"
 
   public static func error(_ e: VaultError) -> String {

@@ -42,11 +42,7 @@ private func alarm(_ id: String, _ kind: String, tone: WidgetTone, at: Double = 
     var m = WidgetModel()
     m.glauka = false
     #expect(RemarkModel.line(model: m, queue: [alarm("a", "done", tone: .ok, remark: "x")], link: .up) == nil)
-    // W widoku: bez medalionu i zdania, mikrofon zostaje sam po prawej (zero pustych elementów).
-    let s = WidgetViewState.make(model: m, reason: .hover, flow: AlarmFlow(), link: .up)
-    #expect(s.body?.glauka == nil && s.body?.trailing.mic == true && s.body?.hasGlaukaRow == true)
-    // Bez mikrofonu i bez Glauki: wiersza nie ma wcale.
-    m.plannerAvailable = false
+    // Wiersza nie ma wcale (zero pustych elementów).
     let bare = WidgetViewState.make(model: m, reason: .hover, flow: AlarmFlow(), link: .up)
     #expect(bare.body?.hasGlaukaRow == false)
     #expect(RemarkModel.visible(nil) && RemarkModel.visible(true) && !RemarkModel.visible(false))

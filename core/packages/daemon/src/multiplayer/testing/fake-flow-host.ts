@@ -2,7 +2,7 @@
  *  transcript per session (records in Claude Code's JSONL shape). Never touches a terminal or a real transcript. */
 import type { PeerGrantVerifier } from "../../input-service";
 import { turnAfterMarker } from "../answer-reader";
-import type { AnswererSource, FlowHost, FlowProject, FlowSendResult, FlowSession, TurnRead } from "../host";
+import type { FlowHost, FlowSendResult, FlowSession, TurnRead } from "../host";
 
 export interface FakeSend { sid: string; text: string; caller: "own"; result: FlowSendResult }
 
@@ -22,13 +22,6 @@ export class FakeFlowHost implements FlowHost {
   onTyped: (() => void) | null = null;
   transcripts = new Map<string, unknown[]>();
   grants: PeerGrantVerifier | null = null;
-  /** The `codex` binary for a new Codex task: a stand-in written by the test (never a real Codex); null = none. */
-  codexPath: string | null = null;
-  projectList: FlowProject[] = [];
-  /** Etap 2: Claude Code for the agent that answers (a stand-in written by the test); unset = none on this host. */
-  answerer?: () => AnswererSource | null;
-  /** Etap 2 ("Start an agent"): what a new session start gives (a test sets it; unset = the host cannot start one). */
-  spawn?: (cwd: string) => Promise<string | null>;
   private listeners = new Set<(sid: string, failed: boolean) => void>();
   private seq = 0;
 
@@ -41,16 +34,6 @@ export class FakeFlowHost implements FlowHost {
   removeSession(sid: string): void { this.sessionList = this.sessionList.filter((x) => x.sid !== sid); }
 
   sessions(): FlowSession[] { return this.sessionList.map((s) => ({ ...s })); }
-  /** Called with the number of each `codexBin()` call (tests change the disk between the approval and the start, or
-   *  hold the start by returning a promise). */
-  onCodexBin: ((n: number) => void | Promise<void>) | null = null;
-  codexCalls = 0;
-  async codexBin(): Promise<string | null> { await this.onCodexBin?.(++this.codexCalls); return this.codexPath; }
-  projects(): FlowProject[] { return this.projectList.map((p) => ({ ...p })); }
-  /** Etap 6: the board's projects a new session can start in (all of `projectList`, unless a test narrows it). */
-  spawnableList: FlowProject[] | null = null;
-  spawnable(): FlowProject[] { return (this.spawnableList ?? this.projectList).map((p) => ({ ...p })); }
-
   async send(r: { sid: string; text: string; caller: "own"; grant: string }): Promise<FlowSendResult> {
     const requestId = `rq-${++this.seq}`;
     let result: FlowSendResult;

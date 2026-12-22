@@ -215,22 +215,22 @@ test("a paused pair edited to active (questions opened) in peers.json reads back
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("a pause, questions closed and a key change made in the service are sealed with the pair: a restart keeps them; a resume stays active", async () => {
+test("a pause and a key change made in the service are sealed with the pair: a restart keeps them; a resume stays active", async () => {
   const root = tmp(), dir = join(root, "multiplayer");
   const k = appJwk(), pair = KeySigner.generate();
   const self = signerFromJwk(k)!;
   try {
     await (await startCore(dir, k)).close();
-    const rec = peerRecord(pair, { role: "person", alwaysOpenQuestions: true });
+    const rec = peerRecord(pair, { role: "person" });
     writePeers(dir, [{ ...rec, pairSeal: await sealPair(self, rec, 1) }]);
     let core = await startCore(dir, k);
-    assert.deepEqual([core.trust.byId(PEER_ID)!.state, core.trust.byId(PEER_ID)!.alwaysOpenQuestions], ["active", true]);
-    core.trust.setAlwaysOpen(mintHumanApproval(HUMAN, "always-open", PEER_ID, Date.now())!, PEER_ID, false);
+    assert.equal(core.trust.byId(PEER_ID)!.state, "active");
     core.trust.setState(mintHumanApproval(HUMAN, "pause", PEER_ID, Date.now())!, PEER_ID, "paused");
+    await new Promise((r) => setTimeout(r, 20)); // the new seal is made in the background
     await core.close();
     assert.equal(pairSealCheck(self, filePeer(dir)), "state", "the file carries a seal over the pause");
     core = await startCore(dir, k);
-    assert.deepEqual([core.trust.byId(PEER_ID)!.state, core.trust.byId(PEER_ID)!.alwaysOpenQuestions], ["paused", false]);
+    assert.equal(core.trust.byId(PEER_ID)!.state, "paused");
     await core.resume(mintHumanApproval(APP, "resume", PEER_ID, Date.now())!, PEER_ID);
     core.trust.markKeyChanged(PEER_ID, KeySigner.generate().publicJwk());
     await core.close();
@@ -254,7 +254,7 @@ test("pairs sealed before states were sealed keep their key and the role seal, c
   try {
     await (await startCore(dir, k)).close();
     const own = peerRecord(pair);
-    const person = peerRecord(other, { peerId: "peer_00000000000000aa", login: "b@example.test", address: "https://b.example.ts.net:8443", role: "person" });
+    const person = peerRecord(other, { peerId: "peer_00000000000000aa", login: LOGIN, address: "https://b.example.ts.net:8443", role: "person" });
     writePeers(dir, [
       { ...own, pairSeal: await oldSeal(own), ownGrant: await sealOwnGrant(self, own, 1) },
       { ...person, pairSeal: await oldSeal(person) },
@@ -293,7 +293,7 @@ test("the reason of a pause never raises trust: on an active pair it is dropped,
   try {
     await (await startCore(dir, k)).close();
     const active = peerRecord(pair, { role: "person" });
-    const paused = peerRecord(other, { peerId: "peer_00000000000000aa", login: "b@example.test", address: "https://b.example.ts.net:8443",
+    const paused = peerRecord(other, { peerId: "peer_00000000000000aa", login: LOGIN, address: "https://b.example.ts.net:8443",
       role: "person", state: "paused" });
     writePeers(dir, [
       { ...active, pausedBy: "update", pairSeal: await sealPair(self, active, 1) },
@@ -308,49 +308,3 @@ test("the reason of a pause never raises trust: on an active pair it is dropped,
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("Send without review: false written into peers.json by hand reads back as review, the pair stays active; false set from the app survives a restart; review back on before its new seal keeps the pair", async () => {
-  const root = tmp(), dir = join(root, "multiplayer");
-  const k = appJwk(), pair = KeySigner.generate();
-  const self = signerFromJwk(k)!;
-  const editPeer = (f: (p: Record<string, unknown>) => void) => {
-    const raw = JSON.parse(readFileSync(join(dir, "peers.json"), "utf8"));
-    f(raw.peers[0]);
-    writeFileSync(join(dir, "peers.json"), JSON.stringify(raw), { mode: 0o600 });
-  };
-  try {
-    await (await startCore(dir, k)).close();
-    const rec = peerRecord(pair, { role: "person" });
-    writePeers(dir, [{ ...rec, pairSeal: await sealPair(self, rec, 1) }]);
-    // Another process of this account (an agent's session) edits the file: review off, no seal over it.
-    editPeer((p) => { p.holdAnswers = false; });
-    let core = await startCore(dir, k);
-    let p = core.trust.byId(PEER_ID)!;
-    assert.deepEqual([p.holdAnswers, p.state, p.untrusted ?? false, p.pausedBy], [undefined, "active", false, undefined],
-      "the edit turned nothing off: review on, the pair as before");
-    assert.equal((core.peerView(p) as { holdAnswers?: boolean }).holdAnswers, true);
-    await core.trust.flush();
-    await core.close();
-    assert.equal("holdAnswers" in filePeer(dir), false, "written back as review");
-    // From the app: committed under the pair's seal, kept across a restart.
-    core = await startCore(dir, k);
-    await core.trust.commit(core.trust.planHold(mintHumanApproval(APP, "always-open", PEER_ID, Date.now())!, PEER_ID, false));
-    await core.close();
-    assert.equal(pairSealCheck(self, filePeer(dir)), "state", "the seal covers Send without review");
-    core = await startCore(dir, k);
-    assert.equal(core.trust.byId(PEER_ID)!.holdAnswers, false);
-    await core.close();
-    // Review back on (a lowering) before its new seal reached the file: the pair stays active and is sealed again.
-    editPeer((q) => { delete q.holdAnswers; });
-    core = await startCore(dir, k);
-    p = core.trust.byId(PEER_ID)!;
-    assert.deepEqual([p.holdAnswers, p.state, p.untrusted ?? false, p.pausedBy], [undefined, "active", false, undefined]);
-    await core.trust.flush();
-    await core.close();
-    assert.equal(pairSealCheck(self, filePeer(dir)), "state", "sealed again without it");
-    // Its old seal put back with the field: still review (the new seal has no Send without review).
-    editPeer((q) => { q.holdAnswers = false; });
-    core = await startCore(dir, k);
-    assert.deepEqual([core.trust.byId(PEER_ID)!.holdAnswers, core.trust.byId(PEER_ID)!.state], [undefined, "active"]);
-    await core.close();
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});

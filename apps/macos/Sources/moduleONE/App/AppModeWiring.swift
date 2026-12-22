@@ -44,8 +44,6 @@ final class AppModeWiring {
     WidgetSettingsStore.app.update { $0.soundsOn = on }
   }
 
-  func toggleSounds() { setSounds(!soundsOn) }
-
   /// „Restart to apply”: ponowne uruchomienie (z pytaniem o pracę w toku, jak przy zgodach).
   func restartNow() {
     log("mode.restart \(launched.rawValue)→\(current.rawValue)")

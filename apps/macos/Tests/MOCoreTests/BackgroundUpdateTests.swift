@@ -136,24 +136,6 @@ private func available(_ target: String = b40) -> GitUpdateCheck {
     #expect(d("budowa", now: t0.addingTimeInterval(-3600)) == .build(target: b40), "zegar cofnięty: nie blokujemy na zawsze")
   }
 
-  // MARK: pytanie o restart
-
-  @Test func pytanieORestart() {
-    let launched = t0
-    #expect(RestartPromptPolicy.shouldAsk(readyTarget: b40, later: nil, launchedAt: launched, now: t0))
-    let later = RestartLater(target: b40, at: t0.addingTimeInterval(60))
-    #expect(!RestartPromptPolicy.shouldAsk(readyTarget: b40, later: later, launchedAt: launched, now: t0.addingTimeInterval(3600)))
-    #expect(RestartPromptPolicy.shouldAsk(readyTarget: b40, later: later, launchedAt: launched, now: t0.addingTimeInterval(60 + 24 * 3600)),
-            "po 24 h")
-    #expect(RestartPromptPolicy.shouldAsk(readyTarget: b40, later: later, launchedAt: t0.addingTimeInterval(7200), now: t0.addingTimeInterval(7300)),
-            "następne uruchomienie aplikacji")
-    #expect(RestartPromptPolicy.shouldAsk(readyTarget: a40, later: later, launchedAt: launched, now: t0.addingTimeInterval(3600)),
-            "nowsza gotowa wersja: pytamy od razu")
-    #expect(RestartPromptPolicy.reminderDate(after: later) == t0.addingTimeInterval(60 + 24 * 3600))
-    let enc = try? JSONEncoder().encode(later)
-    #expect(enc.flatMap { try? JSONDecoder().decode(RestartLater.self, from: $0) } == later)
-  }
-
   // MARK: agenci
 
   @Test func zdanieOAgentach() {
@@ -253,24 +235,6 @@ private func available(_ target: String = b40) -> GitUpdateCheck {
     #expect(d(preparedAt: nil, now: t0) == .build(target: b40))
   }
 
-  @Test func restartZPowiadomieniaPrzeliczaStan() {
-    let sent = RestartImpact(working: 2, waiting: 0, tasks: 0)
-    #expect(RestartPromptPolicy.notificationRestart(sent: sent, now: RestartImpact(working: 3, waiting: 0, tasks: 0)) == .restart,
-            "agenci w terminalach przeżywają — więcej pracujących nie zmienia zgody")
-    #expect(RestartPromptPolicy.notificationRestart(sent: sent, now: RestartImpact(working: 0, waiting: 0, tasks: 0)) == .restart)
-    #expect(RestartPromptPolicy.notificationRestart(sent: sent, now: RestartImpact(working: 2, waiting: 0, tasks: 1)) == .ask,
-            "M2: zadanie usługi zostałoby przerwane")
-    #expect(RestartPromptPolicy.notificationRestart(sent: sent, now: RestartImpact(working: 2, waiting: 1, tasks: 0)) == .ask)
-    #expect(RestartPromptPolicy.notificationRestart(sent: RestartImpact(working: 0, waiting: 0, tasks: 1),
-                                                    now: RestartImpact(working: 0, waiting: 0, tasks: 1)) == .ask,
-            "n2: ta sama liczba, ale inne zadanie — przy jakimkolwiek zadaniu okno")
-    #expect(RestartPromptPolicy.notificationRestart(sent: RestartImpact(working: 0, waiting: 2, tasks: 0),
-                                                    now: RestartImpact(working: 0, waiting: 1, tasks: 0)) == .ask,
-            "n2: mniej czekających, ale wciąż ktoś czeka")
-    #expect(RestartPromptPolicy.notificationRestart(sent: nil, now: RestartImpact(working: 0, waiting: 0, tasks: 0)) == .ask,
-            "powiadomienie z poprzedniego uruchomienia: nie wiemy, co mówiło")
-  }
-
   /// Build z innego repo: śledzone repo ma inną historię i starszy main.
   @Test func buildDeweloperski() {
     let wHistorii = GitUpdateCheck(state: .available, installed: "1234567", target: b40, changes: 3)
@@ -292,7 +256,7 @@ private func available(_ target: String = b40) -> GitUpdateCheck {
     #expect(GitMenuUpdate.make(enabled: true, background: true, state: r, check: obca) == .devBuild)
     #expect(GitMenuUpdate.make(enabled: true, background: false, state: .idle, check: obca) == .devBuild)
     let menu = StatusMenuLayout.entries(StatusMenuInput(update: StatusMenuUpdate.from(.devBuild)))
-    #expect(menu.contains(.hint("This is a development build. Updates are off.")) && StatusMenuLayout.flat(menu).contains(.checkUpdates))
+    #expect(menu.contains(.hint("This is a development build. Updates are off.")) && menu.contains(.checkUpdates))
     let about = AboutUpdatePane.make(enabled: true, background: true, state: r, check: obca, checking: false, lastCheck: t0,
                                      restore: nil, now: t0)
     #expect(about.title == "Development build" && about.detail == UpdateTrack.devBuildSentence && about.button == .checkNow)

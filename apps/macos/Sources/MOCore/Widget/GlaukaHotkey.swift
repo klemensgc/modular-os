@@ -42,8 +42,8 @@ public struct GlaukaHotkey: Equatable, Sendable, Identifiable {
 
   /// Podpis wiersza „Write shortcut” w Ustawieniach › Glauka.
   public static func writeSub(_ hk: GlaukaHotkey?) -> String {
-    guard let hk else { return "No shortcut. Hover over Glauka and click Write." }
-    return "\(hk.display) opens the field to write to Glauka."
+    guard let hk else { return "No shortcut. Hover over the owl and click Write." }
+    return "\(hk.display) opens the field to write to your superagent."
   }
 
   /// Podpowiedź przycisku Write przy postaci: ze skrótem z ustawień albo samo słowo.
@@ -67,11 +67,11 @@ public struct GlaukaHotkey: Equatable, Sendable, Identifiable {
 
   /// Podpis wiersza „Show and hide shortcut” w Ustawieniach › Glauka.
   public static func toggleSub(_ hk: GlaukaHotkey?, typed: String?) -> String {
-    guard let hk else { return "No shortcut. Use the menu bar to show or hide Glauka." }
+    guard let hk else { return "No shortcut. Use the menu bar to show or hide the owl." }
     if hk.takesCharacterSentence(typed: typed) != nil, let t = typed {
-      return "\(hk.display) types \(t) on this keyboard. Glauka takes it now."
+      return "\(hk.display) types \(t) on this keyboard. The owl takes it now."
     }
-    return "\(hk.display) shows or hides Glauka."
+    return "\(hk.display) shows or hides the owl."
   }
 
   /// Zdanie, gdy rejestracja odmówiła (kombinacja zajęta przez inny program albo system).
@@ -116,13 +116,13 @@ public struct GlaukaHotkey: Equatable, Sendable, Identifiable {
   public func takesCharacterSentence(typed: String?) -> String? {
     guard !command, !control, let t = typed, let c = t.unicodeScalars.first, t.unicodeScalars.count == 1,
           c.value >= 0x20, c.value != 0x7f, !CharacterSet.whitespacesAndNewlines.contains(c) else { return nil }
-    return "\(display) types \(t) on this keyboard. Glauka takes it now. Change in Settings."
+    return "\(display) types \(t) on this keyboard. The owl takes it now. Change in Settings."
   }
 
   /// Z17a: podpis pola skrótu w Ustawieniach (dwa zdania i podpowiedź, jak zmienić); nil, gdy skrót nic nie wpisuje.
   public func settingsSentence(typed: String?) -> String? {
     guard takesCharacterSentence(typed: typed) != nil, let t = typed else { return nil }
-    return "\(display) types \(t) on this keyboard. While Glauka uses it, that key no longer types \(t). "
+    return "\(display) types \(t) on this keyboard. While the owl uses it, that key no longer types \(t). "
       + "Click the field to record another shortcut."
   }
 }

@@ -72,18 +72,6 @@ enum PermissionStatus: String, Equatable {
   var isAllowed: Bool { self == .allowed }
 }
 
-/// Jak uzyskuje się zgodę (kolumna „Prośba”).
-enum PermissionRequestKind: Equatable {
-  /// API prośby: monit systemu przy pierwszym wywołaniu, potem tylko głębokie łącze.
-  case systemPrompt
-  /// `SMAppService.mainApp.register()` (bez monitu; czasem `requiresApproval`).
-  case register
-  /// Monit systemu przy pierwszym użyciu funkcji (pierwsze `osa`, pierwszy dostęp agenta do folderu).
-  case onFirstUse
-  /// Wyłącznie ręcznie w Ustawieniach (głębokie łącze).
-  case manual
-}
-
 /// Kiedy prosić (kolumna „Kiedy”).
 enum PermissionMoment: Equatable {
   case wizardStep1
@@ -101,15 +89,6 @@ enum AutomationTarget: String, CaseIterable {
 }
 
 extension Permission {
-  var requestKind: PermissionRequestKind {
-    switch self {
-    case .inputMonitoring, .microphone, .speechRecognition, .accessibility, .screenRecording: return .systemPrompt
-    case .loginItem: return .register
-    case .automation, .projectFolders: return .onFirstUse
-    case .usbDisplayScreenRecording: return .manual
-    }
-  }
-
   var moment: PermissionMoment {
     switch self {
     case .inputMonitoring, .microphone, .speechRecognition: return .wizardStep3
@@ -119,9 +98,6 @@ extension Permission {
     case .usbDisplayScreenRecording: return .wizardStep4
     }
   }
-
-  /// Po nadaniu trzeba uruchomić moduleONE ponownie (H-D3-04: przejęcie HID; K0-21: `SCScreenshotManager`).
-  var relaunchAfterGrant: Bool { self == .inputMonitoring || self == .screenRecording }
 
   /// Klucz opisu w `Info.plist` wymagany przed prośbą (bez niego TCC kończy proces); nil = prośba bez klucza.
   var usageDescriptionKey: String? {

@@ -142,16 +142,24 @@ public enum WhisperNoise {
     "Dziękuję.", "Dziękuję za uwagę.", "Napisy wykonane przez…", "Thank you.", "Thanks for watching.", "Subtitles by…",
   ]
 
-  /// Transkrypt z FOLLOW nie idzie do planu: halucynacja (także z dopiskiem po „przez”/„by”) albo < 2 słowa,
-  /// chyba że to fraza zgody lub odmowy (§6.4).
+  /// Krótkie odpowiedzi na pytanie superagenta: jedno słowo, a jednak wiadomość.
+  static let answers: Set<String> = ["tak", "nie", "yes", "no"]
+
+  /// Transkrypt z FOLLOW nie idzie do superagenta: halucynacja (także z dopiskiem po „przez”/„by”) albo < 2 słowa.
   public static func isNoise(_ text: String) -> Bool {
-    let n = GlaukaConfirm.normalize(text)
+    let n = normalize(text)
     if n.isEmpty { return true }
     for p in phrases {
-      let pn = GlaukaConfirm.normalize(p)
+      let pn = normalize(p)
       if p.hasSuffix("…") ? n.hasPrefix(pn) : n == pn { return true }
     }
-    if GlaukaConfirm.isPhrase(text) { return false }
-    return n.split(separator: " ").count < 2
+    return n.split(separator: " ").count < 2 && !answers.contains(n)
+  }
+
+  /// Małe litery, bez interpunkcji (także „…”, cudzysłowów i myślników), pojedyncze spacje.
+  static func normalize(_ s: String) -> String {
+    let drop = CharacterSet.punctuationCharacters.union(.symbols)
+    let scalars = s.lowercased().unicodeScalars.map { drop.contains($0) ? " " : Character($0) }
+    return String(scalars).split(whereSeparator: { $0 == " " || $0.isNewline || $0 == "\t" }).joined(separator: " ")
   }
 }

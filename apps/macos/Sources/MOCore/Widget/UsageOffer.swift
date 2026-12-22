@@ -16,7 +16,7 @@
 //   bez kliknięcia (`withdrawn`) i wraca przy następnej okazji, bez liczenia jako „Not now” ani zniknięcie;
 // - „Turn on” albo oba sygnały włączone ręcznie: propozycja nie wraca nigdy (`done`); „Turn on” zamyka ją dopiero po
 //   potwierdzonym zapisie, a zapis nieudany (`failed`) zostawia ją na następny dzień;
-// - „Set up with Claude” i „Not now”: `notNowDays` ciszy;
+// - „Not now”: `notNowDays` ciszy;
 // - zniknięcie bez odpowiedzi po terminie karty: najwcześniej następnego dnia; `timeoutsForQuiet` takich zniknięć
 //   z rzędu = `quietDays` ciszy.
 import Foundation
@@ -28,7 +28,7 @@ public struct UsageOfferState: Equatable, Sendable {
   /// Dzień licznika (`UsageOffer.day`) i suma z linii powrotu tego dnia.
   public var day: String?
   public var count: Int = 0
-  /// Ostatnie „Not now” albo „Set up with Claude” (s od 1970).
+  /// Ostatnie „Not now” (s od 1970).
   public var notNowAt: Double?
   /// Dzień, w którym karta ostatnio stanęła.
   public var offerDay: String?
@@ -45,11 +45,10 @@ public struct UsageOfferState: Equatable, Sendable {
 /// Co człowiek zrobił z kartą.
 public enum UsageOfferAnswer: Equatable, Sendable {
   case turnOn
-  case setUp
   case notNow
   /// Karta zniknęła sama po terminie (albo nie miała gdzie stać).
   case timeout
-  /// „Turn on” albo „Set up with Claude” kliknięte, ale zapis ustawienia albo pole przewodnika się nie udały.
+  /// „Turn on” kliknięte, ale zapis ustawienia się nie udał.
   case failed
 }
 
@@ -82,28 +81,23 @@ public enum UsageOfferDecision: Equatable, Sendable {
   case none
 }
 
-/// Treść karty: dzisiejsza suma, które sygnały są wyłączone, czy jakiś agent jest przypięty, czy przewodnik jest
-/// dostępny. Teksty składa `AgentCopy` (tu tylko dane).
+/// Treść karty: dzisiejsza suma, które sygnały są wyłączone, czy jakiś agent jest przypięty. Teksty składa `AgentCopy` (tu tylko dane).
 public struct UsageOfferCard: Equatable, Sendable {
   public var count: Int
   public var soundOff: Bool
   public var bannersOff: Bool
   public var pinned: Bool
-  /// „Set up with Claude” na karcie (przełącznik sterowania przez agenta i Claude Code na dysku).
-  public var guide: Bool
 
-  public init(count: Int, soundOff: Bool, bannersOff: Bool, pinned: Bool, guide: Bool) {
+  public init(count: Int, soundOff: Bool, bannersOff: Bool, pinned: Bool) {
     self.count = count
     self.soundOff = soundOff
     self.bannersOff = bannersOff
     self.pinned = pinned
-    self.guide = guide
   }
 
   public var sentence: String { AgentCopy.usageOfferSentence(count) }
   public var card: String { AgentCopy.usageOfferCard(sound: soundOff, banners: bannersOff, pinned: pinned) }
   public var button: String { AgentCopy.usageOfferTurnOn }
-  public var second: String? { guide ? AgentCopy.setUpWithClaude : nil }
 }
 
 public enum UsageOffer {
@@ -181,7 +175,7 @@ public enum UsageOffer {
     case .turnOn:
       s.done = true
       s.timeouts = 0
-    case .setUp, .notNow:
+    case .notNow:
       s.notNowAt = now
       s.timeouts = 0
     case .failed:
