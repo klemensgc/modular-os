@@ -22,8 +22,8 @@ public struct EngineState: Equatable, Sendable {
     public enum Stage: String, Sendable {
       case waiting, later, opened, approved, delivered, answered, closed, undelivered, withdrawn
     }
-    /// Dlaczego rzecz jeszcze nie doszła (`hold`).
-    public enum Hold: String, Sendable { case offline, silent, accept, busy, own = "self" }
+    /// Dlaczego rzecz jeszcze nie doszła (`hold`); `box` = czeka zaklejona w skrzynce zespołu.
+    public enum Hold: String, Sendable { case offline, silent, accept, busy, box, own = "self" }
     public var id: String
     public var kind: Kind
     public var person: Person

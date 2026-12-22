@@ -117,7 +117,7 @@ private struct QuestionBlock: View {
       }
       .padding(.leading, 15)
       .padding(.top, 7)
-      Text(verbatim: model.state.hint(q, model.layout))
+      Text(verbatim: model.state.hint(q, model.onThisMac))
         .font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim)
         .lineLimit(1).minimumScaleFactor(0.95)
         .padding(.leading, 18)
@@ -154,7 +154,7 @@ private struct QuestionHead: View {
       Text(verbatim: q.title).font(WidgetUI.sans(13, .semibold)).foregroundStyle(WidgetUI.tx)
         .lineLimit(1)
       Spacer(minLength: 0)
-      if q == .plus, let e = CustomizeNotch.engine(model.layout) {
+      if q == .plus, let e = CustomizeNotch.engine(model.onThisMac) {
         EngineChip(engine: e, model: model)
       }
     }
@@ -191,7 +191,7 @@ private struct EngineChip: View {
   private func open() {
     let menu = NSMenu()
     menu.autoenablesItems = false
-    for e in CustomizeNotch.engineMenu(model.layout, codex: model.codexOn()) {
+    for e in CustomizeNotch.engineMenu(model.onThisMac, engines: model.engines()) {
       let t = WidgetMenuTarget { [model] in model.pickEngine(e.engine) }
       let item = NSMenuItem(title: e.engine.title, action: #selector(WidgetMenuTarget.fire), keyEquivalent: "")
       item.target = t

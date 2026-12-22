@@ -12,6 +12,12 @@ import SwiftUI
 
 private typealias L = WidgetLineLayout
 
+/// Opcje zaznaczone na karcie o tej tożsamości (`WidgetOpenCard.identity`); inna karta zaczyna pusta.
+struct OpenCardPick: Equatable {
+  var card: String?
+  var options: Set<Int> = []
+}
+
 struct OpenLineView: View {
   let open: WidgetOpenLine
   var recording = false
@@ -27,6 +33,9 @@ struct OpenLineView: View {
   let actions: WidgetActions
   /// Wybór wielokrotny (tylko UI do wysłania).
   @State private var picked: Set<Int> = []
+  /// Zaznaczenie trzymane przez listę: karta rysuje się od nowa, gdy lista zaczyna albo przestaje się przewijać
+  /// (np. pole „+” nad nią), a zaznaczone opcje zostają.
+  var kept: Binding<OpenCardPick>?
   /// Fokus klawiatury skorupy: linia klawiszy jasna tylko przy nim (bez niego jej pozycje dalej są przyciskami).
   @ObservedObject private var keys = WidgetKeyFocus.shared
 
@@ -42,7 +51,11 @@ struct OpenLineView: View {
     }
     // Pytanie wieloczęściowe: nowa część zaczyna z zaznaczeniem z jej szkicu (po „Back”), inaczej pusto.
     .onChange(of: Self.partKey(open)) { _, key in if key != nil { picked = Self.partPicked(open) } }
-    .onAppear { if Self.partKey(open) != nil { picked = Self.partPicked(open) } }
+    .onAppear {
+      if let k = kept?.wrappedValue, !k.options.isEmpty, k.card == WidgetOpenCard.identity(open) { picked = k.options }
+      else if Self.partKey(open) != nil { picked = Self.partPicked(open) }
+    }
+    .onChange(of: picked) { _, p in kept?.wrappedValue = OpenCardPick(card: WidgetOpenCard.identity(open), options: p) }
     .padding(.top, inList ? L.inlineCardGap : L.cardPadTop)
     .padding(.bottom, inList ? L.inlineCardGap : L.cardPadBottom)
     .padding(.horizontal, R2CardLayout.inset)

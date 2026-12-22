@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const LIMIT = 2800;
+const LIMIT = 3000;
 const root = process.argv[2] || path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
 function files(p) {

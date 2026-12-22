@@ -47,7 +47,7 @@ Run `modularos start --json`. `alreadyStarted` is true: there is no first conver
 
 "yes" sends it (the ask skill, step 2). No real gap for a connected person: a question from the current work instead. Nobody connected, or nothing worth asking: no question, one line on how to ask later: "/ask NAME question". Never a test question. Go on with the analysis without waiting for the reply.
 
-**Message 3**, when the analysis is done: one line with what the base holds now (projects, people). `app` was false: add "Want your agents and waiting questions as dots at the top of your screen? I can install the app." "yes": `modularos app-install`, then say what it printed.
+**Message 3**, when the analysis is done: one line with what the base holds now (projects, people). `app` was false and they did not turn the app down: add "Want your agents and waiting questions as dots at the top of your screen? I can install the app." "yes": `modularos app-install`, then say what it printed.
 
 They said no to message 1: save nothing, say that `/superagent` starts it any time. Gaps in the base come later, one at a time (the superagent skill). Only an explicit answer changes the base: a change file and `modularos base apply <file>`. It makes that node `confirmed`; a full name resolves a name (create the person node, add the slug to `people`, drop the question). "I don't know" changes nothing.
 

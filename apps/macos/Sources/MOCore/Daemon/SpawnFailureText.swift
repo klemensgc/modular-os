@@ -17,6 +17,7 @@ extension CommanderFailure {
       return "Too many new agents. Try again later."
     case .conflict("provider-unavailable"): return "That agent isn't installed on this Mac."
     case .conflict("no-host"): return "Open Obsidian to start agents there."
+    case .conflict("superagent-folder"): return "That's your superagent's folder. Choose another one."
     case .conflict("limit"): return "Too many agents are running."
     case .notFound: return "That project is gone."
     default: return "Couldn't start the agent."

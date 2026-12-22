@@ -58,6 +58,7 @@ struct WidgetLinesView: View {
   @State private var drawerWindow: CGRect?
   @State private var moreWindow: CGRect?
   @State private var linesWindow: CGRect?
+  @State private var cardPick = OpenCardPick()
 
   var body: some View {
     VStack(spacing: 0) {
@@ -66,7 +67,7 @@ struct WidgetLinesView: View {
       case .more: more
       case .open: if let o = body_.open { OpenLineView(open: o, recording: voiceTarget == o.row.id, voiceLine: voiceLine,
                                                        hints: body_.hints, dictation: body_.dictation, animate: animate,
-                                                       actions: actions) }
+                                                       actions: actions, kept: $cardPick) }
       case .auto: auto
       }
     }
@@ -102,7 +103,7 @@ struct WidgetLinesView: View {
     ForEach(body_.lines) { l in
       if l.id == body_.inlineCardId, let o = body_.open {
         OpenLineView(open: o, recording: voiceTarget == o.row.id, voiceLine: voiceLine, dictation: body_.dictation,
-                     inList: true, animate: animate, actions: actions)
+                     inList: true, animate: animate, actions: actions, kept: $cardPick)
       } else {
         LineRowView(line: l, hovered: body_.hoverId == l.id, animate: animate, actions: actions,
                     scrolled: scrolled, window: linesWindow)

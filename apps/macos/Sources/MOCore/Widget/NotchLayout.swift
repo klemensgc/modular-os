@@ -25,7 +25,7 @@ public struct NotchLayout: Equatable, Sendable, Codable {
     case fold, keep, hide
   }
 
-  /// „What should + do?”: rozmowa z Superagentem, nowy agent w projekcie albo brak „+”.
+  /// „What should + do?”: rozmowa z Superagentem, nowy agent w projekcie (domyślnie) albo brak „+”.
   public enum Plus: String, Equatable, Sendable, Codable, CaseIterable {
     case superagent, project, off
   }
@@ -145,7 +145,7 @@ public struct NotchLayout: Equatable, Sendable, Codable {
   public var plusEngine: WidgetEngine
   public var row: Row
 
-  public init(agents: Agents = .both, order: Order = .newest, quiet: Quiet = .fold, plus: Plus = .superagent,
+  public init(agents: Agents = .both, order: Order = .newest, quiet: Quiet = .fold, plus: Plus = .project,
               plusEngine: WidgetEngine = .claude, row: Row = .default) {
     self.agents = agents
     self.order = order

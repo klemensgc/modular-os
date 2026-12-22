@@ -93,6 +93,7 @@ public enum EngineRows {
       switch i.hold {
       case nil: return late ? "not delivered" : "on its way"
       case .accept: return late ? "not accepted" : "waiting to be accepted"
+      case .box: return late ? "not picked up" : "waiting in your team's mailbox"
       case .offline: why = "\(i.person.first) \(late ? "was" : "is") offline"
       case .silent: why = "modularOS \(late ? "wasn't" : "isn't") answering there"
       case .busy: why = "too many open questions there"

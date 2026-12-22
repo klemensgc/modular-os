@@ -17,7 +17,7 @@ What may stand after `/superagent`: `answer <id>`, `file <id>` or `show <id>`: r
 
 1. Run `modularos collect`, then `modularos inbox`.
    - `not initialised`, and nothing waits: run `modularos guide` and do its "First conversation" now. Something waits: handle that first.
-   - `not delivered` in the list: say it in one sentence with the reason it gives ("Your question to Tom did not arrive: modularOS did not answer on Tom's Mac for a day.") and ask whether to send it again. Yes: the `modularos app resend <id>` it names.
+   - `not delivered` in the list: say it in one sentence with the reason it gives ("Your question to Tom did not arrive: modularOS did not answer on Tom's Mac for 3 days.") and ask whether to send it again. Yes: the `modularos app resend <id>` it names.
    - `opened in another conversation`: leave that question to it.
 2. Run `modularos inbox wait` **in the background**. It ends when something comes and prints it. Handle it, then start it again, always. (Codex: only if you can run commands in the background.)
 3. Say one line: "Ready: questions and files from your team land here."

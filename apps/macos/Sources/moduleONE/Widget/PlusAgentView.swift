@@ -1,6 +1,6 @@
-// „+” przy kropkach wcięcia: jedno pole nad listą (stan: `WidgetPlus`, MOCore). Tekst, pod nim pigułka celu (pierwsza
-// pozycja menu „Superagent”, domyślna przy każdym otwarciu; potem foldery i „Choose folder…”), silnik (tylko przy
-// folderze), „Cancel” i główny przycisk: „Send” (superagent; w pustym polu „Open”) albo „Start” (folder: agent rusza od
+// „+” przy kropkach wcięcia: jedno pole nad listą (stan: `WidgetPlus`, MOCore). Tekst, pod nim pigułka celu (w menu
+// najpierw „Superagent”, potem foldery i „Choose folder…”; cel otwarcia z ustawienia „What should + do?”), silnik (tylko
+// przy folderze), „Cancel” i główny przycisk: „Send” (superagent; w pustym polu „Open”) albo „Start” (folder: agent rusza od
 // razu). Bez paska akcentu z lewej i bez legend klawiszy: Esc = Cancel; Enter w polu wysyła wyłącznie do superagenta
 // (`actions.plusSubmit`). Agent w folderze startuje WYŁĄCZNIE kliknięciem „Start” (`actions.plusStart`): przycisk nie
 // bierze fokusu i nie ma skrótu klawiszowego, więc Enter ani spacja go nie naciśną.
@@ -180,21 +180,21 @@ enum PlusAgentLayout {
   }
 
   /// Pole: tekst, wiersz przycisków (jeden albo dwa, `composeRow`), zdanie pod polem i — gdy głównym przyciskiem jest
-  /// „Start” przy folderze, a agent otworzy się w oknie Terminala — zdanie o oknie przed kliknięciem.
+  /// „Start” przy wybranym folderze, a agent otworzy się w oknie Terminala — zdanie o oknie przed kliknięciem.
   static func composeHeight(_ p: WidgetPlus, width: CGFloat) -> CGFloat {
     let w = inner(width)
     var h = top + fieldHeight(p, width: width) + gap + row
     if composeRow(p, width: width).twoRows { h += WidgetPlusRow.rowGap + row }
-    h += noteHeight(p.providerNotice ?? p.notice, width: w, inset: 0)
+    h += noteHeight(p.sentence, width: w, inset: 0)
     if terminalInField(p) { h += noteHeight(WidgetPlusCopy.terminal, width: w, inset: 0) }
     return h + bottom
   }
 
   /// Zdanie „Opens in a new Terminal window.” pod wierszem przycisków pola (przed kliknięciem „Start” przy folderze).
-  static func terminalInField(_ p: WidgetPlus) -> Bool { p.opensTerminal && p.primary == .start }
+  static func terminalInField(_ p: WidgetPlus) -> Bool { p.opensTerminal && p.primary == .start && p.folder != nil }
 
-  /// Wysokość pola (0 = zamknięte). `room` zostaje dla zgodności wywołań (pole nie przewija treści).
-  static func height(_ p: WidgetPlus?, width: CGFloat, room: CGFloat = .greatestFiniteMagnitude) -> CGFloat {
+  /// Wysokość pola (0 = zamknięte).
+  static func height(_ p: WidgetPlus?, width: CGFloat) -> CGFloat {
     guard let p, p.open else { return 0 }
     return composeHeight(p, width: width)
   }
@@ -218,8 +218,6 @@ struct PlusBandMark: View {
 struct PlusAgentView: View {
   let plus: WidgetPlus
   let width: CGFloat
-  /// Miejsce w treści wcięcia (`WidgetPlusStack.room`).
-  var room: CGFloat = .greatestFiniteMagnitude
   var animate = true
   let actions: WidgetActions
 
@@ -232,7 +230,7 @@ struct PlusAgentView: View {
       Color.clear.frame(height: L.bottom)
     }
     .padding(.horizontal, L.edge)
-    .frame(width: width, height: L.height(plus, width: width, room: room), alignment: .topLeading)
+    .frame(width: width, height: L.height(plus, width: width), alignment: .topLeading)
     .clipped()
   }
 
@@ -269,7 +267,7 @@ struct PlusAgentView: View {
       }
       .frame(height: L.row)
     }
-    if let n = plus.providerNotice ?? plus.notice { note(n, inset: 0) }
+    if let n = plus.sentence { note(n, inset: 0) }
     if L.terminalInField(plus) { note(WidgetPlusCopy.terminal, inset: 0) }
   }
 
@@ -348,7 +346,7 @@ struct PlusAgentView: View {
   }
 }
 
-/// Pole na tekst: do 3 linii, potem przewija; Enter = wysyłka do superagenta (przy folderze nic), Esc = Cancel. Fokus
+/// Pole na tekst: do 3 linii, potem przewija; Enter = wysyłka do superagenta (przy folderze samo zdanie), Esc = Cancel. Fokus
 /// od razu po pokazaniu.
 struct PlusField: View {
   let text: String

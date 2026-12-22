@@ -239,8 +239,6 @@ struct WidgetView: View {
   var glauka: WidgetGlaukaButtonState?
   /// „+”: pole albo karta nowego agenta nad listą (nil = zamknięte).
   var plus: WidgetPlus?
-  /// Miejsce na „+” w treści (`WidgetPlusStack.room`, liczy kontroler).
-  var plusRoom: CGFloat = .greatestFiniteMagnitude
   /// Tryb dopasowania (nil = zwykłe wcięcie): znaczniki podświetleń w środowisku, pierścienie nad wcięciem i podpis
   /// „Sample sessions” pod sesjami przykładowymi.
   var customize: CustomizeMarkContext?
@@ -301,19 +299,15 @@ struct WidgetView: View {
         // odsłaniania (`reveal`) dotyczy wyłącznie tego ruchu; zmiana rodzaju treści w rozwiniętym to zwykłe przenikanie.
         ZStack(alignment: .top) {
           if let b = state.body {
-            // „+” nad listą; otwarta karta pytania albo zgody ma pierwszeństwo i stoi nad polem i kartą „+”.
-            let plusBelow = WidgetPlusStack.below(b.lines)
+            // „+” zawsze nad listą, także przy otwartej karcie: lista jest o jego wysokość niższa (`WidgetPlusStack`).
             VStack(spacing: 0) {
-              if let p = plus, p.open, !plusBelow {
-                PlusAgentView(plus: p, width: canvas.shellWidth, room: plusRoom, animate: animate, actions: actions)
+              if let p = plus, p.open {
+                PlusAgentView(plus: p, width: canvas.shellWidth, animate: animate, actions: actions)
               }
               if let l = b.lines {
                 WidgetLinesView(body_: l, voiceTarget: voiceTarget, voiceLine: voiceLine, animate: animate,
                                 actions: actions)
                 if customize != nil { sampleCaption }
-                if let p = plus, p.open, plusBelow {
-                  PlusAgentView(plus: p, width: canvas.shellWidth, room: plusRoom, animate: animate, actions: actions)
-                }
               } else {
                 ExpandedView(body_: b, animate: animate, actions: actions)
               }
@@ -462,7 +456,6 @@ final class WidgetStore: ObservableObject {
   @Published var glauka: WidgetGlaukaButtonState?
   /// „+”: stan pola i karty nowego agenta (nil = zamknięte).
   @Published var plus: WidgetPlus?
-  @Published var plusRoom: CGFloat = .greatestFiniteMagnitude
   /// Tryb dopasowania (nil = zwykłe wcięcie): znaczniki podświetleń; ustawia kontroler przy każdym przeliczeniu.
   @Published var customize: CustomizeMarkContext?
   /// Akcje wcięcia w trybie dopasowania (`CustomizeNotchActions`: kliknięcia w przykładowe wiersze nic nie robią).
@@ -483,7 +476,7 @@ struct WidgetHostRoot: View {
     WidgetView(state: store.state, canvas: store.canvas, actions: Self.actions(actions, store: store), voiceTarget: store.voiceTarget,
                voiceLine: store.voiceLine,
                ghost: store.ghost, reveal: store.reveal, glauka: store.glauka, plus: store.plus,
-               plusRoom: store.plusRoom, customize: store.customize)
+               customize: store.customize)
   }
 
   /// Akcje, które dostaje widok: w trybie dopasowania bezczynne akcje sesji przykładowych, inaczej akcje kontrolera.

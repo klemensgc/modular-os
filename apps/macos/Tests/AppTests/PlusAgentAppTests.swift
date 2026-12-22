@@ -3,8 +3,8 @@
 // panelu i okna, wybór folderu podmieniony, menu przechwycone zamiast pętli menu systemu.
 //   · „+” stoi na zewnętrznym końcu strony kropek, nie przesuwa kropek; w spoczynku niewidoczny i nie przyjmuje
 //     kliknięć, po rozwinięciu widoczny w tym samym miejscu; prawy klik w „+” nie ma menu (ani „Hide”);
-//   · klik w „+” otwiera pole z celem „Superagent” (pierwsza pozycja menu, domyślna przy każdym otwarciu), bez pola
-//     wyboru i bez narzędzia; „Send” i Enter idą do superagenta (`app say --from menu`), nigdy `POST /api/spawn`;
+//   · klik w „+” otwiera pole z celem z ustawienia (domyślnie projekt); „Superagent” to pierwsza pozycja menu celu, bez
+//     narzędzia; „Send” i Enter idą do superagenta (`app say --from menu`), nigdy `POST /api/spawn`;
 //   · cel = folder: „Start” (tylko kliknięcie, przycisk nie bierze fokusu i nie ma skrótu) uruchamia od razu dosłowny
 //     tekst z `from:"plus"` i bez `permissionMode`, raz przy podwójnym kliknięciu; Enter i spacja nic nie robią;
 //   · odmowa Superagenta i błąd startu jednym zdaniem; pusta lista folderów ma „Choose folder…”.
@@ -41,8 +41,9 @@ struct PlusAgentAppTests {
 
   private static func json(_ status: Int, _ s: String) -> LocalHTTPResult { .response(status: status, body: Data(s.utf8)) }
 
-  private func controller(projects: Bool = true) throws -> (WidgetController, Service, NotchGeometry) {
+  private func controller(projects: Bool = true, plus: NotchLayout.Plus = NotchLayout.default.plus) throws -> (WidgetController, Service, NotchGeometry) {
     let c = WidgetController()
+    c.layoutStore.update { $0.plus = plus }
     c.hiddenAgents = WidgetHiddenAgentsStore(path: nil, nowMs: 0)
     c.commands = WidgetCommandClient { _, _, done in done(200, Data("{\"ok\":true}".utf8)) }
     let svc = Service()
@@ -177,21 +178,21 @@ struct PlusAgentAppTests {
     c.presentMenu = { m, _ in menus.append(m) }
     #expect(c.gesture(rightClick(at: p), at: p))
     #expect(menus.isEmpty)
-    // Klik w „+”: wcięcie rozwinięte z polem; cel domyślny „Superagent” (bez pola wyboru i bez narzędzia), foldery
-    // tylko z canSpawn.
+    // Klik w „+”: wcięcie rozwinięte z polem; cel domyślny to projekt najświeższego agenta, foldery tylko z canSpawn.
     c.makeActions().plus()
     #expect(c.plus.state.open && c.plus.state.phase == .compose)
     #expect(c.machine.presentation == .expanded)
     #expect(c.store.plus?.open == true)
-    #expect(c.plus.state.toSuperagent && c.plus.state.primary == .open && !c.plus.state.showsProvider)
+    #expect(!c.plus.state.toSuperagent && c.plus.state.folder?.id == "p_0123abcd" && c.plus.state.primary == .start)
     #expect(c.plus.state.folders.map(\.id) == ["p_89abcdef", "p_0123abcd"])
     #expect(!c.plus.state.codexAllowed)
-    // Menu celu: pierwsza pozycja „Superagent” (zaznaczona), potem foldery i na końcu „Choose folder…”; menu narzędzia
-    // bez Codexa ma samo Claude Code.
+    // Menu celu: pierwsza pozycja „Superagent”, potem foldery (wybrany zaznaczony) i na końcu „Choose folder…”; menu
+    // narzędzia bez Codexa ma samo Claude Code.
     let folderMenu = c.plusMenu(folders: true)
     #expect(folderMenu.items.map { $0.isSeparatorItem ? "—" : $0.title }
       == [WidgetPlusCopy.superagent, "—"] + c.plus.state.folders.map(\.label) + ["—", WidgetPlusCopy.chooseFolder])
-    #expect(folderMenu.items.filter { $0.state == .on }.map(\.title) == [WidgetPlusCopy.superagent])
+    #expect(folderMenu.items.filter { $0.state == .on }.map(\.title) == [c.plus.state.targetLabel])
+    #expect(c.plusMenu(folders: false).items.map(\.title) == ["Claude Code"])
     // Drugi klik w „+” zamyka bez żadnego żądania.
     c.makeActions().plus()
     #expect(!c.plus.state.open && c.store.plus == nil)
@@ -213,6 +214,7 @@ struct PlusAgentAppTests {
       s.spawnProviders = codex ? ["claude", "codex"] : ["claude"]
       c.received(s)
       c.makeActions().plus()
+      c.plus.pickSuperagent()
       let p = c.plus.state
       #expect(p.toSuperagent && !p.showsProvider && PlusAgentLayout.toolWidth(p) == 0)
       for width in [WidgetR3Context().listWidth + 2 * WidgetLineLayout.rowEdge, g.expandedWidth] {
@@ -227,8 +229,8 @@ struct PlusAgentAppTests {
     }
   }
 
-  @Test func superagentDomyslnyEnterISendTylkoDoSuperagenta() async throws {
-    let (c, svc, _) = try controller()
+  @Test func superagentZUstawieniaEnterISendTylkoDoSuperagenta() async throws {
+    let (c, svc, _) = try controller(plus: .superagent)
     var said: [String] = []
     c.plus.onSay = { said.append($0) }
     let a = c.makeActions()
@@ -261,7 +263,7 @@ struct PlusAgentAppTests {
   }
 
   @Test func odmowaZostawiaTekstWPolu() async throws {
-    let (c, svc, _) = try controller()
+    let (c, svc, _) = try controller(plus: .superagent)
     let a = c.makeActions()
     for (code, sentence) in [("no-client", SuperagentSay.noClient), ("rate-limited", SuperagentSay.tooMany)] {
       engine.answer(#"{"ok":false,"error":"\#(code)"}"#)
@@ -286,7 +288,7 @@ struct PlusAgentAppTests {
 
   /// „Open” w pustym polu otwiera rozmowę; zdanie zamiast okna zostaje pod polem.
   @Test func pustePoleOtwieraRozmowe() throws {
-    let (c, _, _) = try controller()
+    let (c, _, _) = try controller(plus: .superagent)
     var opens = 0, note: String?
     c.plus.openSuperagent = { done in opens += 1; done(note) }
     let a = c.makeActions()
@@ -307,8 +309,9 @@ struct PlusAgentAppTests {
     a.plusType("Fix the flaky login test\nkeep the API as is")
     try pick(c, id: "p_89abcdef")
     #expect(c.plus.state.folder?.id == "p_89abcdef" && c.plus.state.primary == .start && c.plus.state.showsProvider)
-    // Enter przy folderze: nic (ani start, ani wiadomość do Superagenta); „Send” też nic.
+    // Enter przy folderze: ani start, ani wiadomość do Superagenta, samo zdanie; „Send” nic.
     a.plusSubmit()
+    #expect(c.store.plus?.sentence == WidgetPlusCopy.clickStart)
     a.plusSend()
     #expect(svc.calls.isEmpty, "bez kliknięcia Start nic nie rusza")
     // Start (podwójny klik): jedno żądanie z dosłownym tekstem, w wybranym folderze, z `from:"plus"`.
@@ -328,19 +331,19 @@ struct PlusAgentAppTests {
   }
 
   /// Ustawienie „What should + do?” (WP-NOTCH-DOPASOWANIE §7): „project” otwiera pole od razu z folderem — ostatnio
-  /// użytym, a bez niego pierwszym z listy — i przyciskiem Start (nic nie rusza bez kliknięcia); „off” chowa „+”
-  /// i zamyka otwarte pole bez żadnego żądania; powrót do „superagent” przywraca dzisiejsze zachowanie.
+  /// użytym, a bez niego projektem najświeższego agenta — i przyciskiem Start (nic nie rusza bez kliknięcia); „off”
+  /// chowa „+” i zamyka otwarte pole bez żadnego żądania; „superagent” otwiera pole na superagencie.
   @Test func plusZUstawieniaProjektIOff() throws {
     let (c, svc, g) = try controller()
     let a = c.makeActions()
     c.layoutStore.update { $0.plus = .project }
     a.plus()
-    #expect(c.plus.state.open && !c.plus.state.toSuperagent && c.plus.state.folder?.id == "p_89abcdef")
+    #expect(c.plus.state.open && !c.plus.state.toSuperagent && c.plus.state.folder?.id == "p_0123abcd")
     #expect(c.plus.state.primary == .start && c.plus.state.provider == .claude)
-    try pick(c, id: "p_0123abcd")
+    try pick(c, id: "p_89abcdef")
     a.plusCancel()
     a.plus()
-    #expect(c.plus.state.folder?.id == "p_0123abcd" && !c.plus.state.toSuperagent, "ostatnio użyty folder")
+    #expect(c.plus.state.folder?.id == "p_89abcdef" && !c.plus.state.toSuperagent, "ostatnio użyty folder")
     // „off”: „+” znika z pasa, otwarte pole się zamyka.
     c.toggleKeepOpen()
     c.layoutStore.update { $0.plus = .off }
@@ -370,7 +373,7 @@ struct PlusAgentAppTests {
   }
 
   /// „Start” w polu „+” wyłącznie kliknięciem: przycisk nie bierze fokusu i nie ma skrótu klawiszowego; Enter w polu
-  /// idzie do `plusSubmit` (który przy folderze nic nie robi). Pada po dodaniu skrótu albo zdjęciu `.focusable(false)`.
+  /// idzie do `plusSubmit` (który przy folderze niczego nie uruchamia). Pada po dodaniu skrótu albo zdjęciu `.focusable(false)`.
   @Test func startBezFokusuIBezSkrotu() throws {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let text = try String(contentsOf: root.appendingPathComponent("Sources/moduleONE/Widget/PlusAgentView.swift"), encoding: .utf8)
@@ -386,11 +389,35 @@ struct PlusAgentAppTests {
     #expect(!code.contains { $0.contains("PlusAssistCheck") || $0.contains("Add context") }, "bez pola wyboru")
   }
 
+  /// Otwarta tylko rozmowa superagenta: jego folder (usługa: `canSpawn: false`) nie jest miejscem dla nowego agenta.
+  @Test func folderSuperagentaNieJestProjektemDlaNowegoAgenta() throws {
+    let (c, svc, _) = try controller(projects: false)
+    var s = snapshot(projects: false)
+    s.projects = [WidgetProjectRow(id: "p_89abcdef", label: "modularos-superagent", kind: "folder",
+                                   cwd: "/Users/test/modularos-superagent", canSpawn: false)]
+    c.received(s)
+    let a = c.makeActions()
+    a.plus()
+    a.plusType("Fix the totals")
+    a.plusStart()
+    #expect(c.plus.state.targetLabel == WidgetPlusCopy.chooseFolder && c.plus.state.sentence == WidgetPlusCopy.noFolders)
+    #expect(!c.plus.state.primaryEnabled && svc.calls.isEmpty)
+  }
+
   @Test func pustaListaFolderowZChooseFolder() throws {
     let (c, svc, _) = try controller(projects: false)
     let a = c.makeActions()
     a.plus()
+    // Pierwsze otwarcie bez folderów: powód pod polem mieści się w wysokości z modelu, „Start” nieaktywny.
+    let p = try #require(c.store.plus)
+    #expect(p.targetLabel == WidgetPlusCopy.chooseFolder && p.sentence == WidgetPlusCopy.noFolders)
+    var chosen = p
+    chosen.folderAdded(WidgetPlusFolder(id: "p_0123abcd", label: WidgetPlusCopy.chooseFolder))
+    #expect(PlusAgentLayout.height(p, width: 392) == PlusAgentLayout.height(chosen, width: 392)
+      + PlusAgentLayout.noteHeight(WidgetPlusCopy.noFolders, width: PlusAgentLayout.inner(392), inset: 0))
     a.plusType("Start here")
+    a.plusStart()
+    #expect(!c.plus.state.primaryEnabled && svc.calls.isEmpty)
     // Pusta lista: menu ma „Superagent” i „Choose folder…”.
     let menu = c.plusMenu(folders: true)
     #expect(menu.items.map { $0.isSeparatorItem ? "—" : $0.title } == [WidgetPlusCopy.superagent, "—", WidgetPlusCopy.chooseFolder])
@@ -431,7 +458,7 @@ struct PlusAgentAppTests {
       c.plus.start()
       #expect(svc.spawns.count == 1)
       let body = try #require(svc.spawns.first)
-      #expect(body["provider"] as? String == "codex" && body["project"] as? String == (existing ? "p_89abcdef" : "p_0123abcd"))
+      #expect(body["provider"] as? String == "codex" && body["project"] as? String == "p_0123abcd")
       #expect(body["prompt"] as? String == "Explain this folder" && body["confirm"] as? Bool == true)
     }
   }
@@ -464,7 +491,7 @@ struct PlusAgentAppTests {
     let f = WidgetPlusFolder(id: "p_x", label: label)
     var p = WidgetPlus()
     p.update(folders: [f], defaultId: f.id, codex: codex, opensTerminal: false)
-    _ = p.toggle()
+    _ = p.toggle(.superagent)
     if k == .start || k == .starting { p.pickFolder(f.id) }
     p.type("Write the changelog entry for the new pricing")
     // Sam automat: efekty `.spawn` i `.askSuperagent` nie są wykonywane.

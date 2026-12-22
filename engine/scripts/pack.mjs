@@ -23,10 +23,14 @@ for (let i = 0; i < argv.length; i += 2) {
 }
 if (!opt.out) fail('--out is missing');
 
+// People update on different days: a package that cannot talk to every released version is not made.
+const old = opt['sign-update'] && spawnSync(process.execPath, ['--test', path.join(ROOT, 'test', 'released.test.mjs')], { encoding: 'utf8' });
+if (old && old.status !== 0) fail(`this version does not work with a released one:\n${old.stdout}`);
+
 const { version } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')), stage = fs.mkdtempSync(path.join(os.tmpdir(), 'modularos-pack-'));
 try {
   // The same layout as the installed program folder, so that an update can replace it as a whole.
-  for (const n of ['src', 'skills', 'home', 'package.json', 'LICENSE', 'scripts/app-install.sh']) {
+  for (const n of ['src', 'skills', 'home', 'package.json', 'LICENSE', 'scripts/app-install.sh', 'scripts/box.mjs']) {
     fs.cpSync(path.join(ROOT, n), path.join(stage, n), { recursive: true, filter: f => path.basename(f) !== '.DS_Store' });
   }
   if (opt.helper) {
@@ -46,5 +50,7 @@ try {
   }
   fs.writeFileSync(path.join(opt.out, 'modularos-engine.json'), JSON.stringify({ v: 1, version,
     url: `https://github.com/klemensgc/modular-os/releases/download/v${version}/${name}`, sha256: crypto.createHash('sha256').update(data).digest('hex'), ed, minMacOS: '14.0' }, null, 2) + '\n');
+  // The next versions are tried against this one: commit it once the release is out.
+  if (ed) for (const n of ['src', 'skills', 'home', 'package.json', 'scripts']) fs.cpSync(path.join(stage, n), path.join(ROOT, 'test', 'fixtures', 'released', version, n), { recursive: true });
   console.log(`${file} (${data.length} bytes)${ed ? '' : ': NOT signed, for tests only'}${opt.helper ? '' : ', without Helper.app'}`);
 } finally { fs.rmSync(stage, { recursive: true, force: true }); }

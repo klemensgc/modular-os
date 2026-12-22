@@ -29,7 +29,7 @@ It needs no password. What it adds, how questions and trusted people work, and a
 
 Three ways lead to the same app:
 
-- `modularos app-install` in Terminal, or a yes when your agent offers it.
+- Your agent installs it together with the commands. By hand: `modularos app-install` in Terminal.
 - `modularOS-X.Y.Z.dmg` from [Releases](https://github.com/klemensgc/modular-os/releases/latest). It is signed and
   notarized. Open it, drag modularOS to Applications and open it.
 - The [Obsidian plugin](#obsidian), which installs it for you.
@@ -171,6 +171,12 @@ If you have the display and the driver package, build with:
 ```bash
 scripts/zbuduj.sh --instaluj --sterownik <path to the driver .pkg>
 ```
+
+## A mailbox for your team
+
+Optional. With one computer on your Tailscale network that is always on, questions, answers and files arrive also when
+the two Macs are never on at the same time: `node engine/scripts/box.mjs` there. It cannot read them. How to keep it
+running and what it sees: [engine/README.md](engine/README.md#mailbox).
 
 ## Update
 

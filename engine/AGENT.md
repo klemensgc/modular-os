@@ -6,15 +6,15 @@ The person pasted one line and wants modularOS on this Mac. Be brief and helpful
 
 Run nothing yet. Say this, in the language the person uses, and wait:
 
-> modularOS will run a small background program that receives questions from people on your Tailscale network and keeps itself up to date, add /ask, /superagent and /send-file, and let Claude and Codex use the `modularos` command without asking each time. Sending an answer or a file someone asked for needs your yes, unless you later mark that person as trusted. Go ahead?
+> modularOS will run a small background program that receives questions from people on your Tailscale network and keeps itself up to date, add /ask, /superagent and /send-file, let Claude and Codex use the `modularos` command without asking each time, and install the modularOS app, which shows your agents and waiting questions at the top of the screen. Sending an answer or a file someone asked for needs your yes, unless you later mark that person as trusted. Go ahead?
 
-(In Codex: `$ask`, `$superagent`, `$send-file`.) Only if they ask for details: every single change is listed by the command below with `--plan` instead of `--yes`; it changes nothing.
+(In Codex: `$ask`, `$superagent`, `$send-file`.) Only if they ask for details: every change of the first command is listed when you run it with `--plan` instead of `--yes`; that changes nothing. They want no app: leave out the second command.
 
 Anything but a clear yes: stop, nothing was changed.
 
 ## 2. Install
 
-After the yes, one command, exactly this. In Codex add ` --client codex` at the end.
+After the yes, this command, exactly. In Codex add ` --client codex` at the end.
 
 ```sh
 f=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/klemensgc/modular-os/main/engine/install.sh -o "$f" && sh "$f" --yes
@@ -24,8 +24,16 @@ It needs no password and opens nothing. macOS asks once whether modularOS may sh
 
 - It ends with `Installed.`: go on, do not report the list of changes. A line that starts with `!` or says `Type modularos permissions in Terminal`: pass it on in one sentence.
 - Your client refused the command because it changes permission rules: run it again with ` --no-allow` at the end, and tell the person that typing `modularos permissions` in Terminal later saves them the repeated questions.
-- It printed `Moved from the version before 3.0`: say "Your knowledge base, people and questions are in place." and that `/superagent` starts it. Stop here.
+- It printed `Moved from the version before 3.0`: do the second command, say "Your knowledge base, people and questions are in place." and that `/superagent` starts it. Stop here.
 - It failed: say in one sentence what it printed. Never work around a checksum or signature error.
+
+Then the app, with the same yes:
+
+```sh
+~/.local/bin/modularos app-install
+```
+
+Pass on what it printed in one sentence. It failed: say why and go on, everything else works without the app.
 
 ## 3. The first conversation, right here
 
@@ -33,6 +41,6 @@ Run `~/.local/bin/modularos guide` and follow its "First conversation". This con
 
 ## Already installed?
 
-`~/.local/bin/modularos doctor` works: do not install again. `modularos update` gets the newest version; `doctor` says in plain words what is wrong.
+`~/.local/bin/modularos doctor` works: do not install again. `modularos update` gets the newest version, `modularos app-install` adds the app when it is missing (it never replaces one); `doctor` says in plain words what is wrong.
 
 Remove it: `modularos uninstall`. The knowledge base stays unless the person asks to delete it.

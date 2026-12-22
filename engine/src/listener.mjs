@@ -6,9 +6,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { P, WIRE, VERSION, GENERATED } from './paths.mjs';
-import { readJson, writeJson, atomicWrite, now, cut, io, testEnv, sha256, alive, unmark } from './util.mjs';
+import { readJson, writeJson, atomicWrite, now, cut, io, testEnv, sha256, alive, unmark, KEEP } from './util.mjs';
 import { collect } from './collect.mjs';
 import { MAX_TEXT, MAX_PACKED, qdir, metaFile, who, blocked, packFiles, fileBytes } from './ask.mjs';
 import { receiveFile, accept, push, refusal } from './files.mjs';
@@ -17,7 +18,8 @@ import { hello } from './people.mjs';
 import { publish, unheard, wasAway } from './app.mjs';
 import { holdOf, lateNote } from './why.mjs';
 import { updateState, autoUpdate } from './update.mjs';
-import { status, whois, trusted, port, ID_RE, newId, readItem, writeItem, listItems, questions, unanswered, holder, runHelper, httpJson, digest } from './tailnet.mjs';
+import { myKey, hint, afresh, meet, leave, mailboxes, takeBack, look } from './mailbox.mjs';
+import { status, whois, trusted, isMac, port, ID_RE, newId, readItem, writeItem, listItems, questions, unanswered, holder, runHelper, httpJson, digest } from './tailnet.mjs';
 
 const RETRY = Number(testEnv('MODULAROS_ENGINE_RETRY_MS')) || 60e3, DAY = 86400e3, HOUR = 3600e3, MAX_BODY = 65536, MAX_OPEN = 20; // open questions per sender
 const LIMITS = { 'GET /v1/hello': 0, 'POST /v1/question': MAX_BODY, 'POST /v1/answer': MAX_BODY, 'POST /v1/status': MAX_BODY, 'POST /v1/attachment': MAX_PACKED, 'POST /v1/file': 0 };
@@ -60,11 +62,11 @@ function readBody(req, limit) {
 
 // An answer, attachment or status counts only for our own question, sent to that same node.
 // "answered" too, so a resend after a lost reply gets 200 again (and changes nothing). "closed" too: a late answer
-// still counts. more: a status may come while this Mac thinks its question is on its way, after a lost reply.
-function ours(id, node, more = []) {
+// still counts. "approved" too: it may be there while this Mac thinks it is on its way (a lost reply, the mailbox).
+function ours(id, node) {
   let it = null;
   try { it = ID_RE.test(String(id)) ? readItem(id) : null; } catch {}
-  return it?.kind === 'question' && it.to?.node === node.id && ['delivered', 'opened', 'answered', 'closed', ...more].includes(it.state) ? it : null;
+  return it?.kind === 'question' && it.to?.node === node.id && ['approved', 'undelivered', 'delivered', 'opened', 'answered', 'closed'].includes(it.state) ? it : null;
 }
 
 // The person there answered our question, or closed it. When nobody waits for it any more (a question sent again
@@ -102,14 +104,22 @@ function unclaimed() {
   }
 }
 
+const filed = { log, notify: id => { if (!alive(P.watch) || readItem(id).state === 'offer') runHelper('info', id); } };
+
 async function handle(req, res) {
   // Identity only from the socket's address (never headers): a person's device in this tailnet.
   const node = whois(String(req.socket.remoteAddress).replace(/^::ffff:/, ''));
   if (!trusted(node) || !node.id) { log('refused', 403); return reply(res, 403); }
   const url = new URL(req.url, 'http://x'), route = `${req.method} ${url.pathname}`;
   if (!Object.hasOwn(LIMITS, route)) return reply(res, 404); // R4: nothing else is served
-  if (route === 'GET /v1/hello') return reply(res, 200, { program: WIRE, v: 1, version: VERSION });
-  if (route === 'POST /v1/file') return receiveFile(req, res, url, node, { reply, log, notify: id => { if (!alive(P.watch) || readItem(id).state === 'offer') runHelper('info', id); } });
+  if (route === 'GET /v1/hello') { hint(node, url.searchParams.get('key')); return reply(res, 200, { program: WIRE, v: 1, version: VERSION, key: myKey() }); }
+  // Origin: a web page opened on that Mac sends it, not its person. Not a Mac: a program on somebody's account.
+  if (req.headers.origin || !isMac(node)) { log('refused', 403); return reply(res, 403); }
+  if (route === 'POST /v1/file') {
+    const bytes = () => { req.socket.setTimeout(60e3, () => req.destroy()); if (req.headers.expect) res.writeContinue(); return req; };
+    const code = await receiveFile({ name: url.searchParams.get('name'), sum: url.searchParams.get('sum'), size: Number(req.headers['content-length']) }, node, bytes, filed);
+    return reply(res, code, code === 200 && { ok: true });
+  }
   // An attachment is read only for our own question: no 10 MB body is held for anyone else.
   const att = route === 'POST /v1/attachment' && ours(url.searchParams.get('id'), node);
   if (route === 'POST /v1/attachment' && !att) return reply(res, 404);
@@ -124,24 +134,32 @@ async function handle(req, res) {
   }
   let j = null;
   try { j = JSON.parse(body.toString('utf8')); } catch {}
-  if (!j || !ID_RE.test(String(j.id))) return reply(res, 400);
-  if (route === 'POST /v1/status') {
-    const it = ours(j.id, node, ['approved', 'undelivered']);
-    if (!it || it.state === 'answered' || !['opened', 'closed'].includes(j.state)) return reply(res, 404);
+  const code = await take(node, url.pathname, j);
+  return reply(res, code, code === 200 && { ok: true });
+}
+
+// Anything from another Mac, straight or out of the mailbox (then with at, and blob: its file or attachment).
+async function take(node, route, j, blob, at) {
+  if (route === '/v1/file' && blob) return receiveFile({ ...j, size: blob.size, at }, node, blob.read, filed);
+  if (!j || !ID_RE.test(String(j.id))) return 400;
+  if (route === '/v1/status') {
+    const it = ours(j.id, node);
+    if (!it || it.state === 'answered' || !['opened', 'closed'].includes(j.state)) return 404;
     if (it.state !== 'closed' && j.state === 'closed') settle(it, 'closed', `${who(node)} closed your question without an answer.`);
     else if (!['opened', 'closed'].includes(it.state)) writeItem({ ...it, state: 'opened' });
     log(j.state, it.id);
-    return reply(res, 200, { ok: true });
+    return 200;
   }
-  if (typeof j.text !== 'string' || !j.text.trim() || j.text.length > MAX_TEXT) return reply(res, 400);
-  if (route === 'POST /v1/question') { const code = receive(j, node); return reply(res, code, code === 200 && { ok: true }); }
-  const it = ours(j.id, node);
-  if (!it) return reply(res, 404);
-  if (it.state === 'answered') return reply(res, 200, { ok: true }); // already here: never overwritten
+  if (typeof j.text !== 'string' || !j.text.trim() || j.text.length > MAX_TEXT || blob?.size > MAX_PACKED) return 400;
+  if (route === '/v1/question') return receive(j, node);
+  if (route !== '/v1/answer' || !ours(j.id, node)) return 404;
+  const zip = blob && Buffer.concat(await Array.fromAsync(blob.read())), it = ours(j.id, node);
+  if (it.state === 'answered') return 200; // already here: never overwritten
+  if (zip) atomicWrite(path.join(qdir(it.id), 'attachment.zip'), zip);
   atomicWrite(path.join(qdir(it.id), 'answer.md'), frame('ANSWER', node, j.text.trim()));
   settle(it, 'answered', `${who(node)} answered your question.`);
   log('answer-in', it.id, j.text.length);
-  return reply(res, 200, { ok: true });
+  return 200;
 }
 
 let server = null, boundIp = null, bindFailed = false, timer = null, shown = null, running = null;
@@ -169,7 +187,7 @@ async function bind(ip) {
 // ---- gestures (written only by the helper) ----
 
 function gesture(kind, id, content) {
-  if (kind === 'accept') { accept(id); return log('accepted', id); }
+  if (kind === 'accept') { accept(id); tries.delete('mailbox'); return log('accepted', id); }
   if (kind === 'send') {
     const it = readItem(id), [time, dg] = content.split(' ');
     if (it?.state !== 'undelivered') return log('ignored', kind, id);
@@ -177,8 +195,8 @@ function gesture(kind, id, content) {
     if (dg !== digest(it) || dg !== it.approvedDigest) return end(it, 'withdrawn', `Not sent: your ${it.kind} to ${it.to?.name} changed after you approved it.`);
     // Already answered another way, or a newer answer is on its way.
     if (it.kind === 'answer' && (readMeta(it.re)?.state === 'answered' || listItems().some(i => i.kind === 'answer' && i.re === it.re && i.state === 'approved'))) return log('ignored', kind, id);
-    const t = Date.parse(time), at = t <= now().getTime() ? new Date(t) : now(); // the gesture's own time starts the 24 h
-    writeItem({ ...it, state: 'approved', approvedAt: at.toISOString(), approvedDigest: dg, lastTry: null, hold: undefined, asked: undefined, backNotified: false, note: '' });
+    const t = Date.parse(time), at = t <= now().getTime() ? new Date(t) : now(); // the gesture's own time starts the three days
+    writeItem({ ...it, state: 'approved', approvedAt: at.toISOString(), approvedDigest: dg, lastTry: null, hold: undefined, boxed: undefined, asked: undefined, backNotified: false, note: '' });
     tries.delete(id);
     return log('approved', id);
   }
@@ -215,6 +233,7 @@ function gestures() {
 // The person gets one sentence. Undelivered: everything stays in the queue for 30 days, so "Send again"
 // sends exactly what was approved. Withdrawn: it never goes out, and a text goes back to drafts/.
 function end(it, state, note, quiet = false) {
+  if (it.maybe) takeBack(st, it.maybe, it.to.node, letterOf(it));
   const text = state === 'withdrawn' && it.kind !== 'file';
   if (text) atomicWrite(path.join(P.drafts, `returned-${it.id}.md`), `${it.text}\n`);
   if (state === 'withdrawn') forget(it.id);
@@ -223,48 +242,75 @@ function end(it, state, note, quiet = false) {
   if (!quiet) runHelper('info', it.id);
 }
 
+const letterOf = it => `${it.kind}-${it.id}`;
+// Under three days a mailbox may still hand it over: nobody says "not sent" before it is out of there. Else again in a minute.
+async function withdraw(it, note) {
+  if (it.maybe && now() - Date.parse(it.approvedAt) < KEEP) {
+    tried(it.id);
+    const out = await takeBack(st, it.maybe, it.to.node, letterOf(it));
+    if (readItem(it.id)?.state !== 'approved') return; // it arrived meanwhile
+    if (!out) return writeItem({ ...it, hold: 'box', pull: true });
+  }
+  end({ ...it, boxed: undefined, maybe: undefined }, 'withdrawn', note);
+}
 async function deliver(it, list) {
-  // R9, before every attempt: 1 exclusions, 2 recipient still in the tailnet, 3 under 24 h since Send.
+  // R9, before every attempt: 1 exclusions, 2 recipient still in the tailnet, 3 under three days since Send.
   // Then: the item is still what Send approved.
   if ([...it.sources, ...it.attachments].some(p => blocked(p, it.attachments.includes(p), it.kind === 'file'))) {
-    return end(it, 'withdrawn', `Not sent: a file your ${it.kind} to ${it.to.name} used is now excluded.`);
+    return withdraw(it, `Not sent: a file your ${it.kind} to ${it.to.name} used is now excluded.`);
   }
   const peer = list.find(p => p.id === it.to.node);
   if (!peer) {
     if (!gone.has(it.id)) return gone.add(it.id); // one failed tailscale call is not a removal: confirm on the next tick
-    return end(it, 'withdrawn', `Not sent: ${it.to.name} left your network (${it.to.device}).`);
+    return withdraw(it, `Not sent: ${it.to.name} left your network (${it.to.device}).`);
   }
   gone.delete(it.id);
-  if (peer.login !== it.to.login) return end(it, 'withdrawn', `Not sent: the Mac ${it.to.device} no longer belongs to ${it.to.name}.`);
-  if (now() - Date.parse(it.approvedAt) >= DAY) {
+  if (peer.login !== it.to.login) return withdraw(it, `Not sent: the Mac ${it.to.device} no longer belongs to ${it.to.name}.`);
+  if (now() - Date.parse(it.approvedAt) >= KEEP) {
     // No try for an hour although one is due every minute: this Mac slept, whatever the last one said.
     // A file their Mac did ask about was not accepted, also when that Mac is off by now.
-    if (it.lastTry && now() - Date.parse(it.lastTry) > HOUR) it.hold = 'self';
+    if (!it.boxed && it.lastTry && now() - Date.parse(it.lastTry) > HOUR) it.hold = 'self';
     else if (it.asked && it.hold !== 'self') it.hold = 'accept';
+    else if (it.boxed) it.hold = 'box';
     return end(it, 'undelivered', lateNote(it));
   }
-  if (digest(it) !== it.approvedDigest) return end(it, 'withdrawn', `Not sent: your ${it.kind} to ${it.to.name} changed after Send.`);
-  if (it.kind === 'answer' && readMeta(it.re)?.state === 'answered') return end(it, 'withdrawn', `Not sent: ${it.to.name} already got an answer to this question.`); // from the notification, or two at one moment
+  if (digest(it) !== it.approvedDigest) return withdraw(it, `Not sent: your ${it.kind} to ${it.to.name} changed after Send.`);
+  if (it.kind === 'answer' && readMeta(it.re)?.state === 'answered') return withdraw(it, `Not sent: ${it.to.name} already got an answer to this question.`); // from the notification, or two at one moment
   tried(it.id);
-  let code;
+  let code, letter; // letter: the same for the mailbox, when nothing answers
   if (it.kind === 'file') {
     code = await push(peer, { file: copyOf(it, 0), name: it.name, size: it.size, sum: it.sum });
     const why = refusal(code, it);
-    if (why) return end(it, 'withdrawn', `Not sent: ${why}.`);
-  } else if (it.kind === 'question') code = await post(peer, '/v1/question', { id: it.id, text: it.text });
+    if (why) return withdraw(it, `Not sent: ${why}.`);
+    letter = ['/v1/file', { name: it.name, sum: it.sum }, it.size, () => fs.createReadStream(copyOf(it, 0))];
+  } else if (it.kind === 'question') code = await post(peer, ...(letter = ['/v1/question', { id: it.id, text: it.text }]));
   else {
     // Packed only now, after the gate, from plain files that still have the sha256 the window approved.
     const bufs = it.attachments.map((_, i) => fileBytes(copyOf(it, i)));
-    if (bufs.some((b, i) => !b || sha256(b) !== it.attachmentSums?.[i])) return end(it, 'withdrawn', `Not sent: a file attached for ${it.to.name} changed after Send.`);
+    if (bufs.some((b, i) => !b || sha256(b) !== it.attachmentSums?.[i])) return withdraw(it, `Not sent: a file attached for ${it.to.name} changed after Send.`);
     const zip = it.attachments.length ? packFiles(it.attachments, bufs) : null;
-    if (it.attachments.length && (!zip || zip.length > MAX_PACKED)) return end(it, 'withdrawn', `Not sent: the attachments for ${it.to.name} could not be packed under 10 MB.`);
+    if (it.attachments.length && (!zip || zip.length > MAX_PACKED)) return withdraw(it, `Not sent: the attachments for ${it.to.name} could not be packed under 10 MB.`);
     code = zip ? await post(peer, `/v1/attachment?id=${it.re}`, zip) : 200;
-    if (code === 200) code = await post(peer, '/v1/answer', { id: it.re, text: it.text });
+    letter = ['/v1/answer', { id: it.re, text: it.text }, zip?.length, zip && (() => Readable.from([zip]))];
+    if (code === 200) code = await post(peer, letter[0], letter[1]);
   }
+  // maybe: the mailboxes that can have it, boxed: the ones that said so.
+  const maybe = code === null ? [...new Set([...it.maybe ?? [], ...mailboxes(st, peer.id)])] : [];
+  if (maybe.length > (it.maybe?.length ?? 0)) { if (readItem(it.id)?.state !== 'approved') return; writeItem(it = { ...it, maybe }); }
+  const left = code === null ? await leave(st, peer.id, letterOf(it), it.approvedAt, ...letter) : [], boxed = [...new Set([...it.boxed ?? [], ...left])];
   if (readItem(it.id)?.state !== 'approved') return; // while this try ran, its person closed the question there
   const t = now().toISOString();
-  if (code !== 200) { const hold = holdOf(code, it.kind, peer, st.self); writeItem({ ...it, lastTry: t, hold, asked: it.asked || code === 428 }); return log('not-reached', it.id, hold ?? `http-${code}`); }
-  writeItem({ ...it, state: 'delivered', deliveredAt: t, lastTry: t, hold: undefined });
+  if (code !== 200) {
+    const hold = left[0] || (it.boxed && st.self?.online === false) ? 'box' : holdOf(code, it.kind, peer, st.self);
+    writeItem({ ...it, lastTry: t, hold, boxed: boxed[0] && boxed, pull: undefined, asked: it.asked || code === 428 });
+    return log('not-reached', it.id, hold ?? `http-${code}`);
+  }
+  if (it.maybe) takeBack(st, it.maybe, peer.id, letterOf(it));
+  arrived(it, t);
+}
+
+function arrived(it, t) {
+  writeItem({ ...it, state: 'delivered', deliveredAt: t, lastTry: t, hold: undefined, boxed: undefined, maybe: undefined, note: '' });
   forget(it.id);
   fs.appendFileSync(P.sentLog, `${t} ${it.kind} ${it.id} to ${it.to.login} ${it.to.device} ${it.kind === 'file' ? `${it.size} bytes` : `${it.text.length} chars ${it.attachments.length} files`}${it.auto ? ' without review' : ''}\n`, { mode: 0o600 });
   if (it.kind === 'answer') {
@@ -275,6 +321,20 @@ async function deliver(it, list) {
   log('delivered', it.id, it.size ?? it.text.length);
 }
 
+// Their Mac took our letter out of the mailbox, and says so itself: the receipt is sealed like the letter.
+function receipt(node, name, code) {
+  const [kind, id] = name.split('-'), m = kind === word(readMeta(id)) && readMeta(id), it = readItem(id);
+  if (m?.statusPending && m.from.node === node.id) writeJson(metaFile(id), { ...m, statusPending: false, statusCame: code === 200 ? 'told' : 'unknown' });
+  if (it?.kind !== kind || it.to?.node !== node.id || !['approved', 'undelivered', 'withdrawn'].includes(it.state)) return; // withdrawn: they took it just before
+  const why = kind === 'file' && refusal(code, it);
+  if (code === 200) {
+    arrived(it, now().toISOString());
+    if (it.state !== 'withdrawn') return;
+    writeItem({ ...readItem(id), note: `It did arrive: ${it.to.name}'s Mac had already taken the ${kind} when it was taken back.` });
+    runHelper('info', id); // the person read "Not sent"
+  } else if (why && it.state !== 'withdrawn') end(it, 'withdrawn', `Not sent: ${why}.`);
+}
+
 // "opened" and "closed" go back to the asker: the word alone, no reason. 404 ends it: that Mac has no such question,
 // or a version before 3.0.2, which knows only "opened". statusCame is for the conversation that closed it (ask.mjs).
 const word = m => (m?.state === 'declined' ? 'closed' : 'opened');
@@ -282,9 +342,10 @@ async function tellAsker(m, list) {
   const state = word(m), key = `${state} ${m.id}`, peer = list.find(p => p.id === m.from.node);
   if (!peer || !due(key)) return;
   tried(key);
-  const code = await post(peer, '/v1/status', { id: m.id, state }), over = { 200: 'told', 404: 'unknown' }[code], cur = readMeta(m.id);
-  const came = over ?? holdOf(code, 'status', peer, st.self) ?? `http-${code}`;
-  if (!cur || word(cur) !== state || (!over && cur.statusCame === came)) return; // closed meanwhile: that word goes out next
+  const say = ['/v1/status', { id: m.id, state }], code = await post(peer, ...say), over = { 200: 'told', 404: 'unknown' }[code];
+  const left = code === null ? await leave(st, peer.id, `${state}-${m.id}`, now().toISOString(), ...say) : [], cur = readMeta(m.id);
+  const came = over ?? (left[0] && 'box') ?? holdOf(code, 'status', peer, st.self) ?? `http-${code}`;
+  if (!cur?.statusPending || word(cur) !== state || (!over && cur.statusCame === came)) return; // closed meanwhile: that word goes out next
   writeJson(metaFile(m.id), { ...cur, statusPending: !over, statusCame: came });
   log('status', key, came);
 }
@@ -324,7 +385,9 @@ function daily() {
   for (const it of listItems()) if (it.state === 'undelivered' && now() - Date.parse(it.approvedAt) > 30 * DAY) end(it, 'withdrawn', `Not delivered to ${it.to.name} in 30 days.`, true);
 }
 
-let st = { network: 'no-tailscale', self: null, peers: [] }, files = null, off = 0, up = false, styleAsked = -Infinity;
+// Whoever is slow holds up the ticks for three seconds, not longer: it goes on beside them.
+const going = new Map(), brief = p => Promise.race([p, new Promise(r => setTimeout(r, 3000).unref())]);
+let st = { network: 'no-tailscale', self: null, peers: [] }, off = 0, up = false, styleAsked = -Infinity;
 async function step() {
   st = status(); // one tailscale call per tick: self and peers agree
   const me = st.self;
@@ -333,17 +396,19 @@ async function step() {
   if (performance.now() - styleAsked > 3600e3) { styleAsked = performance.now(); runHelper('check'); if (updateState()?.state === 'ready') autoUpdate(); }
   for (const [name, fn] of [['gestures', gestures], ['daily', daily], ['unclaimed', unclaimed], ['unheard', unheard]]) { try { fn(); } catch { log('error', name); } }
   off = me ? 0 : off + 1; // twice in a row: this Mac is off the network, not one slow call
-  if (off > 1) for (const i of listItems()) if (i.state === 'approved' && i.hold !== 'self') { writeItem({ ...i, hold: 'self' }); log('not-reached', i.id, 'self'); }
-  if (me?.online && !up) tries.clear(); up = !!me?.online; // on the network again: try now, so that hold is not "self" for another minute
+  if (off > 1) for (const i of listItems()) if (i.state === 'approved' && !['self', 'box'].includes(i.hold)) { writeItem({ ...i, hold: 'self' }); log('not-reached', i.id, 'self'); }
+  if (me?.online && !up) { tries.clear(); afresh(); } up = !!me?.online; // on the network again: try now, so that hold is not "self" for another minute
   if (!me) return; // tailscale not answering: no gate decision can be made now
   const list = st.peers.filter(trusted);
+  if (me.online && due('mailbox')) { tried('mailbox'); await meet(list, 3 * RETRY); await brief(look(st, list, take, receipt)); }
   const go = async its => { for (const it of its) { try { await deliver(it, list); } catch { log('error', 'deliver', it.id); } } };
   const ready = listItems().filter(i => i.state === 'approved' && due(i.id));
-  await go(ready.filter(i => i.kind !== 'file'));
-  // A big file takes minutes: it goes beside the ticks, one at a time, so that questions never wait for it.
-  const next = ready.filter(i => i.kind === 'file');
-  if (next.length) files ??= go(next).finally(() => { files = null; });
-  await statuses(list);
+  // One after another for each person. A big file takes minutes: files go beside the ticks, so that nothing waits for them.
+  const each = file => Object.entries(Object.groupBy(ready.filter(i => (i.kind === 'file') === file), i => `${file} ${i.to?.node}`)).filter(([n]) => !going.has(n))
+    .map(([n, its]) => { const p = go(its).finally(() => going.delete(n)); going.set(n, p); return p; });
+  each(true);
+  await brief(Promise.all(each(false)));
+  await brief(statuses(list));
   if (me.online) await returns(list); // without the internet every other Mac looks away
 }
 
@@ -352,6 +417,7 @@ export const tick = () => (running ??= step().catch(() => log('error', 'tick')).
 
 export async function start() {
   writeJson(P.listenerState, { ...readJson(P.listenerState, {}), version: VERSION, pid: process.pid, started: new Date().toISOString() }); // update.mjs waits for it
+  for (const f of fs.existsSync(P.received) ? fs.readdirSync(P.received) : []) if (/^\.[0-9a-f]{12}\.part$/.test(f)) fs.rmSync(path.join(P.received, f)); // cut off with the process
   await tick();
   shown ??= setInterval(show, 10e3); // also while one tick waits for a slow Mac
   timer ??= setInterval(tick, Number(testEnv('MODULAROS_ENGINE_TICK_MS')) || 2000);

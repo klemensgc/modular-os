@@ -31,13 +31,14 @@ In Codex, type `$` instead of `/`.
 
 - **You say yes to every answer.** Claude Code or Codex shows the whole text and asks. For someone you mark as trusted,
   text answers go out without asking, and you still see each one.
-- **Somebody is away?** It goes out by itself when their Mac is back within 24 hours. Later than that, you are asked
-  first.
+- **Somebody is away?** It goes out by itself when their Mac is back within 3 days. Later than that, you are asked
+  first. A computer of yours that is always on can be your team's
+  [mailbox](engine/README.md#mailbox): then it arrives also while your Mac is off.
 - **Folders you exclude** are never collected, read or attached. Only you can take an exclusion back.
 
 ## The app
 
-The app is an add-on. Your agent offers it at the end of the setup, or run `modularos app-install` in
+Your agent installs the app together with the commands. By hand: `modularos app-install` in
 Terminal. You can also download it from [Releases](https://github.com/klemensgc/modular-os/releases/latest) and drag it
 to Applications.
 
@@ -46,7 +47,7 @@ to Applications.
 - **One dot per agent**, next to the camera. Point at them to see who works, who is done and who needs you.
 - **People who wait** stand above your agents. A click opens the question in your superagent.
 - **Allow** or **Deny** a permission request without looking for the right terminal.
-- **+** starts an agent or asks your superagent.
+- **+** starts an agent in the project you pick. Superagent is in the same menu.
 
 It needs one click first: **Settings › Agents › Connect**. It shows what will change in your files, and **Undo** takes it
 out again. Everything else is off until you want it, in **Settings › Plugins**: your phone, voice, dictation, the owl.
@@ -74,7 +75,7 @@ Traces and other ways to install: [INSTALL.md](INSTALL.md#uninstall).
 
 | To | What | How to stop it |
 |---|---|---|
-| The person you ask or answer | The question, answer or file, over your Tailscale network. There is no server of ours in between. | Don't send it |
+| The person you ask or answer | The question, answer or file, over your Tailscale network, straight to their Mac. There is no server of ours in between. If your team runs its own mailbox and their Mac doesn't answer, a sealed copy waits there; the mailbox cannot read it. | Don't send it |
 | GitHub | Requests for updates. No data about you or your work. | `modularos update off`; for the app the check stays, the install can be turned off |
 | Us, from the app only | Usage and error reports: which features are used and what failed. Never prompts, code, file names or paths. On by default, sent only after the app showed you the notice. The commands send nothing. | **Settings › About**, or `export DO_NOT_TRACK=1` in `~/.zprofile` |
 | Anthropic or OpenAI | What your agents do on your own account, as always. | |

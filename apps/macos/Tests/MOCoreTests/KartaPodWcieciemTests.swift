@@ -232,6 +232,11 @@ struct KartaPodWcieciemTests {
     arm.observe(nil, nowMs: 4_000)
     arm.observe(q, nowMs: 4_010)
     #expect(!arm.armed(rowId: "docs", nowMs: 4_100), "karta, która wróciła pod kursor bez kliknięcia")
+    arm.moved(nowMs: 6_000)
+    #expect(!arm.armed(rowId: "docs", nowMs: 6_449) && arm.armed(rowId: "docs", nowMs: 6_450), "karta przesunięta pod kursorem")
+    var none = WidgetOpenCardArm()
+    none.moved(nowMs: 7_000)
+    #expect(none.sinceMs == nil, "bez karty nie ma czego uzbrajać")
     // Ta sama droga, którą idzie klik i klawisz w kontrolerze: uzbrojenie samoczynnej linii i karty naraz.
     #expect(!(WidgetAutoOpen.armed(shownAtMs: nil, now: 4_100) && arm.armed(rowId: "docs", nowMs: 4_100)))
   }

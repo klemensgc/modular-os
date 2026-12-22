@@ -1,7 +1,7 @@
 # modularOS for agents
 
 modularOS is a Mac app that shows your agents as dots next to the camera, in the notch.
-The superagent is a Claude Code or Codex conversation that the person opens with /superagent, or with the + next to the dots: it brings questions from other people into that conversation, drafts the answers and keeps the person's knowledge base.
+The superagent is a Claude Code or Codex conversation that the person opens with /superagent, or by picking Superagent under the + next to the dots: it brings questions from other people into that conversation, drafts the answers and keeps the person's knowledge base.
 This command is only for the app and its settings; asking people, answering them and sending them files happen with /ask, /superagent and /send-file, never here.
 The modularos-app command reads and changes modularOS settings; the app makes every change itself.
 Run modularos-app status first: it says whether the app answers and whether agents may change it.

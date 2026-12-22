@@ -17,7 +17,7 @@ private final class Defaults {
 struct NotchLayoutTests {
   @Test func domyslneUstawienia() {
     let l = NotchLayout.default
-    #expect(l.agents == .both && l.order == .newest && l.quiet == .fold && l.plus == .superagent && l.plusEngine == .claude)
+    #expect(l.agents == .both && l.order == .newest && l.quiet == .fold && l.plus == .project && l.plusEngine == .claude)
     #expect(l.row == NotchLayout.Row(logo: true, project: true, task: true, status: false, age: true, question: true))
     let st = NotchLayoutStore(storage: Defaults().d)
     #expect(st.value == .default)
@@ -32,6 +32,11 @@ struct NotchLayoutTests {
     // Brakujące pola = domyślne, znane zostają.
     let part = NotchLayout.decode("{\"v\":1,\"agents\":\"codex\",\"row\":{\"status\":true}}")
     #expect(part.agents == .codex && part.order == .newest && part.row.status && part.row.logo && part.row.question)
+    // Własny układ zachowuje swój wybór „+”; zapis bez tego pola bierze domyślny.
+    for own in NotchLayout.Plus.allCases {
+      #expect(NotchLayout.decode("{\"v\":1,\"plus\":\"\(own.rawValue)\"}").plus == own)
+    }
+    #expect(part.plus == .project)
     let fx = Defaults()
     fx.d.set("not json", forKey: NotchLayoutStore.layoutKey)
     #expect(NotchLayoutStore(storage: fx.d).value == .default)
@@ -62,6 +67,9 @@ struct NotchLayoutTests {
     #expect(b.value == want)
     // JSON v1 z kluczem wersji.
     let raw = fx.d.string(forKey: NotchLayoutStore.layoutKey) ?? ""
+    // Wybór równy dawnemu domyślnemu też jest zapisany, więc zmiana domyślnych go nie rusza.
+    a.update { $0.plus = .superagent }
+    #expect(NotchLayoutStore(storage: fx.d).value.plus == .superagent)
     #expect(raw.contains("\"v\":1") && raw.contains("\"agents\":\"codex\"") && raw.contains("\"plusEngine\":\"codex\""))
   }
 

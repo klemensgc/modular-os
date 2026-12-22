@@ -35,6 +35,7 @@ import {
   type ProjectDirCheck, type ProjectMode, type ProjectPathReason, type ProjectRegistry,
 } from "./projects";
 import type { DockAgent } from "./dock-server";
+import { SUPERAGENT_FOLDERS } from "./guide-folder";
 import { errorClass, type LogFields } from "../logger";
 
 export const AGENT_PROJECTS_VERSION = 1;
@@ -772,7 +773,8 @@ export class AgentProjects {
     if (!info) return null;
     const git = this.resolver.peekGit(info.cwd) ?? null;
     const branch = this.resolver.peekBranch(git?.checkoutGitDir) ?? null;
-    const canSpawn = this.resolver.peekValid(info.cwd) ?? false;
+    // Folder superagenta zostaje na liście (jego rozmowa ma projekt), ale nikt nie proponuje w nim nowego agenta.
+    const canSpawn = (this.resolver.peekValid(info.cwd) ?? false) && !SUPERAGENT_FOLDERS.some((f) => isWithin(info.cwd, join(this.o.home, f)));
     if (info.kind === "group") {
       const g = this.store.group(id)!;
       return { id, kind: "group", cwd: g.cwd, name: g.name, pinned: true, branch, canSpawn, registry: null, ...(g.paths ? { paths: g.paths } : {}) };

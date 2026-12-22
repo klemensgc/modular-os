@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { P, TOOL, WIRE } from './paths.mjs';
 import { readJson, writeJson, out } from './util.mjs';
-import { peers, httpJson } from './tailnet.mjs';
+import { peers, httpJson, isMac } from './tailnet.mjs';
 import { reachable } from './why.mjs';
 import { held } from './ask.mjs';
 
@@ -27,6 +27,7 @@ export async function peopleCommand([sub, ...rest] = []) {
 
 // A Mac set up again leaves its old entry under the same name: the one that answers is meant.
 async function one(hits, what) {
+  hits = hits.filter(isMac); // a server on somebody's account is not that person
   if (hits.length > 1) { const ok = await Promise.all(hits.map(hello)); hits = hits.filter((_, i) => ok[i]); }
   if (hits.length !== 1) throw new Error(hits.length ? `${hits.length} devices match ${what}: name the device` : `no device ${what} in your tailnet (see ${TOOL} people)`);
   const { id: node, login, name, device } = hits[0];

@@ -11,6 +11,7 @@
 //   node test/helpers/two-macs.mjs stop <dir>
 //     stops the listeners whose PIDs are in <dir>/run/pids.json (only if they are still ours).
 //
+// repos: { B: dir } runs a released engine on that Mac (test/fixtures/released).
 // From a test: const macs = await start(dir, { port }); ... await macs.stop();
 import fs from 'node:fs';
 import path from 'node:path';
@@ -50,7 +51,7 @@ const hello = port => new Promise(resolve => {
 });
 const lines = f => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : []);
 
-export async function start(dir, { port = 48980, actions = {}, tickMs = 100, old = [], retryMs = 60000 } = {}) {
+export async function start(dir, { port = 48980, actions = {}, tickMs = 100, old = [], repos = {}, retryMs = 60000 } = {}) {
   if (!(port >= 48900 && port + 1 <= 48999)) throw new Error('ports must be in 48900-48999');
   fs.mkdirSync(dir, { recursive: true });
   dir = fs.realpathSync(dir);
@@ -63,7 +64,7 @@ export async function start(dir, { port = 48980, actions = {}, tickMs = 100, old
   const savePids = () => fs.writeFileSync(pidsFile, JSON.stringify({ A: macs.A.pid, B: macs.B.pid, listeners: [listenerOf(macs.A), listenerOf(macs.B)] }));
 
   const make = (key, p, other, otherPort) => {
-    const names = old.includes(key) ? OLD : NEW, home = path.join(dir, key), k = key.toLowerCase();
+    const names = old.includes(key) ? OLD : repos[key] ? { ...NEW, repo: repos[key] } : NEW, home = path.join(dir, key), k = key.toLowerCase();
     fs.mkdirSync(home, { recursive: true });
     const data = path.join(home, 'Library', 'Application Support', names.data);
     const inst = {

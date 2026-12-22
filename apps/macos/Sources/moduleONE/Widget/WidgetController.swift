@@ -944,13 +944,8 @@ final class WidgetController {
     let rest = customize != nil ? customizeBody
       : viewState.bodyHeight
       + (glauka ? WidgetGlaukaButton.extraBody(variant, more: viewState.body?.lines?.more != nil) : 0)
-    // „+”: pole albo karta nowego agenta (szerokość skorupy nie zależy od wysokości treści), nie wyżej niż miejsce pod
-    // sufitem: dłuższy prompt przewija się w karcie, a otwarta karta zgody zostaje w widocznym obszarze.
-    let room = WidgetPlusStack.room(maxBody: g.maxBodyHeight, rest: rest)
-    if store.plusRoom != room { store.plusRoom = room }
-    let plusHeight = expanded && store.plus != nil
-      ? PlusAgentLayout.height(store.plus, width: g.shellFrames(expanded: true, bodyHeight: 0, left: lw, right: rw).shell.width,
-                               room: room) : 0
+    // „+”: pole nad listą (szerokość skorupy nie zależy od wysokości treści); lista jest już o nie niższa (`r3Context`).
+    let plusHeight = expanded ? plusHeight(g, left: lw, right: rw) : 0
     let body = rest + plusHeight
     // Skorupa ma szerokość pasa, najmniej 360 pt, w każdym trybie: krawędzie nie ruszają się przy rozkładaniu.
     let frames = g.shellFrames(expanded: expanded, bodyHeight: body, left: lw, right: rw)
@@ -2158,8 +2153,11 @@ final class WidgetController {
     c.dictation = WidgetController.dictationOn
     if let g = geometry {
       c.bandHeight = g.bandHeight
-      c.ceiling = WidgetLineLayout.ceiling(screenHeight: g.screen.frame.height)
-      let w = g.expandedWidth(left: g.wingWidth(viewState.leftWing), right: g.wingWidth(viewState.rightWing))
+      let (lw, rw) = (g.wingWidth(viewState.leftWing), g.wingWidth(viewState.rightWing))
+      // Otwarte pole „+” zabiera swoją wysokość liście i karcie, więc samo jest zawsze widoczne w całości.
+      c.ceiling = WidgetPlusStack.listCeiling(WidgetLineLayout.ceiling(screenHeight: g.screen.frame.height),
+                                              plus: plusHeight(g, left: lw, right: rw))
+      let w = g.expandedWidth(left: lw, right: rw)
       c.listWidth = max(200, w - 2 * WidgetLineLayout.rowEdge)
       c.cellWidth = SurfaceUI.cellWidth
     }
@@ -2682,6 +2680,8 @@ final class WidgetController {
   /// z podglądem na próbę, miary ekranu jak zwykle (szerokość listy z pasa sesji przykładowych), znaczniki
   /// podświetleń w środowisku widoku. Panel dostaje liczbę prawdziwych sesji czekających na człowieka.
   private func refreshCustomize(_ c: CustomizeNotchModel, animated: Bool) {
+    let plusState: WidgetPlus? = plus.state.open ? plus.state : nil
+    if store.plus != plusState { store.plus = plusState }
     var fit = WidgetR3Context()
     fit.sides = sides
     var s = CustomizeNotchDemo.viewState(c.shown, drawerOpen: c.state.drawerOpen, fit: fit)
@@ -2738,6 +2738,13 @@ final class WidgetController {
 
   // MARK: „+” — nowy agent
 
+  /// Wysokość otwartego pola „+” w skorupie o tych skrzydłach (0 = zamknięte).
+  private func plusHeight(_ g: NotchGeometry, left: CGFloat, right: CGFloat) -> CGFloat {
+    guard plus.state.open else { return 0 }
+    let w = g.shellFrames(expanded: true, bodyHeight: 0, left: left, right: right).shell.width
+    return PlusAgentLayout.height(plus.state, width: w)
+  }
+
   /// „+” w pasie: usługa odpowiada, demon z `mine`, uruchamianie dostępne, jest ekran.
   var plusShown: Bool {
     geometry != nil && layoutStore.value.plus != .off && !plus.state.providers.isEmpty
@@ -2764,10 +2771,17 @@ final class WidgetController {
       endAnswerField("plus", apply: false)
       endRename("plus", save: true, apply: false)
     }
+    let moved = open != plusWasOpen
     plusWasOpen = open
     updateListenHold()
     applyKeyboardNeed()
-    refresh()
+    // Karta pytania aplikacji też się przesuwa: jej przycisk zgody uzbraja się od nowa.
+    if moved { appAsks.observe(contentKey: nil) }
+    // Rozłożona karta wraca do listy: lista pod polem się przewija, sama karta by się nie zmieściła i ucięła przyciski.
+    // Po `updateListenHold`, żeby skorupa nie zwinęła się w trakcie zmiany trybu.
+    if open, moved, case .open = interaction.mode { setMode(.lines) } else { refresh() }
+    // Pole stoi nad kartą, więc jego otwarcie i zamknięcie ją przesuwa.
+    if moved { cardArm.moved(nowMs: WidgetController.nowMs()) }
   }
 
   /// „+” był otwarty przy poprzedniej zmianie (otwarcie = przejście z zamkniętego).
@@ -3195,7 +3209,7 @@ final class WidgetController {
     return max(1, n)
   }
 
-  /// Menu wyboru „+”: najpierw „Superagent” (domyślny cel), potem foldery z `canSpawn` i na
+  /// Menu wyboru „+”: najpierw „Superagent”, potem foldery z `canSpawn` i na
   /// końcu „Choose folder…” (systemowy wybór i `projects/add`) albo Claude Code / Codex (Codex tylko z włączonym
   /// i wykrytym dodatkiem). Wybór niczego nie wysyła ani nie uruchamia.
   func plusMenu(folders: Bool) -> NSMenu {

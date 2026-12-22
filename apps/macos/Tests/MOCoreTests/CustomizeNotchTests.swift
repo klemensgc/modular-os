@@ -29,9 +29,9 @@ struct CustomizeNotchTests {
     #expect(CustomizeQuestion.plus.options.map(\.label) == ["Talk to Superagent", "New agent in a project", "Off"])
     // Project i Task ustawia pytanie 6 (jeden przełącznik jednej rzeczy).
     #expect(CustomizeNotch.parts.map(\.label) == ["Logo", "Status", "Age", "Question line"])
-    // Domyślne: Both, Newest, Fold into Others, Talk to Superagent.
+    // Domyślne: Both, Newest, Fold into Others, New agent in a project.
     let d = NotchLayout.default
-    #expect([CustomizeQuestion.agents, .order, .quiet, .plus].map { $0.selected(d) } == ["both", "newest", "fold", "superagent"])
+    #expect([CustomizeQuestion.agents, .order, .quiet, .plus].map { $0.selected(d) } == ["both", "newest", "fold", "project"])
     #expect(CustomizeQuestion.agents.menuLabel == "Agents" && CustomizeQuestion.order.menuLabel == "First")
     #expect(CustomizeNotchCopy.title == "Customize your notch" && CustomizeNotchCopy.menuItem == "Customize notch…")
   }
@@ -42,6 +42,8 @@ struct CustomizeNotchTests {
     #expect(CustomizeNotch.hint(.order, l) == "The session that moved last sits on top.")
     #expect(CustomizeNotch.hint(.order, l, trial: "needs") == "Sessions waiting for your answer go first, then newest.")
     #expect(CustomizeNotch.hint(.quiet, l) == "Finished over an hour ago: one line at the bottom.")
+    #expect(CustomizeNotch.hint(.plus, l) == "Pick a project. A new Claude Code agent starts right away.")
+    l.plus = .superagent
     #expect(CustomizeNotch.hint(.plus, l) == "What you write goes to your superagent.")
     #expect(CustomizeNotch.hint(.row, l) == "Status is off: the dot already says it, so nothing gets cut.")
     #expect(CustomizeNotch.hint(.row, l, trial: "status") == "With status on, long rows get cut at the end.")
@@ -83,14 +85,20 @@ struct CustomizeNotchTests {
     var l = NotchLayout.default
     for plus in [NotchLayout.Plus.superagent, .off] {
       l.plus = plus
-      #expect(CustomizeNotch.engine(l) == nil && CustomizeNotch.engineMenu(l, codex: true).isEmpty)
+      #expect(CustomizeNotch.engine(l) == nil && CustomizeNotch.engineMenu(l, engines: [.claude, .codex]).isEmpty)
       #expect(CustomizeNotch.pickEngine(.codex, in: l) == l)
     }
     l.plus = .project
-    #expect(CustomizeNotch.engineMenu(l, codex: false).map(\.engine) == [.claude])
+    #expect(CustomizeNotch.engineMenu(l, engines: [.claude]).map(\.engine) == [.claude])
     let picked = CustomizeNotch.pickEngine(.codex, in: l)
     #expect(picked.plusEngine == .codex && CustomizeNotch.engine(picked) == .codex)
-    #expect(CustomizeNotch.engineMenu(picked, codex: true).map(\.on) == [false, true])
+    #expect(CustomizeNotch.engineMenu(picked, engines: [.claude, .codex]).map(\.on) == [false, true])
+    // Jeden silnik na Macu: pigułka i zdanie mówią o nim, zapis zostaje.
+    let onlyCodex = CustomizeNotch.onThisMac(l, engines: [.codex])
+    #expect(l.plusEngine == .claude && CustomizeNotch.engine(onlyCodex) == .codex)
+    #expect(CustomizeNotch.hint(.plus, onlyCodex) == "Pick a project. A new Codex agent starts right away.")
+    #expect(CustomizeNotch.engine(CustomizeNotch.onThisMac(picked, engines: [.claude])) == .claude)
+    #expect(CustomizeNotch.onThisMac(picked, engines: []) == picked && CustomizeNotch.onThisMac(picked, engines: [.claude, .codex]) == picked)
   }
 
   @Test func linkPytanieDoWciecia() {

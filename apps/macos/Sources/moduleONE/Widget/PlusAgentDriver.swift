@@ -56,11 +56,11 @@ final class PlusAgentDriver {
 
   // MARK: akcje widoku
 
-  /// Klik w „+”: pole z celem „Superagent” albo zamknięcie.
-  func toggle(_ target: NotchLayout.Plus = .superagent, engine: WidgetEngine = .claude) {
+  /// Klik w „+”: pole z celem z ustawienia albo zamknięcie.
+  func toggle(_ target: NotchLayout.Plus, engine: WidgetEngine = .claude) {
     perform(state.toggle(target, engine: engine))
   }
-  /// Enter w polu: wysyłka do superagenta (cel „Superagent”); przy folderze nic.
+  /// Enter w polu: wysyłka do superagenta (cel „Superagent”); przy folderze samo zdanie.
   func submit() { perform(state.submit()) }
   func type(_ t: String) { mutate { $0.type(t) } }
   func pickSuperagent() { mutate { $0.pickSuperagent() } }

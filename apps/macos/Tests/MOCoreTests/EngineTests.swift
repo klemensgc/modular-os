@@ -266,6 +266,7 @@ extension EngineCommandsTests {
     let want = [("offline", "waiting, Tom is offline", "not delivered, Tom was offline"),
                 ("silent", "waiting, modularOS isn't answering there", "not delivered, modularOS wasn't answering there"),
                 ("accept", "waiting to be accepted", "not accepted"),
+                ("box", "waiting in your team's mailbox", "not picked up"),
                 ("busy", "waiting, too many open questions there", "not delivered, too many open questions there"),
                 ("self", "waiting, you're offline", "not delivered, you were offline")]
     for (hold, approved, undelivered) in want {
@@ -282,9 +283,10 @@ extension EngineCommandsTests {
   @Test func automatycznaKtoraNieDoszla() throws {
     let auto = { (id: String, stage: String, more: [String: Any]) in sent(id, stage, kind: "answer", auto: true, more) }
     let r = EngineRows.rows(try state(["waiting": [], "back": [], "sent": [
-      auto("a", "delivered", [:]), auto("b", "approved", ["hold": "offline"]), auto("c", "withdrawn", ["note": "Not sent: x."])]]))
+      auto("a", "delivered", [:]), auto("b", "approved", ["hold": "offline"]), auto("d", "approved", ["hold": "box"]), auto("c", "withdrawn", ["note": "Not sent: x."])]]))
     #expect(r.map { "\($0.title) · \($0.text)" } == [
-      "Tom · answered for you · Ready?", "To Tom · waiting, Tom is offline · Ready?", "To Tom · Not sent: x · Ready?"])
+      "Tom · answered for you · Ready?", "To Tom · waiting, Tom is offline · Ready?",
+      "To Tom · waiting in your team's mailbox · Ready?", "To Tom · Not sent: x · Ready?"])
   }
 
   /// Wycofane mówi prawdziwy powód z silnika; aplikacja żadnego nie zgaduje.

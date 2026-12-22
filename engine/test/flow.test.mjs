@@ -163,13 +163,13 @@ test('R4: the port serves no base, prompts or any other path', async () => {
   assert.deepEqual(await get('GET', '/v1/question'), [404, '']);
 });
 
-test('R9: 24 h -> undelivered, goes out again on a click; recipient gone -> withdrawn; source excluded while unreachable -> withdrawn', async () => {
-  // 3: approved 25 hours ago (MODULAROS_TEST_NOW)
-  const q4 = await sendQ('ZQ-FLOW-4 old', { MODULAROS_TEST_NOW: new Date(Date.now() - 25 * 3600e3).toISOString() });
+test('R9: three days -> undelivered, goes out again on a click; recipient gone -> withdrawn; source excluded while unreachable -> withdrawn', async () => {
+  // 3: approved 73 hours ago (MODULAROS_TEST_NOW)
+  const q4 = await sendQ('ZQ-FLOW-4 old', { MODULAROS_TEST_NOW: new Date(Date.now() - 73 * 3600e3).toISOString() });
   await until(() => item(A, q4).state === 'undelivered', 'undelivered');
   assert.equal(item(A, q4).text, 'ZQ-FLOW-4 old');
   await until(() => called(A, 'info', q4), 'info');
-  assert.equal(ok(A, ['ask', 'wait', q4, '--seconds', '0']), `[[modularos-generated]]\nnot delivered: it did not get through to Ben B's Mac in 24 hours. It can be sent again.\n`);
+  assert.equal(ok(A, ['ask', 'wait', q4, '--seconds', '0']), `[[modularos-generated]]\nnot delivered: it did not get through to Ben B's Mac in 3 days. It can be sent again.\n`);
   assert.ok(!fs.existsSync(path.join(B.inbox, q4)));
   A.gesture('back', q4, 'send'); // "Send again"
   await until(() => ['delivered', 'opened'].includes(item(A, q4).state), 'retried');

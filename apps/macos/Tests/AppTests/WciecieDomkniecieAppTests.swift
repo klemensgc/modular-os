@@ -2,7 +2,8 @@
 // wychodzi z procesu) i prawdziwy `WidgetView` w oknie poza ekranem (nigdy nie wysuwanym).
 //   · „Hide” na kropce-grupie ukrywa agentów z chwili kliknięcia: agent, który dołączy później, ma kropkę i stawia kartę;
 //   · ukrycie wycisza w usłudze dźwięk i baner tej sesji („Show” i koniec sesji odciszają), nic nie idzie do agenta;
-//   · otwarta karta zgody stoi nad kartą „+” i mieści się w skorupie; długi prompt „+” przewija się w środku karty;
+//   · pole „+” stoi zawsze tuż pod pasem, karta zgody pod nim i obie mieszczą się w skorupie; długi prompt przewija się
+//     w środku pola, a karta przesunięta przez pole uzbraja się od nowa;
 //   · ramka całej karty idzie osobnym kluczem: ramki wierszy nie mają kart, punkt nad nagłówkiem trafia w jeden wiersz;
 //   · lewy klik w „+” nie trafia do gestu przeciągania kropek (z przypiętymi i bez), więc trafia w znak.
 import AppKit
@@ -204,7 +205,7 @@ struct WciecieDomkniecieAppTests {
     var p = WidgetPlus()
     let site = WidgetPlusFolder(id: "p_0123abcd", label: "~/site")
     p.update(folders: [site], defaultId: site.id, codex: false, opensTerminal: false)
-    _ = p.toggle()
+    _ = p.toggle(.superagent)
     p.pickFolder(site.id)
     let long = Array(repeating: "Main is changing pricing-page.ts to three tiers with an annual toggle, so read its diff first.",
                      count: 14).joined(separator: " ")
@@ -212,7 +213,7 @@ struct WciecieDomkniecieAppTests {
     return p
   }
 
-  @Test func kartaZgodyNadKartaPlusWWidocznymObszarzeIRamkiKartyOsobno() throws {
+  @Test func polePlusNadKartaZgodyObaWWidocznymObszarzeIRamkiKartyOsobno() throws {
     let g = try #require(NotchGeometry(screen: Self.screen))
     var rel = WidgetAgent(id: "rel", name: "Release", group: "needs", detailKind: "confirm", detailText: "Wants to run Bash",
                           lastActive: Self.now - 1_000, inPlugin: true)
@@ -241,15 +242,15 @@ struct WciecieDomkniecieAppTests {
     st = make()
     let lines = try #require(st.body?.lines)
     #expect(lines.open?.row.id == "rel", "karta zgody otwarta")
-    #expect(WidgetPlusStack.below(lines))
     let (lw, rw) = (g.wingWidth(st.leftWing), g.wingWidth(st.rightWing))
     let width = g.expandedShell(bodyHeight: 0, left: lw, right: rw).width
     let plus = longPlus()
-    let room = WidgetPlusStack.room(maxBody: g.maxBodyHeight, rest: st.bodyHeight)
-    // Model układu: pole z długim tekstem ma najwyżej 3 linie (dalej przewija się w środku) i mieści się pod kartą zgody.
+    // Pole z długim tekstem ma najwyżej 3 linie (dalej przewija się w środku); karta mieści się pod nim.
     #expect(PlusAgentLayout.fieldLines(plus, width: width) == WidgetPlusLayout.fieldLines)
-    let plusH = PlusAgentLayout.height(plus, width: width, room: room)
-    #expect(plusH <= room + 0.5)
+    let plusH = PlusAgentLayout.height(plus, width: width)
+    r3.ceiling = WidgetPlusStack.listCeiling(r3.ceiling, plus: plusH)
+    st = make()
+    #expect(st.bodyHeight + plusH <= g.maxBodyHeight + 0.5)
     let shell = g.expandedShell(bodyHeight: st.bodyHeight + plusH, left: lw, right: rw)
     #expect(shell.height <= g.bandHeight + g.maxBodyHeight + 0.5)
     let panel = g.panelFrame(forShell: shell)
@@ -263,7 +264,7 @@ struct WciecieDomkniecieAppTests {
     actions.rowFrames = { rows = $0 }
     actions.cardFrames = { cards = $0 }
     let size = NSSize(width: panel.width, height: canvas.shellHeight + 20)
-    let v = WidgetView(state: st, canvas: canvas, animate: false, actions: actions, plus: plus, plusRoom: room)
+    let v = WidgetView(state: st, canvas: canvas, animate: false, actions: actions, plus: plus)
       .frame(width: size.width, height: canvas.shellHeight)
     let w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
     let host = NSHostingView(rootView: v)
@@ -273,11 +274,115 @@ struct WciecieDomkniecieAppTests {
     let card = try #require(cards["rel"], "ramka całej karty zgody w osobnym kluczu")
     let header = try #require(rows["rel"], "nagłówek karty w ramkach wierszy")
     #expect(!rows.keys.contains { $0.hasPrefix("card:") }, "ramki wierszy bez kart: \(rows.keys.sorted())")
-    // Karta zgody stoi na górze treści (nad polem „+”) i cała mieści się w skorupie.
-    #expect(card.minY <= g.bandHeight + 12, "karta zgody zepchnięta w dół: \(card)")
+    // Pole „+” stoi tuż pod pasem, karta zgody zaraz pod nim i cała mieści się w skorupie.
+    #expect(abs(card.minY - (g.bandHeight + plusH)) <= 12, "karta zgody nie stoi pod polem: \(card)")
     #expect(card.maxY <= canvas.shellHeight + 0.5, "karta zgody poza widocznym obszarem: \(card)")
     // Scena przewodnika bierze wiersz pod kursorem z ramek wierszy: punkt nad nagłówkiem trafia w jeden wiersz.
     let hits = rows.filter { $0.value.contains(CGPoint(x: header.midX, y: header.midY)) }.map(\.key)
     #expect(hits == ["rel"])
+  }
+
+  /// „+” nic nie pokazywał, gdy w długiej liście stała karta pytania (pole trafiało pod listę,
+  /// poza skorupę). Dla każdej długości listy pole i lista mieszczą się razem pod sufitem, a karta zostaje w liście.
+  @Test(arguments: [1, 4, 9, 20]) func polePlusWidocznePrzyDlugiejLiscieZKarta(_ n: Int) throws {
+    let g = try #require(NotchGeometry(screen: Self.screen))
+    var asks = WidgetAgent(id: "ask", name: "Logins", group: "needs", detailKind: "confirm", detailText: "Wants to run Bash",
+                           lastActive: Self.now - 1_000, inPlugin: true)
+    asks.sessionId = "S-ASK"
+    asks.permission = WidgetPermission(tool: "Bash", command: "npm test", requestId: "r1")
+    let rest = (0..<n).map {
+      WidgetAgent(id: "a\($0)", name: "Agent \($0)", group: "working", detailKind: "doing", detailText: "Editing",
+                  lastActive: Self.now - 2_000 - Double($0), inPlugin: true)
+    }
+    var s = AgentsSnapshot(now: Self.now, agents: [asks] + rest)
+    s.mine = WidgetMine(visible: ["ask"] + rest.map(\.id), others: [], othersWaiting: ["ask"])
+    s.mine?.unseenKnown = true
+    s.glauka = false
+    let m = WidgetModel(snapshot: s)
+    var i = WidgetInteraction()
+    i.mode = .lines
+    let plus = longPlus()
+    let plusH = PlusAgentLayout.height(plus, width: 440)
+    #expect(plusH > 0)
+    var r3 = WidgetR3Context()
+    r3.bandHeight = g.bandHeight
+    r3.cellWidth = SurfaceUI.cellWidth
+    r3.listWidth = 420
+    r3.ceiling = WidgetPlusStack.listCeiling(WidgetLineLayout.ceiling(screenHeight: Self.screen.frame.height), plus: plusH)
+    let st = WidgetViewState.make(model: m, reason: .listening, flow: AlarmFlow(), link: .up, interaction: i, r3: r3)
+    let lines = try #require(st.body?.lines)
+    #expect(lines.inlineCardId == "ask", "karta pytania w liście")
+    #expect(st.bodyHeight > 0)
+    #expect(st.bodyHeight + plusH <= g.maxBodyHeight + 0.5)
+  }
+
+  /// Ten sam przypadek przez prawdziwy kontroler: klik w „+” przy karcie i długiej liście, pisanie i „Cancel”.
+  @Test func klikWPlusPrzyKarcieMiesciPoleIUzbrajaKarteOdNowa() throws {
+    let (c, posts) = controller()
+    let g = try #require(NotchGeometry(screen: Self.screen))
+    var asks = WidgetAgent(id: "ask", name: "Logins", group: "needs", detailKind: "confirm", detailText: "Wants to run Bash",
+                           lastActive: Self.now - 1_000, inPlugin: true)
+    asks.sessionId = "S-ASK"
+    asks.permission = WidgetPermission(tool: "Bash", command: "npm test", requestId: "r1")
+    let rest = (0..<14).map {
+      WidgetAgent(id: "a\($0)", name: "Agent \($0)", group: "working", detailKind: "doing", detailText: "Editing",
+                  lastActive: Self.now - 2_000 - Double($0), inPlugin: true)
+    }
+    var s = AgentsSnapshot(now: Self.now, agents: [asks] + rest)
+    s.mine = WidgetMine(visible: ["ask"] + rest.map(\.id), others: [], othersWaiting: ["ask"])
+    s.mine?.unseenKnown = true
+    s.glauka = false
+    c.received(s)
+    c.useGeometryForTests(g)
+    let a = c.makeActions()
+    a.toggleKeepOpen()
+    let full = c.store.state.bodyHeight
+    #expect(full == g.maxBodyHeight, "długa lista wypełnia wcięcie: \(full)")
+    #expect(c.store.state.body?.lines?.inlineCardId == "ask")
+    /// Dłużej niż uzbrojenie karty (`autoOpenArmMs`).
+    func wait() { RunLoop.current.run(until: Date().addingTimeInterval(Double(WidgetLineTiming.autoOpenArmMs) / 1000 + 0.1)) }
+    a.plus()
+    a.plusType(String(repeating: "Read the diff first and then propose three tiers. ", count: 12))
+    let plus = try #require(c.store.plus, "pole otwarte")
+    let width = c.store.canvas.shellWidth
+    func h(_ w: CGFloat) -> CGFloat { PlusAgentLayout.height(plus, width: w) }
+    #expect(c.store.state.bodyHeight + h(g.expandedWidth(left: g.wingWidth(c.store.state.leftWing),
+                                                         right: g.wingWidth(c.store.state.rightWing))) <= g.maxBodyHeight + 0.5,
+            "pole i lista mieszczą się razem (szerokość \(width))")
+    #expect(c.store.state.body?.lines?.inlineCardId == "ask", "karta zostaje w liście pod polem")
+    wait()
+    a.plusCancel()
+    #expect(c.store.plus == nil)
+    #expect(c.store.state.bodyHeight == full, "po zamknięciu lista wraca do pełnej wysokości")
+    // Drugi klik podwójnego kliknięcia w „Cancel” trafia w miejsce, w które podjechała karta: nic nie wychodzi.
+    a.permission("ask", true, "r1")
+    #expect(posts.toAgent.isEmpty, "zgoda wysłana przez przesuniętą kartę: \(posts.toAgent)")
+    wait()
+    a.permission("ask", true, "r1")
+    #expect(posts.toAgent.count == 1, "po chwili karta przyjmuje odpowiedź: \(posts.toAgent)")
+  }
+
+  /// Karta rozłożona na całe wcięcie wraca do listy, gdy nad nią staje pole „+” (sama by się nie przewinęła).
+  @Test func rozlozonaKartaWracaDoListyPrzyPoluPlus() throws {
+    let (c, _) = controller()
+    let g = try #require(NotchGeometry(screen: Self.screen))
+    var asks = WidgetAgent(id: "ask", name: "Logins", group: "needs", detailKind: "confirm", detailText: "Wants to run Bash",
+                           lastActive: Self.now - 1_000, inPlugin: true)
+    asks.sessionId = "S-ASK"
+    asks.permission = WidgetPermission(tool: "Bash", command: "npm test", requestId: "r1")
+    var s = AgentsSnapshot(now: Self.now, agents: [asks])
+    s.mine = WidgetMine(visible: ["ask"], others: [], othersWaiting: ["ask"])
+    s.mine?.unseenKnown = true
+    s.glauka = false
+    c.received(s)
+    c.useGeometryForTests(g)
+    let a = c.makeActions()
+    a.toggleKeepOpen()
+    c.setMode(.open("ask"))
+    #expect(c.store.state.body?.lines?.mode == .open("ask"))
+    a.plus()
+    #expect(c.store.plus?.open == true)
+    #expect(c.store.state.body?.lines?.mode == .lines)
+    #expect(c.store.state.body?.lines?.open?.row.id == "ask", "karta dalej widoczna, w liście")
   }
 }

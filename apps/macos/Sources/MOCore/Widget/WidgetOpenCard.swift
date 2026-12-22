@@ -445,6 +445,12 @@ public struct WidgetOpenCardArm: Equatable, Sendable {
     return identity != nil
   }
 
+  /// Ta sama karta przesunęła się pod kursorem (pole „+” nad nią się otworzyło albo zamknęło): zegar od nowa, więc
+  /// drugi klik podwójnego kliknięcia w „Cancel” nie trafia w Allow ani w kafel opcji.
+  public mutating func moved(nowMs: Int) {
+    if identity != nil { sinceMs = nowMs }
+  }
+
   /// Czy akcja na wierszu `rowId` może iść: karta tego wiersza po `autoOpenArmMs` od pojawienia się albo zmiany.
   public func armed(rowId id: String, nowMs: Int) -> Bool {
     guard id == rowId else { return true }

@@ -5,11 +5,10 @@ import { P, TOOL } from './paths.mjs';
 import { readJson, writeJson, out, testEnv } from './util.mjs';
 import { collect, measure } from './collect.mjs';
 import { applyChanges, reindex } from './base.mjs';
-import { status, trusted } from './tailnet.mjs';
+import { status, trusted, isMac } from './tailnet.mjs';
 import { hello, linkedPeople, slugOf } from './people.mjs';
 import { installedClient } from './open.mjs';
 
-const isMac = p => !p.os || /mac/i.test(p.os);
 async function around() {
   const st = status(), list = st.peers.filter(trusted), ok = await Promise.all(list.map(hello));
   const mine = p => p.login === st.self?.login, seen = new Set(), short = ({ name, login, device }) => ({ name: name || login, device });

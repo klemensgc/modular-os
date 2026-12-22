@@ -2,6 +2,27 @@
 
 One entry per public release. Fixes that came from a pull request link to it.
 
+## 3.1.1
+
+### New
+
+- **A mailbox for your team, optional.** One computer on your Tailscale network that is always on keeps questions, answers
+  and files for Macs that are away, for 3 days. Letters are sealed: that computer cannot read them. It is one file without
+  settings, and the Macs find it by themselves. How to: engine/README.md, “Mailbox”.
+- **Things wait 3 days instead of 24 hours,** also without a mailbox. Then the notch says “Send again”.
+
+### Changed
+
+- **+** starts a new agent in the project you pick, in Claude Code or Codex. Superagent is in the same menu. If you changed
+  anything in Customize notch before, your choice stays.
+- Your agent installs the app together with the commands.
+- From now on every version works with every released one since 3.0.2, so it doesn't matter who updates first.
+
+### Fixed
+
+- **+** did nothing when a question was open under the notch or the list was long.
+- “Tailscale is not here” on a Mac where one of the folders with programs belongs to another user.
+
 ## 3.0.2
 
 modularOS is now two parts: a few commands inside Claude Code and Codex, and the app on top.

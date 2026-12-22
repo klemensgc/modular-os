@@ -48,9 +48,9 @@ test('app.json: the shape both sides agreed on; written again when nothing chang
 test('undelivered after a day; "is back" only when the other Mac answers; Send again; the late answer finds its way', async () => {
   online(false);
   await B.stopListener();
-  const q = await ask(A, 'Did the \u202estaging\ndeploy finish?', old(25)), f = path.join(A.home, 'w', 'plan.pdf');
+  const q = await ask(A, 'Did the \u202estaging\ndeploy finish?', old(73)), f = path.join(A.home, 'w', 'plan.pdf');
   fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'PLAN');
-  const r = A.cli(['file', 'send', '--to', 'mac-b', f], old(25));
+  const r = A.cli(['file', 'send', '--to', 'mac-b', f], old(73));
   assert.match(r.stdout, /^not sent yet: plan\.pdf: Ben B isn't on the network/m, r.stderr);
   await until(() => app(A).sent.filter(x => x.state === 'undelivered').length === 2, 'undelivered');
   const [s, file] = app(A).sent;
@@ -96,7 +96,7 @@ test('undelivered after a day; "is back" only when the other Mac answers; Send a
 
 test('text changed after it was approved cannot be sent again', async () => {
   online(false);
-  const q = await ask(A, 'Old text', old(25));
+  const q = await ask(A, 'Old text', old(73));
   await until(() => app(A).sent.find(x => x.id === q)?.state === 'undelivered', 'undelivered');
   fs.writeFileSync(path.join(A.queue, `${q}.json`), JSON.stringify({ ...item(A, q), text: 'Other text' }));
   await until(() => app(A).sent.find(x => x.id === q).canResend === false, 'canResend');

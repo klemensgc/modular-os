@@ -78,7 +78,7 @@ import { errorClass, type LogFields } from "./logger";
 import { CODEX_CONFIRM_MS, InputAudit, InputService, type InputCaller, type InputReason, type InputResult, type InputStatus, type ResolvedTarget, type SessionView } from "./input-service";
 import { attachCommand, resumeCommand, spawnCommand, TerminalApp, type TerminalAppLike } from "./terminal-app";
 import { autopilotDirFor } from "./core/glauka-files";
-import { GUIDE_FOLDER } from "./core/guide-folder";
+import { SUPERAGENT_FOLDERS } from "./core/guide-folder";
 import { ProjectError, type AgentProjects } from "./core/agent-projects";
 import { SpawnRateLimiter, plusLaunchMode } from "./core/spawn";
 import type { PeerInfo } from "./core/peer-guard";
@@ -247,7 +247,7 @@ export interface DockCoreDeps {
   glaukaCodexBin?: () => string | null;
   /** Droga Terminal.app działa teraz (demon pod aplikacją: podłączony host moduleONE). Brak = jest terminalApp. */
   terminalSpawnAvailable?: () => boolean;
-  /** Katalog domowy z folderem dawnego przewodnika (`~/modularOS-guide`); brak = katalog domowy procesu. Testy. */
+  /** Katalog domowy z folderami superagenta (`SUPERAGENT_FOLDERS`); brak = katalog domowy procesu. Testy. */
   guideHome?: () => string;
   /** Wersja Claude Code z sondy demona (`ClaudeVersionProbe.info()`); brak albo null = nieznana (agent z „+” bez flagi
    *  trybu). */
@@ -2925,8 +2925,8 @@ export class DockCore implements DockServerHooks {
   /** POST /api/spawn (K.5) po walidacji wejścia i guardzie, a także `modularos start` (2.11.0, `origin: "agent"`).
    *  Nigdy pomijanie uprawnień i żaden tryb z żądania (`parseSpawnRequest` odrzuca pole `permissionMode`). Tryb wybiera
    *  usługa: start z „+” (`from: "plus"`) i z `modularos start` dostaje `plusLaunchMode` (claude `auto` przy wspieranej
-   *  wersji, codex preset piaskownicy); każdy inny start jak dotąd bez flagi. Folder dawnego przewodnika
-   *  (`~/modularOS-guide`) dla tych dwóch dróg = 409 `superagent-folder`. Audyt bez treści i ścieżek. */
+   *  wersji, codex preset piaskownicy); każdy inny start jak dotąd bez flagi. Folder superagenta
+   *  (dzisiejszy i dawny, `SUPERAGENT_FOLDERS`) dla tych dwóch dróg = 409 `superagent-folder`. Audyt bez treści i ścieżek. */
   private async spawnNow(projects: AgentProjects, req: SpawnRequest, peer: PeerInfo | null, origin: "agent" | null = null): Promise<SpawnResult> {
     const view = await projects.view(this.list(), this.factProjects);
     const proj = view.all.find((p) => p.id === req.project);
@@ -2940,7 +2940,7 @@ export class DockCore implements DockServerHooks {
     const asked = (req as { permissionMode?: unknown }).permissionMode;
     if (asked !== undefined && asked !== null) throw new ProjectError(400, { error: "bad-request", field: "permissionMode" });
     const auto = req.from === "plus" || origin === "agent";
-    // Ten folder nie jest projektem: leżą w nim zasady dawnej sesji dnia, które agent wziąłby za swoje.
+    // Ten folder nie jest projektem: leżą w nim zasady superagenta, które agent wziąłby za swoje.
     if (auto && await this.isSuperagentFolder(check.path)) throw new ProjectError(409, { error: "superagent-folder" });
     const mode = auto ? plusLaunchMode(req.provider, this.knownClaudeVersion()) : null;
     // Trasowanie (K.5 pkt 4): hostId z caps spawn → pierwszy host (Obsidian w kolejności slotów) → Terminal.app.
@@ -2994,19 +2994,22 @@ export class DockCore implements DockServerHooks {
     try { return this.deps.claudeVersion?.info()?.version ?? null; } catch { return null; }
   }
 
-  /** Folder dawnego przewodnika i sesji dnia (`~/modularOS-guide`) albo coś w nim (porównanie dosłowne i po rozwinięciu dowiązań). */
+  /** Folder superagenta (dzisiejszy albo dawny) albo coś w nim (porównanie dosłowne i po rozwinięciu dowiązań). */
   private async isSuperagentFolder(path: string): Promise<boolean> {
-    const g = join(this.deps.guideHome?.() ?? homedir(), GUIDE_FOLDER);
     const inside = (p: string, root: string) => p === root || p.startsWith(root.endsWith(sep) ? root : root + sep);
-    const real = await fsRealpath(g).catch(() => g);
     const target = await fsRealpath(path).catch(() => path);
-    return inside(path, g) || inside(path, real) || inside(target, g) || inside(target, real);
+    for (const f of SUPERAGENT_FOLDERS) {
+      const g = join(this.deps.guideHome?.() ?? homedir(), f);
+      const real = await fsRealpath(g).catch(() => g);
+      if (inside(path, g) || inside(path, real) || inside(target, g) || inside(target, real)) return true;
+    }
+    return false;
   }
 
   /** `modularos start` (2.11.0, WP-SUPERAGENT-CC §21): agent w innym projekcie na prośbę superagenta. Wołający
    *  to już sprawdzona sesja (trasa `/api/agent/start`: werdykt R1–R5, sid = rozmowa superagenta silnika, bez obcej tury).
    *  Projekt po id albo po etykiecie, którą człowiek widzi (bez rozróżniania wielkości liter; dwie pasujące = odmowa),
-   *  tylko z `canSpawn`, nigdy folder dawnego przewodnika ani katalogi usługi. Ta sama droga i ten sam limit (`SPAWN_RATE`) co
+   *  tylko z `canSpawn`, nigdy folder superagenta ani katalogi usługi. Ta sama droga i ten sam limit (`SPAWN_RATE`) co
    *  „+”, tryb auto jak przy „+”. Wynik: etykieta projektu albo kod odmowy (bez ścieżek). */
   async startFromAgent(r: { project: string; engine: "claude" | "codex"; prompt: string }): Promise<{ ok: true; label: string } | { ok: false; error: string; retryAfterMs?: number }> {
     const projects = this.deps.projects;

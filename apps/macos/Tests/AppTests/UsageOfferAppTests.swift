@@ -257,7 +257,7 @@ struct UsageOfferAppTests {
   /// Otwarte pole „+” przy wcięciu: karta czeka.
   @Test func otwartePolePlusWstrzymujeKarte() {
     let r = Rig()
-    r.c.plus.toggle()
+    r.c.plus.toggle(.superagent)
     #expect(r.c.plus.state.open)
     r.showCard()
     #expect(!r.cardUp && r.items.count == 1)

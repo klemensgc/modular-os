@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { spawnSync } from 'node:child_process';
 import { P, TOOL } from './paths.mjs';
-import { readJson, writeJson, out, now, canon, isUnder, tidy, fail } from './util.mjs';
+import { readJson, writeJson, out, now, canon, isUnder, tidy, fail, KEEP } from './util.mjs';
 import { ID_RE, newId, readItem, writeItem, listItems, questions, selfInfo, digest } from './tailnet.mjs';
 import { linkedPeople, recipient } from './people.mjs';
 import { parse, abs, who, blocked, sensitive, secretFile, held, SENDING } from './ask.mjs';
@@ -33,31 +33,32 @@ export function accept(id) {
 // ---- receiving (listener) ----
 
 const safeName = s => tidy(String(s ?? '').normalize('NFC').split('/').pop().replace(/[:\\]/g, ' '), 120).replace(/^[.\s]+/, '');
-let receiving = 0;
-export async function receiveFile(req, res, url, node, { reply, log, notify }) {
-  const name = safeName(url.searchParams.get('name')), sum = String(url.searchParams.get('sum')), size = Number(req.headers['content-length']);
-  if (!name || !/^[0-9a-f]{64}$/.test(sum) || !(size >= 0)) return reply(res, 400);
+const receiving = new Set();
+// The HTTP status it gets. open(): its bytes. at: when it was sent, for one out of the mailbox.
+export async function receiveFile({ name, sum, size, at }, node, open, { log, notify }) {
+  name = safeName(name);
+  if (!name || !/^[0-9a-f]{64}$/.test(sum) || !(size >= 0)) return 400;
   const from = { node: node.id, login: node.login, name: node.name, device: node.device }, mine = listItems().filter(i => i.from?.node === node.id);
   if (!accepted(node.login)) {
-    if (!mine.some(i => ['offer', 'declined'].includes(i.state) && now() - Date.parse(i.createdAt) < 86400e3)) {
+    if (!mine.some(i => ['offer', 'declined'].includes(i.state) && now() - Date.parse(i.createdAt) < KEEP)) {
       const id = newId();
       writeItem({ id, kind: 'offer', from, createdAt: now().toISOString(), state: 'offer', seen: false, name, size, note: `${node.name || node.login} (${node.device}) wants to send you ${name} (${bytes(size)}).` });
       notify(id);
     }
-    return reply(res, 428);
+    return 428;
   }
-  if (mine.some(i => i.sum === sum && i.name === name && fs.existsSync(i.path))) return reply(res, 200, { ok: true }); // a resend after a lost reply
-  if (receiving >= 3) return reply(res, 429);
+  // A resend after a lost reply, or a letter that came another way since: also when the person moved the file away.
+  if (mine.some(i => i.sum === sum && i.name === name && (fs.existsSync(i.path) || at <= i.createdAt))) return 200;
+  const key = `${node.id} ${sum} ${name}`; // straight and out of the mailbox at one moment
+  if (receiving.size >= 3 || receiving.has(key)) return 429;
   fs.mkdirSync(P.received, { recursive: true, mode: 0o700 });
   const disk = fs.statfsSync(P.received);
-  if (size > disk.bavail * disk.bsize - 1e9) return reply(res, 507);
+  if (size > disk.bavail * disk.bsize - 1e9) return 507;
   const part = path.join(P.received, `.${newId()}.part`), h = crypto.createHash('sha256');
-  receiving++;
+  receiving.add(key);
   try {
-    req.socket.setTimeout(60e3, () => req.destroy());
-    if (req.headers.expect) res.writeContinue();
-    await pipeline(req, async function* (src) { for await (const c of src) { h.update(c); yield c; } }, fs.createWriteStream(part, { flags: 'wx', mode: 0o600 }));
-    if (h.digest('hex') !== sum) return reply(res, 422);
+    await pipeline(open(), async function* (src) { for await (const c of src) { h.update(c); yield c; } }, fs.createWriteStream(part, { flags: 'wx', mode: 0o600 }));
+    if (h.digest('hex') !== sum) return 422;
     const { name: stem, ext } = path.parse(name);
     let file = path.join(P.received, name);
     for (let n = 2; ; n++) { try { fs.linkSync(part, file); break; } catch (e) { if (e.code !== 'EEXIST') throw e; file = path.join(P.received, `${stem} ${n}${ext}`); } }
@@ -66,21 +67,22 @@ export async function receiveFile(req, res, url, node, { reply, log, notify }) {
     const id = newId();
     writeItem({ id, kind: 'received', from, name, path: file, size, sum, createdAt: now().toISOString(), state: 'received', seen: false, note: `${node.name || node.login} sent you ${name} (${bytes(size)}).` });
     log('file-in', id, size);
-    reply(res, 200, { ok: true });
     notify(id);
-  } catch { log('file-broken'); if (!res.headersSent) reply(res, 500); } finally { receiving--; fs.rmSync(part, { force: true }); }
+    return 200;
+  } catch { log('file-broken'); return 500; } finally { receiving.delete(key); fs.rmSync(part, { force: true }); }
 }
 
 // ---- sending ----
 
 // HTTP status, or null when the Mac was not reached. The body starts only after the other side agreed.
-export function push(peer, f) {
+export const push = (peer, f) => upload(peer, `/v1/file?name=${encodeURIComponent(f.name)}&sum=${f.sum}`, f.size, () => [fs.createReadStream(f.file)]);
+export function upload(peer, url, size, from, signal) {
   return new Promise(resolve => {
-    const req = http.request({ host: peer.ip, port: peer.port, method: 'POST', path: `/v1/file?name=${encodeURIComponent(f.name)}&sum=${f.sum}`, agent: false,
-      headers: { 'content-type': 'application/octet-stream', 'content-length': f.size, expect: '100-continue' } });
+    const req = http.request({ host: peer.ip, port: peer.port, method: 'POST', path: url, agent: false, signal,
+      headers: { 'content-type': 'application/octet-stream', 'content-length': size, expect: '100-continue' } });
     req.setTimeout(90e3, () => req.destroy());
     const connect = setTimeout(() => req.destroy(), 8000);
-    req.on('continue', () => { clearTimeout(connect); pipeline(fs.createReadStream(f.file), req).catch(() => {}); });
+    req.on('continue', () => { clearTimeout(connect); pipeline(...from(), req).catch(() => {}); });
     req.on('response', res => { clearTimeout(connect); res.resume(); resolve(res.statusCode); if (res.statusCode !== 200) req.destroy(); });
     req.on('error', () => { clearTimeout(connect); resolve(null); });
     req.on('close', () => { clearTimeout(connect); resolve(null); });

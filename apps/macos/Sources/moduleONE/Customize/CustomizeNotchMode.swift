@@ -28,8 +28,9 @@ final class CustomizeNotchModel: ObservableObject {
   /// Prawdziwe sesje czekające na człowieka (pytanie, zgoda, błąd) w czasie trybu; ustawia kontroler wcięcia.
   @Published var waiting = 0
   let store: NotchLayoutStore
-  /// Codex włączony w aplikacji (menu silnika w pigułce pytania 4 przy „New agent in a project”).
-  var codexOn: () -> Bool = { Plugins.codexOn() }
+  /// Silniki, które „+” ma na tym Macu (pigułka, menu i zdanie pytania 4 przy „New agent in a project”).
+  var engines: () -> [WidgetEngine] = { [.claude] }
+  var onThisMac: NotchLayout { CustomizeNotch.onThisMac(layout, engines: engines()) }
   /// Sekcja „Visible in the notch” (nil = bez Multiplayera albo bez par); przy budowie czyści martwe wpisy ukrycia.
   var buildVisibility: () -> NotchMenu? = { nil }
   var toggleVisible: (NotchMenuItem.Target) -> Void = { NotchVisibilityStore.shared.toggle($0) }
@@ -186,6 +187,7 @@ final class CustomizeNotchMode {
     c.startedHere = startedHere
     model.buildVisibility = { Self.visibility() }
     model.close = { Self.end() }
+    model.engines = { [weak w] in w?.plus.state.providers.map { $0 == .codex ? .codex : .claude } ?? [] }
     model.open()
     w.onCustomizeShell = { [weak c] frame, visible in c?.follow(frame, visible) }
     w.onCustomizeLost = { Self.end() }

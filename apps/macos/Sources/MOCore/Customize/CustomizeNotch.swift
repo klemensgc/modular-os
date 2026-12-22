@@ -312,6 +312,13 @@ public enum CustomizeNotch {
     l.plus == .project ? l.plusEngine : nil
   }
 
+  /// Ustawienia takie, jakie zadziałają na tym Macu: silnika, którego tu nie ma, „+” nie użyje i bierze dostępny.
+  public static func onThisMac(_ l: NotchLayout, engines: [WidgetEngine]) -> NotchLayout {
+    var n = l
+    if !engines.contains(l.plusEngine), let e = engines.first { n.plusEngine = e }
+    return n
+  }
+
   /// Zdanie pod pytaniem. `trial` = odpowiedź albo część pokazywana na próbę (pytanie 2, 5 i 6).
   public static func hint(_ q: CustomizeQuestion, _ l: NotchLayout, trial: String? = nil) -> String {
     switch q {
@@ -336,10 +343,9 @@ public enum CustomizeNotch {
     }
   }
 
-  /// Pozycje menu silnika w pigułce pytania 4: dostępne silniki (Codex tylko, gdy jest na Macu).
-  public static func engineMenu(_ l: NotchLayout, codex: Bool) -> [(engine: WidgetEngine, on: Bool)] {
+  /// Pozycje menu silnika w pigułce pytania 4: silniki, które są na tym Macu.
+  public static func engineMenu(_ l: NotchLayout, engines list: [WidgetEngine]) -> [(engine: WidgetEngine, on: Bool)] {
     guard l.plus == .project else { return [] }
-    let list: [WidgetEngine] = codex ? [.claude, .codex] : [.claude]
     return list.map { ($0, $0 == l.plusEngine || list.count == 1) }
   }
 

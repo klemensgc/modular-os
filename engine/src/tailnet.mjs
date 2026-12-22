@@ -14,7 +14,7 @@ function ts(args) {
   for (const [bin, env] of BINS) {
     if (bin.startsWith('/') && !fs.existsSync(bin)) continue;
     const r = spawnSync(bin, args, { encoding: 'utf8', timeout: 5000, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'ignore'] });
-    if (r.error?.code === 'ENOENT') continue;
+    if (['ENOENT', 'EACCES'].includes(r.error?.code)) continue; // EACCES: a folder on PATH this account may not read
     try { return r.status === 0 ? JSON.parse(r.stdout) : null; } catch { return null; }
   }
   return null;
@@ -42,6 +42,8 @@ export function status() {
 
 // A node we deal with: a person's device in this tailnet, not tagged, not shared in.
 export const trusted = n => !!n && !n.tags?.length && !n.shared;
+// Another system on somebody's account (a server, the mailbox itself) is not that person: nothing is taken from it.
+export const isMac = n => !n.os || /mac/i.test(n.os);
 export const selfInfo = () => status().self;
 export const peers = () => status().peers.filter(trusted);
 // whois blocks while tailscale runs: one call per address per 10 s, whatever the sender sends.

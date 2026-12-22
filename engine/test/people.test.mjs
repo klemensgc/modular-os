@@ -155,3 +155,18 @@ test('two devices with one name: the one that answers is linked', async () => {
     assert.equal(linkedPeople()['ben-b'].node, 'nB');
   } finally { fs.writeFileSync(TS, old); }
 });
+
+test('a folder on PATH that may not be read does not hide the Tailscale app', { skip: process.getuid() === 0 }, () => {
+  const closed = path.join(ROOT, 'closed'), was = { PATH: process.env.PATH, fake: process.env.MODULAROS_ENGINE_FAKE_TAILSCALE, exists: fs.existsSync }, looked = [];
+  fs.mkdirSync(closed, { mode: 0 });
+  process.env.PATH = closed;
+  delete process.env.MODULAROS_ENGINE_FAKE_TAILSCALE;
+  fs.existsSync = p => { looked.push(p); return false; };
+  try { assert.equal(tailnet.status().network, 'no-tailscale'); } finally {
+    fs.existsSync = was.exists;
+    process.env.PATH = was.PATH;
+    process.env.MODULAROS_ENGINE_FAKE_TAILSCALE = was.fake;
+    fs.chmodSync(closed, 0o700);
+  }
+  assert.ok(looked.includes('/Applications/Tailscale.app/Contents/MacOS/Tailscale'));
+});

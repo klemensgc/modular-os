@@ -50,10 +50,10 @@ beforeEach(async () => {
   for (const i of items(B)) if (i.state === 'offer') B.cli(['inbox', 'drop', i.id]);
   for (const d of fs.existsSync(B.inbox) ? fs.readdirSync(B.inbox) : []) if (!['answered', 'declined'].includes(meta(B, d).state)) B.cli(['inbox', 'drop', d]);
 });
-// The item as it is a day later; tried: hours since its last try.
+// The item as it is after three days; tried: hours since its last try.
 async function dayLater(i, id, tried = 0) {
   await i.stopListener();
-  put(path.join(i.queue, `${id}.json`), { ...item(i, id), approvedAt: ago(25), lastTry: ago(tried) });
+  put(path.join(i.queue, `${id}.json`), { ...item(i, id), approvedAt: ago(73), lastTry: ago(tried) });
   await i.startListener();
   await until(() => row(i, id)?.state === 'undelivered', 'undelivered');
   return item(i, id).note;
@@ -77,7 +77,7 @@ test('a file that waits to be accepted: never "could not be reached", never "is 
   const id = await until(() => json(path.join(A.data, 'app.json'))?.sent[0]?.id, 'listed');
   await hold(A, id, 'accept');
   assert.match(A.cli(['inbox']).stdout, new RegExp(`^file ${id} .*: in transit: Ben B has to accept your files first`, 'm'));
-  assert.equal(await dayLater(A, id), 'Not delivered: Ben B did not accept plan.pdf within 24 hours. It can be sent again.');
+  assert.equal(await dayLater(A, id), 'Not delivered: Ben B did not accept plan.pdf within 3 days. It can be sent again.');
   assert.equal(row(A, id).hold, 'accept');
   await sleep(900);
   assert.deepEqual([backs(A), json(path.join(A.data, 'app.json')).back], [0, []]);
@@ -92,7 +92,7 @@ test('a file that waits to be accepted when their Mac goes to sleep: still not a
   await B.stopListener();
   peer(A, { online: false });
   await hold(A, id, 'offline');
-  assert.equal(await dayLater(A, id), 'Not delivered: Ben B did not accept night.pdf within 24 hours. It can be sent again.');
+  assert.equal(await dayLater(A, id), 'Not delivered: Ben B did not accept night.pdf within 3 days. It can be sent again.');
   peer(A, { online: true });
   await B.startListener();
   await sleep(900);
@@ -102,7 +102,7 @@ test('a file that waits to be accepted when their Mac goes to sleep: still not a
   peer(A, { online: false });
   A.cli(['app', 'resend', id]);
   await hold(A, id, 'offline');
-  assert.match(await dayLater(A, id), /could not be reached for 24 hours/);
+  assert.match(await dayLater(A, id), /could not be reached for 3 days/);
 });
 
 test('this Mac is on the network again: what waited goes out at once, not a minute later', async () => {
@@ -170,13 +170,13 @@ test('after a day: the sentence for the real reason; "is back" only for somebody
   await B.stopListener();
   const q = await ask(A, 'Silent?'), b0 = backs(A);
   await hold(A, q, 'silent');
-  assert.match(await dayLater(A, q), /^Not delivered: modularOS did not answer on Ben B's Mac \(mac-b\) for 24 hours/);
+  assert.match(await dayLater(A, q), /^Not delivered: modularOS did not answer on Ben B's Mac \(mac-b\) for 3 days/);
   assert.match(A.cli(['ask', 'wait', q, '--seconds', '0']).stdout, /^not delivered: modularOS did not answer on Ben B's Mac/m);
   assert.match(A.cli(['inbox']).stdout, new RegExp(`^question ${q} .*: not delivered: modularOS did not answer .* To send it again: modularos app resend ${q}$`, 'm'));
   peer(A, { online: false });
   const away = await ask(A, 'Away?');
   await hold(A, away, 'offline');
-  assert.equal(await dayLater(A, away), "Not delivered: Ben B's Mac (mac-b) could not be reached for 24 hours. You will hear when Ben B is back.");
+  assert.equal(await dayLater(A, away), "Not delivered: Ben B's Mac (mac-b) could not be reached for 3 days. You will hear when Ben B is back.");
   A.cli(['app', 'resend', q]); // so that only one item waits for Ben to come back
   await until(() => item(A, q).state === 'approved', 'sent again');
   peer(A, { online: true });
@@ -190,7 +190,7 @@ test('after a day: the sentence for the real reason; "is back" only for somebody
   const slept = await ask(A, 'Slept?');
   await hold(A, slept, 'silent');
   await B.startListener();
-  assert.match(await dayLater(A, slept, 20), /^Not delivered: 24 hours passed while this Mac was asleep or not on the network\./);
+  assert.match(await dayLater(A, slept, 20), /^Not delivered: 3 days passed while this Mac was asleep or not on the network\./);
   assert.equal(row(A, slept).hold, 'self');
   await sleep(900);
   assert.deepEqual([backs(A), json(path.join(A.data, 'app.json')).back], [b0 + 1, []]);

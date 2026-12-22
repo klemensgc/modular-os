@@ -30,6 +30,7 @@ export const sha256 = s => crypto.createHash('sha256').update(s).digest('hex');
 // variable can fake a gesture, the clock or the tailnet; in a relocated HOME nothing reaches the real queue.
 export const testing = () => path.resolve(os.userInfo().homedir) !== path.resolve(os.homedir());
 export const testEnv = k => (testing() ? process.env[k] : undefined);
+export const KEEP = 3 * 86400e3; // how long a thing on its way is tried, and waits in the mailbox
 export const now = () => (testEnv('MODULAROS_TEST_NOW') ? new Date(testEnv('MODULAROS_TEST_NOW')) : new Date());
 
 // launchd only for the account's own home: a relocated HOME (tests) never reaches the real login

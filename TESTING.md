@@ -41,7 +41,7 @@ account.
     agent opens its terminal.
 11. **People.** Let Ann ask something while your superagent is closed.
     You should see: an owl with `?` at the notch until you answer; a click opens the question. If Ann was away for more
-    than a day, her row says “Send again”.
+    than 3 days, her row says “Send again”.
 12. **The + button.** Click **+**, pick **Superagent** and type into “Ask your superagent…”.
     You should see: your open superagent answers, or a new one opens.
 13. **Superagent in Settings.** Open **Settings › General**. On a Mac without the commands the row reads “Ask people on

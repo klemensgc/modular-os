@@ -106,7 +106,8 @@ after(async () => {
 
 test('A listens on its tailnet address and answers hello', async () => {
   const r = await tailnet.httpJson({ ip: '127.0.0.1', port: PA }, 'GET', '/v1/hello');
-  assert.deepEqual(r, { status: 200, json: { program: 'modularos-c', v: 1, version: V } });
+  assert.match(r.json.key, /^[\w+/]{59}=$/); // for the mailbox
+  assert.deepEqual(r, { status: 200, json: { program: 'modularos-c', v: 1, version: V, key: r.json.key } });
 });
 
 test('unreachable recipient: the approved question waits, is retried after 60 s, then delivered', async () => {
@@ -250,23 +251,23 @@ test('gate: a recipient removed from the tailnet withdraws the question', async 
   await until(() => helperLines(LOG_A).some(l => l.mode === 'info' && l.id === id(21)));
 });
 
-test('gate: 24 h after Send the question is undelivered; one "Send again" delivers it', async () => {
+test('gate: three days after Send the question is undelivered; one "Send again" delivers it', async () => {
   item(id(22), { state: 'approved', approvedAt: NOW });
-  process.env.MODULAROS_TEST_NOW = at(24 * 3600e3);
+  process.env.MODULAROS_TEST_NOW = at(72 * 3600e3);
   await L.tick();
   const it = tailnet.readItem(id(22));
   assert.equal(it.state, 'undelivered');
-  assert.match(it.note, /24 hours/);
+  assert.match(it.note, /3 days/);
   assert.equal(it.text, `SECRET-Q ${id(22)}`, 'kept in the queue, not in drafts');
   assert.ok(!fs.existsSync(path.join(P.drafts, `returned-${id(22)}.md`)));
   assert.ok(!fs.existsSync(path.join(inboxOf(HOME_B), id(22))));
   await until(() => helperLines(LOG_A).some(l => l.mode === 'info' && l.id === id(22)));
   await L.tick();
   assert.equal(state(id(22)), 'undelivered', 'nothing without a gesture');
-  retry(id(22), at(24 * 3600e3));
+  retry(id(22), at(72 * 3600e3));
   await L.tick();
   assert.equal(state(id(22)), 'delivered');
-  assert.equal(tailnet.readItem(id(22)).approvedAt, at(24 * 3600e3));
+  assert.equal(tailnet.readItem(id(22)).approvedAt, at(72 * 3600e3));
   assert.ok(fs.existsSync(path.join(inboxOf(HOME_B), id(22), 'question.md')));
   process.env.MODULAROS_TEST_NOW = NOW;
 });

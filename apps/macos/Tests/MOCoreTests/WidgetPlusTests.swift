@@ -1,7 +1,7 @@
-// „+” przy kropkach, czysty automat `WidgetPlus`: jedno pole z wyborem celu. Domyślny cel przy KAŻDYM otwarciu to
+// „+” przy kropkach, czysty automat `WidgetPlus`: jedno pole z wyborem celu, cel otwarcia z ustawienia. Cel
 // „Superagent”: puste pole ma „Open” (sama rozmowa), z tekstem „Send” i Enter (`.askSuperagent`); silnika nie widać
 // i nic nie startuje. Cel = folder: „Start” (tylko kliknięcie, `start()`) uruchamia agenta od razu z dosłownym tekstem
-// i `from:"plus"`; Enter przy folderze nic nie robi. „+” w pasie nie przesuwa kropek ani przypiętego.
+// i `from:"plus"`; Enter przy folderze daje samo zdanie. „+” w pasie nie przesuwa kropek ani przypiętego.
 import Foundation
 import Testing
 @testable import MOCore
@@ -11,12 +11,12 @@ struct WidgetPlusTests {
   private let site = WidgetPlusFolder(id: "p_0123abcd", label: "~/site")
   private let notes = WidgetPlusFolder(id: "p_89abcdef", label: "~/notes")
 
-  /// Pole otwarte z tekstem; `folder` = wybrany folder (inaczej domyślny cel „Superagent”).
+  /// Pole otwarte z tekstem; `folder` = wybrany folder (inaczej cel „Superagent”).
   private func opened(_ text: String = "Write the changelog entry for the new pricing", folder: WidgetPlusFolder? = nil,
                       codex: Bool = false) -> WidgetPlus {
     var p = WidgetPlus()
     p.update(folders: [site, notes], defaultId: site.id, codex: codex, opensTerminal: false)
-    _ = p.toggle()
+    _ = p.toggle(.superagent)
     if let folder { p.pickFolder(folder.id) }
     p.type(text)
     return p
@@ -32,10 +32,10 @@ struct WidgetPlusTests {
 
   // MARK: cel „Superagent”
 
-  @Test func superagentJestDomyslnymCelemPrzyKazdymOtwarciu() {
+  @Test func superagentZUstawieniaJestCelemPrzyKazdymOtwarciu() {
     var p = WidgetPlus()
     p.update(folders: [site, notes], defaultId: site.id, codex: true, opensTerminal: true)
-    _ = p.toggle()
+    _ = p.toggle(.superagent)
     #expect(p.toSuperagent && p.primary == .open && p.primary.title == "Open" && p.primaryEnabled)
     #expect(p.targetLabel == WidgetPlusCopy.superagent && p.placeholder == WidgetPlusCopy.placeholderSuperagent)
     #expect(!p.showsProvider && !p.showsProviderMenu)
@@ -49,7 +49,7 @@ struct WidgetPlusTests {
     // Zamknięcie i ponowne otwarcie: znowu „Superagent”, choć wcześniej wybrano folder.
     p.pickFolder(notes.id)
     _ = p.cancel()
-    _ = p.toggle()
+    _ = p.toggle(.superagent)
     #expect(p.toSuperagent && p.primary == .open)
   }
 
@@ -103,10 +103,63 @@ struct WidgetPlusTests {
 
   // MARK: cel = folder
 
+  /// Domyślne otwarcie na projekcie: superagent jest wyborem celu, nigdy narzędziem obok Claude Code i Codexa.
+  @Test func projektJestCelemASuperagentTylkoWMenuCelu() {
+    var p = WidgetPlus()
+    p.update(folders: [site, notes], defaultId: site.id, codex: true, opensTerminal: false)
+    _ = p.toggle(NotchLayout.default.plus, engine: NotchLayout.default.plusEngine)
+    #expect(!p.toSuperagent && p.folder == site && p.primary == .start && !p.primaryEnabled && p.sentence == nil)
+    #expect(p.showsProviderMenu && p.providers.map(\.title) == ["Claude Code", "Codex"])
+    p.type("Write the docs")
+    #expect(p.primaryEnabled)
+    p.pickSuperagent()
+    #expect(p.toSuperagent && p.primary == .send && !p.showsProvider)
+  }
+
+  /// Nowa osoba bez żadnego folderu: „Start” nieaktywny z powodem, superagent do wybrania, folder z migawki albo wybrany
+  /// ręcznie odblokowuje przycisk.
+  @Test func bezFolderuStartNieaktywnyZPowodem() {
+    var p = WidgetPlus()
+    p.update(folders: [], defaultId: nil, codex: false, opensTerminal: true)
+    _ = p.toggle(.project)
+    p.type("Start here")
+    #expect(p.targetLabel == WidgetPlusCopy.chooseFolder && p.sentence == WidgetPlusCopy.noFolders && !p.primaryEnabled)
+    #expect(p.start().isEmpty && p.submit().isEmpty && p.phase == .compose && p.draft == "Start here")
+    #expect(p.sentence == WidgetPlusCopy.noFolders, "Enter nie zasłania powodu")
+    p.folderAdded(nil)
+    #expect(p.sentence == WidgetPlusCopy.folderFailed && !p.primaryEnabled)
+    var toSuper = p
+    toSuper.pickSuperagent()
+    #expect(toSuper.sentence == nil && toSuper.primary == .send && toSuper.primaryEnabled)
+    var fromSnapshot = p
+    fromSnapshot.type("Start here now")
+    fromSnapshot.update(folders: [notes], defaultId: notes.id, codex: false, opensTerminal: true)
+    #expect(fromSnapshot.folder == notes && fromSnapshot.sentence == nil && fromSnapshot.primaryEnabled)
+    p.folderAdded(site)
+    #expect(p.sentence == nil && p.primaryEnabled && spawns(p.start()).map(\.project) == [site.id])
+  }
+
+  /// Jedno narzędzie na Macu: jest wybrane od razu, także gdy zapis mówi o drugim, i nie ma menu.
+  @Test func jedynyDostepnySilnikJestWybrany() {
+    for (claude, codex, saved) in [(true, false, WidgetEngine.codex), (false, true, .claude)] {
+      var p = WidgetPlus()
+      p.update(folders: [site], defaultId: site.id, claude: claude, codex: codex, opensTerminal: false)
+      _ = p.toggle(.project, engine: saved)
+      #expect(p.provider == (codex ? .codex : .claude) && !p.showsProviderMenu && p.sentence == nil)
+      p.type("Go")
+      #expect(p.primaryEnabled)
+    }
+  }
+
   @Test func folderStartTylkoKliknieciemZDoslownymTekstemIFromPlus() throws {
     var p = opened("Fix the flaky login test\nand keep the API as is", folder: notes)
-    // Enter przy folderze: NIC (ani start, ani wysyłka do Superagenta).
-    #expect(p.submit().isEmpty && p.phase == .compose && p.open)
+    // Enter przy folderze: ani start, ani wysyłka do Superagenta, tylko zdanie; znika przy dalszym pisaniu.
+    #expect(p.submit().isEmpty && p.phase == .compose && p.open && p.sentence == WidgetPlusCopy.clickStart)
+    var typed = p
+    typed.type(p.draft)
+    #expect(typed.sentence == WidgetPlusCopy.clickStart, "pole po Enterze oddaje ten sam tekst")
+    typed.type("Fix it")
+    #expect(typed.sentence == nil)
     let e = p.start()
     #expect(asks(e).isEmpty)
     #expect(spawns(e) == [CommanderSpawn(project: notes.id, projectLabel: notes.label,
@@ -126,7 +179,7 @@ struct WidgetPlusTests {
     var p = WidgetPlus()
     var all: [WidgetPlusEffect] = []
     p.update(folders: [site, notes], defaultId: site.id, codex: true, opensTerminal: true)
-    all += p.toggle()
+    all += p.toggle(.superagent)
     p.type("Do the thing")
     all += p.submit()
     let t = try #require(asks(all).first?.token)
@@ -169,7 +222,7 @@ struct WidgetPlusTests {
   @Test func chooseFolderWybieraDodanyFolderJakoCel() {
     var p = WidgetPlus()
     p.update(folders: [], defaultId: nil, codex: false, opensTerminal: false)
-    _ = p.toggle()
+    _ = p.toggle(.superagent)
     p.type("Start here")
     #expect(p.toSuperagent && p.folders.isEmpty)
     #expect(p.chooseFolder() == [.chooseFolder])
@@ -212,6 +265,15 @@ struct WidgetPlusTests {
     #expect(WidgetPlus.defaultFolder(agents: [a, b, other], mine: ["a", "b"], folders: [site, notes]) == notes.id)
     #expect(WidgetPlus.defaultFolder(agents: [], mine: [], folders: [site, notes]) == site.id)
     #expect(WidgetPlus.defaultFolder(agents: [], mine: [], folders: []) == nil)
+    // Pierwsze otwarcie bierze domyślny folder, nie pierwszy z listy usługi; potem ostatnio użyty.
+    var p = WidgetPlus()
+    p.update(folders: [site, notes], defaultId: notes.id, codex: false, opensTerminal: false)
+    _ = p.toggle(.project)
+    #expect(p.folder == notes)
+    p.pickFolder(site.id)
+    _ = p.toggle(.project)
+    _ = p.toggle(.project)
+    #expect(p.open && p.folder == site)
   }
 
   @Test func folderZeSciezkiZTylda() {

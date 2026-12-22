@@ -92,7 +92,7 @@ test('ask wait: every final state, still waiting, and never the answer text', as
   assert.ok(a.includes('SECRET-A'), 'the framed answer itself, so the asking agent needs no second read');
   assert.equal(await w(ids[1]), 'cancelled\n');
   assert.equal(await w(ids[2]), 'withdrawn: Ben B left your tailnet, so the question came back.\n');
-  assert.equal(await w(ids[3]), "not delivered: it did not get through to Ben B's Mac in 24 hours. It can be sent again.\n");
+  assert.equal(await w(ids[3]), "not delivered: it did not get through to Ben B's Mac in 3 days. It can be sent again.\n");
   assert.equal(await w(ids[4]), 'still waiting: delivered\n');
   // blocks until the state changes
   item('a00000000006', 'approved');

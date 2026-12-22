@@ -1,0 +1,13 @@
+{
+  "name": "modularos-engine",
+  "version": "3.1.1",
+  "description": "modularOS engine: questions, files and a knowledge base for Claude Code and Codex, over your own Tailscale network",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test test/",
+    "loc": "node scripts/loc.mjs"
+  }
+}

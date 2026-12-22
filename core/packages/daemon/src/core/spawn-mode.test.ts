@@ -114,6 +114,23 @@ test("§21 start z „+” w folderze Superagenta = 409 superagent-folder, nic n
   assert.doesNotMatch(r.term.opened[0]!, /--permission-mode/);
 });
 
+test("dzisiejszy folder superagenta (~/modularos-superagent): na liście projektów z canSpawn false; „+” i modularos start = superagent-folder", async (t) => {
+  const r = await plusRig(t, "2.1.347");
+  const home = join(r.H, "modularos-superagent");
+  mkdirSync(join(home, "drafts"), { recursive: true });
+  mkdirSync(join(r.H, "modularos-superagent-site"), { recursive: true });
+  const made = [];
+  for (const [name, cwd] of [["Super", home], ["Drafts", join(home, "drafts")], ["Site", join(r.H, "modularos-superagent-site")]] as const)
+    made.push(await r.projects.group({ name, cwd }, () => []));
+  const rows = (await r.projects.view([], new Map())).all;
+  assert.deepEqual(["Super", "Drafts", "Guide", "Site", "G"].map((l) => rows.find((p) => p.label === l)?.canSpawn), [false, false, false, true, true]);
+  for (const g of made.slice(0, 2)) await r.fail(r.spawn({ project: g.id, from: "plus", prompt: "x" }), 409, "superagent-folder");
+  assert.deepEqual(await r.core.startFromAgent({ project: "Super", engine: "claude", prompt: "x" }), { ok: false, error: "superagent-folder" });
+  assert.equal(r.term.opened.length, 0);
+  await r.spawn({ project: made[2]!.id, from: "plus", prompt: "x" });
+  assert.equal(r.term.opened.length, 1, "podobna nazwa to zwykły projekt");
+});
+
 test("§21 start z „+” przez host wtyczki: host dostaje permissionMode: auto (także dla codex); zwykły spawn bez pola", async (t) => {
   const host = new CapsHost("obsidian:1:aaa", ["spawn"]);
   const r = await plusRig(t, "2.1.347", { host, terminal: false });

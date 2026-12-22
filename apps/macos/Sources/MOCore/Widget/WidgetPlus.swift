@@ -2,8 +2,9 @@
 // sieci i zegara — kontroler wykonuje efekty (`WidgetPlusEffect`) i podaje wyniki z powrotem z tym samym `token`.
 //
 //   „+” (widoczny tylko przy rozwiniętym wcięciu albo otwartym polu, `visible`) → pole (compose): tekst i cel (pigułka
-//   z menu: pierwsza pozycja „Superagent”, potem foldery z `canSpawn` i „Choose folder…”).
-//   · cel „Superagent” (domyślny przy KAŻDYM otwarciu pola): „Send” i Enter wysyłają tekst człowieka poleceniem silnika
+//   z menu: pierwsza pozycja „Superagent”, potem foldery z `canSpawn` i „Choose folder…”). Cel otwarcia wybiera
+//   ustawienie „What should + do?” (domyślnie nowy agent w projekcie).
+//   · cel „Superagent”: „Send” i Enter wysyłają tekst człowieka poleceniem silnika
 //     (`.askSuperagent` → `modularos app say`); w pustym polu przycisk to „Open” (`.openSuperagent`): sama rozmowa.
 //     Sukces zamyka pole; odmowa zostawia tekst w polu z jednym zdaniem;
 //   · cel = folder: silnik do wyboru i główny przycisk „Start” → `.spawn` od razu z dosłownym tekstem pola
@@ -77,7 +78,7 @@ public enum WidgetPlusEffect: Equatable, Sendable {
 }
 
 public enum WidgetPlusCopy {
-  /// Pierwsza pozycja wyboru celu (domyślna).
+  /// Pierwsza pozycja wyboru celu.
   public static let superagent = "Superagent"
   /// Podpowiedź pola przy celu „Superagent”.
   public static let placeholderSuperagent = "Ask your superagent…"
@@ -87,8 +88,10 @@ public enum WidgetPlusCopy {
   public static let sending = "Sending…"
   public static let opening = "Opening…"
   public static let chooseFolder = "Choose folder…"
-  public static let noFolders = "No folders yet. Choose one to start an agent in."
-  public static let needsFolder = "Choose a folder for the new agent."
+  /// Cel to nowy agent, a folderu jeszcze nie ma: dlaczego „Start” jest nieaktywny i co można wybrać w pigułce celu.
+  public static let noFolders = "Choose a folder for the new agent, or Superagent."
+  /// Enter przy nowym agencie: agent rusza tylko kliknięciem.
+  public static let clickStart = "Click Start to start the agent."
   public static let badText = "This text can't start an agent. Remove the dash at the start or shorten it."
   public static let folderFailed = "Couldn't add that folder."
   /// Bez silnika na tym Macu „Send” i „Open” zaczynają jego ustawienie (Claude Code dostał tekst instalacji).
@@ -166,26 +169,25 @@ public struct WidgetPlusRow: Equatable, Sendable {
   }
 }
 
-/// Miejsce pola i karty „+” w treści wcięcia.
+/// Miejsce pola „+” w treści wcięcia: zawsze pierwsze, tuż pod pasem, także przy otwartej karcie pytania albo zgody.
+/// Człowiek właśnie kliknął „+”, więc pole musi być widać; lista z kartą dostaje resztę wysokości i przewija się pod nim.
 public enum WidgetPlusStack {
-  /// Otwarta karta pytania albo zgody ma pierwszeństwo: stoi nad polem „+”, które jej nie spycha w dół.
-  public static func below(_ lines: WidgetLinesBody?) -> Bool { lines?.open != nil }
-  /// Wysokość, którą może zająć „+”: sufit treści pod pasem minus reszta treści.
-  public static func room(maxBody: CGFloat, rest: CGFloat) -> CGFloat { max(0, maxBody - rest) }
+  /// Sufit skorupy dla listy, gdy nad nią stoi pole o wysokości `plus` (0 = pole zamknięte).
+  public static func listCeiling(_ ceiling: CGFloat, plus: CGFloat) -> CGFloat { max(0, ceiling - max(0, plus)) }
 }
 
 public struct WidgetPlus: Equatable, Sendable {
   public private(set) var open = false
   public private(set) var phase: WidgetPlusPhase = .compose
   public private(set) var draft = ""
-  /// Cel: superagent (domyślny przy każdym otwarciu pola) albo folder (`folder`).
+  /// Cel: superagent albo folder (`folder`).
   public private(set) var toSuperagent = true
   /// Folder nowego agenta, gdy celem nie jest Superagent.
   public private(set) var folder: WidgetPlusFolder?
   public private(set) var provider: WidgetPlusProvider = .claude
-  /// Jedno zdanie pod polem (odmowa superagenta, brak folderu, zły tekst).
+  /// Zdanie po ostatniej próbie (odmowa superagenta, nieudany folder, zły tekst, błąd startu).
   public private(set) var notice: String?
-  /// Foldery z migawki (projekty z `canSpawn`, bez folderu przewodnika) i czy wolno wybrać Codex.
+  /// Foldery z migawki (projekty z `canSpawn`, bez folderu superagenta) i czy wolno wybrać Codex.
   public private(set) var folders: [WidgetPlusFolder] = []
   /// Kolejność menu i domyślnego wyboru. Stara usługa bez listy narzędzi zakładała Claude Code.
   public private(set) var providers: [WidgetPlusProvider] = [.claude]
@@ -201,6 +203,10 @@ public struct WidgetPlus: Equatable, Sendable {
     guard !toSuperagent, !providerAvailable, phase != .starting else { return nil }
     if providers.isEmpty { return "No agent is available. Check Claude Code or Codex, then try again." }
     return "\(provider.title) is unavailable. Choose another agent."
+  }
+  /// Jedno zdanie pod polem: brak narzędzia, wynik ostatniej próby, a bez nich brak folderu dla nowego agenta.
+  public var sentence: String? {
+    providerNotice ?? notice ?? (!toSuperagent && folder == nil ? WidgetPlusCopy.noFolders : nil)
   }
   /// Nowy agent otworzy się w oknie Terminala (z migawki usługi; nil = nie wiadomo → bez zdania).
   public private(set) var opensTerminal = false
@@ -225,8 +231,8 @@ public struct WidgetPlus: Equatable, Sendable {
 
   /// Główny przycisk pola: przy celu Superagent „Send” (puste pole: „Open”), inaczej „Start”.
   public var primary: WidgetPlusPrimary { toSuperagent ? (text.isEmpty ? .open : .send) : .start }
-  /// Przycisk działa: „Open” zawsze, „Send” z tekstem, „Start” z tekstem i dostępnym silnikiem.
-  public var primaryEnabled: Bool { phase == .compose && (toSuperagent || (providerAvailable && !text.isEmpty)) }
+  /// Przycisk działa: „Open” zawsze, „Send” z tekstem, „Start” z tekstem, folderem i dostępnym silnikiem.
+  public var primaryEnabled: Bool { phase == .compose && (toSuperagent || (providerAvailable && folder != nil && !text.isEmpty)) }
 
   /// Podpowiedź w pustym polu.
   public var placeholder: String { toSuperagent ? WidgetPlusCopy.placeholderSuperagent : WidgetPlusCopy.placeholder }
@@ -281,9 +287,9 @@ public struct WidgetPlus: Equatable, Sendable {
   // MARK: pole
 
   /// Klik w „+”: otwiera pole albo zamyka całość (jak Cancel). Cel z ustawienia „What should + do?” (`NotchLayout.plus`):
-  /// Superagent (domyślnie) albo projekt — ostatnio użyty folder, a bez niego pierwszy z listy (bez folderów: „Choose
-  /// folder…”) — z silnikiem `engine`, gdy jest na Macu. Pigułka celu dalej przełącza cel w tym otwarciu.
-  public mutating func toggle(_ target: NotchLayout.Plus = .superagent, engine: WidgetEngine = .claude) -> [WidgetPlusEffect] {
+  /// Superagent albo projekt — ostatnio użyty folder, a bez niego domyślny (`defaultFolder`; bez folderów:
+  /// „Choose folder…”) — z silnikiem `engine`, gdy jest na Macu. Pigułka celu dalej przełącza cel w tym otwarciu.
+  public mutating func toggle(_ target: NotchLayout.Plus, engine: WidgetEngine = .claude) -> [WidgetPlusEffect] {
     if open { return cancel() }
     chooseAvailableProvider()
     open = true
@@ -292,7 +298,7 @@ public struct WidgetPlus: Equatable, Sendable {
     toSuperagent = target != .project
     notice = nil
     if target == .project {
-      folder = lastFolderId.flatMap { id in folders.first { $0.id == id } } ?? folders.first
+      folder = lastFolderId.flatMap { id in folders.first { $0.id == id } } ?? usualDefault()
       let want: WidgetPlusProvider = engine == .codex ? .codex : .claude
       if providers.contains(want) { provider = want }
       return [.log("plus.open project")]
@@ -304,16 +310,17 @@ public struct WidgetPlus: Equatable, Sendable {
   private var lastFolderId: String?
 
   public mutating func type(_ text: String) {
-    guard open, phase == .compose else { return }
+    // Po Enterze pole oddaje ten sam tekst jeszcze raz: to nie jest dalsze pisanie, zdanie zostaje.
+    guard open, phase == .compose, text != draft else { return }
     draft = text
-    if notice != nil, notice != WidgetPlusCopy.noFolders { notice = nil }
+    notice = nil
   }
 
   /// Wybór „Superagent” w menu celu. Niczego nie wysyła.
   public mutating func pickSuperagent() {
     guard open, phase == .compose else { return }
     toSuperagent = true
-    if notice == WidgetPlusCopy.needsFolder || notice == WidgetPlusCopy.noFolders || notice == WidgetPlusCopy.badText { notice = nil }
+    notice = nil
   }
 
   /// Wybór folderu w menu celu. Niczego nie uruchamia.
@@ -328,10 +335,13 @@ public struct WidgetPlus: Equatable, Sendable {
   }
 
   /// Enter w polu: przy celu „Superagent” wysyła tekst (jak sowa); przy wybranym folderze
-  /// NIC nie robi: agent rusza wyłącznie kliknięciem „Start”. Pusty tekst też nic nie robi.
+  /// niczego nie uruchamia: agent rusza wyłącznie kliknięciem „Start”, a pole mówi to jednym zdaniem. Pusty tekst nic
+  /// nie robi.
   public mutating func submit() -> [WidgetPlusEffect] {
     guard open, phase == .compose, !text.isEmpty else { return [] }
-    return toSuperagent ? send() : []
+    if toSuperagent { return send() }
+    if primaryEnabled { notice = WidgetPlusCopy.clickStart }
+    return []
   }
 
   public mutating func pickProvider(_ p: WidgetPlusProvider) {
@@ -406,11 +416,7 @@ public struct WidgetPlus: Equatable, Sendable {
   public mutating func start() -> [WidgetPlusEffect] {
     guard open, phase == .compose, providerAvailable else { return [] }
     guard !toSuperagent else { return [] }
-    guard !text.isEmpty else { return [] }
-    guard let f = folder else {
-      notice = folders.isEmpty ? WidgetPlusCopy.noFolders : WidgetPlusCopy.needsFolder
-      return []
-    }
+    guard !text.isEmpty, let f = folder else { return [] }
     guard let p = CommanderClient.spawnPrompt(text) else {
       notice = WidgetPlusCopy.badText
       return []
