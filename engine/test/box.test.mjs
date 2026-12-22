@@ -191,8 +191,8 @@ test('a forged receipt and a changed letter count for nothing, and the sender le
   const old = await ask(A, 'First?');
   await boxed(A, old);
   await only(B);
-  await until(() => inBox('nA').length, 'a real receipt');
-  const real = fs.readFileSync(letter('nA', 'nB', `got-question-${old}`), 'utf8');
+  let real; // a letter is on the way to its place for a moment
+  await until(() => { try { return (real = fs.readFileSync(letter('nA', 'nB', `got-question-${old}`), 'utf8')); } catch {} }, 'a real receipt');
   await only(A);
   await until(() => item(A, old).state === 'delivered', 'delivered');
   const q = await ask(A, 'Second?'), f = await sendFile(A, put(path.join(A.home, 'w', 'f.bin'), crypto.randomBytes(1e6)));

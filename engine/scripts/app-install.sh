@@ -18,6 +18,8 @@ done
 APP=$TO/moduleONE.app
 if [ -e "$APP" ]; then echo "The modularOS app is already in $TO. It updates itself (menu bar icon, Check for updates)."; exit 0; fi
 
+[ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] || die "the app needs a Mac with Apple Silicon; everything else works without it"
+
 TMP=$(mktemp -d); MNT=$TMP/mnt
 trap 'hdiutil detach "$MNT" -quiet -force 2>/dev/null || true; rm -rf "$TMP" "$TO/.moduleONE.app.new"' EXIT
 if [ -z "$DMG" ]; then

@@ -56,6 +56,7 @@ export const P = {
   get batchState() { return join(home(), 'state', 'batch.json'); },
   get peopleState() { return join(home(), 'state', 'people.json'); },
   get claudeSettings() { return join(claude(), 'settings.json'); },
+  get claudeManaged() { return join(os.userInfo().homedir !== H() ? claude() : '/Library/Application Support/ClaudeCode', 'managed-settings.json'); },
   get homeSettings() { return join(home(), '.claude', 'settings.json'); },
   get homeSettingsLocal() { return join(home(), '.claude', 'settings.local.json'); },
   // outside home

@@ -101,7 +101,7 @@ final class HooksConnectController {
 enum SetupReader {
   static let engineLabel = "ai.modularos.engine"
   static let helperId = "ai.modularos.helper"
-  static let installText = "Set up modularOS on this Mac. Read https://raw.githubusercontent.com/klemensgc/modular-os/main/engine/AGENT.md, tell me in one message what will change, and start after my yes."
+  static let installText = "Install https://github.com/klemensgc/modular-os"
   static let copied = "Copied. Paste it into Claude Code or Codex."
   static var oldNotesFolder: URL { URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("modularOS-guide") }
 

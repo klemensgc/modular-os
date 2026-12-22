@@ -298,6 +298,20 @@ test('a block with unpaired markers is never guessed at; a cut never joins two l
   assert.equal(s.read('.claude/CLAUDE.md'), `before\n${START}\nUSER NOTES MID\n`);
 });
 
+test('doctor says when settings.json is broken, and when company settings switch the rules or hooks off', t => {
+  const s = setup(t);
+  ok(s.run(['--yes', '--no-open']));
+  const file = path.join(s.home, '.claude', 'settings.json');
+  assert.match(s.run(['doctor']).stdout, /^ok: permission rules$/m);
+  fs.writeFileSync(file, '{"a":1,}');
+  assert.match(s.run(['doctor']).stdout, /^problem: ~\/\.claude\/settings\.json is not valid JSON, so Claude Code does not ask/m);
+  fs.writeFileSync(path.join(s.home, '.claude', 'managed-settings.json'), '{"allowManagedPermissionRulesOnly":true,"allowManagedHooksOnly":true}');
+  assert.equal(s.run(['doctor']).stdout.match(/^problem: company settings/gm).length, 2);
+  s.write('.claude/managed-settings.json', '{}');
+  s.write('.claude/managed-settings.d/10.json', '{"allowManagedPermissionRulesOnly":true}');
+  assert.equal(s.run(['doctor']).stdout.match(/^problem: company settings/gm).length, 1);
+});
+
 test('doctor sees a missing program behind the command', t => {
   const s = setup(t);
   ok(s.run(['--yes', '--no-open']));

@@ -3,20 +3,27 @@
 modularOS has two parts. Most people need only the first line of this page.
 
 - **The commands** `/ask`, `/superagent` and `/send-file` in Claude Code and Codex. They come first and work alone.
-- **The app** at the top of the screen: your agents and the people who wait for you. An add-on.
+- **The app** at the top of the screen: your agents and the people who wait for you.
 
 You need a Mac with Apple Silicon, macOS 14 or later, and Claude Code or Codex. To ask other people, install
 [Tailscale](https://tailscale.com/download) and join the same network (tailnet) as they. You can do that later.
 
-## The commands
+## With your agent
 
 Paste this into Claude Code or Codex:
 
 ```
-Set up modularOS on this Mac. Read https://raw.githubusercontent.com/klemensgc/modular-os/main/engine/AGENT.md, tell me in one message what will change, and start after my yes.
+Install https://github.com/klemensgc/modular-os
 ```
 
-By hand, in Terminal. It lists every change and asks once:
+It installs both parts: it looks at your Mac first, repairs what gets in the way, checks the result and tells you what it
+added ([the list](README.md#what-it-adds)). There is no plan to approve first; Claude Code or Codex may still ask
+whether it may run a command: say yes. To see every change first, use the way by hand.
+(Agents: follow [engine/AGENT.md](engine/AGENT.md).)
+
+## The commands by hand
+
+In Terminal. It lists every change and asks once:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/klemensgc/modular-os/main/engine/install.sh | sh
@@ -253,7 +260,8 @@ modularos uninstall
 ```
 
 It asks once whether to delete your knowledge base too (`modularos uninstall --delete-data` deletes it with your questions
-and exclusions). Files nobody changed since the install go back to their exact previous content; from others only our part is cut out.
+and exclusions). Files nobody changed since the install go back to their exact previous content; from others, and from Claude Code's
+`settings.json`, only our part is cut out.
 Received files in `~/modularos-received` stay.
 
 **The app from Releases or the plugin.** Click **Undo** in **Settings › Agents**, quit modularOS and drag `moduleONE.app`

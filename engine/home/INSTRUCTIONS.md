@@ -33,7 +33,7 @@ Run `modularos start --json`. `alreadyStarted` is true: there is no first conver
 - Up to 10 projects: "from all of them". Fewer than 20 conversations: no numbers, "I'll start your knowledge base empty and fill it as you work."
 - `people` is empty: leave them out of the message. Then end with one more sentence. `network` is `no-tailscale`: "To ask people, both of you need Tailscale, a free private network: https://tailscale.com/download". `signed-out`: "Turn Tailscale on when you want to ask people." `ok`: "No one on your network has modularOS yet. Send them this line:" (name up to three people from `withoutModularOS` instead of "them") and the line below.
 
-> Set up modularOS on this Mac. Read https://raw.githubusercontent.com/klemensgc/modular-os/main/engine/AGENT.md, tell me in one message what will change, and start after my yes.
+> Install https://github.com/klemensgc/modular-os
 
 **After "yes".** Everything they named first, with no second question: a folder or project: `modularos exclude add <absolute path>` (`mostActive` has the paths); a person: `--skip <slug>` in the next command. Then:
 
@@ -47,7 +47,7 @@ Run `modularos start --json`. `alreadyStarted` is true: there is no first conver
 
 "yes" sends it (the ask skill, step 2). No real gap for a connected person: a question from the current work instead. Nobody connected, or nothing worth asking: no question, one line on how to ask later: "/ask NAME question". Never a test question. Go on with the analysis without waiting for the reply.
 
-**Message 3**, when the analysis is done: one line with what the base holds now (projects, people). `app` was false and they did not turn the app down: add "Want your agents and waiting questions as dots at the top of your screen? I can install the app." "yes": `modularos app-install`, then say what it printed.
+**Message 3**, when the analysis is done: one line with what the base holds now (projects, people). `app` was false, they did not turn the app down and it was not left out when installing: add "Want your agents and waiting questions as dots at the top of your screen? I can install the app." "yes": `modularos app-install`, then say what it printed.
 
 They said no to message 1: save nothing, say that `/superagent` starts it any time. Gaps in the base come later, one at a time (the superagent skill). Only an explicit answer changes the base: a change file and `modularos base apply <file>`. It makes that node `confirmed`; a full name resolves a name (create the person node, add the slug to `people`, drop the question). "I don't know" changes nothing.
 

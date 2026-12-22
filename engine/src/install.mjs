@@ -322,8 +322,14 @@ export async function doctor() {
     : st === 'allowed' ? 'ok: helper, notifications allowed'
     : st === 'denied' ? 'problem: notifications not allowed for the helper: allow them in System Settings > Notifications'
     : 'unknown: notifications (the helper has not reported whether they are allowed)');
-  let gaps = []; try { const { claude, codex } = missing(); gaps = [...Object.values(claude).flat(), ...codex]; } catch {}
-  check(!gaps.length, 'permission rules', `${gaps.length} permission rule(s) missing, so the client asks more often or not at all; type ${TOOL} permissions in Terminal`);
+  let gaps = null; try { const { claude, codex } = missing(); gaps = [...Object.values(claude).flat(), ...codex]; } catch {}
+  check(gaps?.length === 0, 'permission rules', gaps ? `${gaps.length} permission rule(s) missing, so the client asks more often or not at all; type ${TOOL} permissions in Terminal`
+    : `${tildify(P.claudeSettings)} is not valid JSON, so Claude Code does not ask before an answer is sent; fix it and run install again`);
+  const company = {}, dir = P.claudeManaged.replace(/json$/, 'd');
+  let parts = []; try { parts = fs.readdirSync(dir).filter(f => f.endsWith('.json')).sort().map(f => path.join(dir, f)); } catch {}
+  for (const f of [P.claudeManaged, ...parts]) try { Object.assign(company, readJson(f, {})); } catch {}
+  if (company.allowManagedPermissionRulesOnly) lines.push('problem: company settings of Claude Code switch our permission rules off, so it does not ask before an answer is sent; read each answer in the chat first');
+  if (company.allowManagedHooksOnly || company.disableAllHooks) lines.push('problem: company settings of Claude Code switch hooks off, so the app does not see your agents');
   if (codexReviewer()) lines.push('problem: Codex answers its own permission prompts (approvals_reviewer in ~/.codex/config.toml), so its yes to an answer is not yours; answer in Claude Code, or remove that line');
   const u = readJson(P.update, {});
   lines.push(back ? `repaired: ${back}` : u.state === 'failed' ? `problem: ${VERSION} works, but the update to ${u.version} failed: ${u.why}; ${TOOL} update tries again` : `ok: version ${VERSION}${u.off ? `, automatic updates off (${TOOL} update on)` : ''}`);

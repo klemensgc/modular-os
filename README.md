@@ -11,13 +11,31 @@
 Paste this into Claude Code or Codex:
 
 ```
-Set up modularOS on this Mac. Read https://raw.githubusercontent.com/klemensgc/modular-os/main/engine/AGENT.md, tell me in one message what will change, and start after my yes.
+Install https://github.com/klemensgc/modular-os
 ```
 
-Your agent tells you what it will add, waits for your yes and does the rest. No password is needed.
+Your agent checks your Mac, installs everything, repairs what gets in the way and tells you at the end
+[what it added](#what-it-adds). No password is needed. (Agents: follow [engine/AGENT.md](engine/AGENT.md).)
 
 You need a Mac with Apple Silicon and macOS 14 or later, and Claude Code or Codex. To ask people, both of you need
 [Tailscale](https://tailscale.com) in the same network. Prefer to do it by hand? See [INSTALL.md](INSTALL.md).
+
+## What it adds
+
+- **The app** in Applications, connected to Claude Code and Codex through their hooks.
+- **The commands** `/ask`, `/superagent` and `/send-file`, and `modularos` in `~/.local/bin`.
+- **A background program** that starts at login and receives questions from people on your Tailscale network.
+- **A short note** in your global `CLAUDE.md` and `AGENTS.md`, and rules that let both agents use `modularos` without
+  asking each time. An answer, or a file someone asked for, still waits for your yes.
+- **A folder** `~/modularos-superagent` for your knowledge base. Before your yes your agent sees only how many
+  past conversations you have, the folders they were in and who is on your network; it reads the conversations after it.
+- **Small things:** a helper that shows notifications, a data folder in `~/Library/Application Support`, and a line in
+  `~/.zprofile` when Terminal would not find `modularos` without it. The app adds the command `modularos-app`, the skill
+  `modularos` for Claude Code and a data folder `~/.modular-context`.
+
+Both parts update themselves. macOS asks once about notifications. `modularos uninstall` takes the commands out again: a
+file you did not change since goes back to what it was, from the others only our part is removed. How to remove the app:
+[INSTALL.md](INSTALL.md#uninstall).
 
 ## What you can do
 
@@ -49,7 +67,8 @@ to Applications.
 - **Allow** or **Deny** a permission request without looking for the right terminal.
 - **+** starts an agent in the project you pick. Superagent is in the same menu.
 
-It needs one click first: **Settings › Agents › Connect**. It shows what will change in your files, and **Undo** takes it
+Installed by your agent or with `modularos app-install`, it is ready. Dragged in from Releases, it needs one click first:
+**Settings › Agents › Connect**. In Codex type `/hooks` once to allow it. It shows what will change in your files, and **Undo** takes it
 out again. Everything else is off until you want it, in **Settings › Plugins**: your phone, voice, dictation, the owl.
 Your other Macs and Codex are on.
 

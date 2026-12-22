@@ -9,8 +9,9 @@ account.
 ## The commands
 
 1. **Install.** Paste the text from the [README](README.md#install) into Claude Code or Codex.
-   You should see: one message about what will change, nothing changed before your yes, one question from macOS about
-   notifications, then what it found on this Mac.
+   You should see: it installs the commands and the app without a plan to approve (Claude Code or Codex may ask whether it
+   may run a command: say yes), one question from macOS about notifications, then a
+   short message with what was added and what it found on this Mac.
 2. **Look around.** In Terminal: `modularos doctor`.
    You should see: plain sentences, and what to do if something is wrong.
 3. **Ask.** With a teammate who also has modularOS: `/ask Ann which day is the demo?`
@@ -27,7 +28,8 @@ account.
 
 ## The app
 
-7. **Open.** Install it with `modularos app-install` or from Releases and open it.
+7. **Open.** Your agent installed it with the commands: it is connected already (in Codex type `/hooks` once), go on with 9. Or drag it in from Releases
+   and open it.
    You should see: a row at the top of the screen, “Connect Claude Code and Codex”. No window opens by itself.
 8. **Connect.** Click it, or open **Settings › Agents**: “Connect so every agent shows up in the notch and its questions
    reach you.” Click **Connect**.

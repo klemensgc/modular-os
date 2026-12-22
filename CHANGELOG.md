@@ -2,6 +2,14 @@
 
 One entry per public release. Fixes that came from a pull request link to it.
 
+## 3.1.2
+
+### Changed
+
+- **Installing is one short line:** `Install https://github.com/klemensgc/modular-os`. Your agent checks your Mac, installs the
+  commands and the app without asking first, repairs what gets in the way and tells you what it added. The list is in the
+  README, “What it adds”.
+
 ## 3.1.1
 
 ### New

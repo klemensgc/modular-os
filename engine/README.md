@@ -8,15 +8,15 @@ Names: command `modularos`, skills `/ask`, `/superagent` and `/send-file` (with 
 
 Paste this to Claude Code or Codex:
 
-> Set up modularOS on this Mac. Read https://raw.githubusercontent.com/klemensgc/modular-os/main/engine/AGENT.md, tell me in one message what will change, and start after my yes.
+> Install https://github.com/klemensgc/modular-os
 
-Or in Terminal, where it lists every change and asks once:
+The agent checks the Mac, installs the commands and the app, repairs what it can and says what was added ([AGENT.md](AGENT.md)). Or only the commands, in Terminal, where it lists every change and asks once:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/klemensgc/modular-os/main/engine/install.sh | sh
 ```
 
-It needs macOS 14 and no password. It adds the program, the three skills for both clients, a marked block in `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`, permission rules in `~/.claude/settings.json` and `~/.codex/rules/`, the home, a background process that starts at login, and a helper that shows notifications. Every change is recorded with the original bytes. An installation from before 3.0 is moved over with its data.
+It needs macOS 14 and no password. It adds the program, the three skills for both clients, a marked block in `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`, permission rules in `~/.claude/settings.json` and `~/.codex/rules/`, the home, a background process that starts at login, and a helper that shows notifications. Every change is recorded; `modularos uninstall` takes it back (see Uninstall). An installation from before 3.0 is moved over with its data.
 
 Options: `--plan` (only the list), `--yes` (no question), `--open` (opens the superagent at the end), `--client claude|codex`, `--no-allow` (see Permissions), `--from <folder>` (a local copy).
 
@@ -90,7 +90,7 @@ The agent that sets modularOS up installs the app too; the command in Terminal a
 
 In Terminal, `modularos uninstall` asks once whether to delete your data too; `modularos uninstall --delete-data` also deletes the base, questions and exclusions.
 
-From a conversation the agent runs `modularos uninstall --yes`, your client asks, and your data stays. Files nobody changed since the install return to their exact previous bytes; in others only our part is cut out. Your base, received files and the list of excluded folders stay unless you delete them, so that a later install does not collect what you excluded.
+From a conversation the agent runs `modularos uninstall --yes`, your client asks, and your data stays. Files nobody changed since the install return to their exact previous bytes; in others, and in Claude Code's `settings.json`, only our part is cut out. Your base, received files and the list of excluded folders stay unless you delete them, so that a later install does not collect what you excluded.
 
 ## Security
 
