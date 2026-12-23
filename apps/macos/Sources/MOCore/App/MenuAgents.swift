@@ -13,12 +13,13 @@ public struct MenuSession: Equatable, Sendable {
   public let id: String
   public let title: String
 
-  /// Trasa focus z open=false nie otwiera terminala zadania w tle. Dla aplikacji Claude potrafi jedynie
+  /// Trasa focus otwiera rozmowę w tle, ale nie przebieg pomocniczy (K0-135). Dla aplikacji Claude potrafi jedynie
   /// aktywować aplikację. Dla Codexa wskazuje konkretny wątek, o ile identyfikator zawiera UUID rozmowy.
   static func canFocus(_ row: WidgetAgent) -> Bool {
     guard row.isLive, !row.id.isEmpty else { return false }
+    if row.isHelperRun { return false }
     switch row.client {
-    case "background", "claude-app": return false
+    case "claude-app": return false
     case "codex-app": return row.id.hasPrefix("c:") && UUID(uuidString: String(row.id.dropFirst(2))) != nil
     default: return true
     }

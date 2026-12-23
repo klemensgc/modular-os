@@ -55,7 +55,7 @@ private let czeka = MenuWaitingAgent(id: "a2", name: "Landing copy", ask: .quest
 
   @Test func spokoj() {
     let e = StatusMenuLayout.entries(StatusMenuInput(agents: agenci(tabs: taby)))
-    #expect(e == [.header("4 agents · all quiet"), .separator, .focus(title: "Pinned agents: None", tabs: taby),
+    #expect(e == [.header("4 agents · all quiet"), .tour, .separator, .focus(title: "Pinned agents: None", tabs: taby),
                   .customizeNotch, .separator, .notchAgents(.both), .notchOrder(.newest), .separator, .settings, .separator, .quit])
     #expect(!e.contains { if case .module = $0 { return true } else { return false } }, "bez wiersza modułu poza device")
   }
@@ -63,7 +63,7 @@ private let czeka = MenuWaitingAgent(id: "a2", name: "Landing copy", ask: .quest
   @Test func ktosCzeka() {
     let t = [MenuTab(id: "t1", name: "Main", focused: true)] + taby.dropFirst()
     let e = StatusMenuLayout.entries(StatusMenuInput(agents: agenci(waitingMine: 1, waiting: [czeka], tabs: t, focus: ["Main"])))
-    #expect(e == [.header("4 agents · 1 needs you"), .waiting(czeka), .separator,
+    #expect(e == [.header("4 agents · 1 needs you"), .waiting(czeka), .tour, .separator,
                   .focus(title: "Pinned agents: Main", tabs: t), .customizeNotch, .separator, .notchAgents(.both), .notchOrder(.newest), .separator,
                   .settings, .separator, .quit])
     #expect(e[1].dot && e[1].isAction)
@@ -97,7 +97,7 @@ private let czeka = MenuWaitingAgent(id: "a2", name: "Landing copy", ask: .quest
 
   @Test func uslugaStoi() {
     let e = StatusMenuLayout.entries(StatusMenuInput(daemon: .failed, agents: agenci(waiting: [czeka], tabs: taby), hooks: .outdated))
-    #expect(e == [.header("Agents service isn't running"), .restartService, .separator, .customizeNotch, .separator, .notchAgents(.both), .notchOrder(.newest), .separator,
+    #expect(e == [.header("Agents service isn't running"), .restartService, .tour, .separator, .customizeNotch, .separator, .notchAgents(.both), .notchOrder(.newest), .separator,
                   .settings, .separator, .quit])
     #expect(StatusMenuEntry.restartService.dot && StatusMenuEntry.restartService.isAction)
     #expect(StatusMenuLayout.restartService == "Restart Agents Service")
@@ -118,7 +118,7 @@ private let czeka = MenuWaitingAgent(id: "a2", name: "Landing copy", ask: .quest
   @Test func trybDeviceIRestart() {
     let e = StatusMenuLayout.entries(StatusMenuInput(agents: agenci(tabs: taby), runsDevice: true, module: .unconfirmed,
                                                      restartNeeded: true))
-    #expect(e == [.header("4 agents · all quiet"), .restartForMode, .module(.unconfirmed), .separator,
+    #expect(e == [.header("4 agents · all quiet"), .restartForMode, .module(.unconfirmed), .tour, .separator,
                   .focus(title: "Pinned agents: None", tabs: taby), .customizeNotch, .separator, .notchAgents(.both), .notchOrder(.newest), .separator, .settings, .separator, .quit])
     #expect(StatusMenuEntry.restartForMode.dot && StatusMenuEntry.restartForMode.symbol == nil)
     #expect(StatusMenuLayout.restartForMode == "Restart to Apply Mode")
@@ -184,7 +184,7 @@ private let czeka = MenuWaitingAgent(id: "a2", name: "Landing copy", ask: .quest
         switch e {
         case .header, .hint, .restartService, .hooks, .installUpdate, .waiting, .moreWaiting, .module, .separator,
              .focus, .following, .restartForMode, .settings, .checkUpdates, .quit,
-             .updateApp, .pendingRequests, .restartToUpdate, .preparingUpdate, .prepareFailed, .glauka, .secrets, .openSuperagent, .customizeNotch, .notchAgents, .notchOrder, .peopleWaiting, .sessions: return true
+             .updateApp, .pendingRequests, .restartToUpdate, .preparingUpdate, .prepareFailed, .glauka, .secrets, .openSuperagent, .tour, .customizeNotch, .notchAgents, .notchOrder, .peopleWaiting, .sessions: return true
         }
       })
     }
@@ -314,7 +314,7 @@ private let czeka = MenuWaitingAgent(id: "a2", name: "Landing copy", ask: .quest
     i.keepMenuBarClear = true
     i.waitingCount = 12
     let rows = StatusMenuLayout.entries(i)
-    #expect(Array(rows.dropFirst()) == [.peopleWaiting(12), .openSuperagent, .separator,
+    #expect(Array(rows.dropFirst()) == [.peopleWaiting(12), .openSuperagent, .tour, .separator,
       .customizeNotch, .separator, .notchAgents(.both), .notchOrder(.newest), .separator,
       .secrets(active: 0), .settings, .checkUpdates, .hint("Version 1"), .separator, .quit])
     #expect(StatusMenuLayout.badge(i).isEmpty)

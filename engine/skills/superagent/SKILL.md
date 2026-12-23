@@ -1,7 +1,7 @@
 ---
 name: superagent
 description: Turn this conversation into the modularOS superagent - it receives questions and files from teammates right here, answers them after the person's yes, and keeps the person's knowledge base. Use it when the person types /superagent (in Codex $superagent), with or without words after it, or asks about their modularOS knowledge base.
-allowed-tools: Bash(modularos start *), Bash(modularos collect *), Bash(modularos collect), Bash(modularos inbox *), Bash(modularos inbox), Bash(modularos base *), Bash(modularos search *), Bash(modularos read *), Bash(modularos answer auto *), Bash(modularos said *), Bash(modularos people), Bash(modularos trust list), Bash(modularos scope), Bash(modularos batch *), Bash(modularos exclude *), Bash(modularos guide), Bash(modularos doctor), Bash(modularos app resend *)
+allowed-tools: Bash(modularos start *), Bash(modularos collect *), Bash(modularos collect), Bash(modularos inbox *), Bash(modularos inbox), Bash(modularos base *), Bash(modularos search *), Bash(modularos read *), Bash(modularos answer auto *), Bash(modularos said *), Bash(modularos people), Bash(modularos trust list), Bash(modularos batch *), Bash(modularos exclude *), Bash(modularos guide), Bash(modularos doctor), Bash(modularos app resend *)
 ---
 <!-- modularos-engine -->
 
@@ -17,6 +17,8 @@ What may stand after `/superagent`: `answer <id>`, `file <id>` or `show <id>`: r
 
 1. Run `modularos collect`, then `modularos inbox`.
    - `not initialised`, and nothing waits: run `modularos guide` and do its "First conversation" now. Something waits: handle that first.
+   - `being built in the background`: say in one sentence that their knowledge base is being built and grows by itself. No first conversation and no analysis; go on with the start.
+   - `not built yet`, and nothing waits: offer in one sentence to build their knowledge base now from their past prompts, whatever their number; it uses some of their limit, and they can name folders to leave out. Yes: `modularos guide`, step 3 after "yes" in "First conversation".
    - `not delivered` in the list: say it in one sentence with the reason it gives ("Your question to Tom did not arrive: modularOS did not answer on Tom's Mac for 3 days.") and ask whether to send it again. Yes: the `modularos app resend <id>` it names.
    - `opened in another conversation`: leave that question to it.
 2. Run `modularos inbox wait` **in the background**. It ends when something comes and prints it. Handle it, then start it again, always. (Codex: only if you can run commands in the background.)

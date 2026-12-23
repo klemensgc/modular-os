@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { io } from '../src/util.mjs';
 import { P } from '../src/paths.mjs';
-import { collect, scope, classify, codexKind, readSources, evaluate, context, storeText } from '../src/collect.mjs';
+import { collect, measure, classify, codexKind, readSources, evaluate, context, storeText } from '../src/collect.mjs';
 
 const homes = [];
 after(() => { for (const d of homes) fs.rmSync(d, { recursive: true, force: true }); });
@@ -136,24 +136,15 @@ test('codex session kind', () => {
   assert.equal(k({ source: 'vscode', thread_source: 'subagent' }), 'subagent');
 });
 
-test('scope writes nothing and prints no prompt text', () => {
+test('measure: what the first conversation says before anything is saved; writes nothing, gives no prompt text', () => {
   const h = tempHome();
   fixture(h);
   fs.mkdirSync(path.dirname(P.exclusions), { recursive: true });
   fs.writeFileSync(P.exclusions, JSON.stringify({ paths: [`${h}/w/Prywatne`] }));
-  const before = snapshot(h);
-  const text = run(scope, []);
-  const json = JSON.parse(run(scope, ['--json']).split('\n').slice(1).join('\n'));
+  const before = snapshot(h), m = measure();
   assert.deepEqual(snapshot(h), before);
-  assert.ok(!/ZX-/.test(text));
-  assert.deepEqual(json, {
-    collected: 9, conversations: json.conversations, first: '2026-12-01', last: '2026-12-16',
-    projects: [{ folder: '~/w/port', count: 4 }, { folder: '~/w/sklep', count: 3 }],
-    excluded: 1, unknownFolder: 2,
-    rejected: { 'non-interactive': 3, subagent: 2, 'own-home': 2, 'own-marker': 1 },
-  });
-  assert.ok(json.conversations > 1 && json.conversations <= 9);
-  assert.match(text, /would collect: 9 prompts from \d+ conversations\nperiod: 2026-12-01 \.\. 2026-12-16\nprojects:\n {2}4 {2}~\/w\/port\n {2}3 {2}~\/w\/sklep\nexcluded: 1/);
+  assert.deepEqual(m, { conversations: m.conversations, excluded: 1, unknownFolder: 2, projects: ['~/w/port', '~/w/sklep'] });
+  assert.ok(m.conversations > 1 && m.conversations <= 9);
 });
 
 test('collect without --init writes nothing', () => {

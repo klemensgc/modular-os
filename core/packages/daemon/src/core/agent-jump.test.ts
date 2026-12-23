@@ -149,9 +149,9 @@ test("KLIK 3b: zamknięta sesja + resume → nowy terminal w Obsidianie (claude 
   assert.deepEqual(await jump(c2, `c:${Z}`, { resume: true }), { result: "gone", app: null, reason: "transcript-gone" });
 });
 
-test("KLIK 3c/3d: proces pod Obsidianem bez terminala → terminal-closed (bez wyciągania Obsidiana); w tle → background; Terminal.app bez zgody → automation", async (t) => {
+test("KLIK 3c/3d: proces pod Obsidianem bez terminala → terminal-closed (bez wyciągania Obsidiana); przebieg pomocniczy w tle → background; Terminal.app bez zgody → automation", async (t) => {
   const f = fx();
-  f.claude.push(agent({ sessionId: "bbbbbbbb-1111-4222-8333-000000000002", pid: 4001, kind: "background", shortId: "1a2b3c4d", name: "nightly" }));
+  f.claude.push(agent({ sessionId: "bbbbbbbb-1111-4222-8333-000000000002", pid: 4001, kind: "background", shortId: null, name: "nightly" }));
   f.claude.push(agent({ sessionId: C, pid: 5001 }));
   f.hosts[5001] = { app: "Terminal", appPath: null, tty: "/dev/ttys004", chain: [5001, 5000] };
   let tcc = true;

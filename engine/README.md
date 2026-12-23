@@ -24,6 +24,15 @@ Options: `--plan` (only the list), `--yes` (no question), `--open` (opens the su
 
 The agent says what it found (people on your network, conversations with Claude and Codex, projects) and asks for one "yes". Then it connects you with the people, builds the base from the 10 most active projects, and offers one ready question to a teammate. Name anything to leave out in the same reply.
 
+With the app there is no conversation to begin with: the last card of its short tour has "Build my knowledge base". After that click the background process connects you with the people and collects your prompts. It then gives your own Claude (`claude -p`, model Sonnet) or Codex (`codex exec`) one batch at a time and writes down what comes back.
+
+- **Nothing starts without the click,** and nothing tries again by itself. When it needs you (sign in, a used-up limit), the app says so and the next click goes on where it stopped.
+- **It uses your subscription's limit:** at most three batches for each of the 10 most active projects, so up to 30 calls; an answer that cannot be saved is asked for once more. The rest waits until you ask your superagent for more. API keys in your environment are not passed on.
+- **The client only reads and answers.** It gets the text on its input. Claude has no tools at all; Codex has no shell, web or connectors, runs read-only and without your own rules, but may still keep a few built-in helpers. Old prompts can hold somebody else's text, so the program checks every answer: it removes no note, changes none you confirmed or that the client was not shown, and marks all it writes as a hypothesis.
+- **Stop** ends it after the current batch (up to 5 minutes). What is written stays.
+
+A new superagent opens in the Claude app or in Terminal: `modularos app where claude` or `modularos app where terminal`, or the app's Settings › Setup. Without a choice it is the Claude app when you have it.
+
 ## Asking and answering
 
 - **Ask:** `/ask Ann who signs off the results?` goes out at once, because you typed it. When the agent wants to ask somebody on its own, it asks you first. The answer lands in the conversation that asked.
@@ -94,13 +103,13 @@ From a conversation the agent runs `modularos uninstall --yes`, your client asks
 
 ## Security
 
-What leaves this Mac: the questions, answers and files you send, and the fact that you opened or closed somebody's question, over Tailscale, straight to the other Mac, or sealed in your team's mailbox when that Mac doesn't answer and there is a mailbox; and requests to github.com for updates and the app (nodejs.org once, when Node is missing). To find the others, it also says hello to every computer on your tailnet, once an hour and more often to a silent one: which program this is, and its public key for the mailbox. Nothing else.
+What leaves this Mac: the questions, answers and files you send, and the fact that you opened or closed somebody's question, over Tailscale, straight to the other Mac, or sealed in your team's mailbox when that Mac doesn't answer and there is a mailbox; and requests to github.com for updates and the app (nodejs.org once, when Node is missing). Analysing your past prompts sends them once more to Claude or Codex, under your own account, as when you typed them. To find the others, it also says hello to every computer on your tailnet, once an hour and more often to a silent one: which program this is, and its public key for the mailbox. Nothing else.
 
 - **Who can reach it.** The background process listens only on this Mac's Tailscale address, port 48231, and asks Tailscale who is calling. Only people in your tailnet can ask, only from a Mac, with at most 20 open questions each. A server on somebody's account cannot speak for them.
 - **What others send is data.** The skills say so, but a model can be talked into things. That is why sending is guarded by your client's permission prompt and by checks in the program, not by the skill's text. Both are weaker than a separate window: another program running as you could call the same commands.
 - **Your yes must be yours.** In a mode that skips prompts, or in Codex with an automatic approvals reviewer, somebody other than you may say yes. `modularos doctor` warns about the Codex setting.
 - **Trusted people carry a risk.** For them nobody reads an answer before it leaves, so a cleverly worded question could draw out something from your base or your files. Trust only people you would let look over your shoulder; exclude folders they must not see.
-- **Words from the app.** `modularos app say` hands your agent text as if you had said it. Agents are denied that command, but a program running as you is not. Such text is never a yes to an answer, a file or a trusted person.
+- **Words from the app.** `modularos app say` hands your agent text as if you had said it. Agents are denied that command and `modularos app build`, but a program running as you is not. Such text is never a yes to an answer, a file or a trusted person.
 - **Updates** need a signature made with the same key as the app's. The key is not in the repository or in the release.
 - **What is stored.** Your prompts, base and questions sit in your home folder, readable only by you. `app.json` holds the text of waiting and recent questions for the app; `sent.log` holds ids, recipients and sizes, never text.
 

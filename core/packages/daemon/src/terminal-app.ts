@@ -385,8 +385,9 @@ export function spawnCommand(cwd: string, bin: string, provider: "claude" | "cod
 
 /** `<claude> attach <shortId>` — shortId wyłącznie [0-9a-f-]{4,64} i zaczyna się od cyfry
  *  szesnastkowej (`-abc` CLI wziąłby za opcję). */
+export const ATTACH_ID_RE = /^[0-9a-f][0-9a-f-]{3,63}$/;
 export function attachCommand(bin: string, shortId: string): string | null {
-  if (!safeAbsPath(bin) || !/^[0-9a-f][0-9a-f-]{3,63}$/.test(shortId)) return null;
+  if (!safeAbsPath(bin) || !ATTACH_ID_RE.test(shortId)) return null;
   return `${shq(bin)} attach ${shortId}`;
 }
 

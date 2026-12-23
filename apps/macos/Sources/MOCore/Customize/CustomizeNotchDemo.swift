@@ -22,6 +22,7 @@ public enum CustomizeNotchDemo {
     public var pinned: Bool
   }
 
+  /// Wiek rozłożony tak, żeby każda odpowiedź „Quiet after” (1, 4, 12 godzin, nigdy) zmieniała listę.
   public static let sessions: [Session] = [
     Session(id: "a", engine: .codex, project: "billing-api", task: "Refund webhook", state: .working, status: "Testing",
             ask: nil, ageMinutes: 1, pinned: false),
@@ -34,13 +35,13 @@ public enum CustomizeNotchDemo {
     Session(id: "e", engine: .claude, project: "landing", task: "Footer links", state: .waiting, status: "",
             ask: "Three links fixed. Push to main?", ageMinutes: 18, pinned: false),
     Session(id: "f", engine: .codex, project: "billing-api", task: "Invoice PDF", state: .done, status: "Tax line added",
-            ask: nil, ageMinutes: 24, pinned: false),
+            ask: nil, ageMinutes: 150, pinned: false),
     Session(id: "g", engine: .claude, project: "research", task: "Competitor notes", state: .done, status: "Notes saved",
-            ask: nil, ageMinutes: 128, pinned: false),
+            ask: nil, ageMinutes: 370, pinned: false),
     Session(id: "h", engine: .codex, project: "mobile-app", task: "Icon set", state: .done, status: "Exported 24 icons",
-            ask: nil, ageMinutes: 190, pinned: false),
+            ask: nil, ageMinutes: 790, pinned: false),
     Session(id: "i", engine: .claude, project: "landing", task: "Old A/B test", state: .done, status: "Removed variant C",
-            ask: nil, ageMinutes: 310, pinned: false),
+            ask: nil, ageMinutes: 1_560, pinned: false),
   ]
 
   /// Stały zegar demo (ms).
@@ -109,15 +110,15 @@ public enum CustomizeNotchDemo {
       .withPlus(layout.plus != .off, visible: true)
   }
 
-  /// Sesja cicha (wiersz liczy się do „Others” przy podświetleniu pytania 3).
-  public static func quiet(_ id: String) -> Bool {
+  /// Sesja cicha przy wybranym czasie (wiersz liczy się do „Others” przy podświetleniu pytania 3).
+  public static func quiet(_ id: String, after: NotchLayout.QuietAfter = .standard) -> Bool {
     guard let s = sessions.first(where: { $0.id == id }) else { return false }
-    return s.state == .done && !s.pinned && s.ageMinutes * 60_000 >= WidgetQuiet.after
+    return s.state == .done && !s.pinned && after.passed(now: now, lastActive: now - s.ageMinutes * 60_000)
   }
 
   /// Identyfikatory cichych sesji na liście i w szufladzie (pierścień i najechanie pytania 3).
-  public static func quietIds(_ b: WidgetLinesBody) -> Set<String> {
-    Set((b.lines + b.drawer).map(\.id).filter(quiet))
+  public static func quietIds(_ b: WidgetLinesBody, after: NotchLayout.QuietAfter = .standard) -> Set<String> {
+    Set((b.lines + b.drawer).map(\.id).filter { quiet($0, after: after) })
   }
 }
 
@@ -127,8 +128,10 @@ public enum CustomizeNotchLayout {
   public static let panelWidth: CGFloat = 420
   /// Nagłówek panelu: tytuł i „×”.
   public static let header: CGFloat = 30
-  /// Pytania ze stopką: pięć po 86 pt, pytanie 6 ze wskazówką o zmianie nazwy (86 + 16), stopka.
-  public static let questions: CGFloat = 594
+  /// Pytania ze stopką: pięć po 86 pt, drugi rząd pytania 3, pytanie 6 ze wskazówką o zmianie nazwy (86 + 16), stopka.
+  public static let questions: CGFloat = 594 + secondRow
+  /// Drugi rząd przycisków w pytaniu („Quiet after”): odstęp i przycisk.
+  public static let secondRow: CGFloat = 4 + option
   /// Linia „N need you — Done to see them” nad stopką.
   public static let waitingLine: CGFloat = 22
   /// Odstęp panelu od skorupy wcięcia.

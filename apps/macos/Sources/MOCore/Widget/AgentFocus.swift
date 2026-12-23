@@ -3,8 +3,10 @@
 //   · terminal w pluginie Obsidiana → host `focus` (revealLeaf + switchTo + okno Obsidiana na pierwszy plan),
 //     odpowiedź `{ok:true, result:"focused", app:"obsidian"}` — aplikacja dodatkowo aktywuje Obsidiana (`app`),
 //   · sesja w Terminal.app (tty) → istniejący `focusTab` (`app:"terminal"`), inna aplikacja-gospodarz → `app:"other"`,
-//   · brak terminala (sesja w tle, zamknięta, nieznana) → `elsewhere` / 404 `gone`; z `open:false` demon NIE otwiera
-//     nowego terminala `claude attach` ani okna Terminala — widget pokazuje krótką informację w wierszu Glauki.
+//   · rozmowa w tle (K0-135) → terminal, który już ją pokazuje, a bez niego nowy z `claude attach` (`result:"opened"`):
+//     w Obsidianie z widokiem terminali, inaczej w Terminalu,
+//   · brak terminala (przebieg pomocniczy, zamknięta, nieznana) → `elsewhere` / 404 `gone` — widget pokazuje krótką
+//     informację w wierszu Glauki.
 // KLIK: klik w agenta otwiera jego terminal; ciało niesie `resume: true` —
 // zamknięta sesja wznawia się w nowym terminalu Obsidiana (bez okna Terminal.app); host Obsidiana w karencji demon
 // ponawia do 3 s; rozmowa aplikacji Codex otwiera się linkiem `codex://threads/<id>` (`app:"codex"`). Pole `reason`

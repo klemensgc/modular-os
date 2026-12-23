@@ -27,12 +27,10 @@ function purge(dir) {
 
 export function exclude(args = []) {
   const [sub, ...rest] = args;
-  if (sub === 'list' && !rest.length) {
-    const list = readExclusions();
-    out(...(list.length ? list.map(tildify) : ['no exclusions']));
-    return 0;
-  }
-  if (sub === 'remove') return manage();
+  if (sub === 'list' && !rest.length) return out(...(readExclusions().length ? readExclusions().map(tildify) : ['no exclusions']));
+  // Opens the window and says so in one sentence; nothing here changes the file.
+  if (sub === 'remove') return out(runHelper('manage') ? 'Only the person can remove an exclusion: the modularOS window lists them, each with Remove.'
+    : `Only the person can remove one; the modularOS helper is not installed, so they edit ${tildify(P.exclusions)} by hand.`);
   if (sub !== 'add' || rest.length !== 1) throw new Error('usage: exclude add <path> | exclude list | exclude remove');
   const dir = trimSlash(path.normalize(expandHome(rest[0])));
   if (!path.isAbsolute(dir)) throw new Error('exclude add needs an absolute path or one starting with ~');
@@ -43,12 +41,4 @@ export function exclude(args = []) {
   writeDenyRules();
   reindex();
   out(`excluded: ${tildify(dir)}`, `removed from prompt store: ${removed}`);
-  return 0;
-}
-
-// Opens the window and says so in one sentence; nothing here changes the file.
-function manage() {
-  out(runHelper('manage') ? 'Only the person can remove an exclusion: the modularOS window lists them, each with Remove.'
-    : `Only the person can remove one; the modularOS helper is not installed, so they edit ${tildify(P.exclusions)} by hand.`);
-  return 0;
 }

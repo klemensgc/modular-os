@@ -48,6 +48,16 @@ final class GlaukaPetPanel: NSPanel {
 
   /// Kluczowy tylko po to, by pole tekstowe kapsuły dostało klawiaturę (panel dalej nie aktywuje aplikacji).
   override var canBecomeKey: Bool { true }
+
+  override func becomeKey() {
+    super.becomeKey()
+    log("widget.keyboard take owl")
+  }
+
+  override func resignKey() {
+    super.resignKey()
+    log("widget.keyboard give owl")
+  }
   override var canBecomeMain: Bool { false }
   override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 

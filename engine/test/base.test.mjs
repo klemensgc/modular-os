@@ -149,8 +149,7 @@ test('dropSourcesUnder deletes emptied nodes and downgrades partly excluded ones
     node('projects/kept.md', { sources: [k.id, o.id] }),
     node('rules/none.md', { type: 'rule' })] });
   const kept = rd('projects/kept.md'), none = rd('rules/none.md');
-  const r = base.dropSourcesUnder(secret + '/');
-  assert.deepEqual(r, { changed: ['projects/mixed.md'], removed: ['projects/gone.md'] });
+  base.dropSourcesUnder(secret + '/');
   assert.ok(!has('projects/gone.md'));
   const m = base.parseNode(rd('projects/mixed.md'));
   assert.equal(m.status, 'hypothesis');

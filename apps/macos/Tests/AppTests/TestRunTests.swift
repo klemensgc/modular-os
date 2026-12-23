@@ -170,6 +170,7 @@ enum WysuniecieOkien {
     "RightSurfacePanel.swift": (["stageFrontRegardless("], "karty pod wcięciem, panel nieaktywujący"),
     "WidgetController.swift": (["stageFrontRegardless("], "panel widgetu, nieaktywujący"),
     "CustomizeNotchMode.swift": (["stageFrontRegardless("], "panel pytań obok wcięcia, nieaktywujący, nigdy kluczowy"),
+    "TourController.swift": (["stageFrontRegardless("], "panel oprowadzenia pod wcięciem, nieaktywujący, nigdy kluczowy"),
     "GlaukaPetPanel.swift": (["stageFrontRegardless("], "postać Glauki, panel nieaktywujący"),
     "GlaukaPetController.swift": (["stageFrontRegardless("], "panele Glauki, nieaktywujące"),
     "VaultAskPanel.swift": (["stageFrontRegardless("], "pytanie Sejfu, panel nieaktywujący"),

@@ -139,6 +139,21 @@ test("agentOf: --fork-session nie przejmuje id z --resume; --version i podkomend
   assert.equal(agentOf(r)?.sessionId, SID_OBS);
 });
 
+test("attachedTo: żywe `claude attach` po krótkim id, id sesji albo nazwie ze spacjami; inny cel i inne polecenia nie", async () => {
+  const { run } = fixedRun([
+    "  101    50 ttys001  Ss   01:00 /usr/bin/python3 /x/pty-helper.py",
+    "  201   101 ttys001  S+   01:00 /Users/x/.local/bin/claude attach 1a2b3c4d",
+    "  202     1 ttys002  S+   01:00 claude attach nightly build",
+    `  203     1 ttys003  S+   01:00 claude attach ${SID_TERM}`,
+    "  204     1 ttys004  S+   01:00 claude attach 1a2b3c4d5",
+    "  205     1 ttys005  S+   01:00 claude logs 1a2b3c4d",
+  ].join("\n"));
+  const t = new ProcTable({ run });
+  await t.refresh();
+  assert.deepEqual(t.attachedTo(["1a2b3c4d", SID_TERM, "nightly build"]).map((p) => p.pid).sort(), [201, 202, 203]);
+  assert.deepEqual(t.attachedTo(["", "nightly"]), []);
+});
+
 test("ancestors / isDescendant: od rodzica w górę, limit i zabezpieczenie przed cyklem", async () => {
   const t = new ProcTable({ run: fixedRun(FIXTURE).run });
   await t.refresh();

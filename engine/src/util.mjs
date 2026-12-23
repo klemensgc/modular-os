@@ -47,6 +47,10 @@ export const born = pid => spawnSync('/bin/ps', ['-o', 'lstart=', '-p', String(p
 // A process recorded as {"pid":n} in file still runs.
 export function alive(file) { try { return living(readJson(file, {}).pid); } catch { return false; } }
 
+// The knowledge base: built in the background now (build.mjs), or a batch of it taken within the hour.
+export const building = () => alive(P.listenerState) && readJson(P.build, {}).state === 'building';
+export const batchOpen = () => Date.now() - (fs.statSync(P.batchState, { throwIfNoEntry: false })?.mtimeMs ?? 0) < 3600e3;
+
 // Whether the session that started this command has ended. Its shell outlives it, so the shell's parent
 // is watched too: a wait nobody reads must not take a question or silence a notification.
 export function orphaned() {

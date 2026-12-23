@@ -14,6 +14,7 @@
 //   [N decisions waiting ●]               `pending` z `/api/health`, gdy nie widać żadnego czekającego agenta
 //   [wiersz modułu]                       tylko w trybie `device`
 //   [Open Superagent…]                    gdy silnik działa
+//   See how it works                      oprowadzenie od pierwszej karty (K0-130)
 //   ───
 //   [Show/Hide Owl] · [Following: … ▸] · Customize notch…
 //   ───
@@ -137,6 +138,8 @@ public enum StatusMenuEntry: Equatable, Sendable {
   case secrets(active: Int)
   /// „Open Superagent…”: rozmowa superagenta (silnik).
   case openSuperagent
+  /// „See how it works”: krótkie oprowadzenie przy wcięciu.
+  case tour
   /// „Customize notch…” (WP-NOTCH-DOPASOWANIE §8.6): tryb dopasowania na wcięciu, panel z pięcioma pytaniami i sekcją
   /// „Visible in the notch” (dawne podmenu sowy People i Maków).
   case customizeNotch
@@ -154,7 +157,7 @@ public enum StatusMenuEntry: Equatable, Sendable {
     case .header, .hint, .moreWaiting, .separator, .pendingRequests, .preparingUpdate: return false
     case let .module(m): return m == .noDriver
     case .restartService, .hooks, .installUpdate, .updateApp, .restartToUpdate, .prepareFailed, .waiting, .focus,
-         .following, .restartForMode, .settings, .checkUpdates, .quit, .glauka, .secrets, .openSuperagent, .customizeNotch,
+         .following, .restartForMode, .settings, .checkUpdates, .quit, .glauka, .secrets, .openSuperagent, .tour, .customizeNotch,
          .notchAgents, .notchOrder, .peopleWaiting, .sessions:
       return true
     }
@@ -179,6 +182,7 @@ public enum StatusMenuEntry: Equatable, Sendable {
     case .glauka: return "bird"
     case .secrets: return "key"
     case .openSuperagent: return "bubble.left"
+    case .tour: return "questionmark.circle"
     case .customizeNotch: return "eye"
     case .sessions: return "rectangle.on.rectangle"
     }
@@ -284,6 +288,7 @@ public enum StatusMenuLayout {
     if i.remoteSignIn { out.append(.hint(remoteSignIn)) }
     if i.runsDevice { out.append(.module(i.modulePresent == false ? .absent : i.module)) }
     if i.superagent { out.append(.openSuperagent) }
+    out.append(.tour)
     // Wyłączony dodatek nie zostawia pozycji w menu.
     out.append(.separator)
     if i.glauka { out.append(.glauka) }

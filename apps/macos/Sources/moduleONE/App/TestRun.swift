@@ -30,6 +30,8 @@ enum TestRun {
 
   /// Ile razy akcja (zwykle klawisz) nie znalazła odbiorcy w łańcuchu odpowiedzi; liczone tylko w przebiegu testów.
   private(set) static var unhandledKeys = 0
+  /// Ile razy okno poprosiło o klawiaturę; w przebiegu testów nigdy jej nie dostaje.
+  private(set) static var keyRequests = 0
   /// Ile dźwięków aplikacji (`beep`, `play`) przebieg testów pominął.
   private(set) static var mutedSounds = 0
   /// Implementacja-licznik wstawiona w miejsce systemowego `noResponder(for:)` (nil poza przebiegiem testów).
@@ -59,6 +61,7 @@ enum TestRun {
     if cls == NSResponder.self {
       quietIMP = imp
       quietCommandIMP = quietCommands()
+      keepKeyboardAway()
     }
     quieted.insert(key)
     return true
@@ -80,6 +83,22 @@ enum TestRun {
       class_replaceMethod(cls, sel, imp, method_getTypeEncoding(m))
     }
     return imp
+  }
+
+  /// Klawiatura w przebiegu testów zostaje u człowieka: panel nieaktywujący po `makeKey()` zabiera klawisze programowi
+  /// z przodu, choć okno jest przezroczyste (23.12.2026: przebiegi w tle zabierały klawiaturę na 2–17 s). `makeKey()`
+  /// tylko liczy, `makeKeyAndOrderFront(_:)` wysuwa okno bez klawiatury. Klasy z własną implementacją (atrapy) bez zmian.
+  private static func keepKeyboardAway() {
+    let makeKey: @convention(block) (NSWindow) -> Void = { _ in TestRun.keyRequests += 1 }
+    let front: @convention(block) (NSWindow, Any?) -> Void = { w, _ in
+      TestRun.keyRequests += 1
+      w.orderFrontRegardless()
+    }
+    for (sel, imp) in [(#selector(NSWindow.makeKey), imp_implementationWithBlock(makeKey)),
+                       (#selector(NSWindow.makeKeyAndOrderFront(_:)), imp_implementationWithBlock(front))] {
+      guard let m = class_getInstanceMethod(NSWindow.self, sel) else { continue }
+      class_replaceMethod(NSWindow.self, sel, imp, method_getTypeEncoding(m))
+    }
   }
 
   /// `NSSound.beep()` poza przebiegiem testów.

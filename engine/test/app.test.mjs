@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { start } from './helpers/two-macs.mjs';
+import { CLIENT } from './helpers/fake-client.mjs';
 
 // The version under test and the ones after it, so that raising the version breaks no test.
 const V = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -34,8 +35,8 @@ after(async () => { await M?.stop(); fs.rmSync(ROOT, { recursive: true, force: t
 
 test('app.json: the shape both sides agreed on; written again when nothing changes only for the time', async () => {
   const s = await until(() => app(A)?.network === 'ok' && app(A), 'app.json');
-  assert.deepEqual({ ...s, at: 0 }, { v: 1, engine: V, at: 0, network: 'ok', alertStyle: null, superagent: { open: false, client: 'codex', session: null },
-    waiting: [], sent: [], back: [], trusted: [], said: null, people: 0, base: { nodes: 0 }, update: null });
+  assert.deepEqual({ ...s, at: 0 }, { v: 1, engine: V, at: 0, network: 'ok', alertStyle: null, superagent: { open: false, client: 'codex', session: null, where: null, apps: ['terminal'] },
+    waiting: [], sent: [], back: [], trusted: [], said: null, people: 0, base: { nodes: 0, build: { state: 'idle' } }, update: null });
   assert.equal(fs.statSync(path.join(A.data, 'app.json')).mode & 0o777, 0o600);
   await sleep(500);
   assert.equal(app(A).at, s.at);
@@ -112,7 +113,7 @@ test('the superagent stays open while it answers; a question is closed without a
   const w = B.cli(['inbox', 'wait'], { CLAUDE_CODE_SESSION_ID: 'session-1' });
   assert.match(w.stdout, /Which contract version\?/);
   await until(() => app(B).superagent.open, 'open');
-  assert.deepEqual(app(B).superagent, { open: true, client: 'claude', session: 'session-1' });
+  assert.deepEqual(app(B).superagent, { open: true, client: 'claude', session: 'session-1', where: null, apps: ['terminal'] });
   assert.equal(JSON.parse(fs.readFileSync(path.join(B.inbox, q, 'meta.json'))).session, 'session-1');
   // more than ten minutes later it still holds the question
   const f = path.join(B.data, 'superagent.json'), s = JSON.parse(fs.readFileSync(f, 'utf8'));
@@ -144,4 +145,32 @@ test('an answer on its way hides the question', async () => {
   await until(() => !app(B).waiting.some(w => w.id === q) && app(B).sent.some(x => x.kind === 'answer' && x.state === 'approved'), 'on its way');
   await A.startListener();
   await until(() => item(A, q).state === 'answered', 'arrives by itself');
+});
+
+test('app build and app where, through the background process: app.json follows, a restart goes on, Stop ends it', async () => {
+  const write = (f, s, mode) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s, { mode }); }, built = () => app(A).base.build;
+  const calls = () => (fs.existsSync(path.join(A.home, 'calls.jsonl')) ? fs.readFileSync(path.join(A.home, 'calls.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l)) : []);
+  write(path.join(A.home, '.local/bin/codex'), CLIENT, 0o755);
+  write(path.join(A.home, 'plan.json'), JSON.stringify([{ ms: 60000 }, {}]));
+  write(path.join(A.home, '.codex/history.jsonl'), ['Ada owns the glaze tests', 'the launch moved to May'].map((text, i) => JSON.stringify({ session_id: `s${i}`, ts: Math.round(Date.now() / 1000) - i, text })).join('\n'));
+  for (const i of [0, 1]) write(path.join(A.home, `.codex/sessions/2026/12/01/rollout-${i}.jsonl`), JSON.stringify({ type: 'session_meta', payload: { id: `s${i}`, cwd: path.join(A.home, 'w', `p${i}`), source: 'cli' } }) + '\n');
+  assert.deepEqual([run(A, 'where', 'claude'), run(A, 'where', 'terminal')], [{ ok: false, error: 'bad-place' }, { ok: true }]);
+  await until(() => app(A).superagent.where === 'terminal', 'where');
+  assert.deepEqual([built(), calls().length], [{ state: 'idle' }, 0]);
+
+  assert.deepEqual(run(A, 'build'), { ok: true });
+  await until(() => calls().length === 1, 'the client runs');
+  await until(() => built().state === 'building' && built().total === 2, 'building');
+  assert.deepEqual(built(), { state: 'building', done: 0, total: 2 });
+  assert.match(A.cli(['batch', 'next']).stderr, /being built in the background/);
+  await A.stopListener();
+  assert.equal(spawnSync('/usr/bin/pgrep', ['-f', path.join(A.home, '.local/bin/codex')]).status, 1, 'the client ended with it');
+  await A.startListener();
+  await until(() => built().state === 'ready', 'ready');
+  assert.deepEqual([calls().length, app(A).base.nodes], [3, 3]); // two projects, and Ben
+  assert.match(A.cli(['batch', 'next']).stdout, /nothing to analyse/);
+  assert.doesNotMatch(fs.readFileSync(path.join(A.data, 'listener.log'), 'utf8'), /glaze|launch/);
+  assert.deepEqual(run(A, 'build', '--stop'), { ok: true });
+  await until(() => !fs.existsSync(path.join(A.data, 'build')), 'nothing to stop');
+  assert.equal(built().state, 'ready');
 });

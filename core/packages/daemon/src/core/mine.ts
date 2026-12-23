@@ -73,8 +73,13 @@ export interface MineView {
   rules?: TidyRules;
   /** Ile wierszy schowałoby „Clear finished” (`POST /api/tidy`). */
   tidyable?: number;
-  /** Podzbiór `others`: stare pytania (sesja bez żywego terminala, > `staleQuestionMs`) — wyszarzone, bez kropki. */
+  /** Podzbiór `others` i `older`: stare pytania (sesja bez żywego terminala, > `staleQuestionMs`) — wyszarzone, bez kropki. */
   stale?: string[];
+  /** K0-135: agenci, których w `others` nie ma tylko przez wiek albo limit (`recentWindowMs`, `recentMax`), najświeższy
+   *  pierwszy; także czekający ponad limit i stare pytania (te są też w `stale`). Aplikacja dokłada z nich tych, których
+   *  człowiek chce widzieć (`AgentsSnapshot.withOlder`) — bez tego „Keep in the list”, „12 hours” i „Never” przegrywały
+   *  z progami usługi. Tylko z `rules`. */
+  older?: string[];
   /** Wiersze `done`, których końca właściciel jeszcze nie obejrzał (także te w „Recent”). */
   unseen?: string[];
   /** WP-FOLLOW-CUSTOMIZE (§6.1, dokleja `DockCore.mineView`): śledzeni wprost, najpilniejszy pierwszy (= `pinned`). */
@@ -268,6 +273,9 @@ export interface MineOptions {
    *  śledzeni spoza wtyczki; reszta agentów idzie do „Others” według zwykłych reguł „Recent”. Brak albo pusto =
    *  zachowanie bez wtyczki. */
   cards?: readonly string[];
+  /** Czy wiersz pominięty z wieku albo limitu może trafić do `older`; brak = każdy. DockCore odcina rozmowy w tle dawno
+   *  odłożone: CLI wylicza je miesiącami. */
+  keepOlder?(a: DockAgent): boolean;
 }
 
 /** Wiersz może stać na liście głównej: terminal pluginu (`p:`) albo natywna sesja Codexa (WP-UX 15.11). */
@@ -292,6 +300,7 @@ export function computeMine(rows: readonly DockAgent[], opts: MineOptions): Mine
   const mainEligible = cardMode ? () => false : eligible;
   const visible: DockAgent[] = [];
   let others: DockAgent[] = [];
+  let older: DockAgent[] = [];
   const flags = new Map<string, PinFlags>();
   const mineRows = rows.filter(isMineRow);
   const raw = new Map<string, RowPinFlags>();
@@ -343,10 +352,10 @@ export function computeMine(rows: readonly DockAgent[], opts: MineOptions): Mine
     // „Recent” (reguły 5–6).
     if (a.group === "needs") {
       const w = waitMs(a, now);
-      if (!eligible(a) && w >= rules.staleQuestionDropMs) continue;
       if (!eligible(a) && w >= rules.staleQuestionMs) stale.add(a.id);
-      others.push(a);
+      (!eligible(a) && w >= rules.staleQuestionDropMs ? older : others).push(a);
     } else if (a.group === "working" || now - la <= rules.recentWindowMs) others.push(a);
+    else older.push(a);
   }
   const cmp = urgencyCompare(now, (a) => flags.get(a.id)?.pinned === true);
   // Tryb kart: najpierw karty w kolejności kart, potem śledzeni spoza wtyczki według pilności.
@@ -358,7 +367,10 @@ export function computeMine(rows: readonly DockAgent[], opts: MineOptions): Mine
     const waiting = others.filter((a) => a.group === "needs").sort((x, y) => (stale.has(x.id) ? 1 : 0) - (stale.has(y.id) ? 1 : 0) || cmp(x, y));
     const rest = others.filter((a) => a.group !== "needs")
       .sort((x, y) => lastActiveOf(y, now) - lastActiveOf(x, now) || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
-    others = [...waiting, ...rest].slice(0, Math.max(0, rules.recentMax));
+    const all = [...waiting, ...rest], max = Math.max(0, rules.recentMax);
+    others = all.slice(0, max);
+    older = [...all.slice(max), ...older]
+      .filter((a) => opts.keepOlder?.(a) !== false).sort((x, y) => lastActiveOf(y, now) - lastActiveOf(x, now) || (x.id < y.id ? -1 : 1));
   } else others.sort(cmp);
   const listed = [...visible, ...others];
   const pins: Record<string, PinFlags> = {};
@@ -366,7 +378,7 @@ export function computeMine(rows: readonly DockAgent[], opts: MineOptions): Mine
     const f = flags.get(a.id)!;
     if (f.pinned || f.bell) pins[a.id] = { pinned: f.pinned, bell: f.bell };
   }
-  const shownStale = others.filter((a) => stale.has(a.id)).map((a) => a.id);
+  const shownStale = [...others, ...older].filter((a) => stale.has(a.id)).map((a) => a.id);
   const view: MineView = {
     visible: visible.map((a) => a.id),
     others: others.map((a) => a.id),
@@ -381,14 +393,16 @@ export function computeMine(rows: readonly DockAgent[], opts: MineOptions): Mine
     view.rules = { ...rules };
     view.tidyable = listed.filter((a) => !flags.get(a.id)?.pinned && (a.group === "done" || a.group === "idle")).length;
     view.stale = shownStale;
-    view.unseen = listed.filter((a) => unseen.has(a.id)).map((a) => a.id);
+    if (older.length) view.older = older.map((a) => a.id);
+    view.unseen = [...listed, ...older].filter((a) => unseen.has(a.id)).map((a) => a.id);
   }
   return view;
 }
 
 /** Wiersze obserwowane przez kartę powrotu (`AwayTracker.observe`): bez trybu kart sama lista główna (jak dotąd);
- *  w trybie kart za kartami także interaktywni agenci spoza wtyczki z „Others” (bez starych pytań `stale`), bo bez kart
- *  stali na liście głównej — ich końce i pytania z czasu nieobecności należą do podsumowania. Sesje w tle zostają poza. */
+ *  w trybie kart za kartami także interaktywni agenci i rozmowy w tle (`attachable`) spoza wtyczki z „Others” (bez
+ *  starych pytań `stale`), bo bez kart stali na liście głównej — ich końce i pytania z czasu nieobecności należą do
+ *  podsumowania. Przebiegi pomocnicze zostają poza. */
 export function awayWatched(rows: readonly DockAgent[], view: MineView): string[] {
   if (!view.cards?.length) return view.visible;
   const byId = new Map(rows.map((a) => [a.id, a]));
@@ -396,16 +410,18 @@ export function awayWatched(rows: readonly DockAgent[], view: MineView): string[
   const seen = new Set(view.visible);
   return [...view.visible, ...view.others.filter((id) => {
     const a = byId.get(id);
-    return !!a && !seen.has(id) && !stale.has(id) && a.kind === "interactive" && !a.closed;
+    return !!a && !seen.has(id) && !stale.has(id) && (a.kind === "interactive" || a.attachable === true) && !a.closed;
   })];
 }
 
 /** `POST /api/tidy`: wiersze, które „Clear finished” chowa — nieprzypięte skończone i bezczynne z listy głównej i „Recent”
- *  (także nieobejrzane `done`); pracujący, czekający i przypięci zostają. */
-export function tidyTargets(rows: readonly DockAgent[], view: MineView): DockAgent[] {
+ *  (także nieobejrzane `done`), a ze starszych (`older`) tylko te, które aplikacja teraz pokazuje (`shown`): wiersza, którego
+ *  człowiek nie widzi, gest nie chowa. Pracujący, czekający i przypięci zostają. */
+export function tidyTargets(rows: readonly DockAgent[], view: MineView, shown: readonly string[] = []): DockAgent[] {
   const byId = new Map(rows.map((a) => [a.id, a]));
   const pinned = new Set(view.pinned);
-  return [...view.visible, ...view.others].map((id) => byId.get(id)).filter((a): a is DockAgent =>
+  const seen = new Set(shown);
+  return [...view.visible, ...view.others, ...(view.older ?? []).filter((id) => seen.has(id))].map((id) => byId.get(id)).filter((a): a is DockAgent =>
     !!a && !pinned.has(a.id) && (a.group === "done" || a.group === "idle"));
 }
 

@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { P, VERSION, LABEL } from './paths.mjs';
-import { readJson, writeJson, out, now, sha256, living, running, testing, testEnv, launchd, domain } from './util.mjs';
+import { readJson, writeJson, out, now, sha256, living, running, testing, testEnv, launchd, domain, building, batchOpen } from './util.mjs';
 
 export const KEY = 'O68m4PgoX/mcWVt/Nt7aGzXM0LfFy+er+hv5Ltxj658='; // the app's SUPublicEDKey: one key signs both
 const LATEST = 'https://github.com/klemensgc/modular-os/releases/latest/download/modularos-engine.json', MAX = 100e6;
@@ -30,8 +30,8 @@ async function get(url) {
   return Buffer.from(await r.arrayBuffer());
 }
 
-// Not while the person has the exclusions window open or a batch of the analysis is being written.
-const busy = () => running(`${P.program}/Helper.app`).some(l => l.endsWith(' manage')) || Date.now() - (fs.statSync(P.batchState, { throwIfNoEntry: false })?.mtimeMs ?? 0) < 3600e3;
+// Not while the person has the exclusions window open or the knowledge base is being written.
+const busy = () => running(`${P.program}/Helper.app`).some(l => l.endsWith(' manage')) || batchOpen() || building();
 
 // The new version in <program>.next, checked: checksum, signature, version, and that it loads.
 async function unpack(d, tgz) {

@@ -2,13 +2,41 @@
 
 One entry per public release. Fixes that came from a pull request link to it.
 
+## 3.2.0
+
+### New
+
+- **A short tour at the notch.** Five small pictures: your agents, the three commands, Tailscale, a question from a
+  teammate, and your superagent. It opens by itself once, after the first installation or after this update, and waits
+  while you share your screen or work in full screen. To see it again: the menu bar icon, “See how it works”.
+- **Build my knowledge base,** on the last card of the tour and in Settings › General. It is written in the background by
+  your own Claude or Codex, while you work. The tour reads none of your past prompts before
+  that click, and “Stop” keeps what is done.
+- **Your superagent asks once where to open,** Terminal or the Claude app, and remembers. Change it in Settings › General.
+
+### Changed
+
+- One question from a teammate: a click on their owl opens your superagent at once. Several: it opens the list.
+- When your agent installs the app, it no longer asks to build the knowledge base. The tour does.
+- **Customize notch: “Quiet after”.** Choose when a finished agent leaves the list: 1 hour, 4 hours, 12 hours or never.
+  It was 1 hour; now it is 4.
+
+### Fixed
+
+- Clicking an agent that runs in the background opens it. It now sits in the list like any other.
+- The age next to an agent counts from its last real activity, not from the last time its window was redrawn.
+- “Keep in the list” keeps every agent, and “Others” counts them all.
+- When a click cannot open an agent, the notch says why, in full.
+- A question closed the moment after it was opened could stay open for the person who asked. Now they always hear that it
+  was closed.
+
 ## 3.1.2
 
 ### Changed
 
 - **Installing is one short line:** `Install https://github.com/klemensgc/modular-os`. Your agent checks your Mac, installs the
   commands and the app without asking first, repairs what gets in the way and tells you what it added. The list is in the
-  README, “What it adds”.
+  README, under *What it adds*.
 
 ## 3.1.1
 

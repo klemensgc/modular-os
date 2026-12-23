@@ -1,4 +1,4 @@
-// End to end on the shared T01-T17 fixture (PLAN section 11): install, scope, exclude,
+// End to end on the shared T01-T17 fixture (PLAN section 11): install, start --json, exclude,
 // four collect runs, batch, retroactive exclusion, uninstall. Always in a temp HOME.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,7 +23,7 @@ function tree(dir, skip = () => false) {
   return r;
 }
 
-test('T01-T17: install, scope, exclude, collect x4, batch, exclusion after the fact, uninstall', t => {
+test('T01-T17: install, start --json, exclude, collect x4, batch, exclusion after the fact, uninstall', t => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mosc-e2e-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const home = path.join(root, 'home'), h = (...a) => path.join(home, ...a);
@@ -47,12 +47,12 @@ test('T01-T17: install, scope, exclude, collect x4, batch, exclusion after the f
   exec(process.execPath, [path.join(REPO, 'src', 'install.mjs'), '--yes', '--no-open']);
   const MC = h('modularos-superagent'), store = path.join(MC, 'prompts', 'prompts.jsonl');
 
-  // scope before anything: writes nothing, prints no prompt text
+  // what start --json says before anything: writes nothing, prints no prompt text
   const snap = tree(home);
-  const sc = mos(['scope']) + mos(['scope', '--json']);
+  const sc = mos(['start', '--json']);
   assert.deepEqual(tree(home), snap);
-  for (const e of expected.entries) assert.ok(!sc.includes(e.text), `scope printed ${e.t}`);
-  assert.match(sc, /would collect: 12 prompts/); // T12 not excluded yet
+  for (const e of expected.entries) assert.ok(!sc.includes(e.text), `start --json printed ${e.t}`);
+  assert.match(sc, /"skippedByExclusions": 0/); // T12 not excluded yet
 
   // the texts run inbox on every use; with nothing received it says so
   assert.match(mos(['inbox']), /^\[\[modularos-generated\]\]\nno questions waiting\n$/);
@@ -63,7 +63,7 @@ test('T01-T17: install, scope, exclude, collect x4, batch, exclusion after the f
   assert.deepEqual(counts, expected.summary);
   const texts = fs.readFileSync(store, 'utf8').trim().split('\n').map(l => JSON.parse(l).text).sort();
   assert.deepEqual(texts, expected.entries.filter(e => e.wynik === 'collected').map(e => e.text).sort());
-  assert.match(mos(['scope']), /excluded: 1/);
+  assert.match(mos(['start', '--json']), /"skippedByExclusions": 1/);
 
   // four runs, each from zero, give the same store byte for byte
   const fresh = (extra, order = 'time') => {

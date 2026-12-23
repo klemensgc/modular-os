@@ -1056,15 +1056,16 @@ public enum WidgetLines {
     let lastActive: (String) -> Double? = { m.rows[$0]?.lastActive }
     // Lista przy wcięciu z prototypu B (WP-NOTCH-DOPASOWANIE §6.2–§6.4): aplikacja składa ją sama z `mine.visible ∪
     // mine.others`, a nie z podziału usługi. Sesje drugiego silnika (`agents`) znikają z listy, „Others” i kart; na
-    // liście głównej stoją sesje interaktywne, które nie są ciche i nie są ukryte gestem „Hide”; w „Others” ciche (przy
-    // `fold`), ukryte gestem i przebiegi w tle. Tryb kart wtyczki nie spycha już nikogo do „Others”.
+    // liście głównej stoją sesje interaktywne i rozmowy w tle, które da się otworzyć (K0-135), o ile nie są ciche i nie są
+    // ukryte gestem „Hide”; w „Others” ciche (przy `fold`), ukryte gestem i przebiegi pomocnicze. Tryb kart wtyczki nie spycha już nikogo do „Others”.
     let lay = r3.layout
     let hid = r3.hiddenAgents
-    func background(_ id: String) -> Bool { m.rows[id]?.client == "background" }
+    func background(_ id: String) -> Bool { m.rows[id]?.isHelperRun == true }
     func quiet(_ id: String) -> Bool {
       guard let l = lines[id], let r = l.row, l.origin == nil, let a = m.rows[id] else { return false }
       return WidgetQuiet.isQuiet(state: r.state, pinned: pin(id).pinned, followed: followedDirect(id),
-                                 decision: a.question != nil || a.permission != nil, now: m.daemonNow, lastActive: a.lastActive)
+                                 decision: a.question != nil || a.permission != nil, now: m.daemonNow, lastActive: a.lastActive,
+                                 after: lay.quietAfter)
     }
     let listed = (visibleIds + othersIds).filter { lines[$0] != nil && lay.shows(m.rows[$0]) }
     let quietIds = Set(listed.filter { !hid.contains($0) && !background($0) && quiet($0) })
@@ -1335,7 +1336,8 @@ public enum WidgetLines {
     l.full = text
     l.glyph = nil
     l.progress = nil
-    l.allowTall = false
+    // Powód odmowy ma być czytelny w całości: dłuższy zajmuje dwa wiersze zamiast urwać się w połowie.
+    l.allowTall = true
     l.tall = false
     l.dimSentence = false
     l.strong = false

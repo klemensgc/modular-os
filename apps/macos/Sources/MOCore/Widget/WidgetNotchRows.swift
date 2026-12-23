@@ -36,16 +36,16 @@ public enum WidgetRowAge {
 }
 
 /// Cicha sesja: skończona albo bezczynna, nieprzypięta, nieśledzona wprost, bez czekającej decyzji, a od ostatniego
-/// ruchu minęła co najmniej godzina („Finished over an hour ago”). Pracująca, czekająca, z błędem i skończona przed
+/// ruchu minął próg z „Quiet after” (`NotchLayout.QuietAfter`, przy „Never” nikt nie jest cichy). Pracująca, czekająca, z błędem i skończona przed
 /// chwilą nigdy nie jest cicha — dlatego aktywna sesja (np. w Codexie) nie ląduje w „Others”.
 public enum WidgetQuiet {
-  /// 60 min w ms.
-  public static let after: Double = 3_600_000
+  /// Próg domyślny w ms (`NotchLayout.QuietAfter.standard`).
+  public static let after: Double = NotchLayout.QuietAfter.standard.ms ?? .infinity
 
   public static func isQuiet(state: WidgetRowState, pinned: Bool, followed: Bool, decision: Bool, now: Double?,
-                             lastActive: Double?) -> Bool {
-    guard state == .done || state == .idle, !pinned, !followed, !decision, let now, let at = lastActive else { return false }
-    return now - at >= after
+                             lastActive: Double?, after: NotchLayout.QuietAfter = .standard) -> Bool {
+    guard state == .done || state == .idle, !pinned, !followed, !decision else { return false }
+    return after.passed(now: now, lastActive: lastActive)
   }
 }
 

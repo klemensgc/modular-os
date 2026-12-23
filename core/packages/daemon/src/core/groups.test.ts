@@ -127,6 +127,10 @@ test("lista główna wg źródła (§3.5): taby — terminal wtyczki i Codex; pr
   assert.deepEqual([new Set(tabs.visible), tabs.others], [new Set(["p:0:1", `c:${S(4)}`]), [`c:${S(2)}`, `c:${S(3)}`]]);
   const all = computeMine(rows, { now: NOW, hideAfterMs: 0, flags, mainEligible: mainEligibleFor("agents") });
   assert.deepEqual([new Set(all.visible), all.others], [new Set(["p:0:1", `c:${S(2)}`, `c:${S(4)}`]), [`c:${S(3)}`]]);
+  // K0-135: rozmowa w tle, którą da się otworzyć, stoi z innymi; przebieg pomocniczy nie.
+  const bg = computeMine(rows.map((r) => (r.kind === "background" ? { ...r, attachable: true as const } : r)),
+    { now: NOW, hideAfterMs: 0, flags, mainEligible: mainEligibleFor("agents") });
+  assert.ok(bg.visible.includes(`c:${S(3)}`) && bg.others.length === 0);
 });
 
 test("hostClient: aplikacja Claude (także wewnętrzna binarka agenta), terminale, inne aplikacje", () => {

@@ -68,10 +68,11 @@ export class DotsSourcePicker {
 }
 
 /** §3.5: wiersz może stać na liście głównej. Taby: terminal wtyczki (`p:`) albo natywny Codex (bez zmian); projekty i
- *  agenci: każdy żywy wiersz interaktywny (aplikacja Claude, Codex, Terminal, iTerm, multiplekser). Tła zostają w „Recent”. */
+ *  agenci: każdy żywy wiersz interaktywny (aplikacja Claude, Codex, Terminal, iTerm, multiplekser) i rozmowa w tle, którą
+ *  człowiek może otworzyć (`attachable`, K0-135). Przebiegi pomocnicze zostają w „Recent”. */
 export function mainEligibleFor(source: DotsSource): (a: DockAgent) => boolean {
   if (source === "obsidian-tabs") return (a) => a.id.startsWith("p:") || a.provider === "codex";
-  return (a) => a.kind === "interactive" && !a.closed;
+  return (a) => (a.kind === "interactive" || a.attachable === true) && !a.closed;
 }
 
 export interface Group {
@@ -259,6 +260,8 @@ export interface FilterView {
   present: boolean;
   visible: string[];
   others: string[];
+  /** Jak `mine.older`, w obrębie projektu (K0-135). */
+  older?: string[];
   tidyable: number;
   outsideWaiting: number;
 }

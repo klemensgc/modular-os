@@ -41,7 +41,7 @@ struct CustomizeNotchTests {
     #expect(CustomizeNotch.hint(.agents, l) == "Both in one list. The small logo tells them apart.")
     #expect(CustomizeNotch.hint(.order, l) == "The session that moved last sits on top.")
     #expect(CustomizeNotch.hint(.order, l, trial: "needs") == "Sessions waiting for your answer go first, then newest.")
-    #expect(CustomizeNotch.hint(.quiet, l) == "Finished over an hour ago: one line at the bottom.")
+    #expect(CustomizeNotch.hint(.quiet, l) == "Finished over 4 hours ago: one line at the bottom.")
     #expect(CustomizeNotch.hint(.plus, l) == "Pick a project. A new Claude Code agent starts right away.")
     l.plus = .superagent
     #expect(CustomizeNotch.hint(.plus, l) == "What you write goes to your superagent.")
@@ -203,7 +203,7 @@ struct CustomizeNotchTests {
     #expect(agentIds(CustomizeNotchDemo.body(NotchLayout(agents: .codex))) == ["a", "c", "f"])
     let keep = CustomizeNotchDemo.body(NotchLayout(quiet: .keep))
     #expect(agentIds(keep) == ["a", "b", "c", "d", "e", "f", "g", "h", "i"] && keep.more == nil)
-    #expect(["g", "h", "i"].allSatisfy(CustomizeNotchDemo.quiet) && !CustomizeNotchDemo.quiet("d"))
+    #expect(["g", "h", "i"].allSatisfy { CustomizeNotchDemo.quiet($0) } && !CustomizeNotchDemo.quiet("d"))
     let hide = CustomizeNotchDemo.body(NotchLayout(quiet: .hide))
     #expect(agentIds(hide).count == 6 && hide.more == nil)
     let open = CustomizeNotchDemo.body(.default, drawerOpen: true)
@@ -215,6 +215,29 @@ struct CustomizeNotchTests {
     r.logo = false
     let parts = CustomizeNotchDemo.body(NotchLayout(row: r))
     #expect(parts.lines.first { $0.id == "a" }?.face?.status != nil && parts.lines.allSatisfy { $0.face?.logo == false })
+  }
+
+  /// „Quiet after” (K0-135): lista, podświetlenie cichych i zdanie pod pytaniem idą za wyborem.
+  @Test func czasDoCiszy() {
+    let q = CustomizeQuestion.quiet
+    #expect(CustomizeNotch.quietAfter.map(\.label) == ["1 hour", "4 hours", "12 hours", "Never"])
+    #expect(CustomizeNotch.quietAfter.map(\.after) == NotchLayout.QuietAfter.allCases)
+    let quiet: [NotchLayout.QuietAfter: [String]] = [.hour1: ["f", "g", "h", "i"], .hours4: ["g", "h", "i"], .hours12: ["h", "i"], .never: []]
+    for (after, ids) in quiet {
+      let b = CustomizeNotchDemo.body(NotchLayout(quietAfter: after), drawerOpen: true)
+      #expect(b.drawer.map(\.id) == ids, "\(after)")
+      #expect(CustomizeNotchDemo.quietIds(b, after: after) == Set(ids), "\(after)")
+    }
+    func hint(_ a: NotchLayout.QuietAfter, _ v: NotchLayout.Quiet = .fold) -> String {
+      CustomizeNotch.hint(q, NotchLayout(quiet: v, quietAfter: a))
+    }
+    #expect(hint(.hour1) == "Finished over an hour ago: one line at the bottom.")
+    #expect(hint(.hours4) == "Finished over 4 hours ago: one line at the bottom.")
+    #expect(hint(.hours12) == "Finished over 12 hours ago: one line at the bottom.")
+    for v in NotchLayout.Quiet.allCases { #expect(hint(.never, v) == CustomizeNotch.neverQuiet) }
+    #expect(hint(.hours4, .hide) == "Quiet sessions leave the notch. Nothing gets closed.")
+    // Zdania odpowiedzi nie mówią o czasie na sztywno.
+    #expect(q.options.allSatisfy { !$0.detail.contains("hour") })
   }
 
   @Test func sesjePrzykladoweBezUslugi() {
@@ -247,7 +270,7 @@ struct CustomizeNotchTests {
     let visible = CGRect(x: 0, y: 0, width: 1512, height: 945)          // pasek menu 37 pt
     let shell = CGRect(x: 576, y: 982 - 330, width: 360, height: 330)   // rozwinięte wcięcie od góry ekranu
     let size = C.panelSize(visible: 0, waiting: false)
-    #expect(size == CGSize(width: 420, height: 30 + 594))
+    #expect(size == CGSize(width: 420, height: 30 + C.questions))
     let r = C.place(size: size, shell: shell, visible: visible)
     #expect(r.side == .right && r.frame.minX == shell.maxX + C.gap && r.frame.maxY == visible.maxY)
     #expect(r.frame.size == size && visible.contains(r.frame))
@@ -274,7 +297,7 @@ struct CustomizeNotchTests {
     #expect(tall.frame.height == visible.height && tall.frame.minY == visible.minY)
     // Sekcja „Visible in the notch” i linia czekających dokładają wysokość.
     #expect(C.panelSize(visible: C.visibleSection(note: false), waiting: true).height
-              == 30 + 594 + C.visibleSection(note: false) + C.waitingLine)
+              == 30 + C.questions + C.visibleSection(note: false) + C.waitingLine)
   }
 
   @Test func liniaCzekajacychWPanelu() {

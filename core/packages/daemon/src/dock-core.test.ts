@@ -517,6 +517,7 @@ test("focus: seen ustawiane (done → idle), gone, attach → opened, zewnętrzn
   assert.equal(host.ops("focus").length, 2);
   assert.equal(await core.focusAgent(`c:${B}`), "opened");
   assert.deepEqual(host.ops("attach")[0], { op: "attach", sessionId: B, shortId: "1a2b3c4d", name: "nightly" });
+  fx.now += 60_000; // terminal otwarty wyżej dawno zamknięty, `claude attach` nie biegnie
   host.attachResult = { ok: false, status: 404, error: "no view" };
   assert.equal(await core.focusAgent(`c:${B}`), "focused", "bez widoku → aplikacja-gospodarz");
   host.attachResult = { ok: false, status: 500, error: "limit" };
@@ -574,6 +575,9 @@ test("krok 11 focus: sesja w tle bez widoku hosta (404) → `claude attach` w no
   host.attachResult = { ok: false, status: 404, error: "no view" };
   assert.equal(await core.focusAgent(`c:${B}`), "opened");
   assert.deepEqual(ta.calls, [{ op: "open", arg: "'/Users/x/.local/bin/claude' attach 1a2b3c4d" }]);
+  assert.equal(await core.focusAgent(`c:${B}`), "focused", "następny klik pokazuje okno otwarte przed chwilą");
+  assert.deepEqual(ta.calls.splice(1), [{ op: "focus", arg: "/dev/ttys099" }]);
+  fx.now += 60_000; // okno dawno zamknięte
   ta.openResult = { ok: false, error: "tcc" };
   assert.equal(await core.focusAgent(`c:${B}`), "elsewhere");
   host.attachResult = { ok: false, status: 500, error: "limit" };
@@ -1001,13 +1005,13 @@ test("review: attach w nowym oknie — mayOpen=false (agent) nie otwiera okna; p
   ta.openInNewWindow = async (cmd: string) => { ta.calls.push({ op: "open", arg: cmd }); await gate; return ta.openResult; };
   const first = core.focusAgent(`c:${B}`, { mayOpen: async () => true });
   await new Promise((r) => setImmediate(r));
-  assert.equal(await core.focusAgent(`c:${B}`), "opened", "drugie kliknięcie w trakcie otwierania");
+  const second = core.focusAgent(`c:${B}`, { mayOpen: async () => true });
   release();
-  assert.equal(await first, "opened");
+  assert.deepEqual(await Promise.all([first, second]), ["opened", "opened"], "drugie kliknięcie w trakcie otwierania czeka na wynik pierwszego");
   assert.equal(ta.calls.filter((c) => c.op === "open").length, 1);
 });
 
-test("UX1 P1: fokus z widgetu (open:false) — terminal hosta → onApp obsidian; Terminal.app → terminal; sesja w tle bez terminala → elsewhere bez otwierania", async (t) => {
+test("UX1 P1: fokus z widgetu (open:false) — terminal hosta → onApp obsidian; Terminal.app → terminal; rozmowa w tle → nowy terminal za strażą (K0-135); przebieg pomocniczy → nic", async (t) => {
   const fx = readyFx();
   fx.claude.push(agent({ sessionId: B, pid: 4001, kind: "background", shortId: "1a2b3c4d", name: "nightly" }));
   fx.claude.push(agent({ sessionId: C, pid: 5001 }));
@@ -1020,13 +1024,136 @@ test("UX1 P1: fokus z widgetu (open:false) — terminal hosta → onApp obsidian
   assert.equal(await core.focusAgent("p:0:1", { open: false, onApp }), "focused");
   assert.equal(await core.focusAgent(`c:${C}`, { open: false, onApp }), "focused");
   assert.deepEqual(apps, ["obsidian", "terminal"]);
-  // Sesja w tle: widget nie otwiera terminala `claude attach` ani nowego okna Terminala.
-  const attachBefore = host.calls.filter((c) => c.op === "attach").length;
-  assert.equal(await core.focusAgent(`c:${B}`, { open: false, onApp, mayOpen: async () => true }), "elsewhere");
-  assert.equal(host.calls.filter((c) => c.op === "attach").length, attachBefore, "bez openAttach");
-  assert.equal(ta.calls.filter((c) => c.op === "open").length, 0, "bez nowego okna");
+  // Rozmowa w tle bez straży albo z odmową (agent): nic się nie otwiera, także w Obsidianie.
+  assert.equal(await core.focusAgent(`c:${B}`, { open: false, onApp }), "elsewhere");
+  assert.equal(await core.focusAgent(`c:${B}`, { open: false, onApp, mayOpen: async () => false }), "elsewhere");
+  // Przebieg pomocniczy (bez krótkiego id): nie ma czego otworzyć.
+  fx.claude.push(agent({ sessionId: Z, pid: 6001, kind: "background", shortId: null, name: "judge" }));
+  const reasons: string[] = [];
+  assert.equal(await core.focusAgent(`c:${Z}`, { open: false, onApp, mayOpen: async () => true, onReason: (r) => { reasons.push(r); } }), "elsewhere");
+  assert.deepEqual(reasons, ["background"]);
+  assert.deepEqual([rowOf(core, `c:${B}`)!.attachable, rowOf(core, `c:${Z}`)!.attachable, rowOf(core, `c:${C}`)!.attachable], [true, undefined, undefined]);
+  assert.equal(host.ops("attach").length + ta.calls.filter((c) => c.op === "open").length, 0);
+  // Klik człowieka: Obsidian z widokiem terminali ma pierwszeństwo.
+  assert.equal(await core.focusAgent(`c:${B}`, { open: false, onApp, mayOpen: async () => true }), "opened");
+  assert.deepEqual(host.ops("attach").map((c) => c.shortId), ["1a2b3c4d"]);
+  assert.equal(ta.calls.filter((c) => c.op === "open").length, 0, "bez okna Terminala");
   assert.equal(await core.focusAgent("p:0:9", { open: false, onApp }), "gone");
-  assert.deepEqual(apps, ["obsidian", "terminal"]);
+  assert.deepEqual(apps, ["obsidian", "terminal", "obsidian"]);
+});
+
+// ── K0-135: klik w rozmowę w tle ───────────────────────────────────────────────────────────────
+
+const PTY = (pid: number, tty: string) => `  ${pid}    50 ${tty}  Ss   01:00 /usr/bin/python3 /x/pty-helper.py`;
+/** Rozmowa w tle B i dwa terminale Obsidiana (pty 101, 104); `ps` podaje test. */
+async function attachRig(t: test.TestContext, over: Partial<DockCoreDeps> = {}) {
+  const fx = readyFx();
+  fx.claude.push(agent({ sessionId: B, pid: null, kind: "background", shortId: "1a2b3c4d", name: "nightly" }));
+  fx.views[0].sessions.push({ id: 2, pid: 104, cwd: VAULT, name: "zsh 2" });
+  const ps = { lines: ["   50     1 ??       Ss   10:00 /Applications/Obsidian.app/Contents/MacOS/Obsidian", PTY(101, "ttys001"), PTY(104, "ttys004")] };
+  const procTable = new ProcTable({ run: async () => ps.lines.join("\n") });
+  const ta = fakeTerminalApp();
+  const rig = await coreFromFixture(fx, { procTable, terminalApp: ta, claudeBin: "/x/claude", hostOf: (pid) => procTable.hostApp(pid) ?? { app: null, appPath: null, tty: null, chain: [pid] }, ...over });
+  t.after(() => rig.core.stop());
+  await procTable.refresh();
+  const click = () => rig.core.focusAgent(`c:${B}`, { open: false, mayOpen: async () => true });
+  return { fx, ps, ta, procTable, click, ...rig };
+}
+
+test("K0-135: rozmowa w tle pokazuje terminal Obsidiana, w którym biegnie jej `claude attach`", async (t) => {
+  const { ps, click, host } = await attachRig(t);
+  ps.lines.push("  900   104 ttys004  S+   01:00 /x/claude attach 1a2b3c4d");
+  assert.equal(await click(), "focused");
+  assert.deepEqual(host.ops("focus").map((c) => c.termId), ["obsidian:1:2"]);
+  assert.equal(host.ops("attach").length, 0);
+});
+
+test("K0-135: zapamiętany terminal zajęty przez inną rozmowę nie jest pokazywany; otwiera się nowy", async (t) => {
+  const { fx, click, core, host, procTable } = await attachRig(t);
+  fx.views[0].sessions[1].attached = B; // powiązanie sprzed chwili; pod PTY nie ma `claude attach`
+  await procTable.refresh();
+  assert.ok(rowOf(core, `c:${B}`), "wiersz w tle zostaje osobny");
+  assert.equal(rowOf(core, "p:0:2")!.sessionId, null);
+  assert.equal(await click(), "opened");
+  assert.equal(host.ops("focus").length, 0);
+  assert.equal(host.ops("attach").length, 1);
+});
+
+test("K0-135: podłączona karta Terminala wraca na wierzch; brak zgody na sterowanie Terminalem nie otwiera drugiego okna", async (t) => {
+  const { ps, ta, click, host } = await attachRig(t);
+  ps.lines.push("  800     1 ??       Ss   01:00 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+    "  801   800 ttys009  Ss   01:00 -zsh", "  900   801 ttys009  S+   01:00 /x/claude attach 1a2b3c4d");
+  assert.equal(await click(), "focused");
+  assert.deepEqual(ta.calls.map((c) => c.op), ["focus"]);
+  ta.focusResult = "tcc";
+  assert.equal(await click(), "elsewhere");
+  assert.equal(host.ops("attach").length, 0);
+});
+
+test("K0-135: kilka kliknięć pod rząd = jeden nowy terminal; po zamknięciu terminala klik otwiera następny", async (t) => {
+  const { fx, ps, click, host } = await attachRig(t);
+  fx.views[0].sessions.push({ id: 98, pid: 198, cwd: VAULT, name: "nightly" });
+  assert.deepEqual((await Promise.all([click(), click(), click()])), ["opened", "opened", "opened"]);
+  // `claude attach` jeszcze nie widać w ps: klik pokazuje terminal otwarty przed chwilą.
+  assert.equal(await click(), "focused");
+  assert.equal(host.ops("attach").length, 1);
+  fx.now += 60_000;
+  ps.lines.push(PTY(198, "ttys010"), "  900   198 ttys010  S+   01:00 /x/claude attach 1a2b3c4d");
+  assert.equal(await click(), "focused");
+  assert.equal(host.ops("attach").length, 1);
+  ps.lines.pop();
+  assert.equal(await click(), "opened");
+  assert.equal(host.ops("attach").length, 2);
+});
+
+test("K0-135: odmówione wywołanie agenta nie zjada równoczesnego kliknięcia człowieka; drugi klik dostaje prawdziwy wynik pierwszego", async (t) => {
+  const { core, host } = await attachRig(t);
+  const agentCall = core.focusAgent(`c:${B}`, { open: false, mayOpen: () => new Promise((r) => setTimeout(() => r(false), 20)) });
+  const apps: string[] = [];
+  const human = () => core.focusAgent(`c:${B}`, { open: false, mayOpen: async () => true, onApp: (a) => { apps.push(a); } });
+  assert.deepEqual(await Promise.all([agentCall, human(), human()]), ["elsewhere", "opened", "opened"]);
+  assert.equal(host.ops("attach").length, 1);
+  assert.deepEqual(apps, ["obsidian", "obsidian"]);
+  const other = await attachRig(t);
+  other.host.attachResult = { ok: false, status: 500, error: "boom" };
+  assert.deepEqual(await Promise.all([other.click(), other.click()]), ["elsewhere", "elsewhere"]);
+  assert.equal(other.host.ops("attach").length, 1);
+});
+
+test("K0-135: Obsidian z pełnym widokiem terminali → okno Terminala; inny błąd hosta nie otwiera drugiego okna", async (t) => {
+  const { click, host, ta } = await attachRig(t);
+  host.attachResult = { ok: false, status: 409, error: "Session limit reached." };
+  assert.equal(await click(), "opened");
+  assert.deepEqual(ta.calls.map((c) => c.op), ["open"]);
+  const other = await attachRig(t);
+  other.host.attachResult = { ok: false, status: 500, error: "boom" };
+  assert.equal(await other.click(), "elsewhere");
+  assert.equal(other.ta.calls.length, 0);
+});
+
+test("K0-135: skok do grupy z rozmową w tle otwiera terminal tylko za strażą", async (t) => {
+  const { fx, core, host } = await attachRig(t);
+  fx.transcripts[B] = transcript({ mtime: NOW - 60_000, turns: 1 });
+  assert.equal((await core.focusGroup(`agent:${B}`))?.result, "elsewhere");
+  assert.equal((await core.focusGroup(`agent:${B}`, async () => false))?.result, "elsewhere");
+  assert.equal(host.ops("attach").length, 0);
+  assert.equal((await core.focusGroup(`agent:${B}`, async () => true))?.result, "opened");
+});
+
+test("K0-135: rozmowa w tle pominięta z wieku daje się schować (`mine.older`); starsza niż 48 h i przebieg pomocniczy nie wracają", async (t) => {
+  const fx = readyFx();
+  const H = 3_600_000, bg = (sessionId: string, shortId: string | null, h: number) => {
+    fx.claude.push(agent({ sessionId, pid: null, kind: "background", shortId, name: "x" }));
+    fx.transcripts[sessionId] = transcript({ mtime: NOW - h * H, turns: 1 });
+  };
+  bg(B, "1a2b3c4d", 20); bg(C, "2a2b3c4d", 60); bg(Z, null, 20);
+  const { core } = await coreFromFixture(fx);
+  t.after(() => core.stop());
+  assert.deepEqual(core.mineView(core.listAgents()).older, [`c:${B}`]);
+  assert.equal((await core.tidyAgents("finished")).ids.includes(`c:${B}`), false, "niewidocznego „Clear finished” nie chowa");
+  assert.equal((await core.dismissAgent(`c:${B}`)).id, `c:${B}`);
+  assert.equal(core.mineView(core.listAgents()).older, undefined);
+  await assert.rejects(core.dismissAgent(`c:${C}`));
 });
 
 // ── WP1-E10: rutyny (spec D2 v2 §9.2, R20; K0-25, K0-14) ───────────────────────────────────────

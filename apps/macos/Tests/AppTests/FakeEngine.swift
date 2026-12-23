@@ -24,14 +24,14 @@ final class FakeEngine {
     try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool)
   }
 
-  /// `app.json` silnika; `said` = zdanie superagenta na wiadomość o tym id; `running: false` = silnika nie ma.
-  func state(running: Bool = true, said: (id: String, text: String)? = nil) {
+  /// `app.json` silnika; `said` = zdanie superagenta na wiadomość o tym id; `running: false` = silnika nie ma; `more` nadpisuje pola.
+  func state(running: Bool = true, said: (id: String, text: String)? = nil, more: [String: Any] = [:]) {
     guard running else { return link.received(nil) }
     let at = Date().formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
     var o: [String: Any] = ["v": 1, "engine": "3.0.0", "at": at, "network": "ok", "waiting": [Any](), "sent": [Any](), "back": [Any](),
                             "superagent": ["open": true, "client": "claude", "session": "S-SUPER-0001"]]
     if let said { o["said"] = ["id": said.id, "text": said.text, "at": at] }
-    link.received(try? JSONSerialization.data(withJSONObject: o))
+    link.received(try? JSONSerialization.data(withJSONObject: o.merging(more) { $1 }))
   }
 
   /// „argumenty|tekst” każdego wywołania.

@@ -69,6 +69,8 @@ final class CustomizeNotchModel: ObservableObject {
 
   func choose(_ q: CustomizeQuestion, _ value: String) { store.set(q.choosing(value, in: store.value)) }
 
+  func choose(_ after: NotchLayout.QuietAfter) { store.update { $0.quietAfter = after } }
+
   /// Przełącznik części wiersza (pytanie 5): bez podglądu na próbę do następnego ruchu kursora.
   func toggle(_ p: NotchLayout.Part) {
     state.toggled()

@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { P } from './paths.mjs';
-import { atomicWrite, now, out, isUnder, tildify, expandHome, canon, canonMemo, cut } from './util.mjs';
+import { atomicWrite, readJson, now, out, fail, isUnder, tildify, expandHome, canon, canonMemo, cut } from './util.mjs';
 import { readStore } from './collect.mjs';
 
 const TYPES = { projects: ['project'], people: ['person'], rules: ['rule'], me: ['me'], private: ['project', 'person', 'rule', 'me'] };
@@ -16,8 +16,6 @@ const MAX_INDEX_LINES = 200, RECENT = 50;
 const today = () => now().toISOString().slice(0, 10);
 export const tilde = (p) => (p === null ? 'unknown' : tildify(p));
 const arr = (v) => (Array.isArray(v) ? v : v ? [v] : []);
-
-export const readPrompts = readStore;
 
 export function parseNode(text) {
   const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text.replace(/\r\n/g, '\n'));
@@ -86,7 +84,7 @@ function commitWrites(writes) {
 }
 
 function resolver() {
-  const prompts = readPrompts();
+  const prompts = readStore();
   return (ref) => {
     if (typeof ref !== 'string' || !/^[0-9a-f]{8,16}$/.test(ref)) throw new Error(`invalid source: ${String(ref).slice(0, 20)}`);
     const hits = prompts.filter((p) => p.id.startsWith(ref));
@@ -150,7 +148,7 @@ export function applyChanges(change, extra = []) {
 // After a new exclusion: strip sources and where entries under absPath; nodes left with no
 // sources (that had some) are deleted, the others go back to hypothesis.
 export function dropSourcesUnder(absPath) {
-  const root = canon(expandHome(absPath)), c = canonMemo(), writes = [], changed = [], removed = [];
+  const root = canon(expandHome(absPath)), c = canonMemo(), writes = [];
   const gone = (p) => p !== 'unknown' && isUnder(c(expandHome(p)), root);
   for (const rel of nodeFiles()) {
     const n = readNode(rel);
@@ -158,14 +156,12 @@ export function dropSourcesUnder(absPath) {
     const keep = n.sources.filter((s) => !gone(s.folder)), where = n.where.filter((w) => !gone(w));
     if (keep.length === n.sources.length && where.length === n.where.length) continue;
     const file = path.join(P.base, rel);
-    if (n.sources.length && !keep.length) { writes.push({ file, data: null }); removed.push(rel); continue; }
+    if (n.sources.length && !keep.length) { writes.push({ file, data: null }); continue; }
     Object.assign(n, { sources: keep, where, status: 'hypothesis', updated: updatedOf(keep) });
     if (!n.open.includes(EXCLUDED_NOTE)) n.open.push(EXCLUDED_NOTE);
     writes.push({ file, data: renderNode(n) });
-    changed.push(rel);
   }
   commitWrites(writes);
-  return { changed, removed };
 }
 
 function firstSentence(state) {
@@ -200,11 +196,7 @@ export function reindex() {
   return { nodes: rows.length, split };
 }
 
-export function readChangeFile(file) {
-  let text;
-  try { text = fs.readFileSync(path.resolve(file), 'utf8'); } catch { throw new Error(`cannot read ${file}`); }
-  try { return JSON.parse(text); } catch { throw new Error(`${file} is not valid JSON`); }
-}
+export const readChangeFile = (file) => readJson(path.resolve(file)) ?? fail(`cannot read ${file}`);
 
 // Read access for the ask skill, so it never opens base files itself: the index with any shelf
 // indexes, and one node. Never private/, never a path outside the base or through a link.

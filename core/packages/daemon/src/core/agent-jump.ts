@@ -26,7 +26,7 @@ export type JumpReason =
   | "codex-app"
   /** Sesja aplikacji Claude (desktop): aplikacja na wierzch, rozmowy trzeba wybrać samemu (link do rozmowy nieznany). */
   | "claude-app"
-  /** Sesja w tle bez terminala (z widgetu nic nie otwieramy). */
+  /** Przebieg w tle, którego nie da się otworzyć (bez krótkiego id do `claude attach`). */
   | "background"
   /** Proces żyje w Obsidianie, ale jego terminala już nie ma (np. po przeładowaniu wtyczki). */
   | "terminal-closed"

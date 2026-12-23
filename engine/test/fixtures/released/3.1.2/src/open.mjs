@@ -1,0 +1,28 @@
+// A new conversation with the superagent, only ever after a person's click: in the Claude app when it is
+// there (the prompt is filled in, the person presses Enter), otherwise in Terminal.
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { P } from './paths.mjs';
+import { atomicWrite, readJson, tildify, testEnv, testing } from './util.mjs';
+
+// One word for a shell.
+export const q = s => `'${String(s).replace(/'/g, `'\\''`)}'`;
+export const installedClient = () => readJson(P.manifest, null)?.client ?? null;
+
+// request: what stands after /superagent, for example "answer <id>". Codex gets its sandbox on the
+// command line; answering a question it is read-only. A test (another home) opens nothing, whatever it forgot to set.
+export function openSession(client, request = '') {
+  const prompt = `${client === 'claude' ? '/' : '$'}superagent${request && ` ${request}`}`;
+  const file = path.join(P.program, 'superagent.command'), dry = testing();
+  const run = args => dry || spawnSync('/usr/bin/open', args, { stdio: 'ignore' }).status === 0;
+  if (client === 'claude' && fs.existsSync(testEnv('MODULAROS_ENGINE_CLAUDE_APP') ?? '/Applications/Claude.app')) {
+    const url = `claude://code/new?folder=${encodeURIComponent(P.home)}&q=${encodeURIComponent(prompt)}`;
+    if (run([url])) return { opened: 'claude', text: dry ? url : 'Opened a new conversation in the Claude app: press Enter there.' };
+  }
+  const flags = client === 'codex' ? ` -s ${/^answer [0-9a-f]{12}$/.test(request) ? 'read-only' : 'workspace-write'} -a on-request` : '';
+  atomicWrite(file, `#!/bin/sh\ncd ${q(P.home)} || exit 1\nexport PATH=${q(path.dirname(P.shim))}:"$PATH"\nexec ${client}${flags} ${q(prompt)}\n`);
+  fs.chmodSync(file, 0o755);
+  if (!run(['-a', 'Terminal', file])) throw new Error('could not open Terminal');
+  return { opened: 'terminal', text: dry ? file : `Opened a new Terminal in ${tildify(P.home)} with ${client}.` };
+}

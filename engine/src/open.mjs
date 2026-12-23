@@ -10,13 +10,20 @@ import { atomicWrite, readJson, tildify, testEnv, testing } from './util.mjs';
 export const q = s => `'${String(s).replace(/'/g, `'\\''`)}'`;
 export const installedClient = () => readJson(P.manifest, null)?.client ?? null;
 
+export const claudeApp = () => fs.existsSync(testEnv('MODULAROS_ENGINE_CLAUDE_APP') ?? '/Applications/Claude.app');
+// Where it can open: not in Terminal when only the Claude app has Claude Code (build.mjs looks). And where the person
+// wants it to: null until they chose. A choice that is gone, or none: the Claude app when it is there.
+export const places = (client, app = client === 'claude' && claudeApp()) =>
+  [...(app && readJson(P.listenerState, {}).terminal === false ? [] : ['terminal']), ...(app ? ['claude'] : [])];
+export const chosen = () => readJson(P.where, {}).where ?? null;
+
 // request: what stands after /superagent, for example "answer <id>". Codex gets its sandbox on the
 // command line; answering a question it is read-only. A test (another home) opens nothing, whatever it forgot to set.
 export function openSession(client, request = '') {
   const prompt = `${client === 'claude' ? '/' : '$'}superagent${request && ` ${request}`}`;
   const file = path.join(P.program, 'superagent.command'), dry = testing();
-  const run = args => dry || spawnSync('/usr/bin/open', args, { stdio: 'ignore' }).status === 0;
-  if (client === 'claude' && fs.existsSync(testEnv('MODULAROS_ENGINE_CLAUDE_APP') ?? '/Applications/Claude.app')) {
+  const all = places(client), run = args => dry || spawnSync('/usr/bin/open', args, { stdio: 'ignore' }).status === 0;
+  if ((all.includes(chosen()) ? chosen() : all.at(-1)) === 'claude') {
     const url = `claude://code/new?folder=${encodeURIComponent(P.home)}&q=${encodeURIComponent(prompt)}`;
     if (run([url])) return { opened: 'claude', text: dry ? url : 'Opened a new conversation in the Claude app: press Enter there.' };
   }

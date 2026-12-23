@@ -115,8 +115,11 @@ public enum WidgetCommands {
   public static func awayAckBody(id: String) -> Data { json(["id": id]) }
   public static func interruptBody(agentId: String) -> Data { json(["id": agentId]) }
   public static func dismissBody(agentId: String) -> Data { json(["id": agentId]) }
-  public static func tidyBody(projectId: String? = nil) -> Data {
+  /// Najwyżej tyle identyfikatorów w `shown` (granica usługi: 512).
+  static let shownMax = 512
+  public static func tidyBody(projectId: String? = nil, shown: [String] = []) -> Data {
     var o: [String: Any] = ["scope": "finished"]
+    if !shown.isEmpty { o["shown"] = Array(shown.prefix(shownMax)) }
     if let projectId, !projectId.isEmpty { o["projectId"] = projectId }
     return json(o)
   }
@@ -314,10 +317,11 @@ public final class WidgetCommandClient {
   }
 
   /// Sprzątanie: „Clear finished”; `done` dostaje wynik i identyfikatory schowanych wierszy. `projectId` = przy filtrze
-  /// sprząta tylko ten projekt (FOLLOW §4).
-  public func tidy(projectId: String? = nil, done: @escaping (WidgetCommandOutcome, [String]) -> Void) {
+  /// sprząta tylko ten projekt (FOLLOW §4). `shown` = wiersze, które lista pokazuje: ze starszych (`mine.older`) usługa chowa
+  /// tylko te (K0-135).
+  public func tidy(projectId: String? = nil, shown: [String] = [], done: @escaping (WidgetCommandOutcome, [String]) -> Void) {
     let path = WidgetCommands.tidyPath
-    post(path, WidgetCommands.tidyBody(projectId: projectId)) { status, data in
+    post(path, WidgetCommands.tidyBody(projectId: projectId, shown: shown)) { status, data in
       let o = WidgetCommands.outcome(status: status, body: data, path: path)
       done(o, o == .ok ? WidgetCommands.tidyIds(data) : [])
     }

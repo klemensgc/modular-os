@@ -158,8 +158,15 @@ final class NotchPanel: NSPanel {
   /// Edytor pola ma niezatwierdzoną kompozycję (IME): Return ją kończy, nie wysyła.
   private var composing: Bool { (firstResponder as? NSTextView)?.hasMarkedText() ?? false }
 
+  /// Kto trzyma klawiaturę, widać w dzienniku (bez treści).
+  override func becomeKey() {
+    super.becomeKey()
+    log("widget.keyboard take notch")
+  }
+
   override func resignKey() {
     super.resignKey()
+    log("widget.keyboard give notch")
     onResignKey?()
   }
 

@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { P } from './paths.mjs';
 import { out, cut } from './util.mjs';
-import { readPrompts, nodeFiles, tilde } from './base.mjs';
+import { readStore } from './collect.mjs';
+import { nodeFiles, tilde } from './base.mjs';
 
 const MAX_HITS = 20, MAX_LEN = 300;
 
@@ -22,7 +23,7 @@ export function search(words) {
     const raw = fs.readFileSync(path.join(P.base, rel), 'utf8'), n = score(rel + '\n' + raw);
     if (n) hits.push([n, `base/${rel} | ${snippet(raw.replace(/^---\n[\s\S]*?\n---\n/, '').replace(/^(## .*|- None\.)$/gm, ''))}`]);
   }
-  for (const p of readPrompts().sort((a, b) => b.ts.localeCompare(a.ts))) {
+  for (const p of readStore().sort((a, b) => b.ts.localeCompare(a.ts))) {
     const n = score(`${tilde(p.folder)}\n${p.text}`);
     if (n) hits.push([n, `prompt [${p.id.slice(0, 8)}] ${p.ts.slice(0, 10)} ${p.client} ${tilde(p.folder)} | ${snippet(p.text)}`]);
   }
@@ -31,6 +32,5 @@ export function search(words) {
 
 export function searchCommand(words = []) {
   if (!words.join('').trim()) throw new Error('usage: modularos search <words...>');
-  const hits = search(words);
-  out(hits.length ? hits.join('\n') : 'no matches');
+  out(search(words).join('\n') || 'no matches');
 }

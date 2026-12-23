@@ -59,7 +59,7 @@ test("trasy: kształt ciała 400, bez haków 501 (i bez widget.tidy), agent 403,
       if (id === "p:0:3") throw new TidyError(409, "working");
       return { id, sessionId: SID };
     },
-    tidyAgents: async () => { calls.push("tidy"); return { hidden: 2, ids: ["p:0:1", `c:${SID}`], workflows: 1 }; },
+    tidyAgents: async (_scope, _peer, _project, shown) => { calls.push(["tidy", ...(shown ?? [])].join(" ")); return { hidden: 2, ids: ["p:0:1", `c:${SID}`], workflows: 1 }; },
   });
   const agentSrv = await serve(t, hooks, PeerGuard.fixed("agent"));
   assert.deepEqual(await agentSrv.post("/api/dismiss", { id: "p:0:1" }), { status: 403, body: { ok: false, error: "agent-caller" } });
@@ -73,6 +73,12 @@ test("trasy: kształt ciała 400, bez haków 501 (i bez widget.tidy), agent 403,
   assert.deepEqual(await s.post("/api/dismiss", { id: "p:0:1" }), { status: 200, body: { ok: true, id: "p:0:1", sessionId: SID } });
   assert.deepEqual(await s.post("/api/tidy", { scope: "finished" }),
     { status: 200, body: { ok: true, hidden: 2, ids: ["p:0:1", `c:${SID}`], workflows: 1 } });
+  // `shown` (K0-135): lista identyfikatorów wierszy; obcy wpis nie psuje gestu.
+  assert.equal((await s.post("/api/tidy", { scope: "finished", shown: ["p:0:1", "x", 1, `c:${SID}`] })).status, 200);
+  assert.deepEqual(calls.slice(-2), ["tidy", `tidy p:0:1 c:${SID}`]);
+  for (const shown of ["p:0:1", { id: "p:0:1" }, Array(513).fill("p:0:1")]) {
+    assert.deepEqual(await s.post("/api/tidy", { scope: "finished", shown }), { status: 400, body: { ok: false, error: "bad shown" } });
+  }
 });
 
 test("GET /api/agents: mine.rules, tidyable, flagi wiersza stale/unseen (stary klient je pomija); bez rules — stary kształt", async (t) => {

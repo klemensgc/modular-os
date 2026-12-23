@@ -8,14 +8,15 @@ import type { DockAgent } from "./core/dock-server";
 import { coreFromFixture, legacyFromFixture, matrix, scenarios } from "./testing/fixtures";
 import type { DockFixture } from "./testing/legacy-collect";
 
-const noClient = (rows: DockAgent[]): DockAgent[] => rows.map(({ client: _c, ...r }) => r as DockAgent);
+const noClient = (rows: DockAgent[]): DockAgent[] => rows.map(({ client: _c, attachable: _a, ...r }) => r as DockAgent);
 
 async function compare(fx: DockFixture) {
   const { legacy, judge: lj, registry: lr } = legacyFromFixture(fx);
   const { core, judge: cj, registry: cr } = await coreFromFixture(fx);
   try {
     const expected = legacy.listDockAgents();
-    // WP-FOLLOW-CUSTOMIZE: `client` (klient sesji) to nowe pole demona, którego dawny klej nie znał.
+    // WP-FOLLOW-CUSTOMIZE: `client` (klient sesji) to nowe pole demona, którego dawny klej nie znał; tak samo
+    // `attachable` (K0-135).
     const actual = noClient(core.listAgents());
     assert.deepStrictEqual(actual, expected, fx.name);
     // Kolejka nadzorcy: te same żądania, ten sam ekran (od najstarszej linii).

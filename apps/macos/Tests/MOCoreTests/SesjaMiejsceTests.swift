@@ -83,7 +83,7 @@ struct SesjaMiejsceTests {
   @Test func terminalAppICiszaPodOthers() {
     var term = WidgetAgent(id: "c:\(sid("t"))", name: "Sam", group: "working", lastActive: now - 1_000, inPlugin: false)
     term.sessionId = sid("t")
-    var quiet = WidgetAgent(id: "p:9:1", name: "Old", group: "idle", lastActive: now - 9_000_000, inPlugin: true)
+    var quiet = WidgetAgent(id: "p:9:1", name: "Old", group: "idle", lastActive: now - 18_000_000, inPlugin: true)
     quiet.sessionId = sid("q")
     // Bez kart: Terminal.app pracuje, więc stoi na liście (prototyp B), cichy wiersz wtyczki zszedł do „Others”.
     let s = snapshot([("a", "idle")], cards: false, others: [term, quiet])
@@ -101,6 +101,18 @@ struct SesjaMiejsceTests {
     let t = snapshot([("a", "idle")], cards: false, others: [bg])
     #expect(WidgetSessionPlaces.place(of: sid("t"), model: WidgetModel(snapshot: t), interaction: WidgetInteraction(),
                                       follow: nil, r3: .twoMacs) == .notACard)
+    // Rozmowa w tle, którą da się otworzyć (K0-135): na liście, a po „Quiet after” cicha jak każda inna.
+    bg.attachable = true
+    func bgPlace(_ after: NotchLayout.QuietAfter) -> WidgetSessionPlace {
+      var r3 = WidgetR3Context.twoMacs
+      r3.layout = NotchLayout(quietAfter: after)
+      return WidgetSessionPlaces.place(of: sid("t"), model: WidgetModel(snapshot: snapshot([("a", "idle")], cards: false, others: [bg])),
+                                       interaction: WidgetInteraction(), follow: nil, r3: r3)
+    }
+    #expect(bgPlace(.hour1) == .onList)
+    bg.group = "done"
+    bg.lastActive = now - 2 * 3_600_000
+    #expect(bgPlace(.hour1) == .quiet && bgPlace(.hours4) == .onList && bgPlace(.never) == .onList)
   }
 
   @Test func zamrozonaListaFiltrZamknieteINieznane() {

@@ -23,7 +23,7 @@ private func model(_ body: [String: Any]) throws -> WidgetModel {
 
 private func lines(_ m: WidgetModel, order: NotchLayout.Order = .newest) -> WidgetLinesBody {
   var r3 = WidgetR3Context(focus: m.focusMode)
-  r3.layout = NotchLayout(order: order)
+  r3.layout = NotchLayout(order: order, quietAfter: .hour1)
   return WidgetLines.body(model: m, interaction: WidgetInteraction(), link: .up, follow: nil, r3: r3, keepOpen: false)
 }
 

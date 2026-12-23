@@ -51,6 +51,7 @@ final class DesktopWiring {
       GlaukaPetController.shared.saidArrived()
     }
     EngineLink.shared.start()
+    TourController.shared.install()
 
     // Ramka skorupy mówi pecie, czy widget stoi na ekranie (nil = schowany) — decyduje W1, nie migawka.
     w.onShellFrame = { r in GlaukaPetController.shared.widgetShell(r) }
@@ -65,6 +66,7 @@ final class DesktopWiring {
         w?.restoreAfterSpaceChange()
         RightSurfaceController.shared.restoreAfterSpaceChange()
         CustomizeNotchMode.current?.fit(afterSpaceChange: true)
+        TourController.shared.spaceChanged()
       }
       .store(in: &subscriptions)
     voice.$mic

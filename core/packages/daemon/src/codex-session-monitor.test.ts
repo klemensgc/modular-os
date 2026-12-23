@@ -379,3 +379,18 @@ test("Codex: SessionEnd pozostaje końcem mimo spóźnionego zapisu, resume czyt
   assert.equal(r.sessions.state.sessions[SID].phase, "working");
   assert.equal(r.monitor.turnState(SID)?.startedAt, NOW + 40);
 });
+
+test("Codex (K0-135): samo otwarcie dawnej rozmowy nie odmładza wiersza; nowa tura tak; bez danych o turach liczy się ostatnie zdarzenie", () => {
+  const H = 3600_000, sessions = new SessionStore();
+  const ev = { sid: SID, agent: "codex" as const };
+  const row = (now: number) => buildCodexDockAgent(now, sessions.state.sessions[SID])!;
+  sessions.dispatch({ ...ev, kind: "session.start", at: NOW, cwd: "/project", source: "startup" });
+  assert.equal(row(NOW + 1000).lastActive, NOW, "jeszcze żadnej tury");
+  sessions.dispatch({ ...ev, kind: "prompt", at: NOW + 1000 });
+  assert.equal(row(NOW + 2000).lastActive, NOW + 1000);
+  sessions.dispatch({ ...ev, kind: "stop", at: NOW + 60_000 });
+  sessions.dispatch({ ...ev, kind: "session.start", at: NOW + 8 * H, cwd: "/project", source: "resume" });
+  const a = row(NOW + 8 * H + 120_000);
+  assert.deepEqual([a.group, a.lastActive, a.ageMs], ["done", NOW + 60_000, 8 * H + 60_000]);
+  assert.ok(row(NOW + 50 * H), "bramka 48 h liczy się jak dotąd: od ostatniego zdarzenia");
+});

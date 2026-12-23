@@ -6,8 +6,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildAnswers, computeMine, effectiveBell, isMineRow, MINE_HIDE_AFTER_MS, pickTabRow, PIN_MAX, PinError, PinStore, PINS_STORE_MAX,
-  PERMISSION_COMMAND_MAX, rowPermission, rowQuestion, sanitizeHideAfterMs, sanitizePins, urgencyCompare,
+  PERMISSION_COMMAND_MAX, rowPermission, rowQuestion, sanitizeHideAfterMs, sanitizePins, tidyTargets, urgencyCompare,
 } from "./mine";
+import { effectiveTidyRules } from "./tidy";
 import { ATTENTION_MIN_TURN_MS, mayInterrupt, WORKFLOW_FOLLOWUP_MS, WORKFLOW_INTERRUPT_WINDOW_MS, workflowTurnMs } from "./attention";
 import { FocusController, type FocusDeps } from "./focus";
 import type { DockRequest } from "./control-bridge";
@@ -144,6 +145,35 @@ test("computeMine: visible = przypięci + żywi w pluginie; others = Terminal.ap
   assert.ok(computeMine(rows, { now: NOW, hideAfterMs: 0, flags: noFlags }).visible.includes("p:0:2"));
   const back = computeMine([p(2, "working", { lastActive: NOW - 5 * H })], { now: NOW, hideAfterMs: 4 * H, flags: noFlags });
   assert.deepEqual(back.visible, ["p:0:2"], "pracujący wraca z „Others” bez dotyku");
+});
+
+test("computeMine older (K0-135): pominięci tylko z wieku albo limitu, najświeższy pierwszy; liczniki bez zmian; „Clear finished” obejmuje tylko pokazanych", () => {
+  const rows = [p(1, "working"), ...[2, 3, 4].map((n) => c(n, "done", { kind: "interactive", lastActive: NOW - n * H })),
+    c(5, "idle", { kind: "interactive", lastActive: NOW - 20 * H }), c(6, "idle", { lastActive: NOW - 30 * H }), c(7, "needs", { lastActive: NOW - 40 * H })];
+  const rules = { ...effectiveTidyRules(), recentMax: 3 };
+  const opts = { now: NOW, rules, flags: noFlags, cards: ["p:0:1"], keepOlder: (a: DockAgent) => a.kind !== "background" };
+  const m = computeMine(rows, opts);
+  assert.deepEqual(m.others, [`c:${SID(7)}`, `c:${SID(2)}`, `c:${SID(3)}`]);
+  assert.deepEqual(m.older, [`c:${SID(4)}`, `c:${SID(5)}`], "bez tła odciętego przez keepOlder");
+  assert.equal(m.tidyable, 2, "liczba dla aplikacji bez pola older");
+  assert.deepEqual(tidyTargets(rows, m).map((a) => a.id), [2, 3].map((n) => `c:${SID(n)}`), "bez pola shown jak przed K0-135");
+  assert.deepEqual(tidyTargets(rows, m, [`c:${SID(4)}`, `c:${SID(6)}`, "p:0:1"]).map((a) => a.id), [2, 3, 4].map((n) => `c:${SID(n)}`),
+    "ze starszych tylko pokazany; obcy id niczego nie dokłada");
+  assert.equal("older" in computeMine(rows.slice(0, 2), opts), false, "nikogo nie pominięto = brak pola");
+  assert.equal("older" in computeMine(rows, { now: NOW, hideAfterMs: 4 * H, flags: noFlags }), false);
+});
+
+test("computeMine older (K0-135): czekający ponad limit i stare pytania nie giną", () => {
+  // Karty wtyczki: rozmowy spoza niej idą drogą „Recent”; limit 8, czekający od najdłużej czekającego.
+  const asks = Array.from({ length: 10 }, (_, i) => c(i + 10, "needs", { ageMs: (i + 1) * 60_000, lastActive: NOW - (i + 1) * 60_000 }));
+  const lost = c(30, "needs", { ageMs: 30 * H, lastActive: NOW - 30 * H });
+  const rows = [p(1, "working"), ...asks, lost];
+  const m = computeMine(rows, { now: NOW, rules: effectiveTidyRules(), flags: noFlags, cards: ["p:0:1"], mainEligible: () => false });
+  assert.equal(m.others.length, 8);
+  assert.deepEqual(m.older, [`c:${SID(10)}`, `c:${SID(11)}`, `c:${SID(30)}`], "dwie najświeższe i ta sprzed 30 h");
+  assert.deepEqual(m.stale, [`c:${SID(30)}`], "stare pytanie zostaje wyszarzone");
+  assert.equal(m.othersWaiting.includes(`c:${SID(30)}`), false);
+  assert.deepEqual(new Set([...m.visible, ...m.others, ...m.older!]), new Set(rows.map((a) => a.id)));
 });
 
 test("urgencyCompare (D4, D5): czeka > skończył > pracuje > bezczynny; najdłużej czekający pierwszy; reszta najświeższa; remis → przypięty", () => {

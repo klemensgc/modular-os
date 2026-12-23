@@ -151,7 +151,7 @@ private func button(_ it: SettingsItem, _ word: String, _ a: SettingsActions = S
   @Test func generalNotificationsAndAgentsPages() {
     var s = classicState()
     s.section = .general
-    #expect(SettingsRows.model(s, SettingsActions()).items.map(\.id) == ["login", "language", "name", "keyHints"])
+    #expect(SettingsRows.model(s, SettingsActions()).items.map(\.id) == ["login", "language", "name", "keyHints", "tour"])
     s.section = .notifications
     s.notifications.reachable = true
     let n = SettingsRows.model(s, SettingsActions())

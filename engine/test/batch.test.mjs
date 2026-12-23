@@ -53,7 +53,7 @@ test('ranking uses the 90 days before the newest prompt; top 10 only without --a
   for (let b = batch.nextBatch(); b.open; b = batch.nextBatch()) {
     assert.equal(new Set(b.items.map((p) => p.folder)).size, 1);
     seen.push(b.open.project);
-    batch.commitBatch(b.open.id, change({ nodes: [] }));
+    batch.commitBatch(b.open.id, { nodes: [] });
   }
   assert.equal(seen.length, 10);
   assert.ok(!seen.includes(W('old')) && !seen.includes(W('p9')));
@@ -61,7 +61,7 @@ test('ranking uses the 90 days before the newest prompt; top 10 only without --a
   assert.match(out, /nothing to analyse/);
   assert.match(out, /53 prompts wait/);
   const rest = [];
-  for (let b = batch.nextBatch(true); b.open; b = batch.nextBatch(true)) { rest.push(b.open.project); batch.commitBatch(b.open.id, change({ nodes: [] })); }
+  for (let b = batch.nextBatch(true); b.open; b = batch.nextBatch(true)) { rest.push(b.open.project); batch.commitBatch(b.open.id, { nodes: [] }); }
   assert.deepEqual(rest, [W('p9'), W('old')]);
   assert.equal(state('analysed.json').ids.length, rows.length);
 });
@@ -89,9 +89,9 @@ test('commit is atomic: a bad node writes nothing and keeps the batch open', () 
   store([P(W('a'), day(1)), P(W('a'), day(2)), P(W('b'), day(3))]);
   const b = batch.nextBatch();
   const good = { path: 'projects/a.md', type: 'project', sources: [b.open.ids[0].slice(0, 8)], state: 'A is a thing.' };
-  assert.throws(() => batch.commitBatch(b.open.id, change({ nodes: [good, { ...good, path: 'projects/a2.md', sources: ['0000000000000000'] }] })), /unknown source/);
-  assert.throws(() => batch.commitBatch(b.open.id, change({ nodes: [good, { ...good, path: '../escape.md' }] })), /invalid node path/);
-  assert.throws(() => batch.commitBatch('wrong', change({ nodes: [good] })), /does not match/);
+  assert.throws(() => batch.commitBatch(b.open.id, { nodes: [good, { ...good, path: 'projects/a2.md', sources: ['0000000000000000'] }] }), /unknown source/);
+  assert.throws(() => batch.commitBatch(b.open.id, { nodes: [good, { ...good, path: '../escape.md' }] }), /invalid node path/);
+  assert.throws(() => batch.commitBatch('wrong', { nodes: [good] }), /does not match/);
   assert.ok(!fs.existsSync(path.join(MC, 'base', 'projects', 'a.md')));
   assert.equal(state('analysed.json'), null);
   assert.deepEqual(state('batch.json').ids, b.open.ids);
@@ -102,7 +102,7 @@ test('commit is atomic: a bad node writes nothing and keeps the batch open', () 
   assert.match(fs.readFileSync(path.join(MC, 'base', 'index.md'), 'utf8'), /^- projects\/a\.md \| A is a thing\. \| - \| /m);
   assert.deepEqual(state('analysed.json').ids, [...b.open.ids].sort());
   assert.equal(state('batch.json'), null);
-  assert.throws(() => batch.commitBatch(b.open.id, change({ nodes: [] })), /no open batch/);
+  assert.throws(() => batch.commitBatch(b.open.id, { nodes: [] }), /no open batch/);
   assert.equal(batch.nextBatch().open.project, W('b'));
 });
 

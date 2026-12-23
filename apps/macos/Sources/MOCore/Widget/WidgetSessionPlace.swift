@@ -8,9 +8,9 @@
 //   · ukryty gestem „Hide” → `under-others/hidden`;
 //   · wiersz w zbiorze „moich” usługi, ale nie na liście:
 //       – silnik ukryty ustawieniem „Which agents?” → `not-listed`;
-//       – przebieg w tle (`client: background`) → `under-others/not-a-card`;
+//       – przebieg pomocniczy w tle, którego nie da się otworzyć → `under-others/not-a-card`;
 //       – filtr jednego projektu i wiersz spoza niego → `under-others/other-project`;
-//       – cicha sesja (`WidgetQuiet`: skończona albo bezczynna, > 60 min) → `under-others/quiet` (przy `quiet = hide`
+//       – cicha sesja (`WidgetQuiet`: skończona albo bezczynna, próg „Quiet after”) → `under-others/quiet` (przy `quiet = hide`
 //         → `not-listed`);
 //       – reszta stoi na liście; rozwinięta lista trzyma swoje wiersze (nowy wiersz w zamrożeniu) → `under-others/list-open`,
 //         inaczej → `under-others/list-full`;
@@ -78,15 +78,15 @@ public enum WidgetSessionPlaces {
     // Silnik ukryty ustawieniem „Which agents?”: sesji nie ma przy wcięciu (ani na liście, ani w „Others”).
     if !r3.layout.shows(a) { return .notListed }
     if r3.hiddenAgents.contains(id) { return .hidden }
-    // Przebieg w tle (`claude -p`, sędzia, pod-agent) zawsze pod „Others”.
-    if a?.client == "background" { return .notACard }
+    // Przebieg pomocniczy (`claude -p`, sędzia, pod-agent) zawsze pod „Others”; rozmowa w tle stoi na liście jak każda.
+    if a?.isHelperRun == true { return .notACard }
     if let f = m.filter, f.projectId == r3.filterProject, !(f.visible + f.others).contains(id) { return .otherProject }
     // Ta sama reguła co lista (`WidgetQuiet`): cicha sesja pod „Others” (albo wcale przy `quiet = hide`).
     if let a {
       let st = WidgetList.state(a)
       let pinned = mn.pin(id).pinned || m.follow?.contains(id) == true
       if WidgetQuiet.isQuiet(state: st, pinned: pinned, followed: pinned, decision: a.question != nil || a.permission != nil,
-                             now: m.daemonNow, lastActive: a.lastActive) {
+                             now: m.daemonNow, lastActive: a.lastActive, after: r3.layout.quietAfter) {
         return r3.layout.quiet == .hide ? .notListed : .quiet
       }
     }

@@ -37,8 +37,12 @@ public struct WidgetMine: Equatable, Sendable {
   public var tidy = false
   /// Ile wierszy schowałoby „Clear finished”.
   public var tidyable = 0
-  /// Podzbiór `others`: stare pytania (wyszarzone, bez bursztynowej kropki).
+  /// Podzbiór `others` i `older`: stare pytania (wyszarzone, bez bursztynowej kropki).
   public var stale: [String] = []
+  /// K0-135: agenci pominięci w `others` tylko z wieku albo limitu usługi (`AgentsSnapshot.withOlder`).
+  public var older: [String] = []
+  /// Okno „Others” usługi w ms (`rules.recentWindowMs`): młodszy w `older` wypadł przez sam limit.
+  public var recentWindowMs: Double = 12 * 3_600_000
   /// Wiersze `done`, których końca właściciel jeszcze nie obejrzał.
   public var unseen: [String] = []
   /// Demon podaje `unseen` (MINIMAL-A §3.2: bez pola każdy `done` bez wejścia liczy się jako nieobejrzany).
@@ -195,14 +199,57 @@ extension AgentsSnapshot {
     out.othersWaiting = (((try? m.optStrings("othersWaiting")) ?? nil) ?? []).filter { oth.contains($0) }
     out.autoBell = ((try? m.optStrings("autoBell")) ?? nil) ?? []
     // Sprzątanie: gesty tylko przy `rules` (obiekt); liczby i listy pobłażliwie.
-    out.tidy = ((try? m.optObject("rules")) ?? nil) != nil
+    let rules = (try? m.optObject("rules")) ?? nil
+    out.tidy = rules != nil
+    if let w = (try? rules?.optInt("recentWindowMs")) ?? nil, w > 0 { out.recentWindowMs = Double(w) }
     out.tidyable = max(0, ((try? m.optInt("tidyable")) ?? nil) ?? 0)
-    out.stale = (((try? m.optStrings("stale")) ?? nil) ?? []).filter { oth.contains($0) }
+    out.older = (((try? m.optStrings("older")) ?? nil) ?? []).filter { !vis.contains($0) && !oth.contains($0) }
+    let old = Set(out.older)
+    out.stale = (((try? m.optStrings("stale")) ?? nil) ?? []).filter { oth.contains($0) || old.contains($0) }
     let unseen = (try? m.optStrings("unseen")) ?? nil
     out.unseen = unseen ?? []
     out.unseenKnown = unseen != nil
     out.followed = (try? m.optStrings("followed")) ?? nil
     return out
+  }
+
+  /// Migawka z agentami, których usługa pominęła z wieku albo limitu, a człowiek chce ich widzieć (K0-135): pracujący
+  /// i czekający zawsze, przy „Keep in the list” wszyscy, inaczej ci, którzy przy „Quiet after” nie są jeszcze cisi. Przy
+  /// „Fold into Others” także cisi odcięci samym limitem, żeby „Others” nie gubiło nikogo z okna usługi. Jedno miejsce,
+  /// przed modelem, więc lista, menu, gesty i `session.place` widzą to samo.
+  public func withOlder(_ layout: NotchLayout) -> AgentsSnapshot {
+    let older = Set((mine?.older ?? []) + (filter?.older ?? []))
+    guard !older.isEmpty else { return self }
+    let after = layout.quiet == .keep ? .never : layout.quietAfter
+    let stale = Set(mine?.stale ?? []), window = mine?.recentWindowMs ?? 0
+    var back = Set<String>(), done = Set<String>(), waiting = Set<String>()
+    for a in agents where older.contains(a.id) {
+      let asks = a.group == "needs" && !stale.contains(a.id)
+      let recent = now.flatMap { n in a.lastActive.map { n - $0 <= window } } ?? false
+      guard a.group == "working" || asks || !after.passed(now: now, lastActive: a.lastActive)
+        || (layout.quiet == .fold && recent) else { continue }
+      back.insert(a.id)
+      if a.group == "done" || a.group == "idle" { done.insert(a.id) }
+      if asks { waiting.insert(a.id) }
+    }
+    guard !back.isEmpty else { return self }
+    var s = self
+    if var m = mine {
+      let add = m.older.filter(back.contains)
+      m.others += add
+      m.othersWaiting += add.filter(waiting.contains)
+      m.older.removeAll(where: back.contains)
+      m.tidyable += add.filter(done.contains).count
+      s.mine = m
+    }
+    if var f = filter {
+      let add = f.older.filter(back.contains)
+      f.others += add
+      f.older.removeAll(where: back.contains)
+      f.tidyable += add.filter(done.contains).count
+      s.filter = f
+    }
+    return s
   }
 
   /// `question` wiersza, a bez niego `terminalQuestion` (pytanie do przeczytania, odpowiedź w terminalu); bez tekstu =

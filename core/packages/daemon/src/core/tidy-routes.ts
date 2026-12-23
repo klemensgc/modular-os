@@ -7,7 +7,9 @@
  *    409 `pinned` | `working` | `no-session`.
  *  - `POST /api/tidy { scope: "finished", projectId? }` → `{ ok, hidden, ids, workflows }` (ile wierszy schowano, które, ile
  *    zakończonych sukcesem workflowów zamknięto); 400 `bad scope` | `bad projectId`; z `projectId` (WP-FOLLOW-CUSTOMIZE §4,
- *    filtr widgetu) tylko wiersze i workflowy tego projektu (`other` = bez projektu), 404 `unknown-project`. */
+ *    filtr widgetu) tylko wiersze i workflowy tego projektu (`other` = bez projektu), 404 `unknown-project`. Opcjonalne
+ *    `shown` (K0-135) = identyfikatory wierszy, które aplikacja pokazuje: z `mine.older` chowa się tylko to, co w nim stoi;
+ *    bez pola nic z `older`. Obce identyfikatory są pomijane; 400 `bad shown` = nie lista albo ponad 512. */
 import type { PeerInfo } from "./peer-guard";
 import { TidyError } from "./tidy";
 
@@ -18,12 +20,13 @@ export const TIDY_ROUTE_SET: ReadonlySet<string> = new Set<string>(TIDY_ROUTES);
 /** Haki DockServerHooks tras sprzątania (brak = 501). */
 export interface TidyRouteHooks {
   dismissAgent?(id: string, peer: PeerInfo | null): Promise<{ id: string; sessionId: string }>;
-  tidyAgents?(scope: "finished", peer: PeerInfo | null, projectId?: string | null): Promise<{ hidden: number; ids: string[]; workflows: number }>;
+  tidyAgents?(scope: "finished", peer: PeerInfo | null, projectId?: string | null, shown?: readonly string[]): Promise<{ hidden: number; ids: string[]; workflows: number }>;
 }
 
 type Reply = (status: number, body: unknown) => void;
 type Guard = (route: TidyRoute) => Promise<boolean>;
 const ROW_ID_RE = /^(?:p:\d{1,4}:\d{1,6}|c:[A-Za-z0-9_-]{8,128})$/;
+const SHOWN_MAX = 512;
 /** Projekt filtra widgetu: `p_…`/`g_…` albo `other` (wiersze bez projektu). */
 export const PROJECT_FILTER_RE = /^(?:[pg]_[0-9a-f]{8}|other)$/;
 
@@ -42,9 +45,12 @@ export async function tidyRoute(path: string, o: Record<string, unknown>, hooks:
       if (o.projectId !== undefined && o.projectId !== null && (typeof o.projectId !== "string" || !PROJECT_FILTER_RE.test(o.projectId))) {
         return reply(400, { ok: false, error: "bad projectId" });
       }
+      const shown = o.shown === undefined || o.shown === null ? [] : o.shown;
+      if (!Array.isArray(shown) || shown.length > SHOWN_MAX) return reply(400, { ok: false, error: "bad shown" });
       if (!hooks.tidyAgents) return reply(501, { ok: false, error: "tidy unavailable" });
       if (!(await guard("/api/tidy"))) return;
-      const r = await hooks.tidyAgents("finished", peer(), typeof o.projectId === "string" ? o.projectId : null);
+      const r = await hooks.tidyAgents("finished", peer(), typeof o.projectId === "string" ? o.projectId : null,
+        shown.filter((id): id is string => typeof id === "string" && ROW_ID_RE.test(id)));
       return reply(200, { ok: true, hidden: r.hidden, ids: r.ids, workflows: r.workflows });
     }
   } catch (e) {

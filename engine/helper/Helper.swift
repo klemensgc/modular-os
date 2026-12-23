@@ -104,11 +104,9 @@ func openSession(_ id: String) {
     do { try p.run(); p.waitUntilExit() } catch { NSLog("modularos helper: open failed") }
 }
 
-final class Helper: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, NSWindowDelegate {
+final class Helper: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     let mode: String
     let id: String?
-    var window: NSWindow?
-    var actions: [() -> Void] = []
 
     init(mode: String, id: String?) { self.mode = mode; self.id = id }
 
@@ -266,79 +264,39 @@ final class Helper: NSObject, NSApplicationDelegate, UNUserNotificationCenterDel
 
     // MARK: the window
 
-    // The one place an exclusion is taken away (plan R6): the person's Remove.
+    // The one place an exclusion is taken away (plan R6): the person's Remove. Enter means Close.
     func manage() {
-        let exFile = dataDir + "/exclusions.json"
-        let ex = (readJSON(exFile) as? [String: Any])?["paths"] as? [String] ?? []
-        let rows: [(String, () -> Void)] = ex.map { p in ("Excluded: \(p)", { removeExclusion(exFile, p) }) }
-        showWindow(header: rows.isEmpty ? "No exclusions." : "Exclusions. Remove takes one away.",
-                   buttons: [("Close", { exit(0) })], rows: rows)
-    }
-
-    func showWindow(header: String, buttons: [(String, () -> Void)], rows: [(String, () -> Void)] = []) {
-        // One window at a time: a second helper waits here until the first window is gone.
+        // One window at a time: a second helper waits here until the first one is gone.
         let lock = open(dataDir + "/window.lock", O_CREAT | O_RDWR, 0o600)
         if lock >= 0 { flock(lock, LOCK_EX) }
-        NSApp.setActivationPolicy(.regular)
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 480),
-                         styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        w.title = "modularOS"
-        w.isReleasedWhenClosed = false
-        w.delegate = self
-        w.contentMinSize = NSSize(width: 460, height: 340)
-
-        let head = NSTextField(wrappingLabelWithString: header)
-        head.font = .boldSystemFont(ofSize: 14)
-        var views: [NSView] = [head]
-
-        // No key equivalents, no default button, no focus: Enter and space do nothing.
-        actions = buttons.map { $0.1 } + rows.map { $0.1 }
-        func button(_ title: String, _ tag: Int) -> NSButton {
-            let btn = NSButton(title: title, target: self, action: #selector(press(_:)))
-            btn.tag = tag
-            btn.keyEquivalent = ""
-            btn.refusesFirstResponder = true
-            btn.isEnabled = false // a window that appears under a moving click gets no click
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { btn.isEnabled = true }
-            return btn
+        while let gone = askExclusion((readJSON(dataDir + "/exclusions.json") as? [String: Any])?["paths"] as? [String] ?? []) {
+            removeExclusion(dataDir + "/exclusions.json", gone)
         }
-        views += rows.enumerated().map { i, r in NSStackView(views: [NSTextField(wrappingLabelWithString: r.0), button("Remove", buttons.count + i)]) }
-        let row = NSStackView()
-        row.setViews(buttons.enumerated().map { i, b in button(b.0, i) }, in: .trailing)
-        views.append(row)
+        exit(0)
+    }
 
-        let stack = NSStackView(views: views)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 12
-        stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        let content = NSView()
-        content.addSubview(stack)
-        w.contentView = content
-        var cons = [stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-                    stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-                    stack.topAnchor.constraint(equalTo: content.topAnchor),
-                    stack.bottomAnchor.constraint(equalTo: content.bottomAnchor)]
-        cons += views.map { $0.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32) }
-        NSLayoutConstraint.activate(cons)
+    func exclusionAlert(_ paths: [String]) -> (NSAlert, NSPopUpButton) {
+        let alert = NSAlert(), list = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 420, height: 26))
+        alert.messageText = paths.isEmpty ? "No folder is excluded" : "Excluded folders"
+        alert.informativeText = paths.isEmpty ? "" : "modularOS never reads these folders. Remove lets it read the chosen one again."
+        alert.addButton(withTitle: "Close")
+        guard !paths.isEmpty else { return (alert, list) }
+        list.addItems(withTitles: paths)
+        alert.accessoryView = list
+        let remove = alert.addButton(withTitle: "Remove")
+        remove.isEnabled = false // a window that appears under a moving click gets no click
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { remove.isEnabled = true }
+        return (alert, list)
+    }
 
-        w.level = .floating
-        w.center()
-        window = w
-        w.makeKeyAndOrderFront(nil)
-        w.orderFrontRegardless()
+    // The one the person wants removed, or nil when they closed the window.
+    func askExclusion(_ paths: [String]) -> String? {
+        let (alert, list) = exclusionAlert(paths)
+        NSApp.setActivationPolicy(.regular)
         NSApp.activate()
+        alert.window.level = .floating
+        return alert.runModal() == .alertSecondButtonReturn ? paths[list.indexOfSelectedItem] : nil
     }
-
-    @objc func press(_ b: NSButton) {
-        actions[b.tag]()
-        b.title = "Removed" // manage: the window stays for the next Remove; Close ends it
-        b.isEnabled = false
-    }
-
-    // Closing the window is not a gesture: nothing is written.
-    func windowWillClose(_ n: Notification) { exit(0) }
 }
 
 let args = Array(CommandLine.arguments.dropFirst())

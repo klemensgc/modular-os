@@ -15,6 +15,11 @@ struct SetupState: Equatable {
   var engine: EngineStatus = .absent
   /// Zdanie po ostatnim kliknięciu w wierszu Superagent.
   var engineNote: String?
+  /// Gdzie otwiera się superagent; nil = jeszcze nie wybrano.
+  var place: TourPlace?
+  /// Baza wiedzy; nil = silnik nie działa.
+  var base: TourBase?
+  var baseStopping = false
   /// „Your questions at the notch”.
   var ownRows = true
   /// Wybór przy budowie ze źródeł obok tej kopii; nil = nie ma czego wybierać.
@@ -36,6 +41,13 @@ struct SetupActions {
   var openNotificationSettings: () -> Void = {}
   var setOwnRows: (Bool) -> Void = { _ in }
   var openObsidianGuide: () -> Void = {}
+  var setPlace: (TourPlace) -> Void = { _ in }
+  /// Karta oprowadzenia o bazie: tam człowiek czyta, co będzie czytane, i klika „Build my knowledge base”.
+  var openBase: () -> Void = {}
+  /// Ponowienie budowy, na którą człowiek już się zgodził.
+  var buildBase: () -> Void = {}
+  var stopBase: () -> Void = {}
+  var openTour: () -> Void = {}
 }
 
 /// „Connect · podgląd · Undo”: automat `HooksConnectFlow`, pliki zmienia CLI usługi poza wątkiem głównym.
@@ -117,6 +129,9 @@ enum SetupReader {
     s.terminal = Permissions.shared.status(.automation)
     s.engine = EngineLink.shared.reader.status
     s.ownRows = EngineLink.shared.showsOwn
+    s.place = EngineLink.shared.place
+    s.base = EngineLink.shared.base
+    s.baseStopping = EngineLink.shared.stopping
     s.choice = ReadyAppWiring.shared.showsChoice ? ReadyAppWiring.shared.flow.phase : nil
     s.obsidian = StatusMenu.shared.agents?.pluginConnected ?? false
     s.oldNotes = FileManager.default.fileExists(atPath: oldNotesFolder.path)
@@ -210,7 +225,7 @@ extension SettingsRows {
       terminal.value = "not asked"
       terminal.help.append(AboutHelpLine("macOS asks the first time you use it."))
     }
-    var items = [engine(m, a), service, hooks, terminal]
+    var items = [engine(m, a)] + [opensIn(m, a.setup), knowledgeBase(m, a.setup)].compactMap { $0 } + [service, hooks, terminal]
     if m.oldNotes {
       items.append(action("oldNotes", "Old notes from modularOS 2", help: [AboutHelpLine("The folder stays as you left it.")],
                           SettingsAct("show in Finder", a.setup.showOldNotes)))
@@ -241,6 +256,49 @@ extension SettingsRows {
     }
     if let n = m.engineNote { it.help.append(AboutHelpLine(n, .amber)) }
     return it
+  }
+
+  /// Gdzie otwiera się nowa rozmowa (K0-132). Wiersza nie ma, gdy nie ma z czego wybierać: starszy silnik, Codex, brak
+  /// aplikacji Claude. Przed wyborem stoi to, co silnik zrobi sam.
+  static func opensIn(_ m: SetupState, _ a: SetupActions) -> SettingsItem? {
+    guard case let .running(e) = m.engine, e.superagent.hasBothPlaces else { return nil }
+    return choice("opensIn", "Opens in", [SettingsOption(id: TourPlace.terminal.rawValue, word: "Terminal"), SettingsOption(id: TourPlace.claude.rawValue, word: "Claude app")],
+                  selected: (m.place ?? .claude).rawValue,
+                  help: [AboutHelpLine(m.place == nil ? "It asks you the first time." : m.place == .claude ? "Press Enter there to start." : "It starts by itself.")]) {
+      TourPlace(rawValue: $0).map(a.setPlace)
+    }
+  }
+
+  /// Baza budowana w tle (K0-134). Starszy silnik jej tak nie buduje, więc nie ma wiersza.
+  static func knowledgeBase(_ m: SetupState, _ a: SetupActions) -> SettingsItem? {
+    guard case let .running(e) = m.engine, e.build != nil, let base = m.base else { return nil }
+    var it = action("knowledgeBase", "Knowledge base", nil)
+    switch base {
+    case .idle, .legacy, .noEngine:
+      it.value = "not built yet"
+      it.run = SettingsAct("build…", a.openBase)
+    case let .building(done, total):
+      it.value = total > 0 ? "building, \(done) of \(total)" : "building"
+      if m.baseStopping { it.help = [AboutHelpLine(TourCopy.stopping)] } else { it.run = SettingsAct("stop", a.stopBase) }
+    case .ready: it.value = "ready"
+    case let .paused(done, total):
+      it.value = done > 0 ? "paused, \(done) of \(total)" : "paused"
+      it.run = SettingsAct("continue", a.buildBase)
+    case let .needs(n, saved):
+      it.help = [AboutHelpLine(TourCopy.sentence(n, codex: e.superagent.client == "codex", saved: saved, onlyClaudeApp: e.superagent.onlyClaudeApp), .amber)]
+      let b = TourCopy.button(n)
+      switch b.action {
+      case .build: it.run = SettingsAct(b.title, a.buildBase)
+      case .openSuperagent: it.run = SettingsAct(b.title, a.openEngine)
+      default: it.run = SettingsAct("try again", a.buildBase)
+      }
+    }
+    return it
+  }
+
+  /// General: oprowadzenie jeszcze raz (K0-130).
+  static func tour(_ a: SetupActions) -> SettingsItem {
+    action("tour", TourCopy.again, help: [AboutHelpLine(TourCopy.againHelp)], SettingsAct("open", a.openTour))
   }
 
   /// „Use this app”: budowa ze źródeł i ta kopia nie działają naraz.

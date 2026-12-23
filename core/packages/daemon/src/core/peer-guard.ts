@@ -62,8 +62,8 @@ export const ROUTINE_GUARDED_ROUTES = [
 ] as const;
 export type RoutineGuardedRoute = typeof ROUTINE_GUARDED_ROUTES[number];
 /** Trasy chronione. /api/settings tylko z `terminalAppSend: true` w ciele, /api/nudge tylko z
- *  `action: "now"`, /api/master tylko z `nudges: true`, /api/focus tylko gdy fokus otwiera nowe okno
- *  Terminala (`claude attach`), /api/resume zawsze (nowe okno z `claude -r`), /api/config zawsze
+ *  `action: "now"`, /api/master tylko z `nudges: true`, /api/focus (i /api/focus-group) tylko gdy fokus
+ *  otwiera nowy terminal (`claude attach` w Obsidianie albo w Terminalu), /api/resume zawsze (nowe okno z `claude -r`), /api/config zawsze
  *  (GET i POST: imię właściciela trafia do promptów, zgody głosu i rutyn — K0-14, spec D5 §8.4),
  *  trasy rutyn z `ROUTINE_GUARDED_ROUTES` (/api/routines/exclude tylko bez `excluded: true`). */
 export type GuardedRoute = "/api/terminal/send" | "/api/commander/send" | "/api/respond" | "/api/settings"
@@ -88,7 +88,7 @@ export type TidyGuardedRoute = typeof TIDY_GUARDED_ROUTES[number];
 export const ARCHIVE_GUARDED_ROUTES = ["/api/archive", "/api/unarchive"] as const;
 export type ArchiveGuardedRoute = typeof ARCHIVE_GUARDED_ROUTES[number];
 /** WP-FOLLOW-CUSTOMIZE (§6.2, `follow-routes.ts`): śledzenie agenta albo grupy i „Unfollow All” — jak /api/pin (agent-caller
- *  = 403; nieustalony klient = 403 poza awarią lsof). /api/focus-group bez guardu (jak /api/focus-tab). */
+ *  = 403; nieustalony klient = 403 poza awarią lsof). /api/focus-group: leniwie jak /api/focus. */
 export const FOLLOW_GUARDED_ROUTES = ["/api/follow", "/api/follow/clear"] as const;
 export type FollowGuardedRoute = typeof FOLLOW_GUARDED_ROUTES[number];
 /** Karty i modele: tylko pewny człowiek (agent-caller = 403; nieustalony klient = 403 poza awarią lsof, jak /api/pin). */

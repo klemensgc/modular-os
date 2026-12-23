@@ -76,6 +76,10 @@ export const P = {
   get app() { return join(data(), 'app.json'); }, // what the app shows; written only by the listener
   get superagent() { return join(data(), 'superagent.json'); }, // the conversation that ran inbox wait last
   get trust() { return join(data(), 'trust.json'); }, // people whose questions may be answered without a yes
+  // where the base built in the background is; not in the home, so that a new installation never goes on with it by itself
+  get build() { return join(data(), 'build.json'); },
+  get buildAsk() { return join(data(), 'build'); }, // the app's click: start or stop
+  get where() { return join(data(), 'where.json'); }, // where the person wants the superagent to open
   get say() { return join(data(), 'say'); }, // words from the app for the superagent
   get said() { return join(data(), 'said.json'); }, // the superagent's last sentence for the app
   get update() { return join(data(), 'update.json'); }, // {off} and what became of the last update

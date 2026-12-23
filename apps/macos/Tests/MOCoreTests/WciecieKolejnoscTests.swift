@@ -1,5 +1,5 @@
 // Lista przy wcięciu z prototypu B (WP-NOTCH-DOPASOWANIE §6): najświeższa sesja u góry („Newest”) albo najpierw
-// czekające („Needs you”), zamrożenie rozwiniętej listy, „Others” tylko dla bezczynnych (ciche > 60 min, ukryte gestem,
+// czekające („Needs you”), zamrożenie rozwiniętej listy, „Others” tylko dla bezczynnych (ciche po „Quiet after”, ukryte gestem,
 // przebiegi w tle) — aktywna sesja Codexa nie ląduje w „Others” także w trybie kart wtyczki — ciche na dole albo wcale,
 // lista bez limitu wierszy (przewija się pod sufitem), filtr silnika (lista, „Others”, karty; menu sygnetu bez filtra),
 // silnik z `provider`/`client`, wiek „Nm”/„Nh”, części wiersza (projekt nieucinany, status domyślnie wyłączony).
@@ -62,9 +62,9 @@ private func demo() -> [WidgetAgent] {
     agent("d", "done", ago: 12, project: "research", task: "Pricing survey"),
     asking(agent("e", "needs", ago: 18, project: "landing", task: "Footer links")),
     agent("f", "done", ago: 24, project: "billing-api", task: "Invoice PDF", provider: "codex"),
-    agent("g", "done", ago: 128, project: "research", task: "Competitor notes"),
-    agent("h", "done", ago: 190, project: "mobile-app", task: "Icon set", provider: "codex"),
-    agent("i", "done", ago: 310, project: "landing", task: "Old A/B test"),
+    agent("g", "done", ago: 368, project: "research", task: "Competitor notes"),
+    agent("h", "done", ago: 430, project: "mobile-app", task: "Icon set", provider: "codex"),
+    agent("i", "done", ago: 550, project: "landing", task: "Old A/B test"),
   ]
 }
 
@@ -129,8 +129,8 @@ struct WciecieKolejnoscTests {
     #expect(b.lines.last?.engine == .codex && b.lines.last?.face?.engine == .codex)
   }
 
-  @Test func cichyPo60MinWOthers() {
-    let m = model([agent("a", "done", ago: 59), agent("b", "done", ago: 60), agent("c", "idle", ago: 90),
+  @Test func cichyPo4GodzinachWOthers() {
+    let m = model([agent("a", "done", ago: 239), agent("b", "done", ago: 240), agent("c", "idle", ago: 300),
                    agent("d", "working", ago: 500)])
     #expect(ids(body(m)) == ["a", "d"])
     #expect(drawer(m) == ["b", "c"])
@@ -148,6 +148,123 @@ struct WciecieKolejnoscTests {
     let m = model([agent("a", "working", ago: 1), agent("bg", "working", ago: 0, client: "background")])
     #expect(ids(body(m)) == ["a"])
     #expect(drawer(m) == ["bg"])
+  }
+
+  /// K0-135: rozmowa w tle, którą da się otworzyć, stoi na liście i cichnie jak każda inna; przebieg pomocniczy nie.
+  @Test func rozmowaWTleNaLiscieGlownej() {
+    var bg = agent("bg", "working", ago: 0, client: "background")
+    bg.attachable = true
+    var old = agent("old", "done", ago: 300, client: "background")
+    old.attachable = true
+    let m = model([agent("a", "working", ago: 1), old, agent("run", "working", ago: 2, client: "background")], others: [])
+    #expect(ids(body(m)) == ["a"] && Set(drawer(m)) == ["old", "run"])
+    let n = model([agent("a", "working", ago: 1), bg, old])
+    #expect(ids(body(n)) == ["bg", "a"] && drawer(n) == ["old"])
+    #expect(ids(body(n, layout: NotchLayout(quietAfter: .hours12))) == ["bg", "a", "old"])
+    #expect(bg.isHelperRun == false && MenuSession.canFocus(bg))
+    bg.attachable = false
+    #expect(bg.isHelperRun && !MenuSession.canFocus(bg))
+  }
+
+  /// „Quiet after”: próg z ustawień rozstrzyga, kto schodzi z listy; „Never” trzyma wszystkich.
+  @Test func progCiszyZUstawien() {
+    let m = model([agent("a", "done", ago: 59), agent("b", "done", ago: 61), agent("c", "idle", ago: 241), agent("d", "done", ago: 721)])
+    let want: [NotchLayout.QuietAfter: [String]] = [.hour1: ["a"], .hours4: ["a", "b"], .hours12: ["a", "b", "c"], .never: ["a", "b", "c", "d"]]
+    for (after, list) in want {
+      #expect(ids(body(m, layout: NotchLayout(quietAfter: after))) == list, "\(after)")
+      #expect(ids(body(m, layout: NotchLayout(quiet: .hide, quietAfter: after))) == list, "\(after) hide")
+      #expect(ids(body(m, layout: NotchLayout(quiet: .keep, quietAfter: after))) == ["a", "b", "c", "d"], "\(after) keep")
+    }
+  }
+
+  /// Agenci pominięci przez usługę z wieku albo limitu (`mine.older`): wracają na listę, gdy przy wybranym progu nie są
+  /// cisi; pracujący zawsze; cisi z okna usługi (12 h) pod „Others”.
+  @Test func starsiUslugiZaProgiemCzlowieka() throws {
+    let json = """
+    {"now":\(Int(now)),"agents":[
+      {"id":"a","name":"A","group":"working","lastActive":\(Int(now))},
+      {"id":"x","name":"X","group":"idle","lastActive":\(Int(now - 780 * min)),"client":"background","attachable":true},
+      {"id":"y","name":"Y","group":"done","lastActive":\(Int(now - 300 * min))},
+      {"id":"w","name":"W","group":"working","lastActive":\(Int(now - 2 * min))}],
+     "mine":{"visible":["a"],"others":[],"older":["w","y","x"],"tidyable":0,"rules":{},"pins":{}},
+     "filter":{"projectId":"p","visible":[],"others":[],"older":["y"],"tidyable":0}}
+    """
+    let s = try AgentsSnapshot.decode(Data(json.utf8))
+    #expect(s.mine?.older == ["w", "y", "x"] && s.agents[1].attachable && !s.agents[2].attachable)
+    let one = s.withOlder(.default)
+    #expect(one.mine?.others == ["w", "y"] && one.mine?.tidyable == 1 && one.filter?.others == ["y"])
+    #expect(ids(body(WidgetModel(snapshot: one))) == ["a", "w"] && drawer(WidgetModel(snapshot: one)) == ["y"])
+    let gone = s.withOlder(NotchLayout(quiet: .hide))
+    #expect(gone.mine?.others == ["w"] && gone.mine?.tidyable == 0 && gone.filter?.others == [])
+    let half = s.withOlder(NotchLayout(quietAfter: .hours12))
+    #expect(half.mine?.others == ["w", "y"] && half.mine?.tidyable == 1 && half.filter?.others == ["y"] && half.filter?.tidyable == 1)
+    let all = s.withOlder(NotchLayout(quietAfter: .never))
+    #expect(all.mine?.others == ["w", "y", "x"] && all.mine?.older == [] && all.mine?.tidyable == 2)
+    #expect(ids(body(WidgetModel(snapshot: all), layout: NotchLayout(quietAfter: .never))) == ["a", "w", "y", "x"])
+    // Usługa bez pola: migawka bez zmian.
+    var plain = s
+    plain.mine?.older = []
+    plain.filter = nil
+    #expect(plain.withOlder(NotchLayout(quietAfter: .never)) == plain)
+  }
+
+  /// „Keep in the list”: nikogo nie gubi żaden próg ani limit usługi, przy każdym „Quiet after”.
+  @Test func keepOddajeWszystkichPominietych() {
+    func snap(filter: Bool) -> AgentsSnapshot {
+      var s = AgentsSnapshot(now: now, agents: [agent("a", "working", ago: 0), agent("b", "done", ago: 300),
+                                                agent("c", "done", ago: 780), agent("d", "idle", ago: 1800)])
+      for i in s.agents.indices { s.agents[i].sessionId = "sid-" + s.agents[i].id }
+      s.mine = WidgetMine(visible: ["a"], others: ["b"])
+      s.mine?.older = ["c", "d"]
+      if filter {
+        var f = WidgetFilterState(projectId: "P1", label: "Acme", visible: ["a"])
+        f.others = ["b"]
+        f.older = ["c", "d"]
+        s.filter = f
+      }
+      return s
+    }
+    for after in NotchLayout.QuietAfter.allCases {
+      let keep = NotchLayout(quiet: .keep, quietAfter: after)
+      let m = WidgetModel(snapshot: snap(filter: false).withOlder(keep))
+      #expect(ids(body(m, layout: keep)) == ["a", "b", "c", "d"], "\(after)")
+      var r3 = WidgetR3Context()
+      r3.layout = keep
+      for id in ["a", "b", "c", "d"] {
+        #expect(WidgetSessionPlaces.place(of: "sid-" + id, model: m, interaction: WidgetInteraction(), follow: nil, r3: r3) == .onList, "\(after) \(id)")
+      }
+      let f = snap(filter: true).withOlder(keep)
+      #expect(f.filter?.others == ["b", "c", "d"] && f.filter?.older == [])
+    }
+  }
+
+  /// „Fold into Others”: licznik i szuflada mają wszystkich cichych z okna usługi, nie tylko ośmiu z jej limitu.
+  @Test func foldNieGubiCichychPonadLimit() {
+    let quiet = (0..<10).map { agent("q\($0)", "done", ago: 300 + Double($0)) }
+    var s = AgentsSnapshot(now: now, agents: [agent("a", "working", ago: 0)] + quiet + [agent("x", "done", ago: 780)])
+    s.mine = WidgetMine(visible: ["a"], others: quiet.prefix(8).map(\.id))
+    s.mine?.older = ["q8", "q9", "x"]
+    let m = WidgetModel(snapshot: s.withOlder(.default))
+    #expect(ids(body(m)) == ["a"] && body(m).more?.count == 10)
+    #expect(Set(drawer(m)) == Set(quiet.map(\.id)))
+  }
+
+  /// Czekający ponad limit wraca zawsze (z bursztynową kropką); stare pytanie zostaje wyszarzone i słucha progu.
+  @Test func czekajacyPonadLimitWracaZawsze() throws {
+    let json = """
+    {"now":\(Int(now)),"agents":[
+      {"id":"a","name":"A","group":"working","lastActive":\(Int(now))},
+      {"id":"q","name":"Q","group":"needs","lastActive":\(Int(now - 90 * min))},
+      {"id":"s","name":"S","group":"needs","lastActive":\(Int(now - 1800 * min))}],
+     "mine":{"visible":["a"],"others":[],"older":["q","s"],"stale":["s"],"tidyable":0,"rules":{"recentWindowMs":3600000},"pins":{}}}
+    """
+    let s = try AgentsSnapshot.decode(Data(json.utf8))
+    #expect(s.mine?.stale == ["s"] && s.mine?.recentWindowMs == 3_600_000)
+    let one = s.withOlder(.default)
+    #expect(one.mine?.others == ["q"] && one.mine?.othersWaiting == ["q"] && one.mine?.tidyable == 0)
+    #expect(MenuAgents.from(one).waitingOthers == 1)
+    let all = s.withOlder(NotchLayout(quiet: .keep))
+    #expect(all.mine?.others == ["q", "s"] && all.mine?.othersWaiting == ["q"])
   }
 
   @Test func ukrytyGestemWOthers() {

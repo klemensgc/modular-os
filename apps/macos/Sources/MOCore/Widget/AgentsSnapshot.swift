@@ -198,6 +198,10 @@ public struct WidgetAgent: Equatable, Sendable {
   public var sessionId: String?
   /// Klient sesji: `obsidian | claude-app | codex-app | terminal | background | other`.
   public var client: String?
+  /// K0-135: rozmowa w tle, którą da się otworzyć w terminalu; stary demon bez pola = false.
+  public var attachable = false
+  /// Przebieg pomocniczy w tle (`claude -p`, sędzia, pod-agent): zawsze pod „Others”, klik nie ma czego otworzyć.
+  public var isHelperRun: Bool { client == "background" && !attachable }
   /// Projekt wiersza (`project: {id, label}`; repo, folder albo grupa własna).
   public var project: WidgetProjectRef?
   /// Ostatni człon katalogu roboczego sesji (`cwd`); nil = brak pola. Etykieta wiersza, gdy demon nie podaje projektu.
@@ -540,6 +544,7 @@ public struct AgentsSnapshot: Equatable, Sendable {
     w.groupId = (try? a.optString("groupId")) ?? nil
     w.sessionId = ((try? a.optString("sessionId")) ?? nil).flatMap { $0.isEmpty ? nil : $0 }
     w.client = (try? a.optString("client")) ?? nil
+    w.attachable = ((try? a.optBool("attachable")) ?? nil) ?? false
     w.project = decodeProjectRef(a)
     w.folder = ((try? a.optString("cwd")) ?? nil).flatMap(WidgetAgent.folder(of:))
     w.provider = (try? a.optString("provider")) ?? nil

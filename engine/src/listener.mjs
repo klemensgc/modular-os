@@ -16,6 +16,7 @@ import { receiveFile, accept, push, refusal } from './files.mjs';
 import { copyOf, forget } from './outbox.mjs';
 import { hello } from './people.mjs';
 import { publish, unheard, wasAway } from './app.mjs';
+import { build, haltBuild, lookForClient } from './build.mjs';
 import { holdOf, lateNote } from './why.mjs';
 import { updateState, autoUpdate } from './update.mjs';
 import { myKey, hint, afresh, meet, leave, mailboxes, takeBack, look } from './mailbox.mjs';
@@ -49,15 +50,14 @@ function reply(res, code, json) {
   res.end(body);
 }
 
-function readBody(req, limit) {
-  return new Promise(resolve => {
-    if (Number(req.headers['content-length']) > limit) return resolve(null);
-    const chunks = [];
-    let n = 0;
-    req.on('data', c => { n += c.length; if (n > limit) { resolve(null); req.destroy(); } else chunks.push(c); });
-    req.on('end', () => resolve(Buffer.concat(chunks)));
-    req.on('error', () => resolve(null));
-  });
+async function readBody(req, limit) {
+  if (Number(req.headers['content-length']) > limit) return null;
+  const chunks = [];
+  let n = 0;
+  try {
+    for await (const c of req) { if ((n += c.length) > limit) return null; chunks.push(c); }
+    return Buffer.concat(chunks);
+  } catch { return null; }
 }
 
 // An answer, attachment or status counts only for our own question, sent to that same node.
@@ -376,9 +376,7 @@ function daily() {
   if (d >= 0 && d < DAY) return; // a clock set back runs it, it never stops it
   writeJson(P.listenerState, { ...readJson(P.listenerState, {}), lastDaily: now().toISOString() });
   if (readJson(P.collectState, null)?.initialised) {
-    const w = io.write;
-    io.write = () => {};
-    try { collect([]); log('collected'); } catch { log('collect-failed'); } finally { io.write = w; }
+    try { collect(); log('collected'); } catch { log('collect-failed'); }
   }
   for (const m of unanswered()) if (m.state !== 'opened' || !holder(m)) runHelper('notify', m.id); // opened: its conversation is gone
   autoUpdate();
@@ -393,8 +391,8 @@ async function step() {
   const me = st.self;
   await bind(me?.ip);
   // How notifications look is the person's choice in System Settings; the helper writes it down for the app.
-  if (performance.now() - styleAsked > 3600e3) { styleAsked = performance.now(); runHelper('check'); if (updateState()?.state === 'ready') autoUpdate(); }
-  for (const [name, fn] of [['gestures', gestures], ['daily', daily], ['unclaimed', unclaimed], ['unheard', unheard]]) { try { fn(); } catch { log('error', name); } }
+  if (performance.now() - styleAsked > 3600e3) { styleAsked = performance.now(); runHelper('check'); lookForClient().catch(() => log('error', 'client')); if (updateState()?.state === 'ready') autoUpdate(); }
+  for (const [name, fn] of [['gestures', gestures], ['daily', daily], ['build', () => build(log)], ['unclaimed', unclaimed], ['unheard', unheard]]) { try { fn(); } catch { log('error', name); } }
   off = me ? 0 : off + 1; // twice in a row: this Mac is off the network, not one slow call
   if (off > 1) for (const i of listItems()) if (i.state === 'approved' && !['self', 'box'].includes(i.hold)) { writeItem({ ...i, hold: 'self' }); log('not-reached', i.id, 'self'); }
   if (me?.online && !up) { tries.clear(); afresh(); } up = !!me?.online; // on the network again: try now, so that hold is not "self" for another minute
@@ -426,6 +424,7 @@ export async function start() {
 export async function stop() {
   clearInterval(timer); clearInterval(shown);
   timer = shown = null;
+  await haltBuild();
   await running;
   const s = server;
   server = null; boundIp = null;
@@ -434,6 +433,7 @@ export async function stop() {
 
 const main = process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href;
 if (main) {
+  io.write = () => {}; // collect and start speak to a conversation
   for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => stop().then(() => process.exit(0)));
   start();
 }

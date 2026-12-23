@@ -2,23 +2,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { P, GENERATED, TOOL } from './paths.mjs';
-import { atomicWrite, readJson, writeJson, sha256, now, out, isUnder, trimSlash, tildify, canonMemo, testEnv } from './util.mjs';
+import { atomicWrite, readJson, readText, writeJson, sha256, now, out, isUnder, trimSlash, tildify, canonMemo, testEnv, building } from './util.mjs';
 
 const SYSTEM_PREFIXES = ['<bash-', '<local-command-', '<command-', '<task-notification', '<system-reminder',
   '<user-memory-input', '<tool_use_error', '<persisted-output', '[Request interrupted', 'Caveat: The messages below'];
 export const REASONS = ['non-interactive', 'subagent', 'own-home', 'own-marker'];
 const INTERACTIVE = new Set(['cli', 'vscode', 'appServer', 'app_server', 'app-server']);
 
-function jsonl(file) {
-  let raw;
-  try { raw = fs.readFileSync(file, 'utf8'); } catch { return []; }
-  const rows = [];
-  for (const line of raw.split('\n')) {
-    if (!line.trim()) continue;
-    try { const v = JSON.parse(line); if (v && typeof v === 'object') rows.push(v); } catch { /* skipped silently */ }
-  }
-  return rows;
-}
+// Every line that holds an object; a damaged one is skipped.
+const jsonl = file => readText(file).split('\n').flatMap(line => {
+  try { return [JSON.parse(line)].filter(v => v && typeof v === 'object'); } catch { return []; }
+});
 
 function toMs(t) {
   if (typeof t === 'number') return Math.round(t < 1e12 ? t * 1000 : t);
@@ -146,22 +140,15 @@ export const readStore = () => jsonl(P.promptsFile)
   .filter(r => typeof r.id === 'string' && typeof r.ts === 'string' && typeof r.text === 'string').map(record);
 export const writeStore = recs => atomicWrite(P.promptsFile, storeText(recs));
 
-const countLines = c => [
-  `collected: ${c.collected}`, `excluded: ${c.excluded}`, `unknown folder: ${c.unknownFolder}`,
-  `rejected: ${REASONS.map(r => `${r} ${c.rejected[r]}`).join(', ')}`];
-
-function flags(args, allowed) {
-  const bad = args.find(a => !allowed.includes(a));
-  if (bad) throw new Error(`unknown argument: ${bad}`);
-  return Object.fromEntries(allowed.map(a => [a, args.includes(a)]));
-}
+const BUILDING = 'the knowledge base is being built in the background right now';
 
 export function collect(args = []) {
-  const f = flags(args, ['--init', '--include-unknown']);
+  const allowed = ['--init', '--include-unknown'], bad = args.find(a => !allowed.includes(a)), [init, unknown] = allowed.map(a => args.includes(a));
+  if (bad) throw new Error(`unknown argument: ${bad}`);
   const prev = readJson(P.collectState, null);
   // An exclusion removed in the window opens its folder again for reading here.
   if (fs.existsSync(P.homeSettings)) writeDenyRules();
-  if (!f['--init'] && !prev?.initialised) { out('not initialised'); return 0; }
+  if (!init && !prev?.initialised) return out(building() ? BUILDING : 'not initialised');
   const ctx = context(), stored = readStore(), known = new Set(stored.map(r => r.id));
   const { kept, counts, dropped } = evaluate(readSources(), ctx);
   for (const r of stored) if (!kept.has(r.id) && !dropped.has(r.id) && !classify(r, ctx)) kept.set(r.id, r);
@@ -169,32 +156,22 @@ export function collect(args = []) {
   writeStore(recs);
   counts.collected = recs.length;
   counts.unknownFolder = recs.filter(r => r.folder === null).length;
-  const includeUnknown = f['--include-unknown'] || !!prev?.includeUnknown;
+  const includeUnknown = unknown || !!prev?.includeUnknown;
   writeJson(P.collectState, { initialised: true, includeUnknown, lastRun: now().toISOString(), counts });
   // Counts only, no text: lets the agent propose an analysis without reading new prompts.
   const done = new Set(readJson(P.analysedState, { ids: [] }).ids), seen = new Set();
   for (const r of recs) if (done.has(r.id)) seen.add(r.folder);
   const todo = recs.filter(r => !done.has(r.id) && (r.folder !== null || includeUnknown));
   const old = todo.filter(r => seen.has(r.folder)).length;
-  out(`new: ${recs.filter(r => !known.has(r.id)).length}, total: ${recs.length}`, ...countLines(counts), `unknown-folder prompts analysed: ${includeUnknown ? 'yes' : 'no'}`,
-    `not analysed yet: ${old} in projects already analysed, ${todo.length - old} in other projects`);
-  return 0;
+  out(`new: ${recs.filter(r => !known.has(r.id)).length}, total: ${recs.length}`, `collected: ${counts.collected}`, `excluded: ${counts.excluded}`, `unknown folder: ${counts.unknownFolder}`,
+    `rejected: ${REASONS.map(r => `${r} ${counts.rejected[r]}`).join(', ')}`, `unknown-folder prompts analysed: ${includeUnknown ? 'yes' : 'no'}`,
+    `not analysed yet: ${old} in projects already analysed, ${todo.length - old} in other projects`, ...(building() ? [BUILDING] : done.size || !todo.length ? [] : ['the knowledge base is not built yet']));
 }
 
 // What collecting would take. Reads sources only; writes nothing; never gives prompt text.
 export function measure() {
-  const { kept, counts } = evaluate(readSources(), context());
-  const recs = [...kept.values()].sort(byTsId);
-  const per = new Map();
+  const { kept, counts } = evaluate(readSources(), context()), recs = [...kept.values()], per = new Map();
   for (const r of recs) if (r.folder) per.set(r.folder, (per.get(r.folder) || 0) + 1);
-  const projects = [...per].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([folder, count]) => ({ folder: tildify(folder), count }));
-  return { collected: recs.length, conversations: new Set(recs.map(r => `${r.client} ${r.session}`)).size, first: recs[0]?.ts.slice(0, 10) ?? null, last: recs.at(-1)?.ts.slice(0, 10) ?? null,
-    projects, excluded: counts.excluded, unknownFolder: recs.filter(r => r.folder === null).length, rejected: counts.rejected };
-}
-export function scope(args = []) {
-  const f = flags(args, ['--json']), res = measure();
-  if (f['--json']) { out(JSON.stringify(res, null, 2)); return 0; }
-  out(`would collect: ${res.collected} prompts from ${res.conversations} conversations`, `period: ${res.first ?? '-'} .. ${res.last ?? '-'}`, 'projects:',
-    ...res.projects.map(p => `  ${p.count}  ${p.folder}`), ...countLines(res).slice(1));
-  return 0;
+  return { conversations: new Set(recs.map(r => `${r.client} ${r.session}`)).size, excluded: counts.excluded, unknownFolder: recs.filter(r => r.folder === null).length,
+    projects: [...per].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([folder]) => tildify(folder)) };
 }

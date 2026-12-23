@@ -61,6 +61,62 @@ struct CustomizeWWcieciuAppTests {
     (c.viewState.body?.lines?.lines ?? []).filter { $0.kind == .agent }.map(\.id)
   }
 
+  /// „Quiet after” (K0-135) na prawdziwych wierszach: agent pominięty przez usługę wraca od razu po zmianie progu, bez
+  /// czekania na następną migawkę, i znika przy krótszym.
+  @Test func dluzszyProgCiszyPrzywracaStarszychOdRazu() throws {
+    let (c, _) = try controller()
+    var s = snapshot(waiting: false)
+    s.agents.append(agent("old", "done", ago: 13 * 3_600_000))
+    s.mine?.older = ["old"]
+    c.received(s)
+    c.toggleKeepOpen()
+    let m = CustomizeNotchModel(store: c.layoutStore)
+    #expect(ids(c) == ["real-1"])
+    m.choose(.never)
+    #expect(ids(c) == ["real-1", "old"] && c.layoutStore.value.quietAfter == .never)
+    m.choose(.hours12)
+    #expect(ids(c) == ["real-1"] && c.viewState.body?.lines?.more == nil)
+    m.choose(.hour1)
+    // „Keep in the list” też od razu oddaje każdego.
+    m.choose(.quiet, "keep")
+    #expect(ids(c) == ["real-1", "old"])
+    m.choose(.quiet, "fold")
+    #expect(ids(c) == ["real-1"])
+  }
+
+  /// Bez usługi zmiana ustawień nie przywraca dawnej listy ani dawnego menu.
+  @Test func zmianaUstawienBezUslugiNieWskrzeszaListy() throws {
+    let (c, _) = try controller()
+    var menu: [Int?] = []
+    c.onSnapshotForMenu = { menu.append($0?.agents.count) }
+    c.linkChanged(.down(failures: 3))
+    let m = CustomizeNotchModel(store: c.layoutStore)
+    m.choose(.hours4)
+    #expect(c.model.rows.isEmpty && !menu.contains { $0 != nil })
+    m.choose(.hour1)
+  }
+
+  /// „Clear finished” mówi usłudze, które wiersze lista pokazuje (starszych poza listą nie chowa).
+  @Test func wyczyscSkonczoneWysylaPokazaneWiersze() throws {
+    let (c, _) = try controller()
+    var bodies: [String] = []
+    c.commands = WidgetCommandClient { path, body, done in
+      if path == WidgetCommands.tidyPath { bodies.append(String(decoding: body, as: UTF8.self)) }
+      done(200, Data(#"{"ok":true,"ids":[]}"#.utf8))
+    }
+    var s = snapshot(waiting: false)
+    s.agents.append(agent("old", "done", ago: 13 * 3_600_000))
+    s.mine?.older = ["old"]
+    s.mine?.tidy = true
+    c.received(s)
+    c.tidyFinished()
+    let m = CustomizeNotchModel(store: c.layoutStore)
+    m.choose(.never)
+    c.tidyFinished()
+    #expect(bodies.count == 2 && !bodies[0].contains("old") && bodies[0].contains("real-1") && bodies[1].contains("old"))
+    m.choose(.hour1)
+  }
+
   @Test func wejscieIWyjsciePodmieniajaDane() throws {
     let (c, _) = try controller()
     #expect(c.viewState.presentation == .resting && c.viewState.body == nil, "przed trybem: zwinięte, prawdziwe")
@@ -196,6 +252,35 @@ struct CustomizeWWcieciuAppTests {
     c.exitCustomize()
     #expect(c.machine.lineActive && c.autoLines.current != nil && c.autoLines.pending.isEmpty, "po „Done” linia wraca")
     #expect(c.interaction.mode == .auto)
+  }
+
+  /// Klik, który nic nie otworzył, zawsze mówi dlaczego: w spoczynku, na liście, przy rozłożonym pytaniu i przy stojącej
+  /// linii samoczynnej; każdy kolejny klik też.
+  @Test func odmowaZawszeZPowodem() throws {
+    let why = try #require(AgentFocus.notice(.declined(reason: "background")))
+    func widac(_ c: WidgetController) -> Bool {
+      guard c.machine.presentation == .expanded, let b = c.viewState.body?.lines else { return false }
+      let auto = b.auto.map { [$0.sentence, $0.face?.status] } ?? []
+      return b.looseNote == why || auto.contains(why) || b.lines.contains { $0.face?.status == why }
+    }
+    let stany: [(String, Bool, (WidgetController) -> Void)] = [
+      ("spoczynek", false, { _ in }), ("lista", false, { $0.toggleKeepOpen() }),
+      ("rozłożone pytanie", true, { $0.setMode(.open("real-2")) }),
+      ("pytanie przy trzymanej liście", true, { $0.toggleKeepOpen(); $0.setMode(.open("real-2")) }),
+      ("inna linia", false, { $0.showNoteText("Answer sent") }),
+    ]
+    for (nazwa, pytanie, stan) in stany {
+      let (c, _) = try controller()
+      c.focusClient = AgentFocusClient { _, _, done in
+        done(200, Data(#"{"result":"elsewhere","reason":"background"}"#.utf8))
+      }
+      c.received(snapshot(waiting: pytanie))
+      stan(c)
+      for i in 1...3 {
+        c.enterTerminalPublic("real-1")
+        #expect(widac(c), "\(nazwa), klik \(i): \(c.interaction.mode) \(String(describing: c.viewState.body?.lines?.auto))")
+      }
+    }
   }
 
   /// Bez ekranu dla wcięcia (zero ekranów, zamknięta klapa i tylko ekran węższy niż 1024 pt) pozycja „Customize

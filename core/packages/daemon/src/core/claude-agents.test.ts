@@ -49,6 +49,21 @@ test("feed contains short event labels, not prompt, reply or tool output copies"
   assert.ok(!JSON.stringify(info.feed).includes("private"));
 });
 
+test("lastMoveAt: the last prompt, reply, tool or error; bookkeeping, meta and future records do not move it", () => {
+  const user = (content: unknown, ago: number, extra = {}) => ({ type: "user", timestamp: timestamp(ago), message: { content }, ...extra });
+  const text = (t: string, ago: number, extra = {}) => assistant([{ type: "text", text: t }], ago, extra);
+  const base = [user("do it", 9000), text("done", 8000)];
+  assert.equal(parse(base).lastMoveAt, NOW - 8000);
+  assert.equal(parse([...base, assistant([tool("t1")], 7000)]).lastMoveAt, NOW - 7000);
+  assert.equal(parse([...base, assistant([tool("t1")], 7000), result("t1", 6000)]).lastMoveAt, NOW - 6000);
+  assert.equal(parse([...base, text("API Error: 500", 5000, { isApiErrorMessage: true })]).lastMoveAt, NOW - 5000);
+  // Written without a turn: titles, modes, summaries, the prompt and the empty reply of a reopened session, a wrong clock.
+  assert.equal(parse([...base, { type: "ai-title", timestamp: timestamp(10), title: "x" }, { type: "permission-mode", mode: "x" },
+    { type: "system", subtype: "away_summary", timestamp: timestamp(10), content: "x" }, user("Continue from where you left off.", 10, { isMeta: true }),
+    text("No response requested.", 10), user("later", -5000)]).lastMoveAt, NOW - 8000);
+  assert.equal(parse([{ type: "ai-title", title: "x" }]).lastMoveAt, null);
+});
+
 test("history is bounded and reports when the available tail is incomplete", () => {
   assert.equal(parse([assistant([tool("recent")])], true).activityTruncated, true);
   assert.equal(parse([assistant([tool("older")], 31 * 60_000), assistant([tool("recent")])], true).activityTruncated, false);

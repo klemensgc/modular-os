@@ -42,6 +42,23 @@ struct NotchLayoutTests {
     #expect(NotchLayoutStore(storage: fx.d).value == .default)
   }
 
+  /// „Quiet after” (K0-135): stary zapis bez pola i nieznana wartość = domyślna; zapis zostaje w wersji 1 z dawnymi
+  /// polami, więc starsza aplikacja czyta resztę bez zmian.
+  @Test func czasDoCiszyZgodnyWsteczIWPrzod() {
+    let old = NotchLayout.decode("{\"v\":1,\"quiet\":\"hide\",\"order\":\"needs\"}")
+    #expect(old.quietAfter == .standard && old.quiet == .hide && old.order == .needs)
+    for bad in ["\"2d\"", "7", "null", "{}"] {
+      let l = NotchLayout.decode("{\"v\":1,\"quiet\":\"keep\",\"quietAfter\":\(bad)}")
+      #expect(l.quietAfter == .standard && l.quiet == .keep, "\(bad)")
+    }
+    for a in NotchLayout.QuietAfter.allCases {
+      let l = NotchLayout(quiet: .hide, quietAfter: a)
+      #expect(NotchLayout.decode(l.json) == l && l.json.contains("\"v\":1") && l.json.contains("\"quiet\":\"hide\""))
+    }
+    #expect(NotchLayout.QuietAfter.allCases.map(\.ms) == [3_600_000, 14_400_000, 43_200_000, nil])
+    #expect(WidgetQuiet.after == NotchLayout.QuietAfter.standard.ms)
+  }
+
   @Test func projektIZadanieNigdyObaWylaczone() {
     var r = NotchLayout.Row.default
     r = r.toggling(.project)

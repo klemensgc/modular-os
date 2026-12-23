@@ -255,11 +255,13 @@ final class RightSurfacePanel: NSPanel {
 
   override func becomeKey() {
     super.becomeKey()
+    log("widget.keyboard take right")
     onKeyStatus?(true)
   }
 
   override func resignKey() {
     super.resignKey()
+    log("widget.keyboard give right")
     onKeyStatus?(false)
   }
 

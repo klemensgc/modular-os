@@ -1,5 +1,5 @@
-// Trzy polecenia silnika, które wolno wołać aplikacji (WP-3.0 §2): `app resend`, `app open`, `app say`. Bez powłoki,
-// argumenty osobno, tekst przez stdin. Odpowiedź to jedna linia JSON. Nie ma tu polecenia, które odpowiada osobie,
+// Polecenia silnika, które wolno wołać aplikacji (WP-3.0 §2, WP-ONBOARDING-WCIECIE §4–§5): `app resend`, `app open`,
+// `app say`, `app build`, `app where`. Bez powłoki, argumenty osobno, tekst przez stdin. Odpowiedź to jedna linia JSON. Nie ma tu polecenia, które odpowiada osobie,
 // przyjmuje plik albo zmienia zaufanie, i nie wolno go dodać: te zgody padają tylko w rozmowie.
 import Foundation
 
@@ -43,6 +43,15 @@ public struct EngineCommands: Sendable {
       done(Self.said($0))
     }
   }
+
+  /// Baza wiedzy w tle: zgoda człowieka na czytanie dawnych promptów pada kliknięciem, które to woła. `stop` kończy po
+  /// bieżącej części.
+  public func build(stop: Bool = false, done: @escaping (Reply) -> Void) {
+    call(["app", "build"] + (stop ? ["--stop"] : []), done: done)
+  }
+
+  /// Gdzie od teraz otwiera się nowa rozmowa superagenta.
+  public func choose(_ place: TourPlace, done: @escaping (Reply) -> Void) { call(["app", "where", place.rawValue], done: done) }
 
   private func call(_ args: [String], done: @escaping (Reply) -> Void) { raw(args) { done(Self.reply($0)) } }
 

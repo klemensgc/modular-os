@@ -305,6 +305,16 @@ export class ProcTable {
     return this.agents;
   }
 
+  /** Żywe `claude attach <cel>`: terminale podłączone teraz do rozmowy w tle. `targets` = krótkie id, id sesji albo nazwa
+   *  (CLI przyjmuje każde z nich); ps nie cytuje argumentów, więc porównuje się cała reszta polecenia. */
+  attachedTo(targets: readonly string[]): AgentProcess[] {
+    const want = new Set(targets.map((t) => t.trim()).filter(Boolean).map((t) => `attach ${t}`));
+    return this.agents.filter((a) => {
+      const p = a.agent === "claude" ? this.procs.get(a.pid) : undefined;
+      return !!p && want.has(p.args.slice(p.args.indexOf(p.exe) + p.exe.length).trim());
+    });
+  }
+
   ttyOf(sessionId: string): string | null {
     return this.bySession.get(sessionId.toLowerCase())?.tty ?? null;
   }

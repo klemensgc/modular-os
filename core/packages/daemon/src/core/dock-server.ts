@@ -167,6 +167,9 @@ export interface DockAgent {
   groupId?: string;
   /** WP-FOLLOW-CUSTOMIZE: klient, w którym żyje sesja (grupowanie i skok; `where` to tekst dla człowieka). */
   client?: DockClient;
+  /** K0-135: rozmowa w tle, którą człowiek może otworzyć (`claude attach`). Przy `client: "background"` odróżnia ją od
+   *  przebiegu pomocniczego bez okna: stoi na liście jak każda inna, a klik ją otwiera. Brak = nie da się albo stary demon. */
+  attachable?: true;
   /** WP-GLAUKA-ROZMOWA §5.7: sesja w trybie `bypassPermissions` (z hooka). Z rozmowy tylko Open/Follow. Brak = nie albo nieznany. */
   bypass?: true;
 }
@@ -1336,6 +1339,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
       sendJson(res, 403, { ok: false, error: check.error });
       return false;
     };
+    // Peer guard skoku leniwie: lsof tylko wtedy, gdy fokus ma otworzyć nowy terminal albo okno.
+    const mayOpen = async (): Promise<boolean> => {
+      const check = await ctx.guard.check("/api/focus", req, o);
+      peer = check.peer;
+      return check.allow && !req.socket.destroyed;
+    };
     if (["/api/commander/plan", "/api/commander/send", "/api/commander/transcribe"].includes(url.pathname)) {
       // Rozmowę z personą prowadzi dziś superagent silnika, nie usługa: odmowa bez modelu i bez straży.
       const retired = url.pathname === "/api/commander/plan" ? retiredPlanField(o) : null;
@@ -1449,12 +1458,6 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
     }
     if (url.pathname === "/api/focus") {
       if (!id) return sendJson(res, 400, { ok: false, error: "bad id" });
-      // Peer guard leniwie: lsof tylko wtedy, gdy fokus ma otworzyć nowe okno Terminala.
-      const mayOpen = async (): Promise<boolean> => {
-        const check = await ctx.guard.check("/api/focus", req, o);
-        peer = check.peer;
-        return check.allow && !req.socket.destroyed;
-      };
       let app: string | null = null;
       let reason: string | null = null;
       const result = await hooks.focusAgent(id, { mayOpen, open: o?.open !== false, resume: o?.resume === true,
@@ -1573,7 +1576,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
       return r3C1Route(url.pathname, o, hooks, (status, body) => sendJson(res, status, body), (route) => guard(route, null), () => peer);
     }
     if (FOLLOW_ROUTE_SET.has(url.pathname)) {
-      return followRoute(url.pathname, o, hooks, (status, body) => sendJson(res, status, body), (route) => guard(route, null), () => peer);
+      return followRoute(url.pathname, o, hooks, (status, body) => sendJson(res, status, body), (route) => guard(route, null), () => peer, mayOpen);
     }
     if (TIDY_ROUTE_SET.has(url.pathname)) {
       return tidyRoute(url.pathname, o, hooks, (status, body) => sendJson(res, status, body), (route) => guard(route, null), () => peer);

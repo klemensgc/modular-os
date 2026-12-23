@@ -29,6 +29,7 @@ You need a Mac with Apple Silicon and macOS 14 or later, and Claude Code or Code
   asking each time. An answer, or a file someone asked for, still waits for your yes.
 - **A folder** `~/modularos-superagent` for your knowledge base. Before your yes your agent sees only how many
   past conversations you have, the folders they were in and who is on your network; it reads the conversations after it.
+  With the app, that yes is your click on **Build my knowledge base**.
 - **Small things:** a helper that shows notifications, a data folder in `~/Library/Application Support`, and a line in
   `~/.zprofile` when Terminal would not find `modularos` without it. The app adds the command `modularos-app`, the skill
   `modularos` for Claude Code and a data folder `~/.modular-context`.
@@ -62,8 +63,11 @@ to Applications.
 
 <p align="center"><img src="assets/readme/people.png" width="499" alt="Under the notch: Ann Lee asks which contract version is current, Tom is back with a Send again button, and two agents are listed below."></p>
 
+- **A short tour** opens at the notch once: five pictures, and on the last one **Build my knowledge base**. To see it again:
+  the menu bar icon, “See how it works”.
 - **One dot per agent**, next to the camera. Point at them to see who works, who is done and who needs you.
-- **People who wait** stand above your agents. A click opens the question in your superagent.
+- **People who wait** stand above your agents. A click opens the question in your superagent; the first one asks
+  where, Terminal or the Claude app.
 - **Allow** or **Deny** a permission request without looking for the right terminal.
 - **+** starts an agent in the project you pick. Superagent is in the same menu.
 

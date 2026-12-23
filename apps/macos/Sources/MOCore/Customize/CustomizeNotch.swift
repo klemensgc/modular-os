@@ -31,6 +31,8 @@ public enum CustomizeNotchCopy {
   public static let settingsHelp = "Which agents show, what comes first, quiet sessions, +, what a row shows and how agents are named."
   /// Wskazówka pod pytaniem 6: własna nazwa sesji (ołówek po najechaniu wiersza w prawdziwym wcięciu).
   public static let renameTip = "Hover a row and click ✎ to rename it."
+  /// Drugi rząd pytania 3 (K0-135): po jakim czasie skończony agent uchodzi za cichego.
+  public static let quietAfter = "Quiet after"
   /// Sekcja panelu (dawne podmenu w menu sygnetu).
   public static let visibleTitle = NotchVisibilityCopy.menuTitle
 }
@@ -87,7 +89,7 @@ public enum CustomizeQuestion: Int, CaseIterable, Equatable, Sendable, Identifia
       return [CustomizeOption("newest", "Newest", "The session that moved last sits on top."),
               CustomizeOption("needs", "Needs you", "Sessions waiting for your answer go first, then newest.")]
     case .quiet:
-      return [CustomizeOption("fold", "Fold into Others", "Finished over an hour ago: one line at the bottom."),
+      return [CustomizeOption("fold", "Fold into Others", "Quiet sessions share one line at the bottom."),
               CustomizeOption("keep", "Keep in the list", "Everything stays in view, oldest at the bottom."),
               CustomizeOption("hide", "Hide", "Quiet sessions leave the notch. Nothing gets closed.")]
     case .plus:
@@ -303,6 +305,25 @@ public enum CustomizeNotch {
     (.logo, "Logo"), (.status, "Status"), (.age, "Age"), (.question, "Question line"),
   ]
 
+  /// Odpowiedzi drugiego rzędu pytania 3.
+  public static let quietAfter: [(after: NotchLayout.QuietAfter, label: String)] = [
+    (.hour1, "1 hour"), (.hours4, "4 hours"), (.hours12, "12 hours"), (.never, "Never"),
+  ]
+  public static let neverQuiet = "Finished agents stay in the list."
+
+  /// Zdanie pod pytaniem 3: przy „Fold into Others” podaje wybrany czas, przy „Never” nikt nie jest cichy.
+  static func quietHint(_ l: NotchLayout) -> String {
+    let time: String
+    switch l.quietAfter {
+    case .never: return neverQuiet
+    case .hour1: time = "an hour"
+    case .hours4: time = "4 hours"
+    case .hours12: time = "12 hours"
+    }
+    if l.quiet == .fold { return "Finished over \(time) ago: one line at the bottom." }
+    return CustomizeQuestion.quiet.options.first { $0.value == l.quiet.rawValue }?.detail ?? ""
+  }
+
   public static let statusOn = "With status on, long rows get cut at the end."
   public static let rowDefault = "Status is off: the dot already says it, so nothing gets cut."
   public static let rowChanged = "Click a part to show or hide it."
@@ -322,9 +343,10 @@ public enum CustomizeNotch {
   /// Zdanie pod pytaniem. `trial` = odpowiedź albo część pokazywana na próbę (pytanie 2, 5 i 6).
   public static func hint(_ q: CustomizeQuestion, _ l: NotchLayout, trial: String? = nil) -> String {
     switch q {
-    case .agents, .quiet:
+    case .agents:
       let v = q.selected(l)
       return q.options.first { $0.value == v }?.detail ?? ""
+    case .quiet: return quietHint(l)
     case .order:
       let v = trial ?? l.order.rawValue
       return q.options.first { $0.value == v }?.detail ?? ""

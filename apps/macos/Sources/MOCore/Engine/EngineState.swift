@@ -53,6 +53,24 @@ public struct EngineState: Equatable, Sendable {
     public var open = false
     public var client: String?
     public var session: String?
+    /// Gdzie otwiera się nowa rozmowa (K0-132); nil = człowiek jeszcze nie wybrał albo starszy silnik.
+    public var place: TourPlace?
+    /// Miejsca, które ten Mac ma; puste = starszy silnik, wtedy nie ma o co pytać.
+    public var places: [TourPlace] = []
+    public var hasBothPlaces: Bool { Set(places) == Set(TourPlace.allCases) }
+    public var asksWhere: Bool { hasBothPlaces && place == nil }
+    /// Claude Code jest tu tylko w aplikacji Claude: Terminal nie zna polecenia, więc baza nie zbuduje się w tle.
+    public var onlyClaudeApp: Bool { places == [.claude] }
+  }
+
+  /// Baza wiedzy budowana w tle (K0-134).
+  public struct Build: Equatable, Sendable {
+    public enum Stage: String, Sendable { case idle, building, ready, needs }
+    public var state: Stage
+    public var done = 0
+    public var total = 0
+    /// Tylko przy `needs`; powód, którego aplikacja nie zna, to `failed`.
+    public var need: TourNeed?
   }
 
   public struct Said: Equatable, Sendable {
@@ -68,7 +86,7 @@ public struct EngineState: Equatable, Sendable {
 
   public var engine: String
   public var at: Date
-  /// `ok` · `no-tailscale` · `signed-out`.
+  /// `ok` · `no-tailscale` · `signed-out`; puste = silnik tego nie mówi.
   public var network: String
   /// `alert` · `banner` · `none`; nil = brak helpera albo zgody.
   public var alertStyle: String?
@@ -81,6 +99,8 @@ public struct EngineState: Equatable, Sendable {
   public var said: Said?
   public var people = 0
   public var nodes = 0
+  /// nil = starszy silnik albo stan, którego aplikacja nie zna.
+  public var build: Build?
   public var update: Update?
 
   /// Nazwa zaufanej osoby z rzeczy, które silnik właśnie o niej mówi, a bez nich z identyfikatora: „ann-lee” → „Ann Lee”.
@@ -104,10 +124,12 @@ public struct EngineState: Equatable, Sendable {
     guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let v = o["v"] as? Int else { return nil }
     if v > version { return .newer }
     guard v == version, let engine = line(o["engine"], 32), let at = date(o["at"]) else { return nil }
-    var s = EngineState(engine: engine, at: at, network: line(o["network"], 32) ?? "ok")
+    var s = EngineState(engine: engine, at: at, network: line(o["network"], 32) ?? "")
     s.alertStyle = line(o["alertStyle"], 16)
     if let a = o["superagent"] as? [String: Any] {
-      s.superagent = Superagent(open: a["open"] as? Bool ?? false, client: line(a["client"], 16), session: line(a["session"], 80))
+      s.superagent = Superagent(open: a["open"] as? Bool ?? false, client: line(a["client"], 16), session: line(a["session"], 80),
+                                place: (a["where"] as? String).flatMap(TourPlace.init),
+                                places: (a["apps"] as? [Any] ?? []).compactMap { ($0 as? String).flatMap(TourPlace.init) })
     }
     s.waiting = items(o["waiting"], who: "from", stages: [.waiting, .later, .opened])
     s.sent = items(o["sent"], who: "to", stages: [.approved, .delivered, .opened, .answered, .closed, .undelivered, .withdrawn])
@@ -121,7 +143,12 @@ public struct EngineState: Equatable, Sendable {
       s.said = Said(id: id, text: text, at: date(t["at"]))
     }
     s.people = o["people"] as? Int ?? 0
-    s.nodes = (o["base"] as? [String: Any])?["nodes"] as? Int ?? 0
+    let base = o["base"] as? [String: Any]
+    s.nodes = base?["nodes"] as? Int ?? 0
+    if let b = base?["build"] as? [String: Any], let stage = (b["state"] as? String).flatMap(Build.Stage.init) {
+      s.build = Build(state: stage, done: max(0, b["done"] as? Int ?? 0), total: max(0, b["total"] as? Int ?? 0),
+                      need: stage == .needs ? (b["need"] as? String).flatMap(TourNeed.init) ?? .failed : nil)
+    }
     if let u = o["update"] as? [String: Any], let version = line(u["version"], 32), let state = line(u["state"], 16) {
       s.update = Update(version: version, state: state)
     }

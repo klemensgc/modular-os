@@ -243,6 +243,7 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
       var snap: AgentsSnapshot?
       if case let .response(200, body) = r, body.count <= LocalHTTP.maxBody {
         snap = (try? AgentsSnapshot.decode(body))?.withPlugins(codex: Plugins.codexOn())
+          .withOlder(NotchLayoutStore.shared.value)
       }
       DispatchQueue.main.async { done(snap) }
     }
@@ -371,6 +372,9 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
 
   /// „Open Superagent…”: skok do działającej rozmowy superagenta albo nowa.
   @objc func openSuperagent(_ sender: Any?) { DispatchQueue.main.async { WidgetController.shared.openSuperagent(from: .menu, done: self.note) } }
+
+  /// „See how it works”: oprowadzenie od pierwszej karty, od razu.
+  @objc func openTour(_ sender: Any?) { DispatchQueue.main.async { TourController.shared.open() } }
 
   /// Zdanie po kliknięciu: przy wcięciu, a bez widżetu w tym menu (jak po nieudanym skoku do agenta).
   func note(_ line: String?) {
@@ -549,6 +553,7 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSMenuItemValidation, StatusMe
     case #selector(updateApp(_:)): return GitUpdater.shared.enabled && !GitUpdater.shared.checking
     case #selector(openWidget(_:)): return widgetShown
     case #selector(customizeNotch(_:)): return CustomizeNotchMode.available()
+    case #selector(openTour(_:)): return TourController.shared.available
     case #selector(repairDriver(_:)): return AppActions.shared.repairDriver != nil
     default: return true
     }

@@ -477,6 +477,7 @@ enum SettingsRows {
       toggle("keyHints", "show keyboard hints", s.widget.keyHints,
              help: "Show which keys do what. Shortcuts work either way.", a.setKeyHints),
     ]
+    items.append(tour(a.setup))
     if let choice = useThisApp(s.setup, a.setup) { items.insert(choice, at: 0) }
     return SettingsRowsModel(items: items)
   }

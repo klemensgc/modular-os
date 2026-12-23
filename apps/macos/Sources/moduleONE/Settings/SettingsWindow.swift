@@ -623,6 +623,12 @@ final class SettingsController: ObservableObject {
     if s != state.setup { state.setup = s }
   }
 
+  /// Zdanie po kliknięciu w wierszach superagenta (nil = udało się) i świeży stan.
+  private func engineSaid(_ sentence: String?) {
+    state.setup.engineNote = sentence
+    readSetup()
+  }
+
   private var setupActions: SetupActions {
     SetupActions(
       connect: { HooksConnectController.shared.send($0) },
@@ -637,7 +643,18 @@ final class SettingsController: ObservableObject {
       showOldNotes: { NSWorkspace.shared.activateFileViewerSelecting([SetupReader.oldNotesFolder]) },
       openNotificationSettings: { SetupReader.openNotificationSettings() },
       setOwnRows: { [weak self] in EngineLink.shared.showsOwn = $0; self?.readSetup() },
-      openObsidianGuide: { SetupReader.openObsidianGuide() })
+      openObsidianGuide: { SetupReader.openObsidianGuide() },
+      setPlace: { [weak self] p in EngineLink.shared.choose(p) { self?.engineSaid($0) } },
+      openBase: { TourController.shared.openBase() },
+      buildBase: { [weak self] in
+        EngineLink.shared.build { said in
+          // Rozmowa superagenta właśnie analizuje: ona dokończy.
+          guard said != EngineLink.inConversation else { self?.setupActions.openEngine(); return }
+          self?.engineSaid(said)
+        }
+      },
+      stopBase: { [weak self] in EngineLink.shared.stopBuild { self?.engineSaid($0) } },
+      openTour: { TourController.shared.open() })
   }
 
   // MARK: Agents › sterowanie przez agenta

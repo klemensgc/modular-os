@@ -364,7 +364,7 @@
       ],
       "page": "session",
       "label": "Place in the list",
-      "what": "Where the session that runs the command is in the list at the top of the screen. Under Others, the reason says why: list-full (more sessions than rows), list-open (the open list keeps its rows until it closes), hidden (the person hid it), quiet (no activity for a while), not-a-card (not an Obsidian card or tab the list shows), other-project (the list shows one project).",
+      "what": "Where the session that runs the command is in the list at the top of the screen. Under Others, the reason says why: list-full (more sessions than rows), list-open (the open list keeps its rows until it closes), hidden (the person hid it), quiet (no activity for a while), not-a-card (a helper run in the background, nothing to open), other-project (the list shows one project).",
       "class": "local",
       "value": "plain",
       "rows": []

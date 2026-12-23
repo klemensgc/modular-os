@@ -2,8 +2,8 @@
  *
  *  Kolejność walidacji jak w trasach R3: kształt ciała (400) → dostępność (501) → guard (403) → stan (404/409) →
  *  wykonanie. Odrzucona akcja niczego nie zmienia. Guard `/api/follow` i `/api/follow/clear` jak `/api/pin` (agent-caller =
- *  403; nieustalony klient = 403 poza awarią lsof); `/api/focus-group` bez guardu (jak `/api/focus-tab`: tylko istniejący
- *  terminal, bez nowych okien).
+ *  403; nieustalony klient = 403 poza awarią lsof); `/api/focus-group` bez guardu przy istniejącym terminalu, a otwarcie
+ *  nowego (rozmowa w tle, K0-135) za tym samym leniwym guardem co `/api/focus`.
  *  - `POST /api/follow { id, on }` → `{ ok, key, on, items: [{key, at}] }` (żywe pozycje po zmianie); `id` = id wiersza
  *    (`p:…`, `c:…`), `agent:<sid>`, `tab:<tabId>` albo `proj:<projectId>`. 400 `bad id` | `bad on`; 404 `unknown`;
  *    409 `limit` | `no-session` | `empty` | `not-followable` (`rest`, `proj:other`).
@@ -23,7 +23,7 @@ export interface FollowRouteHooks {
   setFollow?(id: string, on: boolean, peer: PeerInfo | null): Promise<{ key: string; on: boolean; items: FollowEntry[] }>;
   clearFollow?(peer: PeerInfo | null): Promise<{ cleared: number }>;
   /** null = nieznana grupa (404 `unknown-group`). */
-  focusGroup?(id: string): Promise<FollowGroupJump | null>;
+  focusGroup?(id: string, mayOpen?: () => Promise<boolean>): Promise<FollowGroupJump | null>;
 }
 
 type Reply = (status: number, body: unknown) => void;
@@ -32,7 +32,7 @@ type Guard = (route: "/api/follow" | "/api/follow/clear") => Promise<boolean>;
 const GROUP_ID_RE = /^(?:agent:[a-zA-Z0-9][a-zA-Z0-9_-]{7,127}|tab:(?:main|t_[0-9a-z]{8})(?:@\d{1,4})?|proj:(?:[pg]_[0-9a-f]{8}|other)|rest|p:\d{1,4}:\d{1,7})$/;
 
 export async function followRoute(path: string, o: Record<string, unknown>, hooks: FollowRouteHooks, reply: Reply, guard: Guard,
-  peer: () => PeerInfo | null): Promise<void> {
+  peer: () => PeerInfo | null, mayOpen?: () => Promise<boolean>): Promise<void> {
   try {
     if (path === "/api/follow") {
       const target = parseFollowTarget(o.id);
@@ -53,7 +53,7 @@ export async function followRoute(path: string, o: Record<string, unknown>, hook
     if (path === "/api/focus-group") {
       if (typeof o.id !== "string" || !GROUP_ID_RE.test(o.id)) return reply(400, { ok: false, error: "bad id" });
       if (!hooks.focusGroup) return reply(501, { ok: false, error: "groups unavailable" });
-      const r = await hooks.focusGroup(o.id);
+      const r = await hooks.focusGroup(o.id, mayOpen);
       if (!r) return reply(404, { ok: false, error: "unknown-group" });
       return reply(r.result === "gone" ? 404 : 200, { ok: r.result !== "gone", result: r.result, id: r.id,
         ...(r.app ? { app: r.app } : {}), reason: r.reason });

@@ -55,6 +55,18 @@ struct NotchPanelKlawiaturaAppTests {
     #expect(o.klawisze == [0, 53], "litery i Esc idą do pola zwykłą drogą")
   }
 
+  /// Widoczny panel w przebiegu testów prosi o klawiaturę, ale jej nie dostaje: człowiek przy Macu pisze dalej.
+  @Test func testyNieZabierajaKlawiatury() {
+    let p = NotchPanel()
+    p.stageFrontRegardless()
+    defer { p.orderOut(nil) }
+    let przed = TestRun.keyRequests
+    p.acceptsKeys = true
+    #expect(TestRun.keyRequests == przed + 1 && !p.isKeyWindow)
+    p.stageKeyAndFront()
+    #expect(TestRun.keyRequests == przed + 2 && !p.isKeyWindow && p.isVisible)
+  }
+
   @Test func bezPolykaniaReturnDocieraDoPola() {
     let (p, o) = panel()
     p.acceptsKeys = true

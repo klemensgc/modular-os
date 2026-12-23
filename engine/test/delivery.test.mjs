@@ -438,6 +438,18 @@ test('closed while "opened" is on its way: that is not lost; a refusal is tried 
   } finally { await new Promise(done => { slow.close(done); slow.closeAllConnections(); }); }
 });
 
+test('closed in the same instant as "opened" is written down: the close is not lost', async () => {
+  const q = await arrived('At once?');
+  B.cli(['inbox', 'take', q]);
+  const old = await until(() => { const m = meta(B, q); return m.statusCame === 'told' && !m.statusPending && m; }, 'opened is told');
+  const drop = bg(B, ['inbox', 'drop', q]);
+  while (meta(B, q)?.state !== 'declined') await sleep(1);
+  put(metaFile(B, q), old); // the listener read the file before the close and writes it after
+  assert.match(await drop.done, /Ann A was told: closed without an answer/);
+  await until(() => row(A, q).state === 'closed', 'closed');
+  assert.equal(meta(B, q).state, 'declined');
+});
+
 test('closed and answered: a late answer still arrives, a late "closed" changes nothing', async () => {
   const q = await arrived('Both ways?');
   B.cli(['inbox', 'take', q]);

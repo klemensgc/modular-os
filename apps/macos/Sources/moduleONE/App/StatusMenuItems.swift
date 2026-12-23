@@ -33,6 +33,8 @@ import MOCore
   @objc optional func openNotes(_ sender: Any?)
   /// „Open Superagent…”: rozmowa superagenta przez silnik. Opcjonalne (atrapy uprzęży).
   @objc optional func openSuperagent(_ sender: Any?)
+  /// „See how it works”: krótkie oprowadzenie (K0-130). Opcjonalne (atrapy uprzęży).
+  @objc optional func openTour(_ sender: Any?)
   /// „Customize notch…”: tryb dopasowania na wcięciu, panel z pięcioma pytaniami (WP-NOTCH-DOPASOWANIE §8.6). Opcjonalne
   /// (atrapy uprzęży).
   @objc optional func customizeNotch(_ sender: Any?)
@@ -100,6 +102,7 @@ enum StatusMenuItems {
     case .restartForMode:
       return dotted(item(StatusMenuLayout.restartForMode, #selector(StatusMenuActions.restartForMode(_:)), target))
     case .openSuperagent: return item(StatusMenuLayout.openSuperagent, #selector(StatusMenuActions.openSuperagent(_:)), target)
+    case .tour: return item(TourCopy.again, #selector(StatusMenuActions.openTour(_:)), target)
     case .customizeNotch:
       return item(StatusMenuLayout.customizeNotch, #selector(StatusMenuActions.customizeNotch(_:)), target)
     case .notchAgents, .notchOrder: return notchToggle(e)

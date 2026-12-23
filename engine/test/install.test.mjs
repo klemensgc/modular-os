@@ -33,21 +33,23 @@ function setup(t) {
   fs.mkdirSync(home);
   const env = { PATH: `${path.join(root, 'bin')}:/usr/bin:/bin`, HOME: home, MODULAROS_ENGINE_DRY_OPEN: '1', MODULAROS_ENGINE_NO_LAUNCHD: '1',
     MODULAROS_ENGINE_NO_HELPER_BUILD: '1', MODULAROS_ENGINE_FAKE_TAILSCALE: path.join(root, 'tailnet.json'), MODULAROS_ENGINE_PORT: '48999' };
+  // install.sh starts install.mjs; everything else a person types goes through the command.
+  const program = ([a]) => path.join(repo, 'src', a && !a.startsWith('-') ? 'cli.mjs' : 'install.mjs');
   const run = (args, input = '') => {
-    const r = spawnSync(process.execPath, [path.join(repo, 'src', 'install.mjs'), ...args], { env, input, encoding: 'utf8' });
+    const r = spawnSync(process.execPath, [program(args), ...args], { env, input, encoding: 'utf8' });
     return { ...r, text: r.stdout + r.stderr };
   };
   // A person's terminal: script(1) gives the program a pty; its input ends at once (answers "no").
   // answer: what they type at the one question.
   const tty = (args, answer) => {
-    const cmd = ['script', '-q', '/dev/null', process.execPath, path.join(repo, 'src', 'install.mjs'), ...args];
+    const cmd = ['script', '-q', '/dev/null', process.execPath, program(args), ...args];
     const r = answer ? spawnSync('/bin/sh', ['-c', `(sleep 0.5; echo ${answer}; sleep 0.5) | "$@"`, 'sh', ...cmd], { env, encoding: 'utf8' })
       : spawnSync(cmd[0], cmd.slice(1), { env, stdio: [fs.openSync('/dev/null', 'r'), 'pipe', 'pipe'], encoding: 'utf8' });
     const stdout = r.stdout.replace(/\r\n/g, '\n').replace(/^\^D\x08\x08/, '');
     return { ...r, stdout, text: stdout + r.stderr };
   };
   // Async run, for tests that serve /v1/hello in this process meanwhile.
-  const runAsync = args => new Promise(done => execFile(process.execPath, [path.join(repo, 'src', 'install.mjs'), ...args], { env },
+  const runAsync = args => new Promise(done => execFile(process.execPath, [program(args), ...args], { env },
     (e, stdout, stderr) => done({ status: e ? e.code : 0, stdout, text: stdout + stderr })));
   const h = (...a) => path.join(home, ...a);
   return { home, repo, env, run, runAsync, tty, h, launchctlCalled: () => fs.existsSync(calls), write: (rel, s) => write(h(rel), s), read: rel => fs.readFileSync(h(rel), 'utf8') };
@@ -68,7 +70,7 @@ const ok = r => assert.equal(r.status, 0, r.text);
 const count = (s, sub) => s.split(sub).length - 1;
 
 const ASK = ['Bash(*modularos*answer*send*--text*)', 'Bash(*modularos*file*send*--re *)', 'Bash(*modularos*ask*send*--confirm*)', 'Bash(*modularos*trust*add*--answers*)', 'Bash(*modularos*people*link*--confirm*)', 'Bash(*modularos*install*--yes*)', 'Bash(*modularos*uninstall*--yes*)'];
-const DENY = ['Bash(modularos app say*)', 'Bash(*/modularos app say*)'];
+const DENY = ['Bash(modularos app say*)', 'Bash(*/modularos app say*)', 'Bash(modularos app build*)', 'Bash(*/modularos app build*)'];
 const ALLOW = ['Bash(modularos *)', 'Bash(~/.local/bin/modularos *)', 'Read(~/modularos-superagent/drafts/**)', 'Read(~/modularos-received/**)', 'Edit(~/modularos-superagent/drafts/**)'];
 const PERMISSIONS = { ask: ASK, deny: DENY, allow: ALLOW };
 
@@ -109,7 +111,7 @@ test('install on an empty HOME, then doctor and open', t => {
   assert.equal(of('allow').length, 1);
   assert.doesNotMatch(of('allow')[0], /"(un)?install"|permissions/);
   assert.deepEqual(of('prompt'), ['"answer", "send"', '"file", "send", "--re"', '"ask", "send", "--confirm"', '"trust", "add"', '"people", "link", "--confirm"', '"install"', '"uninstall"']);
-  assert.deepEqual(of('forbidden'), ['"app", "say"']);
+  assert.deepEqual(of('forbidden'), ['"app", "say"', '"app", "build"']);
   assert.deepEqual(JSON.parse(s.read('.claude/settings.json')), { permissions: PERMISSIONS });
   assert.equal(s.read('modularos-superagent/CLAUDE.md'), 'Dummy instructions.\n');
   assert.equal(s.read('modularos-superagent/AGENTS.md'), 'Dummy instructions.\n');
@@ -465,7 +467,7 @@ test('--no-allow leaves out only what loosens; modularos permissions adds it, an
   assert.match(s.run(['doctor']).stdout, /^problem: \d+ permission rule\(s\) missing.*type modularos permissions in Terminal$/m);
   const r = s.run(['permissions'], 'y\n'); // from a conversation: a list, nothing written
   ok(r);
-  assert.match(r.stdout, /  Claude Code, allow: Bash\(modularos \*\)\n[\s\S]*  Codex, allow: modularos scope\|[\s\S]*Only the person adds them: type modularos permissions in Terminal\./);
+  assert.match(r.stdout, /  Claude Code, allow: Bash\(modularos \*\)\n[\s\S]*  Codex, allow: modularos collect\|[\s\S]*Only the person adds them: type modularos permissions in Terminal\./);
   assert.deepEqual(JSON.parse(s.read('.claude/settings.json')), { permissions: { ask: ASK, deny: DENY } });
   ok(s.run(['--yes'])); // installed again, by whomever: still without them
   assert.deepEqual(JSON.parse(s.read('.claude/settings.json')), { permissions: { ask: ASK, deny: DENY } });

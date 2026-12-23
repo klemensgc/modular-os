@@ -24,8 +24,12 @@ export interface ClaudeAgentInfo {
 }
 
 export interface TranscriptInfo {
-  /** Last write to the transcript — the agent's last sign of life. */
+  /** Last write to the transcript. Claude Code also touches the file without any turn (titles, modes, a reopened
+   *  session), so this is a sign of life only while the agent works; the age of a row counts from `lastMoveAt`. */
   mtime: number;
+  /** Timestamp (ms) of the last real move in the conversation: a prompt, a reply, a tool call or its result, an API
+   *  error. null/absent = the tail holds none (the caller falls back to `mtime`). */
+  lastMoveAt?: number | null;
   firstUser: string;
   lastUser: string;
   /** Timestamp (ms) of the last user prompt — "working for …" counts from here. */
@@ -273,8 +277,8 @@ function readTranscript(file: string, size: number, mtime: number, headCache: Ma
   const now = Date.now();
   let info = parseTranscriptTail("", mtime, { now });
   try {
-    // Grow only when the first slice cannot cover the 30-minute pulse. Work and
-    // memory stay bounded even for a huge result or an exceptionally busy agent.
+    // Grow only when the first slice cannot cover the 30-minute pulse or holds no real move at all (a long run of
+    // bookkeeping records). Work and memory stay bounded even for a huge result or an exceptionally busy agent.
     let bytes = TAIL_BYTES;
     for (;;) {
       const start = Math.max(0, size - bytes);
@@ -284,7 +288,7 @@ function readTranscript(file: string, size: number, mtime: number, headCache: Ma
         tail = boundary < 0 ? "" : tail.slice(boundary + 1);
       }
       info = parseTranscriptTail(tail, mtime, { now, truncated: start > 0 });
-      if (!info.activityTruncated || start === 0 || bytes >= MAX_TAIL_BYTES) break;
+      if ((!info.activityTruncated && info.lastMoveAt != null) || start === 0 || bytes >= MAX_TAIL_BYTES) break;
       bytes = Math.min(bytes * 2, MAX_TAIL_BYTES);
     }
   } catch {
@@ -323,6 +327,7 @@ export function parseTranscriptTail(
   const info: TranscriptInfo = {
     mtime, firstUser: "", lastUser: "", lastUserAt: null, lastAssistant: "", lastTool: "", question: "", error: "",
     model: "", turns: 0, lastEvent: null, activity: [], errors: [], feed: [], activityTruncated: false, networkError: false,
+    lastMoveAt: null,
   };
   const records: any[] = [];
   const seenRecords = new Set<string>();
@@ -352,13 +357,16 @@ export function parseTranscriptTail(
     if (!msg) continue;
     const at = typeof o.timestamp === "string" ? Date.parse(o.timestamp) : NaN;
     const blocks = Array.isArray(msg.content) ? msg.content : [];
+    // Records Claude Code adds by itself (`isMeta`, e.g. the prompt of a reopened session) are not a move.
+    const move = () => { if (o.isMeta !== true && Number.isFinite(at) && at <= now) info.lastMoveAt = Math.max(info.lastMoveAt ?? 0, at); };
     if (o.type === "assistant") {
       const text = blocks.filter((b: any) => b?.type === "text" && typeof b.text === "string").map((b: any) => b.text).join(" ").trim();
       const isErr = isApiError(o, text);
-      if (isErr) add(at, "Błąd API", true);
-      else if (text && !/^No response requested\.?$/i.test(text)) add(at, "Odpowiedź agenta");
+      if (isErr) { move(); add(at, "Błąd API", true); }
+      else if (text && !/^No response requested\.?$/i.test(text)) { move(); add(at, "Odpowiedź agenta"); }
       for (const b of blocks) {
         if (b?.type !== "tool_use") continue;
+        move();
         if (typeof b.id === "string") {
           if (seenTools.has(b.id)) continue;
           seenTools.add(b.id);
@@ -366,9 +374,10 @@ export function parseTranscriptTail(
         add(at, toolLabel(String(b.name ?? "Tool"), b.input));
       }
     } else if (o.type === "user") {
-      if (userPrompt(msg.content)) add(at, "Wiadomość użytkownika");
+      if (userPrompt(msg.content)) { move(); add(at, "Wiadomość użytkownika"); }
       for (const b of blocks) {
         if (b?.type !== "tool_result") continue;
+        move();
         const id = typeof b.tool_use_id === "string" ? `result:${b.tool_use_id}` : null;
         if (id && seenTools.has(id)) continue;
         if (id) seenTools.add(id);

@@ -223,6 +223,18 @@ final class WidgetController {
   /// Widget wystartował (`start`), a nie zatrzymał się.
   var isStarted: Bool { started }
 
+  // MARK: oprowadzenie (K0-130)
+  /// Po każdym przeliczeniu: panel oprowadzenia ustępuje rozwiniętemu wcięciu i wraca, gdy ono spoczywa.
+  var onRest: (() -> Void)?
+  /// Zwinięte (albo wyłączone) i bez trybu dopasowania.
+  var atRest: Bool { machine.presentation == .resting && customize == nil }
+  /// Pas w spoczynku na ekranie; nil = wcięcia nie widać. Karta oprowadzenia jest co najmniej tak szeroka.
+  var restingShell: CGRect? {
+    geometry.map { $0.restingShell(left: $0.wingWidth(viewState.leftWing), right: $0.wingWidth(viewState.rightWing)) }
+  }
+  /// Linia samoczynna stoi albo czeka w kolejce.
+  var hasAutoLine: Bool { machine.lineActive || autoLines.current != nil || !autoLines.pending.isEmpty }
+
   // MARK: R3 — stan
   private var focusOverrides = WidgetFocusOverrides()
   private var focusTimer: DispatchWorkItem?
@@ -364,6 +376,8 @@ final class WidgetController {
     autoPinned = false
     resetInteraction()
     lastSnapshot = nil
+    namelessSnapshot = nil
+    unhiddenSnapshot = nil
     onSnapshotForMenu?(nil)
     onAgents?([])
     rawModel = .empty
@@ -569,7 +583,7 @@ final class WidgetController {
     a.leftTarget = { [weak self] t in self?.leftTarget(t) }
     a.dismissWorkflow = { [weak self] s in self?.dismissWorkflow(s) }
     a.endMarkClick = { [weak self] id, n in self?.endMarkClick(id, clickCount: n) }
-    a.personAsk = { [weak self] id in self?.openPerson(item: id, from: .notch) }
+    a.personAsk = { [weak self] id in self?.personTapped(id) }
     a.personRow = { [weak self] r in self?.openPerson(item: r.item, from: .card) }
     a.setup = { [weak self] s in self?.openSetup(s) }
     a.setupClose = { [weak self] s in self?.closeSetup(s) }
@@ -716,12 +730,12 @@ final class WidgetController {
         log("widget.focus \(AgentFocus.logClass(o))")
         if let otherwise, o != .declined(reason: "claude-app") { return otherwise() }
         if let say { return say(AgentFocus.notice(o)) }
-        self.showNote(AgentFocus.notice(o), agentId: agentId)
+        self.showRefusal(AgentFocus.notice(o), agentId: agentId)
         done?(false)
       case .unreachable:
         log("widget.focus unreachable")
         if let otherwise { return otherwise() }
-        self.showNote(AgentFocus.notice(o), agentId: agentId)
+        self.showRefusal(AgentFocus.notice(o), agentId: agentId)
         done?(false)
       }
     }
@@ -732,6 +746,13 @@ final class WidgetController {
     case "obsidian", "terminal", "other", "app": return app!
     default: return "-"
     }
+  }
+
+  /// Klik w głowę przy wcięciu (K0-133): jedna czekająca rzecz otwiera superagenta, kilka rozwija listę.
+  private func personTapped(_ id: String) {
+    let waiting = engine.reader.state?.waiting ?? []
+    guard waiting.count > 1, waiting.contains(where: { $0.id == id }) else { return openPerson(item: id, from: .notch) }
+    if atRest || machine.lineActive { showAgentsFromMenu() } else if interaction.mode != .lines { setMode(.lines) }
   }
 
   /// Klik w osobę przy wcięciu: pytanie, które wzięła działająca rozmowa superagenta, prowadzi do niej jak do każdego
@@ -793,14 +814,18 @@ final class WidgetController {
     case .restart: GitUpdater.shared.showRestartPrompt()
     case .plugin: GitUpdater.shared.showPluginOffer()
     case .askTeam: if let note = plus.installEngine() { return showNote(note) }
+    case .base: TourController.shared.openBase()
     }
     collapseAfterJump()
   }
 
   /// Krzyżyk w wierszu: nie pokazuj więcej.
   private func closeSetup(_ s: NotchSetup) {
-    guard s == .askTeam else { return }
-    NotchSetup.closeAskTeam(setupFlags)
+    switch s {
+    case .askTeam: NotchSetup.closeAskTeam(setupFlags)
+    case .base: engine.closeBaseRow()
+    default: return
+    }
     setupReadMs = 0
     refresh()
   }
@@ -814,6 +839,7 @@ final class WidgetController {
     return NotchSetup.pick(chooseFirst: ReadyAppWiring.shared.showsChoice, hooks: HooksMonitor.shared.snapshot.verdict?.state,
                            restart: GitUpdater.shared.readyToRestart, plugin: GitUpdater.shared.pluginWaiting,
                            askTeam: EngineLink.shared.absent && NotchSetup.askTeamPending(UserDefaults.standard),
+                           base: EngineLink.shared.baseNeedsYou,
                            reports: TelemetryWiring.shared.noticeNeeded)
   }
   private var setupReadMs: Double = 0
@@ -836,6 +862,17 @@ final class WidgetController {
 
   /// Notka po kliknięciu (§4.10): w spoczynku linia samoczynna priorytetu 5; w rozwiniętej skorupie podmienia zdanie
   /// linii agenta (albo szara linia bez agenta) na 4 s. Treść sprzed R2: w wierszu Glauki.
+  /// Klik nic nie otworzył: powód widać zawsze, także gdy stoi karta pytania albo inna linia samoczynna (notki tam nie
+  /// ma gdzie pokazać; 23.12.2026: dziewięć kliknięć w kropkę bez słowa). Pisanie w karcie nie jest przerywane.
+  private func showRefusal(_ text: String?, agentId: String? = nil) {
+    if customize == nil, model.isMine, !listMode, interaction.answerField.editing == nil,
+       machine.presentation == .expanded {
+      setMode(.lines)
+      afterMachine(changed: true)
+    }
+    showNote(text, agentId: agentId)
+  }
+
   private func showNote(_ text: String?, agentId: String? = nil) {
     noteClear?.cancel()
     noteClear = nil
@@ -929,6 +966,7 @@ final class WidgetController {
   /// (`NotchGeometry.panelFrame`); pole kliknięcia (`shellFrame` panelu) od razu bierze nową skorupę. Wysokość treści
   /// liczy MOCore (linie: co do punktu), skorupa nie wyższa niż sufit listy (520 pt, najwyżej 80 % ekranu; `expandedShell`).
   private func applyFrame(animated: Bool) {
+    onRest?()
     guard let g = geometry else { return }
     // Tryb dopasowania: skorupa rozwinięta (sesje przykładowe i podpis), panel z pytaniami dostaje jej ramkę.
     if customize != nil {
@@ -1482,7 +1520,7 @@ final class WidgetController {
     // Własne nazwy sesji wchodzą przed modelem: wiersz, karta, kropki, Follow i menu sygnetu widzą tę samą nazwę.
     namelessSnapshot = plain
     sessionNames.observe(plain, nowMs: WidgetController.wallMs())
-    let s0 = plain.withNames(sessionNames.value)
+    let s0 = plain.withOlder(layoutStore.value).withNames(sessionNames.value)
     // „Hide”: ukryci schodzą do „Others” zanim powstanie model (bez kropki, karty na górze, alarmu i linii).
     hiddenAgents.observe(s0, nowMs: Double(WidgetController.nowMs()))
     if !closedSessions.isEmpty {
@@ -1593,6 +1631,9 @@ final class WidgetController {
       pulse = WidgetWingPulse()
       lastSnapshotModel = nil
       lastSnapshot = nil
+      // Bez usługi nie ma z czego przeliczać: zmiana ustawień wcięcia nie może przywrócić dawnej listy.
+      namelessSnapshot = nil
+      unhiddenSnapshot = nil
       rawModel = .empty
       resetInteraction()
       resetR3()
@@ -1861,7 +1902,7 @@ final class WidgetController {
         WidgetController.activate(bundleId: "md.obsidian")
         self.collapseAfterJump()
       } else {
-        self.showNote(WidgetCommands.text(o))
+        self.showRefusal(WidgetCommands.text(o))
       }
     }
   }
@@ -2388,9 +2429,11 @@ final class WidgetController {
   }
 
   /// „Clear finished”: demon chowa skończonych i bezczynnych; schowane znikają od razu.
-  private func tidyFinished() {
+  func tidyFinished() {
     guard model.mine?.tidy == true, let c = commands else { return }
-    c.tidy(projectId: model.filter?.projectId == filterProject ? filterProject : nil) { [weak self] o, ids in
+    let filter = model.filter.flatMap { $0.projectId == filterProject ? $0 : nil }
+    let shown = filter.map { $0.visible + $0.others } ?? model.mine.map { $0.visible + $0.others } ?? []
+    c.tidy(projectId: filter?.projectId, shown: shown) { [weak self] o, ids in
       guard let self else { return }
       log("widget.tidy \(WidgetController.outcomeClass(o)) n=\(ids.count)")
       guard o == .ok else { self.showNote(WidgetCommands.text(o)); return }
@@ -2707,7 +2750,7 @@ final class WidgetController {
     m.highlight = c.mark
     let lines = s.body?.lines
     m.firstRowId = lines?.lines.first?.id
-    m.quietIds = lines.map(CustomizeNotchDemo.quietIds) ?? []
+    m.quietIds = lines.map { CustomizeNotchDemo.quietIds($0, after: c.shown.quietAfter) } ?? []
     m.hover = { [weak c] key, link, depth, inside in c?.hover(key, link, depth: depth, inside) }
     store.customize = m
     // Karta pytania aplikacji nie stoi pod sesjami przykładowymi: po „Done” przycisk uzbraja się od nowa (klik w panel
@@ -2755,8 +2798,12 @@ final class WidgetController {
   /// w ustawieniu zamyka otwarte pole bez wysyłki.
   private func layoutChanged() {
     guard layoutStore.value != appliedLayout else { return }
+    let before = appliedLayout
     appliedLayout = layoutStore.value
     interaction.freeze = WidgetLineFreeze()
+    // Pytanie o ciche sesje i „Quiet after” (K0-135): agenci pominięci przez usługę wracają od razu, bez czekania na
+    // następną migawkę.
+    if layoutStore.value.quietAfter != before?.quietAfter || layoutStore.value.quiet != before?.quiet { reapplyNames() }
     if layoutStore.value.plus == .off, plus.state.open, plus.state.phase == .compose { plus.cancel() }
     log("notch.layout.changed")
     refresh()
@@ -2997,10 +3044,10 @@ final class WidgetController {
     if !shown { endRename("hidden", save: true) }
   }
 
-  /// Przeliczenie po zmianie nazwy z ostatniej migawki (bez czekania na usługę): wcięcie i menu sygnetu od razu.
+  /// Przeliczenie po zmianie nazwy albo progu ciszy z ostatniej migawki (bez czekania na usługę): wcięcie i menu sygnetu od razu.
   private func reapplyNames() {
     guard let plain = namelessSnapshot else { return }
-    unhiddenSnapshot = plain.withNames(sessionNames.value)
+    unhiddenSnapshot = plain.withOlder(layoutStore.value).withNames(sessionNames.value)
     reapplyHidden(closing: [])
     onSnapshotForMenu?(lastSnapshot)
   }
@@ -3606,9 +3653,9 @@ extension WidgetController {
         self.collapseAfterJumpPublic()
       case .unsupported:
         let urgent = self.model.groups?.group(id)?.urgentId ?? self.viewState.follow?.item(id)?.urgentId
-        if let u = urgent { self.enterTerminalPublic(u) } else { self.showNoteText(WidgetCommands.text(o)) }
+        if let u = urgent { self.enterTerminalPublic(u) } else { self.showRefusal(WidgetCommands.text(o)) }
       default:
-        self.showNoteText(WidgetCommands.text(o))
+        self.showRefusal(WidgetCommands.text(o))
       }
     }
   }

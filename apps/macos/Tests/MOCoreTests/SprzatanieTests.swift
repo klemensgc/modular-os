@@ -111,6 +111,7 @@ struct SprzatanieAkcjeTests {
   @Test func cialaIKody() {
     #expect(String(decoding: WidgetCommands.dismissBody(agentId: "p:0:2"), as: UTF8.self) == #"{"id":"p:0:2"}"#)
     #expect(String(decoding: WidgetCommands.tidyBody(), as: UTF8.self) == #"{"scope":"finished"}"#)
+    #expect(String(decoding: WidgetCommands.tidyBody(shown: ["p:0:1"]), as: UTF8.self) == #"{"scope":"finished","shown":["p:0:1"]}"#)
     let d = WidgetCommands.dismissPath
     func o(_ st: Int?, _ body: String) -> WidgetCommandOutcome { WidgetCommands.outcome(status: st, body: Data(body.utf8), path: d) }
     #expect(o(200, #"{"ok":true,"id":"p:0:2","sessionId":"s"}"#) == .ok)

@@ -30,7 +30,8 @@ account.
 
 7. **Open.** Your agent installed it with the commands: it is connected already (in Codex type `/hooks` once), go on with 9. Or drag it in from Releases
    and open it.
-   You should see: a row at the top of the screen, “Connect Claude Code and Codex”. No window opens by itself.
+   You should see: a short tour at the notch, once. Dragged in, also a row at the top of the screen, “Connect Claude Code
+   and Codex”.
 8. **Connect.** Click it, or open **Settings › Agents**: “Connect so every agent shows up in the notch and its questions
    reach you.” Click **Connect**.
    You should see: every file that will change, and “Connect adds this to your Mac. A copy of each file is kept, and Undo
@@ -57,6 +58,19 @@ account.
 15. **Reports.** Open **Settings › About** and turn usage and error reports off and on.
     You should see: nothing is sent before the notice “Usage and error reports” was on your screen. A build from a fork says
     “This build sends nothing.”
+
+### The tour and the knowledge base
+
+- **The tour.** The menu bar icon, “See how it works”.
+  You should see: five cards with pictures (two while the commands are not installed). “Not now” on the first turns the
+  dots off, and “Turn on” brings them back. Closed halfway, it does not come back by itself.
+- **Share your screen** or open a film in full screen while the tour that opened by itself is on.
+  You should see: it goes away and is back afterwards. We could not try every program, so tell us which one you used.
+- **Build my knowledge base,** on the last card. It uses some of your Claude or Codex limit.
+  You should see: “Building your knowledge base” with the number of projects, also in **Settings › General**. “Stop” ends it
+  after the current part, and “Continue” goes on. Then `/superagent` knows your projects.
+- **Where it opens.** Click a teammate's question for the first time, with both Terminal and the Claude app on this Mac.
+  You should see: “Where should it open?” once. Later it opens there; change it in **Settings › General**, “Opens in”.
 
 ## An agent changes a setting
 

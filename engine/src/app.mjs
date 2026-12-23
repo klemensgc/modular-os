@@ -3,15 +3,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { P, VERSION } from './paths.mjs';
-import { readJson, atomicWrite, now, line, io, alive, living } from './util.mjs';
+import { readJson, writeJson, atomicWrite, now, line, io, alive, living, building, batchOpen } from './util.mjs';
 import { ID_RE, readItem, listItems, questions, unanswered, digest, gestureFile } from './tailnet.mjs';
 import { linkedPeople, slugOf } from './people.mjs';
 import { nodeFiles } from './base.mjs';
 import { say, sweep, lastSaid } from './say.mjs';
 import { updateState } from './update.mjs';
-import { openSession, installedClient } from './open.mjs';
+import { openSession, installedClient, places, chosen } from './open.mjs';
+import { buildState } from './build.mjs';
 
-const HOUR = 3600e3, DAY = 24 * HOUR;
+const HOUR = 3600e3, DAY = 24 * HOUR, here = () => places(installedClient() ?? 'claude');
 const age = t => now() - Date.parse(t);
 const person = n => ({ slug: slugOf(n), name: n.name || n.login, device: n.device });
 // "Is back" is said only of somebody who was away, not of one who did not accept a file or answered all the time.
@@ -22,7 +23,7 @@ export const resendable = it => it?.state === 'undelivered' && digest(it) === it
 function superagent(open = questions()) {
   const s = readJson(P.superagent, null);
   const on = alive(P.watch) || (!!s && living(s.owner) && (age(s.waitEndedAt) < HOUR / 6 || open.some(m => m.state === 'opened' && m.owner === s.owner)));
-  return { open: on, client: s?.client ?? installedClient(), session: on ? s?.session ?? null : null };
+  return { open: on, client: s?.client ?? installedClient(), session: on ? s?.session ?? null : null, where: chosen(), apps: here() };
 }
 
 // st: tailnet status(). back: ids of the devices that were away and answer again.
@@ -46,7 +47,7 @@ function appState(st, back) {
       ...(['approved', 'undelivered'].includes(i.state) && i.hold && { hold: i.hold }), ...(i.state === 'withdrawn' && i.note && { note: line(i.note) }) })),
     back: [...new Set(lost.map(i => i.to.node))].map(n => { const mine = lost.filter(i => i.to.node === n), { slug, name } = person(mine[0].to); return { slug, name, ids: mine.map(i => i.id) }; }),
     trusted: Object.keys(readJson(P.trust, {})),
-    said: lastSaid(), people: Object.keys(names).length, base: { nodes: nodeFiles().filter(f => !f.startsWith('private/')).length }, update: updateState(),
+    said: lastSaid(), people: Object.keys(names).length, base: { nodes: nodeFiles().filter(f => !f.startsWith('private/')).length, build: buildState() }, update: updateState(),
   };
 }
 
@@ -83,6 +84,17 @@ export function appCommand([sub, ...args] = []) {
       return reply({ ok: true, opened, ...(/^claude:|^\//.test(text) && { dry: text }) });
     } catch { return no('no-client'); }
   }
+  if (sub === 'where' && args.length === 1) {
+    if (!here().includes(args[0])) return no('bad-place');
+    writeJson(P.where, { where: args[0] });
+    return reply({ ok: true });
+  }
+  // The person's click that lets their client read their old prompts. The listener does the rest.
+  if (sub === 'build' && ['', '--stop'].includes(args.join(' '))) {
+    if (!args.length && batchOpen() && !building() && buildState().state !== 'needs' && superagent().open) return no('in-conversation');
+    atomicWrite(P.buildAsk, args.length ? 'stop' : 'start');
+    return reply({ ok: true });
+  }
   if (sub === 'say' && args[0] === '--from' && (args.length === 2 || (args.length === 4 && args[2] === '--image'))) {
     const { open, client } = superagent();
     if (!open && !anyClient()) return no('no-client');
@@ -91,5 +103,5 @@ export function appCommand([sub, ...args] = []) {
     if (open) return reply({ ok: true, to: 'running', id: r.id });
     try { openSession(client ?? 'claude', r.prompt); return reply({ ok: true, to: 'new', id: r.id }); } catch { return no('no-client'); }
   }
-  throw new Error('usage: app resend <id>... | app open [<id>] | app say --from <owl|menu|look|voice> [--image <png>]');
+  throw new Error('usage: app resend <id>... | app open [<id>] | app say --from <owl|menu|look|voice> [--image <png>] | app where <terminal|claude> | app build [--stop]');
 }

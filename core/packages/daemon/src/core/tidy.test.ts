@@ -312,7 +312,8 @@ test("migawka zatłoczonej listy: 6 pustych terminali + 1 pracujący + 2 skończ
   assert.equal(after.othersWaiting.includes(`c:${SID(20)}`), false, "pytanie sprzed 38 h nie zapala bursztynowej kropki");
   assert.equal(after.others.includes(`c:${SID(20)}`), false, "…i po 24 h znika z mine");
   assert.deepEqual(after.othersWaiting, [`c:${SID(22)}`], "16 h = stale, świeże czeka");
-  assert.deepEqual(after.stale, [`c:${SID(21)}`]);
+  assert.deepEqual(after.stale, [`c:${SID(21)}`, `c:${SID(20)}`], "stare zostaje stare także w older");
+  assert.ok(after.older!.includes(`c:${SID(20)}`));
   for (let n = 10; n < 16; n++) assert.equal(where(after, `p:0:${n}`), "none", "puste terminale poza mine");
   // Liczby przed/po na tej migawce (diagnostyka testu).
   console.log(`migawka: przed visible=${before.visible.length} others=${before.others.length} waiting=${before.othersWaiting.length}`

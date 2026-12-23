@@ -24,7 +24,7 @@ export async function start(args = []) {
     const { network, people, otherMacs, without } = await around(), { conversations, projects, excluded, unknownFolder } = measure();
     return out(JSON.stringify({ alreadyStarted: !!readJson(P.collectState, null)?.initialised, client: installedClient(), network,
       people: people.map(({ slug, name, device }) => ({ slug, name, device })), otherMacs, withoutModularOS: without,
-      conversations, projects: projects.length, mostActive: projects.slice(0, 10).map(p => p.folder), skippedByExclusions: excluded, withoutFolder: unknownFolder,
+      conversations, projects: projects.length, mostActive: projects.slice(0, 10), skippedByExclusions: excluded, withoutFolder: unknownFolder,
       app: fs.existsSync(testEnv('MODULAROS_ENGINE_APP') ?? '/Applications/moduleONE.app') }, null, 2));
   }
   if (args[0] !== '--yes') throw new Error(usage);

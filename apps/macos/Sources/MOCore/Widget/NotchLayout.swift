@@ -20,9 +20,34 @@ public struct NotchLayout: Equatable, Sendable, Codable {
     case newest, needs
   }
 
-  /// „What about quiet sessions?”: ciche (> 60 min bez ruchu) pod „Others · N”, na dole listy albo wcale.
+  /// „What about quiet sessions?”: ciche (bez ruchu dłużej niż `QuietAfter`) pod „Others · N”, na dole listy albo wcale.
   public enum Quiet: String, Equatable, Sendable, Codable, CaseIterable {
     case fold, keep, hide
+  }
+
+  /// „Quiet after” (K0-135): po jakim czasie bez ruchu skończony agent uchodzi za cichego. Zapis pod kluczem
+  /// `quietAfter`: stary zapis bez pola i nieznana wartość = `standard`, starsza aplikacja pole pomija.
+  public enum QuietAfter: String, Equatable, Sendable, Codable, CaseIterable {
+    case hour1 = "1h", hours4 = "4h", hours12 = "12h", never
+
+    /// Wartość domyślna całej aplikacji: jedyne miejsce, w którym się ją zmienia.
+    public static let standard = QuietAfter.hours4
+
+    /// Próg w ms; nil = nikt nie jest cichy.
+    public var ms: Double? {
+      switch self {
+      case .hour1: return 3_600_000
+      case .hours4: return 4 * 3_600_000
+      case .hours12: return 12 * 3_600_000
+      case .never: return nil
+      }
+    }
+
+    /// Od ostatniego ruchu minął próg (bez danych: nie).
+    public func passed(now: Double?, lastActive: Double?) -> Bool {
+      guard let ms, let now, let at = lastActive else { return false }
+      return now - at >= ms
+    }
   }
 
   /// „What should + do?”: rozmowa z Superagentem, nowy agent w projekcie (domyślnie) albo brak „+”.
@@ -140,16 +165,19 @@ public struct NotchLayout: Equatable, Sendable, Codable {
   public var agents: Agents
   public var order: Order
   public var quiet: Quiet
+  public var quietAfter: QuietAfter
   public var plus: Plus
   /// Silnik „New agent in a project”; Superagent zawsze na Claude Code (decyzja 5).
   public var plusEngine: WidgetEngine
   public var row: Row
 
-  public init(agents: Agents = .both, order: Order = .newest, quiet: Quiet = .fold, plus: Plus = .project,
-              plusEngine: WidgetEngine = .claude, row: Row = .default) {
+  public init(agents: Agents = .both, order: Order = .newest, quiet: Quiet = .fold,
+              quietAfter: QuietAfter = .standard, plus: Plus = .project, plusEngine: WidgetEngine = .claude,
+              row: Row = .default) {
     self.agents = agents
     self.order = order
     self.quiet = quiet
+    self.quietAfter = quietAfter
     self.plus = plus
     self.plusEngine = plusEngine
     self.row = row.normalized
@@ -175,7 +203,7 @@ public struct NotchLayout: Equatable, Sendable, Codable {
     return shows(WidgetEngine.of(a))
   }
 
-  private enum CodingKeys: String, CodingKey { case v, agents, order, quiet, plus, plusEngine, row }
+  private enum CodingKeys: String, CodingKey { case v, agents, order, quiet, quietAfter, plus, plusEngine, row }
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -184,6 +212,7 @@ public struct NotchLayout: Equatable, Sendable, Codable {
     }
     let d = NotchLayout.default
     self.init(agents: value(.agents, d.agents), order: value(.order, d.order), quiet: value(.quiet, d.quiet),
+              quietAfter: value(.quietAfter, d.quietAfter),
               plus: value(.plus, d.plus), plusEngine: value(.plusEngine, d.plusEngine),
               row: ((try? c.decodeIfPresent(Row.self, forKey: .row)) ?? nil) ?? d.row)
   }
@@ -194,6 +223,7 @@ public struct NotchLayout: Equatable, Sendable, Codable {
     try c.encode(agents.rawValue, forKey: .agents)
     try c.encode(order.rawValue, forKey: .order)
     try c.encode(quiet.rawValue, forKey: .quiet)
+    try c.encode(quietAfter.rawValue, forKey: .quietAfter)
     try c.encode(plus.rawValue, forKey: .plus)
     try c.encode(plusEngine.rawValue, forKey: .plusEngine)
     try c.encode(row, forKey: .row)

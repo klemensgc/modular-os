@@ -105,6 +105,8 @@ public struct WidgetFilterState: Equatable, Sendable {
   public var present: Bool
   public var visible: [String]
   public var others: [String]
+  /// Jak `WidgetMine.older`, w obrębie projektu.
+  public var older: [String] = []
   public var tidyable: Int
   public var outsideWaiting: Int
 
@@ -198,12 +200,14 @@ extension AgentsSnapshot {
     guard let f = try? r.optObject("filter"), let pid = (try? f.optString("projectId")) ?? nil, !pid.isEmpty else {
       return nil
     }
-    return WidgetFilterState(projectId: pid, label: ((try? f.optString("label")) ?? nil) ?? "",
+    var out = WidgetFilterState(projectId: pid, label: ((try? f.optString("label")) ?? nil) ?? "",
                              present: ((try? f.optBool("present")) ?? nil) ?? true,
                              visible: ((try? f.optStrings("visible")) ?? nil) ?? [],
                              others: ((try? f.optStrings("others")) ?? nil) ?? [],
                              tidyable: Swift.max(0, ((try? f.optInt("tidyable")) ?? nil) ?? 0),
                              outsideWaiting: Swift.max(0, ((try? f.optInt("outsideWaiting")) ?? nil) ?? 0))
+    out.older = ((try? f.optStrings("older")) ?? nil) ?? []
+    return out
   }
 
   static func decodeProjects(_ r: JSONFields) -> [WidgetProjectRow]? {

@@ -17,7 +17,6 @@ import { recover } from './update.mjs';
 import { selfInfo, port, httpJson, listItems } from './tailnet.mjs';
 
 const REPO = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const VALUE_FLAGS = ['--client'];
 const read = f => (fs.existsSync(f) && fs.statSync(f).isFile() ? fs.readFileSync(f) : null);
 const BLOCK = block('modularos-engine');
 // The app before 3.0 owned the command and the ask skill; the engine takes both over. Unchanged skill texts of the app, by sha256.
@@ -41,9 +40,9 @@ function parse(args, known) {
     const a = args[i];
     if (!known.includes(a)) fail(`unknown argument: ${a}`);
     const key = a.slice(2).replace(/-(\w)/g, (_, c) => c.toUpperCase());
-    if (VALUE_FLAGS.includes(a)) { f[key] = args[++i]; if (!f[key]) fail(`${a} needs a value`); } else f[key] = true;
+    f[key] = a === '--client' ? args[++i] : true;
+    if (a === '--client' && !['claude', 'codex'].includes(f.client)) fail('--client must be claude or codex');
   }
-  if (f.client && !['claude', 'codex'].includes(f.client)) fail('--client must be claude or codex');
   return f;
 }
 
@@ -180,19 +179,14 @@ export async function install(args) {
     writeJson(P.homeSettingsLocal, { permissions: { ask: RULES.ask,
       deny: [...RULES.deny, ...[...['base', 'prompts', 'inbox', 'state', '.claude'].map(d => `${d}/**`), 'CLAUDE.md', 'AGENTS.md'].flatMap(ew)] } });
   }, true);
-  const helperFrom = ['helper/build/Helper.app', 'Helper.app'].map(n => path.join(REPO, n)).find(p => fs.existsSync(p));
-  const build = path.join(REPO, 'scripts', 'build-helper.sh');
-  // The helper is built, installed and asked only for the account's own home, never for a relocated one (tests).
-  const canBuild = !helperFrom && process.env.MODULAROS_ENGINE_NO_HELPER_BUILD !== '1' && !testing() && fs.existsSync(build) &&
-    spawnSync('/bin/sh', ['-c', 'xcode-select -p && command -v swiftc'], { stdio: 'ignore' }).status === 0;
-  if (helperFrom || canBuild) {
-    add(`${helperFrom ? 'install' : 'build with swiftc and install'} the helper ${tildify(P.helperApp)} (notifications)`, () => {
-      if (!helperFrom && spawnSync('/bin/sh', [build], { cwd: REPO, stdio: ['ignore', 'ignore', 'inherit'] }).status !== 0) {
-        return say(`The helper did not build, so it is not installed; ${NO_HELPER}.`);
-      }
-      if (helperFrom !== P.helperApp) copyTree(m, helperFrom || path.join(REPO, 'helper', 'build', 'Helper.app'), P.helperApp);
-    });
-  } else notes.push(`no helper: there is no prebuilt Helper.app and no swiftc, so it is not installed; ${NO_HELPER}`);
+  // Built here only from a clone, and never for a relocated home (tests).
+  const built = path.join(REPO, 'helper', 'build', 'Helper.app'), canBuild = () => !testing() && fs.existsSync(path.join(REPO, 'helper', 'Helper.swift')) && spawnSync('/bin/sh', ['-c', 'xcode-select -p && command -v swiftc'], { stdio: 'ignore' }).status === 0;
+  const helperFrom = [built, path.join(REPO, 'Helper.app')].find(p => fs.existsSync(p)) ?? (canBuild() ? built : null);
+  if (helperFrom) add(`install the helper ${tildify(P.helperApp)} (notifications)`, () => {
+    if (!fs.existsSync(helperFrom)) spawnSync('/bin/sh', [path.join(REPO, 'scripts', 'build-helper.sh')], { stdio: ['ignore', 'ignore', 'inherit'] });
+    if (!fs.existsSync(helperFrom)) say(`The helper did not build, so it is not installed; ${NO_HELPER}.`); else if (helperFrom !== P.helperApp) copyTree(m, helperFrom, P.helperApp);
+  });
+  else notes.push(`no helper: there is no prebuilt Helper.app and no swiftc, so it is not installed; ${NO_HELPER}`);
   putOwn(P.launchAgent, `the background process ${tildify(P.launchAgent)} (LaunchAgent ${LABEL}: listener and daily collect, starts at login)`, () => {
     put(m, P.launchAgent, plist(node));
     launchd('bootout', `${domain()}/${LABEL}`); // a reinstall reloads the new plist
@@ -318,7 +312,7 @@ export async function doctor() {
   // so a later change in System Settings shows.
   if (!testing() && fs.existsSync(P.helperApp)) spawnSync('/usr/bin/open', ['-W', '-n', '-a', P.helperApp, '--args', 'status'], { stdio: 'ignore', timeout: 15000 });
   let st; try { st = readJson(P.helperState, {})?.notifications; } catch {}
-  lines.push(!fs.existsSync(P.helperApp) ? `problem: helper missing: ${NO_HELPER}; install Xcode Command Line Tools and run install again`
+  lines.push(!fs.existsSync(P.helperApp) ? `problem: helper missing: ${NO_HELPER}; run install again`
     : st === 'allowed' ? 'ok: helper, notifications allowed'
     : st === 'denied' ? 'problem: notifications not allowed for the helper: allow them in System Settings > Notifications'
     : 'unknown: notifications (the helper has not reported whether they are allowed)');
@@ -347,9 +341,7 @@ export function open(args) {
 
 const main = process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href;
 if (main) {
-  const [cmd, ...rest] = process.argv.slice(2);
-  const fn = { uninstall, doctor, open, permissions }[cmd];
-  try { await (fn ? fn(rest) : install(process.argv.slice(2))); } catch (e) {
+  try { await install(process.argv.slice(2)); } catch (e) {
     process.stderr.write(`${GENERATED}\n${TOOL}: ${e.message}\n`);
     process.exit(1);
   }

@@ -185,6 +185,33 @@ test("brak session (albo session null) → wynik bajt w bajt jak przed hookami",
   }
 });
 
+// K0-135: age and order count from the last real move, not from the transcript's mtime or a terminal redraw.
+test("lastActive: last real move of the conversation; live signs only while it works; no turn data = the old way", () => {
+  const H = 3_600_000;
+  const old = { ...tr("p"), mtime: NOW - 17 * 60_000, lastMoveAt: NOW - 8 * H };
+  const redraw = term("zsh 1", { lastStdoutAt: NOW - 1000, tracker: { status: "to-review", reason: null, lastActivityAt: NOW - 2000, stateChangedAt: NOW - 8 * H } });
+  const at = (f: Partial<DockFacts>) => buildDockAgent(NOW, facts({ ca: ca("t"), ...f })).lastActive;
+  assert.equal(at({ tr: old }), NOW - 8 * H, "a touched file is not a move");
+  assert.equal(at({ tr: old, terminal: redraw }), NOW - 8 * H, "a redraw is not a move");
+  // Work: the live signs count again, whoever does it (the turn, a helper, a workflow, a background command).
+  assert.equal(at({ tr: old, ca: { ...ca("t"), status: "busy" } }), NOW - 17 * 60_000);
+  // A helper at work: active now, even when nothing of the conversation itself has moved for over an hour and it has no terminal.
+  const helped = buildDockAgent(NOW, facts({ ca: ca("t"), tr: { ...old, mtime: NOW - 70 * 60_000, lastMoveAt: NOW - 78 * 60_000 }, helpers: true }));
+  assert.deepEqual([helped.group, helped.ageMs], ["done", 0]);
+  // …but a row the person has seen stays seen, and a waiting row keeps its time of waiting.
+  const seen = { ca: ca("t"), tr: { ...old, mtime: NOW - 70 * 60_000 }, helpers: true, seenAt: NOW - 60_000 };
+  assert.equal(buildDockAgent(NOW, facts(seen)).group, "idle");
+  assert.equal(at({ tr: old, helpers: true, session: rec({ phase: "waiting", lastHookAt: NOW - 10 * 60_000 }) }), NOW - 10 * 60_000);
+  // Hook facts: a turn, Stop and a question are moves; the hook of a reopened, idle session is not.
+  assert.equal(at({ tr: old, session: rec({ phase: "idle", lastHookAt: NOW - 500, lastStop: { at: NOW - 3 * H, messageHead: "" }, turnStartedAt: NOW - 4 * H }) }), NOW - 3 * H);
+  assert.equal(at({ tr: old, session: rec({ phase: "idle", lastHookAt: NOW - 500, turnStartedAt: null }) }), NOW - 8 * H);
+  assert.equal(at({ tr: old, session: rec({ phase: "waiting", lastHookAt: NOW - 500 }) }), NOW - 500);
+  // Nothing known about the turns: mtime and the terminal as before, then the start of the process.
+  assert.equal(at({ tr: { ...old, lastMoveAt: null } }), NOW - 17 * 60_000);
+  assert.equal(at({ tr: null, terminal: redraw }), NOW - 1000);
+  assert.equal(at({ tr: null }), NOW - 60_000);
+});
+
 // Multiplayer lists (who answers, where the answer goes back, the request card) name a session by its short task title,
 // the project stands beside it as its own label. The board's names stay as they are.
 test("sessionTitle: '<folder> · ' dropped only for the session's own folder; fallback tails become titles; project apart", () => {

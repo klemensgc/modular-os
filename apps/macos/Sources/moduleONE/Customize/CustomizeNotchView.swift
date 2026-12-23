@@ -117,6 +117,7 @@ private struct QuestionBlock: View {
       }
       .padding(.leading, 15)
       .padding(.top, 7)
+      if q == .quiet { QuietAfterRow(model: model) }
       Text(verbatim: model.state.hint(q, model.onThisMac))
         .font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim)
         .lineLimit(1).minimumScaleFactor(0.95)
@@ -137,6 +138,26 @@ private struct QuestionBlock: View {
     .animation(.easeOut(duration: 0.15), value: on)
     .contentShape(Rectangle())
     .onHover { model.hover("q:\(q.rawValue)", CustomizeLink(q), depth: 1, $0) }
+  }
+}
+
+/// Drugi rząd pytania 3 („Quiet after”): po jakim czasie skończony agent uchodzi za cichego.
+private struct QuietAfterRow: View {
+  @ObservedObject var model: CustomizeNotchModel
+
+  var body: some View {
+    HStack(spacing: 3) {
+      Text(verbatim: CustomizeNotchCopy.quietAfter).font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.faint)
+        .lineLimit(1).fixedSize()
+        .padding(.leading, 3).padding(.trailing, 5)
+      ForEach(CustomizeNotch.quietAfter, id: \.after) { o in
+        OptionButton(title: o.label, selected: model.layout.quietAfter == o.after, lit: false, multi: false,
+                     hoverKey: nil, link: nil, model: model) { model.choose(o.after) }
+          .accessibilityLabel("\(CustomizeNotchCopy.quietAfter) \(o.label)")
+      }
+    }
+    .padding(.leading, 15)
+    .padding(.top, 4)
   }
 }
 

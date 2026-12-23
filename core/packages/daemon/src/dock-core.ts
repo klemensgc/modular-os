@@ -49,7 +49,7 @@ import { SubagentReader } from "./core/subagents";
 import { WorkflowReader } from "./core/workflows";
 import {
   buildDockAgent, buildCodexDockAgent, cardTabName, dedupeClaudeAgents, finalizeDockAgents, isCliPlaceholder, isFallbackDockName, workflowHolds,
-  type DockTerminalFacts,
+  STALE_MS, type DockTerminalFacts,
 } from "./core/dock-model";
 import { ClaudeConnectionMonitor } from "./core/connection";
 import { tableDescendant } from "./core/terminal-input";
@@ -70,13 +70,13 @@ import { DISMISS_GRACE_MS, effectiveTidyRules, TidyBook, TidyError, type TidyRul
 import { RetryingWriter } from "./core/retrying-writer";
 import { shortTurnApplies, workflowTurnMs, type InterruptSource } from "./core/attention";
 import { SessionStore } from "./session-store";
-import { ProcTable, agentOf, type ProcInfo } from "./proc-table";
+import { ProcTable, agentOf, type AgentProcess, type ProcInfo } from "./proc-table";
 import type { CliSessionInfo, SessionRec } from "./state";
 import { OwnerIdleSampler, readHidIdleMs } from "./owner-idle";
 import { MacBannerNotifier, NoticeController, type Notifier } from "./notify";
 import { errorClass, type LogFields } from "./logger";
 import { CODEX_CONFIRM_MS, InputAudit, InputService, type InputCaller, type InputReason, type InputResult, type InputStatus, type ResolvedTarget, type SessionView } from "./input-service";
-import { attachCommand, resumeCommand, spawnCommand, TerminalApp, type TerminalAppLike } from "./terminal-app";
+import { ATTACH_ID_RE, attachCommand, resumeCommand, spawnCommand, TerminalApp, type TerminalAppLike } from "./terminal-app";
 import { autopilotDirFor } from "./core/glauka-files";
 import { SUPERAGENT_FOLDERS } from "./core/guide-folder";
 import { ProjectError, type AgentProjects } from "./core/agent-projects";
@@ -339,6 +339,11 @@ const ROW_RE = /^p:(\d+):(\d+)$/;
 
 /** Opcje skoku do terminala (POST /api/focus, /api/focus-tab, tablica, menu paska). */
 type FocusOpts = { mayOpen?: () => Promise<boolean>; open?: boolean; onApp?: (app: string) => void; resume?: boolean; onReason?: (r: JumpReason) => void };
+/** Tyle czasu świeżo otwarty terminal rozmowy w tle liczy się jak podłączony bez dowodu z `ps`. */
+const ATTACH_SETTLE_MS = 10_000;
+/** Rozmowa w tle, którą człowiek może otworzyć (`claude attach <shortId>`); reszta tła to przebiegi pomocnicze. */
+const canAttach = (ca: ClaudeAgentInfo | undefined): ca is ClaudeAgentInfo & { shortId: string } =>
+  ca?.kind === "background" && !!ca.shortId && ATTACH_ID_RE.test(ca.shortId);
 /** Ślad jednego skoku do dziennika `focus.jump` (klasy, bez id). */
 interface JumpTrace { kind: "p" | "c" | "codex"; reason: JumpReason | null; app: string | null; waits: number }
 
@@ -434,8 +439,12 @@ export class DockCore implements DockServerHooks {
   private retried = new Set<string>();
   /** Session ids a board Resume is opening right now. */
   private resuming = new Set<string>();
-  /** sid-y, dla których właśnie otwieramy okno `claude attach` (blokada podwójnego kliknięcia). */
-  private attaching = new Set<string>();
+  /** Trwające kliknięcia w rozmowy w tle (sid → wynik): następny klik czeka na wynik pierwszego zamiast otwierać drugi
+   *  terminal. `refused` = pierwszego zatrzymała straż (agent), więc następny idzie własną drogą. */
+  private attaching = new Map<string, Promise<{ result: DockFocusResult | null; refused: boolean; app: string | null; reason: JumpReason | null }>>();
+  /** Terminal otwarty przed chwilą dla rozmowy w tle: `claude attach` pojawia się w `ps` dopiero po chwili, więc przez
+   *  `ATTACH_SETTLE_MS` następny klik pokazuje ten terminal zamiast otwierać drugi. */
+  private attachOpened = new Map<string, { at: number; termId?: string; tty?: string | null }>();
   /** Odpięcie NoticeController od SessionStore (krok 12). */
   private unsubscribeNotices: (() => void) | null = null;
   /** Obserwacja, alarm i zamykanie (runda focus); nowa instancja przy każdym start(). */
@@ -902,6 +911,7 @@ export class DockCore implements DockServerHooks {
       const state = tr ? String(Math.round(tr.mtime)) : "";
       const verdict = sid && this.masterState.judge ? this.judge?.get(sid) ?? null : null;
       const life = sid ? this.sessionLife(sid, ca, fresh) : null;
+      const subagents = sid ? this.subagents?.runsFor(cwd, sid, life) ?? [] : [];
       const a = buildDockAgent(now, {
         id, sid, ca, cwd, vaultPath, terminal, tr, where, terminalIndex: terminalIndex ?? null,
         workflows: sid ? this.workflows?.runsFor(cwd, sid, life) ?? [] : [],
@@ -911,8 +921,8 @@ export class DockCore implements DockServerHooks {
         judging: !!sid && !!this.judge?.isJudging(sid),
         lastNudge: sid ? this.nudgeLog.get(sid) ?? null : null,
         session: sid ? this.liveSession(sid, ca, fresh) : null,
+        helpers: subagents.some((r) => r.state === "running"),
       });
-      const subagents = sid ? this.subagents?.runsFor(cwd, sid, life) ?? [] : [];
       if (subagents.length) a.subagents = subagents;
       if (sid && tr) {
         this.consider(a, sid, state, cwd, ca, tr, fact, now);
@@ -920,6 +930,7 @@ export class DockCore implements DockServerHooks {
         a.canRetry = !!fact && this.canRetry(sid, state, ca, tr, fact);
         a.canPrompt = !!fact && !this.input.busyTerm(fact.termId) && !fact.sending && this.factReady(sid, state, ca, tr, fact, "commander");
       }
+      if (canAttach(ca)) a.attachable = true;
       return a;
     };
     const label = host.hello.app === "app" ? "App" : "Obsidian";
@@ -1028,7 +1039,8 @@ export class DockCore implements DockServerHooks {
    *      (nie odtworzony z dysku, pid znany i żywy pod tym PTY);
    *  (c) ProcTable z argv: `claude --session-id/-r <sid>` pod tym PTY (okno, zanim CLI je pokaże),
    *      tylko najbliższy PTY claude (nie zagnieżdżony w innym agencie) i nie wbrew boundSessionId;
-   *  (d) fact.boundSessionId (powiązanie z transkryptu albo attach z tablicy). */
+   *  (d) fact.boundSessionId (powiązanie z transkryptu albo attach z tablicy); przy rozmowie w tle tylko wtedy, gdy ten
+   *      terminal naprawdę ją teraz pokazuje (`showsBackground`). */
   private bindTerminals(facts: HostTerminalFact[], claude: Map<string, ClaudeAgentInfo>, fresh: boolean): Map<string, string> {
     const byPty = new Map<number, HostTerminalFact>();
     for (const f of facts) if (typeof f.ptyPid === "number") byPty.set(f.ptyPid, f);
@@ -1040,10 +1052,26 @@ export class DockCore implements DockServerHooks {
     }
     for (const f of facts) {
       if (out.has(f.termId)) continue;
-      const sid = this.hookSid(f, claude, fresh) ?? this.argvSid(f) ?? f.boundSessionId;
+      const own = f.boundSessionId ? claude.get(f.boundSessionId) : undefined;
+      const sid = this.hookSid(f, claude, fresh) ?? this.argvSid(f)
+        ?? (own?.kind === "background" && !this.showsBackground(f, own) ? null : f.boundSessionId);
       if (sid) out.set(f.termId, sid);
     }
     return out;
+  }
+
+  /** Terminal hosta pokazuje teraz rozmowę w tle: pod jego PTY biegnie `claude attach` do niej albo otworzyliśmy go przed
+   *  chwilą. Zapamiętane powiązanie samo nie wystarcza (kartę mogła zająć inna rozmowa); decyduje tylko bez danych z `ps`. */
+  private showsBackground(f: HostTerminalFact, ca: ClaudeAgentInfo): boolean {
+    const t = this.procTable, pty = f.ptyPid;
+    if (!t?.ok || pty === null) return f.boundSessionId === ca.sessionId;
+    if (this.attachedProcs(ca).some((p) => t.ancestors(p.pid).some((x) => x.pid === pty))) return true;
+    const o = this.attachOpened.get(ca.sessionId);
+    return !!o && o.termId === f.termId && this.now() - o.at < ATTACH_SETTLE_MS;
+  }
+
+  private attachedProcs(ca: ClaudeAgentInfo): AgentProcess[] {
+    return this.procTable?.ok ? this.procTable.attachedTo([ca.shortId ?? "", ca.sessionId, ca.name]) : [];
   }
 
   /** pid i jego przodkowie: z ProcTable, gdy zna pid; inaczej hostOf (też migawka ProcTable — sam pid i odświeżenie w tle). */
@@ -1084,6 +1112,8 @@ export class DockCore implements DockServerHooks {
     let best: SessionRec | null = null;
     for (const rec of Object.values(st.sessions)) {
       if (rec.agent !== "claude" || rec.terminal.mcTerminalId !== f.termId || rec.phase === "ended") continue;
+      // Rozmowa w tle dziedziczy MC_TERMINAL_ID po terminalu, z którego ją puszczono; ten terminal jej nie pokazuje.
+      if (claude.get(rec.sid)?.kind === "background") continue;
       // Rekord z dysku nie dowodzi niczego o terminalu, który dziś nosi ten sam identyfikator.
       if (rec.phaseSrc === "restored") continue;
       // Dowód życia: pid znany i żywy, a jego łańcuch przodków przechodzi przez ten PTY. Chroni przed
@@ -1452,8 +1482,9 @@ export class DockCore implements DockServerHooks {
   }
 
   /** Switch to (or open) the terminal for this agent and bring the app forward.
-   *  `open: false` (widget, UX1 P1): only an existing terminal — no `claude attach` terminal or new Terminal window
-   *  for a background session ("elsewhere" instead). `onApp` reports which app got the focus.
+   *  `open: false` (widget, UX1 P1): only an existing terminal, except for a background session (K0-135): with `mayOpen` it
+   *  opens a terminal attached to it, because the session has no other window to show. `onApp` reports which app got the
+   *  focus.
    *  KLIK (16.11): `resume: true` = zamknięta sesja wznawia się w nowym terminalu Obsidiana (bez okna Terminal.app przy
    *  `open: false`); host w karencji → ponowienie do `jumpWait.budgetMs`; rozmowa aplikacji Codex → `codex://threads/<id>`;
    *  `onReason` podaje klasę wyniku (`JumpReason`). Każdy skok = jeden wpis `focus.jump` w dzienniku (bez id i nazw). */
@@ -1519,8 +1550,12 @@ export class DockCore implements DockServerHooks {
     }
     const sid = dockId.slice(2);
     const ca = dedupeClaudeAgents(this.claudeAgents?.list() ?? []).get(sid);
+    if (canAttach(ca)) {
+      const r = await this.focusBackground(ca, opts, j, report);
+      if (r) return r;
+    }
     const chain = ca?.pid && ca.kind !== "background" ? this.chainOf(ca.pid) : [];
-    const bound = () => this.host.terminals().find((f) => f.boundSessionId === sid || (f.ptyPid !== null && chain.includes(f.ptyPid))) ?? null;
+    const bound = () => this.host.terminals().find((f) => (f.boundSessionId === sid && ca?.kind !== "background") || (f.ptyPid !== null && chain.includes(f.ptyPid))) ?? null;
     // Czekamy na hosta tylko wtedy, gdy terminal tej sesji MA być w Obsidianie (proces pod Obsidianem albo fakt w karencji).
     const inObsidian = !!ca?.pid && ca.kind !== "background" && this.hostOf(ca.pid).app === "Obsidian";
     const first = await this.focusFact(bound, j, report, inObsidian || !!bound()?.reconnecting);
@@ -1536,26 +1571,8 @@ export class DockCore implements DockServerHooks {
       if (opts.resume && this.registry?.get(sid)) return this.resumeFromJump(dockId, opts, j, report);
       return "gone";
     }
-    // A background session runs headless — open a host terminal attached to it (not for `open: false`).
-    if (ca?.kind === "background" && opts.open === false) { why("background"); return "elsewhere"; }
-    if (ca?.kind === "background" && ca.shortId && /^[0-9a-f-]+$/.test(ca.shortId)) {
-      const r = await this.host.openAttach({ sessionId: sid, shortId: ca.shortId, name: ca.name });
-      if (r.ok) return "opened";
-      // 404 = host nie ma widoku terminali → `claude attach` w nowym oknie Terminal.app; bez niego jak
-      // dawniej: aplikacja-gospodarz.
-      if (r.status !== 404) return "elsewhere";
-      const cmd = this.terminalApp && this.bin ? attachCommand(this.bin, ca.shortId) : null;
-      if (cmd) {
-        // Podwójne kliknięcie nie otwiera dwóch okien (jak `resuming` przy resume).
-        if (this.attaching.has(sid)) return "opened";
-        this.attaching.add(sid);
-        try {
-          // Peer guard /api/focus: agent nie otwiera sobie okien z `claude attach`.
-          if (opts.mayOpen && !(await opts.mayOpen())) return "elsewhere";
-          return (await this.terminalApp!.openInNewWindow(cmd)).ok ? "opened" : "elsewhere";
-        } finally { this.attaching.delete(sid); }
-      }
-    }
+    // A helper run without a short id has no window anyone could open.
+    if (ca?.kind === "background" && opts.open === false) { if (!canAttach(ca)) why("background"); return "elsewhere"; }
     if (!pid) return "elsewhere";
     let h = this.hostOf(pid);
     // Świeży proces (≤ 2 s od startu) nie jest jeszcze w migawce ProcTable: jedno odświeżenie zamiast
@@ -1582,6 +1599,92 @@ export class DockCore implements DockServerHooks {
     // An interactive session in another app — bring that app (and its tab) forward.
     if (await this.focusHostApp(h, this.terminalApp)) { report("other"); return "focused"; }
     return "elsewhere";
+  }
+
+  /** Rozmowa w tle (K0-135): najpierw terminal, który już ją pokazuje (żywy `claude attach`), a bez niego nowy — w Obsidianie
+   *  z widokiem terminali, inaczej okno Terminala. Jedno kliknięcie = najwyżej jeden nowy terminal. null = nie ma czym
+   *  otworzyć (brak Obsidiana, Terminala albo binarki): dalej zwykła droga aplikacji-gospodarza. */
+  private async focusBackground(ca: ClaudeAgentInfo & { shortId: string }, opts: FocusOpts, j: JumpTrace,
+    report: (app: string | null) => void): Promise<DockFocusResult | null> {
+    const sid = ca.sessionId;
+    for (let first; (first = this.attaching.get(sid));) {
+      const r = await first;
+      if (r.refused) continue;
+      if (r.app) report(r.app);
+      j.reason ??= r.reason;
+      return r.result;
+    }
+    let app: string | null = null, refused = false;
+    const run = this.openBackground(ca, opts, j, (a) => { app = a; report(a); }, () => { refused = true; })
+      .finally(() => { this.attaching.delete(sid); });
+    this.attaching.set(sid, run.then((result) => ({ result, refused, app, reason: j.reason }),
+      () => ({ result: "elsewhere" as const, refused, app, reason: j.reason })));
+    return run;
+  }
+
+  private async openBackground(ca: ClaudeAgentInfo & { shortId: string }, opts: FocusOpts, j: JumpTrace,
+    report: (app: string | null) => void, refuse: () => void): Promise<DockFocusResult | null> {
+    const sid = ca.sessionId;
+    // Świeże `ps`: terminal otwarty albo zamknięty przed chwilą nie może rozstrzygnąć ze starej migawki.
+    try { await this.refreshProcs(); } catch {}
+    const shown = await this.showAttached(ca, j, report);
+    if (shown) return shown;
+    // Klik we wcięcie zawsze niesie straż; droga bez niej (`open: false` sam) nie otwiera niczego.
+    if (opts.mayOpen ? !(await opts.mayOpen()) : opts.open === false) { refuse(); return "elsewhere"; }
+    const w = this.deps.jumpWait ?? JUMP_WAIT_DEFAULT;
+    for (let i = 0, n = waitSteps(w); i < n && this.obsidianHosts() === "reconnecting"; i++) { j.waits++; await w.sleep(w.stepMs); }
+    const r = await this.host.openAttach({ sessionId: sid, shortId: ca.shortId, name: ca.name });
+    if (r.ok) {
+      this.attachOpened.set(sid, { at: this.now(), termId: r.termId });
+      report(this.hostAppOf(r.termId));
+      return "opened";
+    }
+    // 404 = nie ma widoku terminali, limit terminali = nic nie powstało: wtedy okno Terminala. Inny błąd nie mówi, czy
+    // terminal nie powstał, więc drugiego nie otwieramy.
+    if (r.status !== 404 && !/session limit/i.test(r.error)) return "elsewhere";
+    const cmd = this.terminalApp && this.bin ? attachCommand(this.bin, ca.shortId) : null;
+    if (!cmd) return null;
+    const o = await this.terminalApp!.openInNewWindow(cmd);
+    if (!o.ok) { if (o.error === "tcc") j.reason = "automation"; return "elsewhere"; }
+    this.attachOpened.set(sid, { at: this.now(), tty: o.tty });
+    report("terminal");
+    return "opened";
+  }
+
+  /** Terminal, który już pokazuje rozmowę w tle: karta hosta, karta Terminala po tty albo inna aplikacja. null = nie ma. */
+  private async showAttached(ca: ClaudeAgentInfo, j: JumpTrace, report: (app: string | null) => void): Promise<DockFocusResult | null> {
+    const fact = () => this.host.terminals().find((f) => this.showsBackground(f, ca)) ?? null;
+    if (fact()) {
+      const r = await this.focusFact(fact, j, report, !!fact()?.reconnecting);
+      if (r === "focused") return "focused";
+      if (r === "reconnecting") { j.reason = "reconnecting"; return "elsewhere"; }
+    }
+    const tab = async (tty: string): Promise<DockFocusResult | null> => {
+      let f = await this.terminalApp!.focusTab(tty);
+      if (f === "mismatch") f = await this.terminalApp!.focusTab(tty);
+      if (f === "focused") { report("terminal"); return "focused"; }
+      if (f === "tcc") { j.reason = "automation"; return "elsewhere"; }
+      return null;
+    };
+    for (const p of this.attachedProcs(ca)) {
+      const h = this.hostOf(p.pid);
+      // Terminal hosta był już sprawdzony wyżej: samo wyciągnięcie Obsidiana nie pokazałoby rozmowy.
+      if (h.app === null || h.app === "Obsidian") continue;
+      if (this.terminalApp && h.app === "Terminal" && h.tty) {
+        const r = await tab(h.tty);
+        if (r) return r;
+      } else if (await this.focusHostApp(h, this.terminalApp)) { report("other"); return "focused"; }
+    }
+    const o = this.attachOpened.get(ca.sessionId);
+    if (!o) return null;
+    if (this.now() - o.at < ATTACH_SETTLE_MS) {
+      if (o.termId && (await this.host.focus(o.termId)) === "focused") { report(this.hostAppOf(o.termId)); return "focused"; }
+      if (o.tty && this.terminalApp) { const r = await tab(o.tty); if (r) return r; }
+      // Okno Terminala bez znanego tty: przed chwilą powstało, drugiego nie otwieramy.
+      if (!o.termId && !o.tty) { report("terminal"); return "opened"; }
+    }
+    this.attachOpened.delete(ca.sessionId);
+    return null;
   }
 
   /** Skok do zamkniętej sesji (KLIK 3b): wznowienie w nowym terminalu Obsidiana tą samą drogą co „Resume” tablicy.
@@ -2052,6 +2155,8 @@ export class DockCore implements DockServerHooks {
   private computeMineNow(rows: readonly DockAgent[], now: number, layout = this.cardLayout(rows)): MineView {
     return computeMine(rows, { now, rules: this.tidyRules(), flags: (a) => this.followFlags(a), tidy: (a) => this.tidyBook.info(a),
       mainEligible: mainEligibleFor(this.dots?.source ?? (this.lastTabs ? "obsidian-tabs" : "agents")),
+      // Przebiegi pomocnicze nigdy; rozmowy w tle do 48 h, bo CLI wylicza odłożone miesiącami (Codex znika po tylu samo).
+      keepOlder: (a) => a.kind !== "background" || (a.attachable === true && typeof a.lastActive === "number" && now - a.lastActive <= STALE_MS),
       ...(layout ? { cards: layout.ids } : {}) });
   }
 
@@ -2295,7 +2400,7 @@ export class DockCore implements DockServerHooks {
       .filter((id) => { const a = byId.get(id); return !!a && !inProject(a) && a.group === "needs"; }).length;
     const label = projectId === "other" ? "Other" : this.lastProjectLabels?.get(projectId) ?? own.find((a) => a.project)?.project?.label ?? "";
     const present = projectId === "other" ? own.some(isMineRow) : this.projectKnown(projectId);
-    return { projectId, label, present, visible: m.visible, others: m.others, tidyable: m.tidyable ?? 0, outsideWaiting };
+    return { projectId, label, present, visible: m.visible, others: m.others, ...(m.older ? { older: m.older } : {}), tidyable: m.tidyable ?? 0, outsideWaiting };
   }
 
   /** Kropki (`groups.ts`) dla migawki; `followedRows` = wiersze strony śledzonych (nie potrzebują „reszty”). */
@@ -2314,9 +2419,9 @@ export class DockCore implements DockServerHooks {
       cards });
   }
 
-  /** POST /api/focus-group: skok do najpilniejszego agenta grupy tą samą drogą co klik w wiersz (`focusAgent`, bez nowych
-   *  okien). Tab bez agentów: terminal aktywny albo pierwszy (jak `/api/focus-tab`). null = nieznana grupa. */
-  async focusGroup(id: string): Promise<FollowGroupJump | null> {
+  /** POST /api/focus-group: skok do najpilniejszego agenta grupy tą samą drogą co klik w wiersz (`focusAgent`; nowy terminal
+   *  tylko dla rozmowy w tle i za `mayOpen`). Tab bez agentów: terminal aktywny albo pierwszy (jak `/api/focus-tab`). null = nieznana grupa. */
+  async focusGroup(id: string, mayOpen?: () => Promise<boolean>): Promise<FollowGroupJump | null> {
     const now = this.now();
     const base = this.listAgents();
     const tv = this.tabList(base);
@@ -2343,7 +2448,7 @@ export class DockCore implements DockServerHooks {
     }
     if (!pick) return null;
     let app: string | null = null, reason: string | null = null;
-    const result = await this.focusAgent(pick.id, { open: false, onApp: (a) => { app = a; }, onReason: (r) => { reason = r; } });
+    const result = await this.focusAgent(pick.id, { open: false, ...(mayOpen ? { mayOpen } : {}), onApp: (a) => { app = a; }, onReason: (r) => { reason = r; } });
     this.deps.log?.("groups.focus", { kind: id.slice(0, Math.max(0, id.indexOf(":"))) || id, result });
     return { result, id: pick.id, app, reason };
   }
@@ -2773,7 +2878,7 @@ export class DockCore implements DockServerHooks {
     const rows = this.list();
     const view = this.computeMineNow(rows, this.now());
     const row = rows.find((a) => a.id === id && !a.closed);
-    if (!row || (!view.visible.includes(id) && !view.others.includes(id))) throw new TidyError(404, "unknown");
+    if (!row || ![...view.visible, ...view.others, ...(view.older ?? [])].includes(id)) throw new TidyError(404, "unknown");
     if (view.pinned.includes(id)) throw new TidyError(409, "pinned");
     if (!row.sessionId) throw new TidyError(409, "no-session");
     if (row.group === "working") throw new TidyError(409, "working");
@@ -2784,7 +2889,8 @@ export class DockCore implements DockServerHooks {
 
   /** POST /api/tidy {scope:"finished"}: chowa naraz nieprzypięte skończone i bezczynne (także nieobejrzane — klik znaczy
    *  „widziałem”) i zamyka zakończone sukcesem workflowy; pracujący, czekający i przypięci zostają. */
-  async tidyAgents(_scope: "finished", _peer: PeerInfo | null = null, projectId: string | null = null): Promise<{ hidden: number; ids: string[]; workflows: number }> {
+  async tidyAgents(_scope: "finished", _peer: PeerInfo | null = null, projectId: string | null = null,
+    shown: readonly string[] = []): Promise<{ hidden: number; ids: string[]; workflows: number }> {
     const now = this.now();
     let rows = this.list();
     // WP-FOLLOW-CUSTOMIZE §4: „Clear finished” przy filtrze sprząta tylko wiersze (i workflowy) tego projektu.
@@ -2796,7 +2902,7 @@ export class DockCore implements DockServerHooks {
     }
     const ids: string[] = [];
     const sids = new Set<string>();
-    for (const a of tidyTargets(rows, this.computeMineNow(rows, now))) {
+    for (const a of tidyTargets(rows, this.computeMineNow(rows, now), shown)) {
       if (!a.sessionId || (inProject && !inProject(a))) continue;
       this.tidyBook.dismiss(a.sessionId, a.group, now);
       ids.push(a.id);

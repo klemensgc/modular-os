@@ -69,8 +69,15 @@ One short message, at most 120 words and no headings, in their language, without
 
 (In Codex: `$ask`, `$superagent`, `$send-file`, and once `/hooks` to allow the connection to the app.)
 
-## 5. The first conversation, right here
+## 5. The knowledge base
 
-In the same message go on with it: run `~/.local/bin/modularos guide` and follow its "First conversation". This conversation becomes the superagent: do not open another one and do not ask the person to type anything. Its one question is about their own past prompts and about other people, so that one you do ask. After a move from the version before 3.0 there is no first conversation: say that `/superagent` starts it.
+It is made from their own past prompts, so it needs one yes, asked in one place.
+
+**The app is on this Mac** (you added it, or it was there): the app asks. Do not ask here, do not run `modularos guide` and do not read their prompts. End your message from part 4 with this, in their language, the names of buttons as they are:
+
+- You added the app: `A short tour is at the top of your screen; its last card builds your knowledge base. To see it again: the menu bar icon, "See how it works".`
+- The app was there before: `A short tour, which also builds your knowledge base: the menu bar icon, "See how it works". If it isn't there yet, it comes with the app's next update.`
+
+**There is no app** (an Intel Mac, they left it out, or `app-install` did not work): have the first conversation right here, in the same message. Run `~/.local/bin/modularos guide` and follow its "First conversation". This conversation becomes the superagent: do not open another one and do not ask the person to type anything. Its one question is about their own past prompts and about other people, so that one you do ask. After a move from the version before 3.0 there is no first conversation: say that `/superagent` starts it.
 
 Until they start a new conversation, use the full path `~/.local/bin/modularos` when `modularos` is not found.

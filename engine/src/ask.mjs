@@ -210,8 +210,8 @@ async function drop(id) {
   const it = ID_RE.test(String(id)) ? readItem(id) : null;
   if (it?.state === 'offer') { writeItem({ ...it, state: 'declined' }); return out(`closed ${id}; nothing was sent`); }
   const m = oneAnswer(incoming(id)), n = m.from.name || m.from.device;
-  writeJson(metaFile(id), { ...hold(m), state: 'declined', statusPending: true, statusCame: undefined });
-  const { statusCame: came } = await firstTry(() => readJson(metaFile(id)), x => x.statusCame);
+  const close = () => { writeJson(metaFile(id), { ...hold(m), state: 'declined', statusPending: true, statusCame: undefined }); return {}; }; close();
+  const { statusCame: came } = await firstTry(() => { const x = readJson(metaFile(id)); return x.state === 'declined' ? x : close(); }, x => x.statusCame); // the listener may have written "opened" over it
   out(`closed ${id}; ${n} ${came === 'told' ? 'was told: closed without an answer'
     : came === 'unknown' ? 'was not told: the modularOS on that Mac is older, or it no longer has the question'
     : `was not told yet: ${reason({ to: m.from, hold: came })}.`}`);

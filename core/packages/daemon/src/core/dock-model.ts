@@ -12,7 +12,7 @@ import { backgroundRunning, type SessionRec } from "../state";
 
 /** To, co rdzeń wie o sesji z hooków agenta (magazyn stanu, state.ts). */
 export type DockSessionFacts = Pick<SessionRec, "phase" | "phaseSrc" | "certainty" | "lastHookAt" | "lastStop" | "waitTool" | "endedAt">
-  & Partial<Pick<SessionRec, "background">>;
+  & Partial<Pick<SessionRec, "background" | "turnStartedAt">>;
 
 /** Dopisek skończonego wiersza, gdy polecenie w tle z ostatniego Stop jeszcze biegnie (bez treści polecenia). */
 export const BACKGROUND_NOTE = "Background command running";
@@ -56,6 +56,8 @@ export interface DockFacts {
   judging?: boolean;
   nudge?: { text: string; fireAt: number } | null;
   lastNudge?: { text: string; at: number } | null;
+  /** Agenci uruchomieni przez tę rozmowę jeszcze pracują (jej własna tura mogła się skończyć). */
+  helpers?: boolean;
   /** Rekord sesji z hooków (krok 8); brak = wynik jak przed hookami. */
   session?: DockSessionFacts | null;
 }
@@ -73,7 +75,7 @@ export function hookBucket(rec: DockSessionFacts | null | undefined, trMtime: nu
 
 const HOUR = 3600_000;
 const DONE_FOR_MS = 12 * HOUR;   // completed rows older than this drop to Idle
-const STALE_MS = 48 * HOUR;      // anything untouched this long is Idle
+export const STALE_MS = 48 * HOUR;      // anything untouched this long is Idle
 
 /** Claude Code shows a dimmed suggestion in an empty prompt ('Try "fix typecheck errors"',
  *  'Try "refactor <file>"', …). It is CLI chrome that leaks into terminal names and
@@ -173,11 +175,24 @@ const REASON_CERTAINTY: Record<string, DockCertainty> = {
   "process-exit": "certain", "shell-prompt": "probable", "idle-safety": "guess",
 };
 
+/** Last real move of the conversation, 0 = nothing known about its turns. The transcript's own records plus the hook facts:
+ *  the turn's start and Stop, and the last hook while the agent works or asks. A hook alone does not count otherwise:
+ *  reopening a session (SessionStart) is not a turn. */
+function lastMoveOf(tr: TranscriptInfo | null, rec: DockSessionFacts | null | undefined): number {
+  const asking = rec?.phaseSrc === "hook" && (rec.phase === "working" || rec.phase === "waiting" || rec.phase === "blocked");
+  return Math.max(tr?.lastMoveAt ?? 0, rec?.turnStartedAt ?? 0, rec?.lastStop?.at ?? 0, asking ? rec?.lastHookAt ?? 0 : 0);
+}
+
 export function buildDockAgent(now: number, f: DockFacts): DockAgent {
   const { ca, tr, terminal: term, workflows } = f;
   const t = term?.tracker ?? null;
   const kind: DockAgent["kind"] = ca ? (ca.kind === "background" ? "background" : "interactive") : f.sid ? "interactive" : "terminal";
-  const lastActive = Math.max(tr?.mtime ?? 0, t?.lastActivityAt ?? 0, term?.lastStdoutAt ?? 0) || ca?.startedAt || null;
+  // Age and order count from the last real move: Claude Code touches the transcript without a turn and a terminal redraws
+  // itself, so a session untouched for hours looked minutes old (23.12.2026). Those signs still count while the agent
+  // works, and stay the fallback when nothing is known about the turns.
+  const signs = Math.max(tr?.mtime ?? 0, t?.lastActivityAt ?? 0, term?.lastStdoutAt ?? 0);
+  const move = lastMoveOf(tr, f.session);
+  let lastActive = move || signs || ca?.startedAt || null;
   const rawBase = f.cwd.split("/").filter(Boolean).pop() ?? "";
   // a temporary folder names nothing: the fallback is "Terminal N", not "mc-dock-mars-Ab12Cd · terminal"
   const cwdBase = isTempDir(f.cwd) ? "" : rawBase;
@@ -287,10 +302,19 @@ export function buildDockAgent(now: number, f: DockFacts): DockAgent {
     detail = { kind: "done", text: BACKGROUND_NOTE };
   }
 
+  const helping = !!f.helpers || workflows.some((r) => r.state === "running");
+  const busy = group === "working" || helping || (!!f.session && backgroundRunning(f.session, now));
+  if (signs && busy) lastActive = Math.max(lastActive ?? 0, signs);
+  // "Already looked at" compares with the conversation's own move, so a running helper does not make a seen row unseen again.
+  const ownMove = lastActive;
+  // A helper or a workflow is at work: the row is active now, though its own transcript stands still and the helper may sit in
+  // one tool for an hour. A row that waits for the person keeps its age (the time of waiting).
+  if (helping && group !== "needs") lastActive = now;
+
   // Completed and already looked at (tapped on the board, dismissed in the
   // sidebar) → Idle; completed long ago → Idle; anything stale → Idle.
   const age = lastActive ? now - lastActive : null;
-  if (group === "done" && ((lastActive && f.seenAt > lastActive) || t?.status === "dismissed")) group = "idle";
+  if (group === "done" && ((ownMove && f.seenAt > ownMove) || t?.status === "dismissed")) group = "idle";
   if (group === "done" && age !== null && age > DONE_FOR_MS) group = "idle";
   if (group === "needs" && age !== null && age > STALE_MS) group = "idle";
 
@@ -352,6 +376,10 @@ export function buildCodexDockAgent(now: number, rec: SessionRec, seenAt = 0, ro
   if (action && (action.at < (rec.turnStartedAt ?? 0) || action.at <= (rec.lastStop?.at ?? 0)
       || (rec.phase === "idle" && rec.phaseSrc !== "restored" && action.at < rec.lastEventAt))) action = undefined;
   const activityAt = Math.max(rec.lastHookAt ?? 0, rec.lastEventAt, rolloutActivity, action?.at ?? 0);
+  // Wiek liczy się od ruchu w turze (K0-135): samo otwarcie rozmowy (SessionStart podnosi `lastHookAt` i `lastEventAt`) nim nie
+  // jest. Hak liczy się w trakcie pracy albo pytania; bez żadnych danych o turach zostaje ostatnie zdarzenie.
+  const inTurn = rec.phase === "working" || rec.phase === "waiting" || rec.phase === "blocked";
+  const movedAt = Math.max(rec.turnStartedAt ?? 0, rec.lastStop?.at ?? 0, rolloutActivity, action?.at ?? 0, inTurn ? rec.lastHookAt ?? 0 : 0) || activityAt;
   if (rec.agent !== "codex" || rec.phase === "ended" || activityAt <= 0 || (!action && now - activityAt > STALE_MS)) return null;
   // Po restarcie usługi zapisany koniec tury obowiązuje do następnego zdarzenia, a zapisana praca tylko wtedy, gdy plik
   // rozmowy pokazuje aktywność w tej turze. Zapisane okno zgody nie: mogło zostać zamknięte, gdy usługa nie działała.
@@ -369,7 +397,7 @@ export function buildCodexDockAgent(now: number, rec: SessionRec, seenAt = 0, ro
     sessionId: rec.sid, shortId: null, name: rec.title || "Codex", kind: "interactive",
     state: working ? "working" : needs ? "blocked" : done ? "done" : null,
     status: working ? "busy" : needs ? "waiting" : "idle", waitingFor: rec.detail || null,
-    cwd: rec.cwd || "", pid: rec.pid, startedAt: activityAt,
+    cwd: rec.cwd || "", pid: rec.pid, startedAt: movedAt,
   };
   const a = buildDockAgent(now, { id: `c:${rec.sid}`, sid: rec.sid, ca, tr: null,
     workflows: [], cwd: ca.cwd, vaultPath: "", seenAt, where: "Codex", session: hooked && (working || needs || done) ? rec : null });
@@ -378,8 +406,8 @@ export function buildCodexDockAgent(now: number, rec: SessionRec, seenAt = 0, ro
   a.provider = "codex";
   a.model = rec.model || "";
   a.meta = ["Codex", a.model].filter(Boolean).join(" · ");
-  a.lastActive = activityAt;
-  a.ageMs = Math.max(0, now - activityAt);
+  a.lastActive = movedAt;
+  a.ageMs = Math.max(0, now - movedAt);
   a.elapsedMs = working && rec.turnStartedAt !== null ? Math.max(0, now - rec.turnStartedAt) : null;
   a.empty = hooked && rec.phase === "idle" && rec.turnStartedAt === null && rec.lastStop === null;
   a.certainty = needs || done ? rec.certainty : null;
