@@ -1,0 +1,84 @@
+{
+  "file": {
+    "command": "modularos app file --to ann /tmp/modularos-window-Xa3f9c/prices.pdf",
+    "input": null,
+    "output": { "ok": true, "id": "9e0112233445" }
+  },
+  "fileRefused": {
+    "command": "modularos app file --to ann /tmp/modularos-window-Xa3f9c/.env",
+    "input": null,
+    "output": { "ok": false, "error": "not-sent", "note": "keys and passwords are never sent" }
+  },
+  "forget": { "command": "modularos app forget studio-box", "input": null, "output": { "ok": true } },
+  "openRequest": {
+    "command": "modularos app open --from window 3d4e5f607182",
+    "input": null,
+    "output": {
+      "ok": true,
+      "to": "start",
+      "run": {
+        "cwd": "/home/ann/modularos-superagent",
+        "args": ["/home/ann/.local/bin/claude", "/superagent file 3d4e5f607182"],
+        "env": {}
+      }
+    }
+  },
+  "openWithText": {
+    "command": "modularos app open --from window",
+    "input": { "text": "Plan the launch week with me." },
+    "output": {
+      "ok": true,
+      "to": "start",
+      "run": {
+        "cwd": "/home/ann/modularos-superagent",
+        "args": ["/home/ann/.local/bin/claude", "/superagent Plan the launch week with me."],
+        "env": {}
+      }
+    }
+  },
+  "find": {
+    "command": "modularos app find",
+    "input": {
+      "q": "where did we settle the date for the page?",
+      "talks": [
+        {
+          "id": "c:1d7a3b1f-7b2c-4a1f-8b66-2e3a4b5c6d7e",
+          "cwd": "/home/ann/work/launch",
+          "title": "Launch page",
+          "project": "launch",
+          "at": "2026-12-25",
+          "words": ["Put the date on the page.", "14 January, the day of the event."]
+        }
+      ]
+    },
+    "output": {
+      "ok": true,
+      "said": "You settled on 14 January in the launch page conversation.",
+      "ids": ["c:1d7a3b1f-7b2c-4a1f-8b66-2e3a4b5c6d7e"]
+    }
+  },
+  "findLimit": {
+    "command": "modularos app find",
+    "input": { "q": "price", "talks": [{ "id": "c:1d7a3b1f-7b2c-4a1f-8b66-2e3a4b5c6d7e", "cwd": "/home/ann/work/launch", "title": "Launch page", "project": "launch", "at": "2026-12-25", "words": ["Put the price on the page."] }] },
+    "output": { "ok": false, "error": "limit" }
+  },
+  "findAgent": {
+    "command": "modularos app find",
+    "input": { "q": "price", "talks": [{ "id": "c:1d7a3b1f-7b2c-4a1f-8b66-2e3a4b5c6d7e", "cwd": "/home/ann/work/launch", "title": "Launch page", "project": "launch", "at": "2026-12-25", "words": ["Put the price on the page."] }] },
+    "output": { "ok": false, "error": "not-the-app" }
+  },
+  "sayStart": {
+    "command": "modularos app say --from person --to ann",
+    "input": "Which price list is current?",
+    "output": {
+      "ok": true,
+      "id": "5a6b7c8d9e01",
+      "to": "start",
+      "run": {
+        "cwd": "/home/ann/modularos-superagent",
+        "args": ["/home/ann/.local/bin/claude", "/superagent app"],
+        "env": {}
+      }
+    }
+  }
+}

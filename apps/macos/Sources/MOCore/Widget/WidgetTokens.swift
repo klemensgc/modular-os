@@ -3,7 +3,8 @@
 // `--red`; pilnuje `WidgetTokensTests`) plus dwa kolory wyłącznie z makiet `Notch-*`: skorupa
 // `#000` (zlewa się z fizycznym wcięciem; `--bg` jest dla tablicy) i tor mini pierścienia w spoczynku `#3a3530`,
 // a z makiety animacji lewego skrzydła iskra `#ffb07a` i barwy śpiącej Glauki.
-// Jeden pomarańcz (`cu`), bursztyn = czeka, zieleń = gotowe, czerwień = błąd, zero błękitów.
+// Jeden pomarańcz (`cu`), bursztyn = czeka, zieleń = gotowe, czerwień = błąd, stonowany błękit = wyłącznie
+// kropka superagenta (K0-142).
 //
 // Bez SwiftUI/AppKit (MOCore): cel aplikacji zamienia `WidgetRGB` na `Color` w `WidgetTokens+UI.swift`.
 // Strażnik planu: w `Sources/moduleONE/Widget/` żaden plik poza `WidgetTokens*` nie ma zapisu koloru szesnastkowego.
@@ -42,6 +43,8 @@ public struct WidgetRGB: Equatable, Hashable, Sendable {
 /// Barwa elementu widgetu (kropka, pierścień, etykieta).
 public enum WidgetHue: String, Equatable, Sendable, CaseIterable {
   case cu, amber, green, red, dim
+  /// Działający superagent; nic poza jego kropką.
+  case blue
 
   public var rgb: WidgetRGB {
     switch self {
@@ -50,6 +53,7 @@ public enum WidgetHue: String, Equatable, Sendable, CaseIterable {
     case .green: return WidgetTokens.green
     case .red: return WidgetTokens.red
     case .dim: return WidgetTokens.dim
+    case .blue: return WidgetTokens.superagent
     }
   }
 }
@@ -79,6 +83,10 @@ public enum WidgetTokens {
   public static let green = WidgetRGB(0x78C985)
   /// `--red`: błąd, utknięcie.
   public static let red = WidgetRGB(0xF26B5E)
+  /// Kropka superagenta (K0-142): jedyny błękit w pasie.
+  public static let superagent = WidgetRGB(0x6E9BD6)
+  /// Dymek pytania, na które idzie odpowiedź: ciemny dymek z odrobiną bursztynu.
+  public static let threadAsk = WidgetRGB(0x47391F)
   /// Tor mini pierścienia w spoczynku (makieta `Notch-spoczynek`; ten sam kolor ma obrys przycisku w `dock-page.ts`).
   public static let restTrack = WidgetRGB(0x3A3530)
   /// Rdzeń iskry na czole linii postępu (makieta animacji 14.11, `.pl > i::after{background:#ffb07a}`).

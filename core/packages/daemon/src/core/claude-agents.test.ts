@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseTranscriptTail } from "./claude-agents";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ClaudeAgentsSource, parseTranscriptTail } from "./claude-agents";
 import { buildDockAgent } from "./dock-model";
 
 const NOW = Date.parse("2026-10-17T12:00:00.000Z");
@@ -110,4 +113,23 @@ test("the model exposes session identity and expires cached activity without pol
   assert.deepEqual(later.activity, []);
   assert.deepEqual(later.feed, []);
   assert.deepEqual(buildDockAgent(NOW, { ...facts, tr: null, sid: null }).activity, []);
+});
+
+test("an older Claude Code without `agents --all` still gives its live conversations", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mo-agents-")), bin = join(dir, "claude"), asked = join(dir, "asked");
+  writeFileSync(bin, `#!/bin/sh
+echo "$*" >> "${asked}"
+case "$*" in *--all*) echo "error: unknown option '--all'" >&2; exit 1;; esac
+echo '[{"pid":7,"cwd":"/work/shop","kind":"interactive","startedAt":1,"sessionId":"s1","status":"waiting"}]'
+`);
+  chmodSync(bin, 0o755);
+  const source = new ClaudeAgentsSource({ bin });
+  try {
+    source.start(50);
+    for (let i = 0; i < 100 && readAsked().length < 3; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(source.ok, true);
+    assert.deepEqual(source.list().map((a) => [a.sessionId, a.status]), [["s1", "waiting"]]);
+    assert.deepEqual(readAsked().slice(0, 3), ["agents --json --all", "agents --json", "agents --json"], "the option is not tried at every look");
+  } finally { source.stop(); await new Promise((r) => setTimeout(r, 100)); rmSync(dir, { recursive: true, force: true }); }
+  function readAsked(): string[] { try { return readFileSync(asked, "utf8").trim().split("\n"); } catch { return []; } }
 });

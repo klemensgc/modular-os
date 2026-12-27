@@ -45,9 +45,20 @@ public struct MultiplayerBandAsk: Equatable, Sendable {
   public var questionId: String
   /// Osoba wróciła do sieci (zielona kropka) zamiast czekającego pytania (`?`).
   public var back: Bool
+  /// Imię i nazwisko (podpowiedź); puste = starszy silnik.
+  public var name: String
+  /// Nieprzeczytana odpowiedź od tej osoby.
+  public var unread: Bool
+  /// Wspólny komputer: znak komputera, nigdy głowa.
+  public var computer: Bool
+  /// Zielona kropka: osoba wróciła albo odpowiedziała. Czekające pytanie ma pierwszeństwo.
+  public var green: Bool { count == 0 && unread || back }
 
-  public init(peerId: String, metal: String, count: Int, files: Int = 0, questionId: String, back: Bool = false) {
+  public init(peerId: String, metal: String, count: Int, files: Int = 0, questionId: String, back: Bool = false, name: String = "", unread: Bool = false, computer: Bool = false) {
+    self.computer = computer
     self.back = back
+    self.name = name
+    self.unread = unread
     self.files = files
     self.peerId = peerId
     self.metal = metal
@@ -57,6 +68,7 @@ public struct MultiplayerBandAsk: Equatable, Sendable {
 
   /// Etykieta dla czytnika ekranu.
   public var spoken: String {
+    if !name.isEmpty { return name + (count > 0 ? ", \(PeopleWaitingCopy.menu(count, files: files))" : unread ? ", new answer" : "") }
     if back { return "A person is back on your network" }
     if count == 1 { return files == 1 ? "A file from a person" : "A question from a person" }
     let t = PeopleWaitingCopy.things(count, files: files)

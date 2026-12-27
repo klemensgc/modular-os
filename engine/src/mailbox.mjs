@@ -18,7 +18,7 @@ function mine() {
   writeJson(file(), { priv: b64(privateKey), key: b64(publicKey), keys: {} });
   return mine();
 }
-export const myKey = () => mine().key;
+export const myKey = () => mine().key, knownMacs = () => Object.keys(mine().keys);
 // Set up again, a Mac has a new key: the last one it said itself, when asked, counts.
 function learn(node, key) {
   const s = mine();
@@ -54,7 +54,8 @@ export const meet = (list, soon) => Promise.all(list.filter(p => (p.online ? !(p
 // A Mac says another key than we know: ask it itself. The key in a call proves nothing: a link opened there can make one.
 export const hint = (node, key) => { if (key && mine().keys[node.id] !== key) met.delete(node.id); };
 
-const open = st => st.peers.filter(p => boxes.has(p.id) && p.online);
+// None for a shared computer: nobody knows its key, and it is on.
+const open = st => (isMac(st.self) ? st.peers.filter(p => boxes.has(p.id) && p.online) : []);
 // A silent one is no mailbox until it answers hello again, a minute later: it holds up nothing else.
 const silent = b => { boxes.delete(b.id); met.delete(b.id); };
 async function call(b, act, j) {

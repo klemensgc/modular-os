@@ -2,12 +2,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { P } from './paths.mjs';
-import { atomicWrite, readJson, now, out, fail, isUnder, tildify, expandHome, canon, canonMemo, cut } from './util.mjs';
+import { atomicWrite, readJson, readText, now, out, fail, isUnder, tildify, expandHome, canon, canonMemo, cut } from './util.mjs';
 import { readStore } from './collect.mjs';
 
-const TYPES = { projects: ['project'], people: ['person'], rules: ['rule'], me: ['me'], private: ['project', 'person', 'rule', 'me'] };
-const ORDER = ['projects', 'people', 'rules', 'me'];
-const PATH_RE = /^(projects|people|rules|me|private)\/[a-z0-9-]+\.md$/;
+const TYPES = { projects: ['project'], people: ['person'], setup: ['setup'], rules: ['rule'], me: ['me'], private: ['project', 'person', 'setup', 'rule', 'me'] };
+const ORDER = ['projects', 'people', 'setup', 'rules', 'me'];
+const PATH_RE = /^(projects|people|setup|rules|me|private)\/[a-z0-9-]+\.md$/;
 const CLIENTS = { cc: 'claude-code', cx: 'codex' };
 const EXCLUDED_NOTE = 'Some sources were excluded; re-check this node.';
 const HEADER = '# Base index\n\nOne line per node: path | what it is | people | updated.\n\n';
@@ -162,6 +162,7 @@ export function dropSourcesUnder(absPath) {
     writes.push({ file, data: renderNode(n) });
   }
   commitWrites(writes);
+  forgetLately(from => /^[~/]/.test(from) && gone(from));
 }
 
 function firstSentence(state) {
@@ -196,6 +197,31 @@ export function reindex() {
   return { nodes: rows.length, split };
 }
 
+// base/lately.md (lately.mjs): the newest first, one line each. from: the folder, or the number of a work of /delegate.
+const LATELY = 'lately.md', latelyFile = () => path.join(P.base, LATELY);
+export const latelyRows = () => readText(latelyFile()).split('\n').filter(l => l.startsWith('- ')).map(l => l.slice(2).split(' | ')).map(([at, title, said, from]) => ({ at, title, said, from }));
+export function saveLately(rows) {
+  const since = new Date(now() - 90 * 86400e3).toISOString().slice(0, 10), one = s => s.replace(/\|/g, '/');
+  atomicWrite(latelyFile(), `# Daily summaries\n\nOne line per conversation: date | title | what came of it | folder or work.\n\n${rows.filter(r => r.at >= since).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 200).map(r => `- ${[r.at, r.title, r.said, r.from].map(one).join(' | ')}\n`).join('')}`);
+}
+export function forgetLately(test) { const all = latelyRows(), keep = all.filter(r => !test(r.from)); if (keep.length < all.length) saveLately(keep); }
+
+// The shelves for the app: names, titles and dates; of private/ only how many, and on a shared computer no me/.
+const sharedHere = () => !!readJson(P.listenerState, {}).shared, open = rel => !rel.startsWith('private/') && !(rel.startsWith('me/') && sharedHere());
+const titled = (rel, at) => { const t = path.basename(rel, '.md').replace(/-/g, ' '); return { path: rel, title: t[0].toUpperCase() + t.slice(1), at }; };
+const summaries = () => { const [r] = latelyRows(); return r ? [{ path: LATELY, title: 'Daily summaries', at: r.at }] : []; };
+export function shelves() {
+  const all = nodeFiles(), files = all.filter(open).map(rel => titled(rel, readNode(rel)?.updated ?? null));
+  return { files: [...summaries(), ...files.sort((a, b) => (a.path < b.path ? -1 : 1))].slice(0, 200), private: all.filter(f => f.startsWith('private/')).length };
+}
+// One of them to read, for the app. related: others about the same people.
+export function noteOf(rel) {
+  if (rel === LATELY && summaries()[0]) return { ok: true, ...summaries()[0], sure: true, text: latelyRows().map(r => `${r.at} · ${r.title}\n${r.said}`).join('\n\n'), open: [], people: [], related: [] };
+  const all = nodeFiles().filter(open), n = all.includes(rel) && readNode(rel), slug = f => path.basename(f, '.md'), who = new Set([...(n?.people ?? []), ...(rel.startsWith('people/') ? [slug(rel)] : [])]), row = f => { const { path: p, title } = titled(f); return { path: p, title }; };
+  return n ? { ok: true, ...titled(rel, n.updated), sure: n.status === 'confirmed', text: n.state, open: n.open, people: all.filter(f => f !== rel && f.startsWith('people/') && who.has(slug(f))).map(row),
+    related: all.filter(f => f !== rel && !f.startsWith('people/') && readNode(f)?.people.some(p => who.has(p))).slice(0, 8).map(row) } : { ok: false, error: 'gone' };
+}
+
 export const readChangeFile = (file) => readJson(path.resolve(file)) ?? fail(`cannot read ${file}`);
 
 // Read access for the ask skill, so it never opens base files itself: the index with any shelf
@@ -207,7 +233,7 @@ function showIndex() {
 }
 function showNode(arg) {
   const rel = [`${P.base}/`, `${tildify(P.base)}/`, 'base/'].reduce((r, p) => (r.startsWith(p) ? r.slice(p.length) : r), arg), file = path.join(P.base, rel);
-  if (!PATH_RE.test(rel) || rel.startsWith('private/')) throw new Error('refused: base show reads only nodes under base/projects, people, rules and me');
+  if (!PATH_RE.test(rel) || rel.startsWith('private/')) throw new Error('refused: base show reads only nodes under base/projects, people, setup, rules and me');
   if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() || !isUnder(canon(file), path.join(canon(P.base), rel.split('/')[0]))) throw new Error(`no such node: ${rel}`);
   out(`node: base/${rel}`, fs.readFileSync(file, 'utf8').trimEnd());
 }

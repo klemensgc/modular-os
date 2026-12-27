@@ -184,6 +184,27 @@ test("DockCore: dismiss chowa wiersz, schowanie przeżywa restart demona (tidy.j
     "schowanie zdjęte z księgi (po końcu tury nie wraca do ukrycia)");
 });
 
+test("DockCore: rozmowa przeczytana po wejściu zostaje przeczytana po restarcie usługi (43.1); nowa tura znów czeka na przeczytanie", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "mo-looks-core-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const persistence = { load: async () => ({ dockJudge: false, dockNudges: false }), save: async () => undefined };
+  const fx = fixture(), deps = { persistence, r3StateDir: join(dir, "r3") };
+  const group = (core: { collect(): DockAgent[] }) => core.collect().find((r) => r.sessionId === C)!.group;
+  const { core } = await coreFromFixture(fx, deps);
+  t.after(() => core.stop());
+  assert.equal(group(core), "done");
+  await core.focusAgent(`c:${C}`);
+  assert.equal(group(core), "idle", "weszło się do niej: przeczytana");
+  await core.shutdown();
+  fx.now = NOW + 60_000;
+  const { core: again } = await coreFromFixture(fx, deps);
+  t.after(() => again.stop());
+  assert.equal(group(again), "idle", "po restarcie dalej przeczytana");
+  fx.transcripts[C] = transcript({ mtime: NOW + 190_000, lastAssistant: "Znowu gotowe.", turns: 3, lastEvent: "assistant-text" });
+  fx.now = NOW + 200_000;
+  assert.equal(group(again), "done", "nowy koniec tury");
+});
+
 test("DockCore: POST /api/tidy chowa skończonych i bezczynnych (także nieobejrzanych), zostawia pracującego; progi z POST /api/settings {tidy}", async (t) => {
   const stored: Record<string, unknown> = { dockJudge: false, dockNudges: false };
   const persistence = { load: async () => ({ ...stored }), save: async (f: Record<string, unknown>) => { Object.assign(stored, JSON.parse(JSON.stringify(f))); } };

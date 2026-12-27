@@ -1,5 +1,6 @@
 // The engine's own update, with packages from scripts/pack.mjs, a test key and a release page on loopback:
-// a good one goes in, every bad one leaves the version before it running. Ports 48944-48946.
+// a good one goes in, every bad one leaves the version before it running, and every released version
+// (test/fixtures/released) gets to this one with its data. Ports 48944-48946, 48901-48902.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,6 +12,7 @@ import { execFile, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { start } from './helpers/two-macs.mjs';
 import { KEY } from '../src/update.mjs';
+import { RULES } from '../src/permissions.mjs';
 
 // The version under test and the ones after it, so that raising the version breaks no test.
 const V = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -59,6 +61,8 @@ after(async () => {
 
 test('install.sh and the engine trust the same key', () => assert.ok(fs.readFileSync(path.join(REPO, 'install.sh'), 'utf8').includes(`KEY=${KEY} `)));
 
+test('install.sh | sh ends by itself: after it takes the keyboard, sh on Ubuntu would read more commands from there', () => assert.match(fs.readFileSync(path.join(REPO, 'install.sh'), 'utf8'), /install\.mjs" "\$@"; exit\n$/));
+
 test('nothing newer, no engine in the release, an older version: nothing happens', async () => {
   page = null;
   assert.match((await cli(['update'])).text, new RegExp(`${re(V)} is the newest version`));
@@ -85,7 +89,7 @@ test('a bad package never goes in: checksum, signature, another version inside, 
   release(later(1), undefined, { version: later(2) }); // an old signed package under a new number
   await bad(/another version than it says/);
   release(later(1), append('src/say.mjs', '\nsyntax error'));
-  await bad(/does not start on this Mac/);
+  await bad(/does not start on this computer/);
 });
 
 test('a version that loads but does not run: the one before is back and running; not tried again by itself', async () => {
@@ -143,7 +147,8 @@ test('a good one: ready while a batch is open, off means off, then it goes in wi
   assert.equal(version(), later(2));
   assert.match(fs.readFileSync(path.join(A.home, '.claude/skills/ask/SKILL.md'), 'utf8'), new RegExp(`New in ${re(later(2))}`));
   const p = json(settings).permissions;
-  assert.deepEqual([p.ask.length, p.allow], [7, undefined]);
+  assert.deepEqual([p.ask, p.allow], [RULES.ask, undefined]);
+  assert.equal(p.ask.length, 14);
   assert.match(fs.readFileSync(path.join(A.home, '.codex/rules/modularos.rules'), 'utf8'), /decision="allow"/);
   assert.equal(fs.readFileSync(path.join(A.mc, 'base', 'projects', 'kiln.md'), 'utf8'), 'mine');
   assert.equal(json(data('listener.json')).version, later(2));
@@ -167,4 +172,37 @@ test('install.sh: the package from the release page, only with the right signatu
   page.ed = good;
   assert.match((await run()).text, /^Installed/m);
   assert.equal(json(path.join(home, '.local/share/modularos-engine/package.json')).version, later(3));
+});
+
+// What a person who has a released version gets: its own updater takes this version in.
+const RELEASED = path.join(REPO, 'test', 'fixtures', 'released');
+for (const from of fs.readdirSync(RELEASED).filter(v => /^\d+\.\d+\.\d+$/.test(v) && v !== V)) test(`${from} updates itself to ${V}: what the person has and what they took away stays`, async () => {
+  release(V);
+  const X = await start(path.join(ROOT, `from-${from}`), { port: 48901, repos: { A: path.join(RELEASED, from) } }), a = X.A;
+  const file = (...f) => path.join(a.home, ...f), read = f => fs.readFileSync(f, 'utf8'), at = () => json(file('.local/share/modularos-engine/package.json')).version, again = path.join(ROOT, `again-${from}.sh`);
+  const run = args => new Promise(done => execFile(file('.local/bin/modularos'), args, { env: { ...a.env, MODULAROS_ENGINE_LATEST: env.MODULAROS_ENGINE_LATEST, MODULAROS_ENGINE_KEY: PUB, MODULAROS_ENGINE_RESTART: again, MODULAROS_ENGINE_UPDATE_MS: '8000' } }, (e, stdout, stderr) => done({ status: e ? e.code : 0, text: stdout + stderr })));
+  fs.writeFileSync(again, `kill "$(plutil -extract pid raw '${path.join(a.data, 'listener.json')}')"; sleep 0.3\nnohup '${process.execPath}' '${file('.local/share/modularos-engine/src/listener.mjs')}' >/dev/null 2>&1 &\n`);
+  try {
+    assert.equal(at(), from);
+    const settings = file('.claude/settings.json'), own = { model: 'opus', permissions: { allow: ['Bash(ls:*)'] }, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'true' }] }] } };
+    fs.writeFileSync(settings, JSON.stringify(own));
+    fs.appendFileSync(file('.claude/CLAUDE.md'), '\nMy own line.\n');
+    fs.mkdirSync(path.join(a.mc, 'base', 'projects'), { recursive: true });
+    fs.writeFileSync(path.join(a.mc, 'base', 'projects', 'kiln.md'), 'mine');
+    fs.mkdirSync(file('.claude/skills/delegate'), { recursive: true });
+    fs.writeFileSync(file('.claude/skills/delegate/SKILL.md'), 'my own delegate');
+    const r = await run(['update']);
+    assert.match(r.text, new RegExp(`Updated to modularOS ${re(V)}`));
+    assert.deepEqual([at(), json(path.join(a.data, 'listener.json')).version], [V, V]);
+    const now = json(settings);
+    assert.deepEqual([now.model, now.permissions.allow, now.hooks], [own.model, own.permissions.allow, own.hooks]);
+    assert.deepEqual(now.permissions.ask, RULES.ask);
+    assert.match(read(file('.claude/CLAUDE.md')), /My own line\./);
+    assert.equal(read(path.join(a.mc, 'base', 'projects', 'kiln.md')), 'mine');
+    assert.equal(read(file('.claude/skills/delegate/SKILL.md')), 'my own delegate');
+    assert.ok(!fs.existsSync(file('.agents/skills/delegate')), 'a private beta: nobody gets /delegate with an update');
+    const d = (await run(['doctor'])).text;
+    assert.match(d, new RegExp(`ok: version ${re(V)}`));
+    assert.doesNotMatch(d, /delegate/);
+  } finally { try { process.kill(json(path.join(a.data, 'listener.json')).pid); } catch {} await X.stop(); }
 });

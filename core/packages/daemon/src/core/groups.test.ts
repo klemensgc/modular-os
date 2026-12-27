@@ -136,6 +136,7 @@ test("lista główna wg źródła (§3.5): taby — terminal wtyczki i Codex; pr
 test("hostClient: aplikacja Claude (także wewnętrzna binarka agenta), terminale, inne aplikacje", () => {
   assert.equal(hostClient({ app: "Claude", appPath: "/Applications/Claude.app", tty: null }), "claude-app");
   assert.equal(hostClient({ app: "claude", appPath: "/Users/x/Library/Application Support/Claude/claude-code/2.1.0/abc123/claude.app", tty: null }), "claude-app");
+  assert.equal(hostClient({ app: "claude", appPath: "/Users/x/Library/Application Support/Claude/claude-code-fixed/a/claude.app", tty: null }), "claude-app", "układ od 19.39161");
   assert.equal(hostClient({ app: "iTerm2", appPath: "/Applications/iTerm.app", tty: null }), "terminal");
   assert.equal(hostClient({ app: null, appPath: null, tty: "/dev/ttys004" }), "terminal");
   assert.equal(hostClient({ app: "Cursor", appPath: "/Applications/Cursor.app", tty: null }), "other");

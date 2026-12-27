@@ -1,0 +1,139 @@
+{
+  "row": { "wrote": "2026-12-25T13:10:00.000Z" },
+  "window": {
+    "settings": {
+      "agents": "both",
+      "by": "time",
+      "newest": "wrote",
+      "first": "needs",
+      "back": 7,
+      "logo": true,
+      "project": true,
+      "time": true,
+      "people": true,
+      "fold": { "today": null, "yesterday": null, "earlier": null, "people": null }
+    },
+    "people": {
+      "network": "ok",
+      "tailscale": false,
+      "list": [
+        {
+          "who": "tom",
+          "name": "Tom Baker",
+          "device": "MacBook Air",
+          "online": true,
+          "mine": false,
+          "computer": false,
+          "met": true,
+          "needs": [
+            {
+              "id": "0a1b2c3d4e5f",
+              "kind": "question",
+              "text": "Can you check the last five orders?",
+              "at": "2026-12-25T13:11:00.000Z"
+            }
+          ],
+          "last": null
+        },
+        {
+          "who": "ann",
+          "name": "Ann Miller",
+          "device": "MacBook Pro",
+          "online": true,
+          "mine": false,
+          "computer": false,
+          "met": true,
+          "needs": [],
+          "last": {
+            "id": "5a6b7c8d9e01",
+            "kind": "question",
+            "mine": true,
+            "state": "shown",
+            "text": "Which price list is current?",
+            "at": "2026-12-25T12:12:00.000Z",
+            "why": null,
+            "again": false
+          }
+        },
+        {
+          "who": "macbook-air",
+          "name": "MacBook Air",
+          "device": "MacBook Air",
+          "online": true,
+          "mine": true,
+          "computer": false,
+          "met": false,
+          "needs": [],
+          "last": null
+        },
+        {
+          "who": "studio-box",
+          "name": "studio-box",
+          "device": "studio-box",
+          "online": true,
+          "mine": false,
+          "computer": true,
+          "met": true,
+          "needs": [],
+          "last": {
+            "id": "5a6b7c8d9e01",
+            "kind": "answer",
+            "mine": true,
+            "state": "done",
+            "text": "Yes, until Friday.",
+            "at": "2026-12-24T10:20:00.000Z",
+            "why": null,
+            "again": false
+          }
+        },
+        {
+          "who": "peter",
+          "name": "Peter Wood",
+          "device": "MacBook Pro",
+          "online": true,
+          "mine": false,
+          "computer": false,
+          "met": false,
+          "needs": [],
+          "last": null
+        }
+      ]
+    }
+  },
+  "browser": {
+    "settings": {
+      "agents": "both",
+      "by": "time",
+      "newest": "wrote",
+      "first": "needs",
+      "back": 7,
+      "logo": true,
+      "project": true,
+      "time": true,
+      "people": true,
+      "fold": { "today": null, "yesterday": null, "earlier": null, "people": null }
+    },
+    "people": null
+  },
+  "alone": { "people": { "network": "ok", "tailscale": false, "list": [] } },
+  "offline": {
+    "people": {
+      "network": "signed-out",
+      "tailscale": true,
+      "list": [
+        {
+          "who": "sam",
+          "name": "Sam Field",
+          "device": "MacBook Air",
+          "online": false,
+          "mine": false,
+          "computer": false,
+          "met": true,
+          "needs": [],
+          "last": null
+        }
+      ]
+    }
+  },
+  "work": { "wrote": "2026-12-25T12:58:00.000Z" }
+}

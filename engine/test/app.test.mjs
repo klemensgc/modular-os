@@ -8,6 +8,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { start } from './helpers/two-macs.mjs';
 import { CLIENT } from './helpers/fake-client.mjs';
+import { unmet } from '../src/lock.mjs';
 
 // The version under test and the ones after it, so that raising the version breaks no test.
 const V = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -34,12 +35,14 @@ before(async () => { M = await start(ROOT, { port: 48970, retryMs: 300 }); ({ A,
 after(async () => { await M?.stop(); fs.rmSync(ROOT, { recursive: true, force: true }); });
 
 test('app.json: the shape both sides agreed on; written again when nothing changes only for the time', async () => {
-  const s = await until(() => app(A)?.network === 'ok' && app(A), 'app.json');
-  assert.deepEqual({ ...s, at: 0 }, { v: 1, engine: V, at: 0, network: 'ok', alertStyle: null, superagent: { open: false, client: 'codex', session: null, where: null, apps: ['terminal'] },
-    waiting: [], sent: [], back: [], trusted: [], said: null, people: 0, base: { nodes: 0, build: { state: 'idle' } }, update: null });
+  await until(() => app(A)?.network === 'ok', 'app.json');
+  await until(() => app(A).team[0], 'the team');
+  assert.deepEqual({ ...app(A), at: 0 }, { v: 1, engine: V, at: 0, network: 'ok', alertStyle: null, superagent: { open: false, client: 'codex', session: null, where: null, apps: ['terminal'] },
+    waiting: [], sent: [], back: [], team: [{ slug: 'ben-b', name: 'Ben B', device: 'mac-b', online: true, mine: false, computer: false, met: false }], recent: [], trusted: [], said: null, people: 0, base: { nodes: 0, build: { state: 'idle' }, files: [], private: 0, daily: true }, works: [], delegate: { ready: false, ...(unmet().length ? { why: unmet()[0] } : { why: 'nobody', allow: [] }) }, update: null });
   assert.equal(fs.statSync(path.join(A.data, 'app.json')).mode & 0o777, 0o600);
+  const { at } = app(A);
   await sleep(500);
-  assert.equal(app(A).at, s.at);
+  assert.equal(app(A).at, at);
   A.setTailnet({ self: null, peers: [], network: 'signed-out' });
   await until(() => app(A).network === 'signed-out', 'signed out');
   A.setTailnet();
@@ -55,7 +58,7 @@ test('undelivered after a day; "is back" only when the other Mac answers; Send a
   assert.match(r.stdout, /^not sent yet: plan\.pdf: Ben B isn't on the network/m, r.stderr);
   await until(() => app(A).sent.filter(x => x.state === 'undelivered').length === 2, 'undelivered');
   const [s, file] = app(A).sent;
-  assert.deepEqual({ ...s, at: 0 }, { id: q, kind: 'question', to: { slug: 'ben-b', name: 'Ben B', device: 'mac-b' }, text: 'Did the staging deploy finish?', at: 0, state: 'undelivered', online: false, canResend: true, auto: false, hold: 'offline' });
+  assert.deepEqual({ ...s, at: 0 }, { id: q, kind: 'question', to: { slug: 'ben-b', name: 'Ben B', device: 'mac-b' }, text: 'Did the staging deploy finish?', at: 0, state: 'undelivered', online: false, canResend: true, auto: false, hold: 'offline', why: "Not delivered: it did not get through to Ben B's Mac in 3 days." });
   assert.deepEqual([file.kind, file.text, file.canResend], ['file', 'plan.pdf', true]);
   assert.match(A.cli(['inbox']).stdout, new RegExp(`^question ${q} .*not delivered: .* To send it again: modularos app resend ${q}$`, 'm'));
 

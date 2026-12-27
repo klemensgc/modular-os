@@ -1,0 +1,1517 @@
+{
+ "samples": {
+  "file-offer": {
+   "app": {
+    "v": 1,
+    "engine": "3.4.0",
+    "at": "2026-12-26T03:17:06.508Z",
+    "network": "ok",
+    "alertStyle": null,
+    "superagent": {
+     "open": false,
+     "client": "claude",
+     "session": null,
+     "where": null,
+     "apps": [
+      "terminal",
+      "claude"
+     ]
+    },
+    "waiting": [
+     {
+      "id": "a25fee63bb4b",
+      "kind": "file",
+      "from": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "at": "2026-12-26T03:17:06.410Z",
+      "state": "waiting",
+      "text": "poster.png"
+     }
+    ],
+    "sent": [],
+    "back": [],
+    "team": [
+     {
+      "slug": "ben-b",
+      "name": "Ben B",
+      "device": "mac-b",
+      "online": true,
+      "mine": false,
+      "computer": false,
+      "met": false
+     }
+    ],
+    "recent": [
+     {
+      "slug": "ben-b",
+      "name": "Ben B",
+      "device": "mac-b",
+      "at": "2026-12-26T03:17:06.410Z",
+      "online": true,
+      "unread": false,
+      "last": "poster.png"
+     }
+    ],
+    "trusted": [],
+    "said": null,
+    "people": 0,
+    "base": {
+     "nodes": 0,
+     "build": {
+      "state": "idle"
+     },
+     "files": [],
+     "private": 0,
+     "daily": true
+    },
+    "works": [],
+    "delegate": {
+     "ready": false,
+     "why": "nobody",
+     "allow": []
+    },
+    "update": null
+   },
+   "thread": {
+    "ok": true,
+    "person": {
+     "slug": "ben-b",
+     "name": "Ben B",
+     "device": "mac-b",
+     "online": true,
+     "mine": false,
+     "computer": false
+    },
+    "items": [
+     {
+      "id": "a25fee63bb4b",
+      "kind": "file",
+      "mine": false,
+      "at": "2026-12-26T03:17:06.410Z",
+      "state": "waiting",
+      "text": "poster.png"
+     }
+    ]
+   }
+  },
+  "talk": {
+   "app": {
+    "v": 1,
+    "engine": "3.4.0",
+    "at": "2026-12-26T03:17:08.344Z",
+    "network": "ok",
+    "alertStyle": null,
+    "superagent": {
+     "open": false,
+     "client": "claude",
+     "session": null,
+     "where": null,
+     "apps": [
+      "terminal",
+      "claude"
+     ]
+    },
+    "waiting": [],
+    "sent": [
+     {
+      "id": "6f5b681ab04f",
+      "kind": "file",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "plan.pdf",
+      "at": "2026-12-26T03:17:07.180Z",
+      "state": "delivered",
+      "online": true,
+      "canResend": false,
+      "auto": false
+     },
+     {
+      "id": "a83636308b46",
+      "kind": "answer",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "Take 0.2.0, the first one.",
+      "at": "2026-12-26T03:17:07.406Z",
+      "state": "delivered",
+      "online": true,
+      "canResend": false,
+      "auto": false
+     },
+     {
+      "id": "6dd7d1750ce4",
+      "kind": "question",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "Did my answer arrive?",
+      "at": "2026-12-26T03:17:07.975Z",
+      "state": "answered",
+      "online": true,
+      "canResend": false,
+      "auto": false,
+      "told": false
+     }
+    ],
+    "back": [],
+    "team": [
+     {
+      "slug": "ben-b",
+      "name": "Ben B",
+      "device": "mac-b",
+      "online": true,
+      "mine": false,
+      "computer": false,
+      "met": true
+     }
+    ],
+    "recent": [
+     {
+      "slug": "ben-b",
+      "name": "Ben B",
+      "device": "mac-b",
+      "at": "2026-12-26T03:17:08.307Z",
+      "online": true,
+      "unread": true,
+      "last": "Yes, all of it."
+     }
+    ],
+    "trusted": [],
+    "said": null,
+    "people": 0,
+    "base": {
+     "nodes": 0,
+     "build": {
+      "state": "idle"
+     },
+     "files": [],
+     "private": 0,
+     "daily": true
+    },
+    "works": [],
+    "delegate": {
+     "ready": false,
+     "why": "nobody",
+     "allow": []
+    },
+    "update": null
+   },
+   "thread": {
+    "ok": true,
+    "person": {
+     "slug": "ben-b",
+     "name": "Ben B",
+     "device": "mac-b",
+     "online": true,
+     "mine": false,
+     "computer": false
+    },
+    "items": [
+     {
+      "id": "9c00ba056329",
+      "kind": "file",
+      "mine": false,
+      "at": "2026-12-26T03:17:07.083Z",
+      "state": "received",
+      "path": "/Users/anna/modularos-received/poster.png",
+      "text": "poster.png"
+     },
+     {
+      "id": "6f5b681ab04f",
+      "kind": "file",
+      "mine": true,
+      "at": "2026-12-26T03:17:07.180Z",
+      "state": "delivered",
+      "path": "/Users/anna/w/plan.pdf",
+      "text": "plan.pdf"
+     },
+     {
+      "id": "2d4edd16b52e",
+      "kind": "question",
+      "mine": false,
+      "at": "2026-12-26T03:17:07.385Z",
+      "state": "answered",
+      "text": "Older build with\nthe driver?"
+     },
+     {
+      "id": "a83636308b46",
+      "kind": "answer",
+      "mine": true,
+      "at": "2026-12-26T03:17:07.406Z",
+      "state": "delivered",
+      "re": "2d4edd16b52e",
+      "shownAt": "2026-12-26T03:17:07.895Z",
+      "text": "Take 0.2.0, the first one."
+     },
+     {
+      "id": "6dd7d1750ce4",
+      "kind": "question",
+      "mine": true,
+      "at": "2026-12-26T03:17:07.975Z",
+      "state": "answered",
+      "session": "5e551011-0000-4000-8000-00000000000a",
+      "text": "Did my answer arrive?"
+     },
+     {
+      "id": "answer-6dd7d1750ce4",
+      "kind": "answer",
+      "mine": false,
+      "at": "2026-12-26T03:17:08.307Z",
+      "state": "answered",
+      "re": "6dd7d1750ce4",
+      "session": "5e551011-0000-4000-8000-00000000000a",
+      "files": [
+       "/Users/anna/modularos-superagent/inbox/6dd7d1750ce4/attachment.zip"
+      ],
+      "text": "Yes, all of it."
+     }
+    ]
+   }
+  },
+  "sending": {
+   "app": {
+    "v": 1,
+    "engine": "3.4.0",
+    "at": "2026-12-26T03:17:08.856Z",
+    "network": "ok",
+    "alertStyle": null,
+    "superagent": {
+     "open": true,
+     "client": "claude",
+     "session": "0123abcd",
+     "where": null,
+     "apps": [
+      "terminal",
+      "claude"
+     ]
+    },
+    "waiting": [],
+    "sent": [
+     {
+      "id": "6f5b681ab04f",
+      "kind": "file",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "plan.pdf",
+      "at": "2026-12-26T03:17:07.180Z",
+      "state": "delivered",
+      "online": true,
+      "canResend": false,
+      "auto": false
+     },
+     {
+      "id": "a83636308b46",
+      "kind": "answer",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "Take 0.2.0, the first one.",
+      "at": "2026-12-26T03:17:07.406Z",
+      "state": "delivered",
+      "online": true,
+      "canResend": false,
+      "auto": false
+     },
+     {
+      "id": "6dd7d1750ce4",
+      "kind": "question",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "Did my answer arrive?",
+      "at": "2026-12-26T03:17:07.975Z",
+      "state": "answered",
+      "online": true,
+      "canResend": false,
+      "auto": false,
+      "told": false
+     }
+    ],
+    "back": [],
+    "team": [
+     {
+      "slug": "ben-b",
+      "name": "Ben B",
+      "device": "mac-b",
+      "online": true,
+      "mine": false,
+      "computer": false,
+      "met": true
+     }
+    ],
+    "recent": [
+     {
+      "slug": "ben-b",
+      "name": "Ben B",
+      "device": "mac-b",
+      "at": "2026-12-26T03:17:08.513Z",
+      "online": true,
+      "unread": false,
+      "last": "Is the film ready?",
+      "asked": {
+       "id": "d00b5428869c",
+       "state": "sending"
+      }
+     }
+    ],
+    "trusted": [],
+    "said": null,
+    "people": 0,
+    "base": {
+     "nodes": 0,
+     "build": {
+      "state": "idle"
+     },
+     "files": [],
+     "private": 0,
+     "daily": true
+    },
+    "works": [],
+    "delegate": {
+     "ready": false,
+     "why": "nobody",
+     "allow": []
+    },
+    "update": null
+   },
+   "thread": {
+    "ok": true,
+    "person": {
+     "slug": "ben-b",
+     "name": "Ben B",
+     "device": "mac-b",
+     "online": true,
+     "mine": false,
+     "computer": false
+    },
+    "items": [
+     {
+      "id": "9c00ba056329",
+      "kind": "file",
+      "mine": false,
+      "at": "2026-12-26T03:17:07.083Z",
+      "state": "received",
+      "path": "/Users/anna/modularos-received/poster.png",
+      "text": "poster.png"
+     },
+     {
+      "id": "6f5b681ab04f",
+      "kind": "file",
+      "mine": true,
+      "at": "2026-12-26T03:17:07.180Z",
+      "state": "delivered",
+      "path": "/Users/anna/w/plan.pdf",
+      "text": "plan.pdf"
+     },
+     {
+      "id": "2d4edd16b52e",
+      "kind": "question",
+      "mine": false,
+      "at": "2026-12-26T03:17:07.385Z",
+      "state": "answered",
+      "text": "Older build with\nthe driver?"
+     },
+     {
+      "id": "a83636308b46",
+      "kind": "answer",
+      "mine": true,
+      "at": "2026-12-26T03:17:07.406Z",
+      "state": "delivered",
+      "re": "2d4edd16b52e",
+      "shownAt": "2026-12-26T03:17:07.895Z",
+      "text": "Take 0.2.0, the first one."
+     },
+     {
+      "id": "6dd7d1750ce4",
+      "kind": "question",
+      "mine": true,
+      "at": "2026-12-26T03:17:07.975Z",
+      "state": "answered",
+      "session": "5e551011-0000-4000-8000-00000000000a",
+      "text": "Did my answer arrive?"
+     },
+     {
+      "id": "answer-6dd7d1750ce4",
+      "kind": "answer",
+      "mine": false,
+      "at": "2026-12-26T03:17:08.307Z",
+      "state": "answered",
+      "re": "6dd7d1750ce4",
+      "session": "5e551011-0000-4000-8000-00000000000a",
+      "files": [
+       "/Users/anna/modularos-superagent/inbox/6dd7d1750ce4/attachment.zip"
+      ],
+      "text": "Yes, all of it."
+     },
+     {
+      "id": "d00b5428869c",
+      "kind": "question",
+      "mine": true,
+      "at": "2026-12-26T03:17:08.513Z",
+      "state": "sending",
+      "said": "d00b5428869c",
+      "text": "Is the film ready?"
+     }
+    ]
+   }
+  },
+  "asked": {
+   "app": {
+    "v": 1,
+    "engine": "3.4.0",
+    "at": "2026-12-26T03:17:09.164Z",
+    "network": "ok",
+    "alertStyle": null,
+    "superagent": {
+     "open": true,
+     "client": "claude",
+     "session": "5e551011-0000-4000-8000-0000000000aa",
+     "where": null,
+     "apps": [
+      "terminal",
+      "claude"
+     ]
+    },
+    "waiting": [],
+    "sent": [
+     {
+      "id": "6f5b681ab04f",
+      "kind": "file",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "plan.pdf",
+      "at": "2026-12-26T03:17:07.180Z",
+      "state": "delivered",
+      "online": true,
+      "canResend": false,
+      "auto": false
+     },
+     {
+      "id": "a83636308b46",
+      "kind": "answer",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "Take 0.2.0, the first one.",
+      "at": "2026-12-26T03:17:07.406Z",
+      "state": "delivered",
+      "online": true,
+      "canResend": false,
+      "auto": false
+     },
+     {
+      "id": "6dd7d1750ce4",
+      "kind": "question",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "Did my answer arrive?",
+      "at": "2026-12-26T03:17:07.975Z",
+      "state": "answered",
+      "online": true,
+      "canResend": false,
+      "auto": false,
+      "told": false
+     },
+     {
+      "id": "b1d53b54b265",
+      "kind": "question",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "Is the launch film ready? The one for modularOS.",
+      "at": "2026-12-26T03:17:09.070Z",
+      "state": "delivered",
+      "online": true,
+      "canResend": false,
+      "auto": false
+     }
+    ],
+    "back": [],
+    "team": [
+     {
+      "slug": "ben-b",
+      "name": "Ben B",
+      "device": "mac-b",
+      "online": true,
+      "mine": false,
+      "computer": false,
+      "met": true
+     }
+    ],
+    "recent": [
+     {
+      "slug": "ben-b",
+      "name": "Ben B",
+      "device": "mac-b",
+      "at": "2026-12-26T03:17:09.070Z",
+      "online": true,
+      "unread": false,
+      "last": "Is the launch film ready? The one for modularOS."
+     }
+    ],
+    "trusted": [],
+    "said": null,
+    "people": 0,
+    "base": {
+     "nodes": 0,
+     "build": {
+      "state": "idle"
+     },
+     "files": [],
+     "private": 0,
+     "daily": true
+    },
+    "works": [],
+    "delegate": {
+     "ready": false,
+     "why": "nobody",
+     "allow": []
+    },
+    "update": null
+   },
+   "thread": {
+    "ok": true,
+    "person": {
+     "slug": "ben-b",
+     "name": "Ben B",
+     "device": "mac-b",
+     "online": true,
+     "mine": false,
+     "computer": false
+    },
+    "items": [
+     {
+      "id": "9c00ba056329",
+      "kind": "file",
+      "mine": false,
+      "at": "2026-12-26T03:17:07.083Z",
+      "state": "received",
+      "path": "/Users/anna/modularos-received/poster.png",
+      "text": "poster.png"
+     },
+     {
+      "id": "6f5b681ab04f",
+      "kind": "file",
+      "mine": true,
+      "at": "2026-12-26T03:17:07.180Z",
+      "state": "delivered",
+      "path": "/Users/anna/w/plan.pdf",
+      "text": "plan.pdf"
+     },
+     {
+      "id": "2d4edd16b52e",
+      "kind": "question",
+      "mine": false,
+      "at": "2026-12-26T03:17:07.385Z",
+      "state": "answered",
+      "text": "Older build with\nthe driver?"
+     },
+     {
+      "id": "a83636308b46",
+      "kind": "answer",
+      "mine": true,
+      "at": "2026-12-26T03:17:07.406Z",
+      "state": "delivered",
+      "re": "2d4edd16b52e",
+      "shownAt": "2026-12-26T03:17:07.895Z",
+      "text": "Take 0.2.0, the first one."
+     },
+     {
+      "id": "6dd7d1750ce4",
+      "kind": "question",
+      "mine": true,
+      "at": "2026-12-26T03:17:07.975Z",
+      "state": "answered",
+      "session": "5e551011-0000-4000-8000-00000000000a",
+      "text": "Did my answer arrive?"
+     },
+     {
+      "id": "answer-6dd7d1750ce4",
+      "kind": "answer",
+      "mine": false,
+      "at": "2026-12-26T03:17:08.307Z",
+      "state": "answered",
+      "re": "6dd7d1750ce4",
+      "session": "5e551011-0000-4000-8000-00000000000a",
+      "files": [
+       "/Users/anna/modularos-superagent/inbox/6dd7d1750ce4/attachment.zip"
+      ],
+      "text": "Yes, all of it."
+     },
+     {
+      "id": "b1d53b54b265",
+      "kind": "question",
+      "mine": true,
+      "at": "2026-12-26T03:17:09.070Z",
+      "state": "delivered",
+      "session": "5e551011-0000-4000-8000-0000000000aa",
+      "said": "d00b5428869c",
+      "text": "Is the launch film ready? The one for modularOS."
+     }
+    ]
+   }
+  },
+  "two-questions": {
+   "app": {
+    "v": 1,
+    "engine": "3.4.0",
+    "at": "2026-12-26T03:17:09.466Z",
+    "network": "ok",
+    "alertStyle": null,
+    "superagent": {
+     "open": true,
+     "client": "claude",
+     "session": "5e551011-0000-4000-8000-0000000000aa",
+     "where": null,
+     "apps": [
+      "terminal",
+      "claude"
+     ]
+    },
+    "waiting": [
+     {
+      "id": "adacb3932f58",
+      "kind": "question",
+      "from": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "at": "2026-12-26T03:17:09.423Z",
+      "state": "waiting",
+      "text": "Do we need badges?"
+     },
+     {
+      "id": "2d4bab3bf2bd",
+      "kind": "question",
+      "from": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "at": "2026-12-26T03:17:09.424Z",
+      "state": "waiting",
+      "text": "And how many?"
+     }
+    ],
+    "sent": [
+     {
+      "id": "6f5b681ab04f",
+      "kind": "file",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "plan.pdf",
+      "at": "2026-12-26T03:17:07.180Z",
+      "state": "delivered",
+      "online": true,
+      "canResend": false,
+      "auto": false
+     },
+     {
+      "id": "a83636308b46",
+      "kind": "answer",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "Take 0.2.0, the first one.",
+      "at": "2026-12-26T03:17:07.406Z",
+      "state": "delivered",
+      "online": true,
+      "canResend": false,
+      "auto": false
+     },
+     {
+      "id": "6dd7d1750ce4",
+      "kind": "question",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "Did my answer arrive?",
+      "at": "2026-12-26T03:17:07.975Z",
+      "state": "answered",
+      "online": true,
+      "canResend": false,
+      "auto": false,
+      "told": false
+     },
+     {
+      "id": "b1d53b54b265",
+      "kind": "question",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "Is the launch film ready? The one for modularOS.",
+      "at": "2026-12-26T03:17:09.070Z",
+      "state": "delivered",
+      "online": true,
+      "canResend": false,
+      "auto": false
+     }
+    ],
+    "back": [],
+    "team": [
+     {
+      "slug": "ben-b",
+      "name": "Ben B",
+      "device": "mac-b",
+      "online": true,
+      "mine": false,
+      "computer": false,
+      "met": true
+     }
+    ],
+    "recent": [
+     {
+      "slug": "ben-b",
+      "name": "Ben B",
+      "device": "mac-b",
+      "at": "2026-12-26T03:17:09.424Z",
+      "online": true,
+      "unread": false,
+      "last": "And how many?"
+     }
+    ],
+    "trusted": [],
+    "said": null,
+    "people": 0,
+    "base": {
+     "nodes": 0,
+     "build": {
+      "state": "idle"
+     },
+     "files": [],
+     "private": 0,
+     "daily": true
+    },
+    "works": [],
+    "delegate": {
+     "ready": false,
+     "why": "nobody",
+     "allow": []
+    },
+    "update": null
+   },
+   "thread": {
+    "ok": true,
+    "person": {
+     "slug": "ben-b",
+     "name": "Ben B",
+     "device": "mac-b",
+     "online": true,
+     "mine": false,
+     "computer": false
+    },
+    "items": [
+     {
+      "id": "9c00ba056329",
+      "kind": "file",
+      "mine": false,
+      "at": "2026-12-26T03:17:07.083Z",
+      "state": "received",
+      "path": "/Users/anna/modularos-received/poster.png",
+      "text": "poster.png"
+     },
+     {
+      "id": "6f5b681ab04f",
+      "kind": "file",
+      "mine": true,
+      "at": "2026-12-26T03:17:07.180Z",
+      "state": "delivered",
+      "path": "/Users/anna/w/plan.pdf",
+      "text": "plan.pdf"
+     },
+     {
+      "id": "2d4edd16b52e",
+      "kind": "question",
+      "mine": false,
+      "at": "2026-12-26T03:17:07.385Z",
+      "state": "answered",
+      "text": "Older build with\nthe driver?"
+     },
+     {
+      "id": "a83636308b46",
+      "kind": "answer",
+      "mine": true,
+      "at": "2026-12-26T03:17:07.406Z",
+      "state": "delivered",
+      "re": "2d4edd16b52e",
+      "shownAt": "2026-12-26T03:17:07.895Z",
+      "text": "Take 0.2.0, the first one."
+     },
+     {
+      "id": "6dd7d1750ce4",
+      "kind": "question",
+      "mine": true,
+      "at": "2026-12-26T03:17:07.975Z",
+      "state": "answered",
+      "session": "5e551011-0000-4000-8000-00000000000a",
+      "text": "Did my answer arrive?"
+     },
+     {
+      "id": "answer-6dd7d1750ce4",
+      "kind": "answer",
+      "mine": false,
+      "at": "2026-12-26T03:17:08.307Z",
+      "state": "answered",
+      "re": "6dd7d1750ce4",
+      "session": "5e551011-0000-4000-8000-00000000000a",
+      "files": [
+       "/Users/anna/modularos-superagent/inbox/6dd7d1750ce4/attachment.zip"
+      ],
+      "text": "Yes, all of it."
+     },
+     {
+      "id": "b1d53b54b265",
+      "kind": "question",
+      "mine": true,
+      "at": "2026-12-26T03:17:09.070Z",
+      "state": "delivered",
+      "session": "5e551011-0000-4000-8000-0000000000aa",
+      "said": "d00b5428869c",
+      "text": "Is the launch film ready? The one for modularOS."
+     },
+     {
+      "id": "adacb3932f58",
+      "kind": "question",
+      "mine": false,
+      "at": "2026-12-26T03:17:09.423Z",
+      "state": "waiting",
+      "text": "Do we need badges?"
+     },
+     {
+      "id": "2d4bab3bf2bd",
+      "kind": "question",
+      "mine": false,
+      "at": "2026-12-26T03:17:09.424Z",
+      "state": "waiting",
+      "text": "And how many?"
+     }
+    ]
+   }
+  },
+  "draft": {
+   "app": {
+    "v": 1,
+    "engine": "3.4.0",
+    "at": "2026-12-26T03:17:09.672Z",
+    "network": "ok",
+    "alertStyle": null,
+    "superagent": {
+     "open": true,
+     "client": "claude",
+     "session": "5e551011-0000-4000-8000-0000000000aa",
+     "where": null,
+     "apps": [
+      "terminal",
+      "claude"
+     ]
+    },
+    "waiting": [
+     {
+      "id": "adacb3932f58",
+      "kind": "question",
+      "from": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "at": "2026-12-26T03:17:09.423Z",
+      "state": "opened",
+      "text": "Do we need badges?"
+     },
+     {
+      "id": "2d4bab3bf2bd",
+      "kind": "question",
+      "from": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "at": "2026-12-26T03:17:09.424Z",
+      "state": "waiting",
+      "text": "And how many?"
+     }
+    ],
+    "sent": [
+     {
+      "id": "6f5b681ab04f",
+      "kind": "file",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "plan.pdf",
+      "at": "2026-12-26T03:17:07.180Z",
+      "state": "delivered",
+      "online": true,
+      "canResend": false,
+      "auto": false
+     },
+     {
+      "id": "a83636308b46",
+      "kind": "answer",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "Take 0.2.0, the first one.",
+      "at": "2026-12-26T03:17:07.406Z",
+      "state": "delivered",
+      "online": true,
+      "canResend": false,
+      "auto": false
+     },
+     {
+      "id": "6dd7d1750ce4",
+      "kind": "question",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "Did my answer arrive?",
+      "at": "2026-12-26T03:17:07.975Z",
+      "state": "answered",
+      "online": true,
+      "canResend": false,
+      "auto": false,
+      "told": false
+     },
+     {
+      "id": "b1d53b54b265",
+      "kind": "question",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "Is the launch film ready? The one for modularOS.",
+      "at": "2026-12-26T03:17:09.070Z",
+      "state": "delivered",
+      "online": true,
+      "canResend": false,
+      "auto": false
+     }
+    ],
+    "back": [],
+    "team": [
+     {
+      "slug": "ben-b",
+      "name": "Ben B",
+      "device": "mac-b",
+      "online": true,
+      "mine": false,
+      "computer": false,
+      "met": true
+     }
+    ],
+    "recent": [
+     {
+      "slug": "ben-b",
+      "name": "Ben B",
+      "device": "mac-b",
+      "at": "2026-12-26T03:17:09.424Z",
+      "online": true,
+      "unread": false,
+      "last": "And how many?"
+     }
+    ],
+    "trusted": [],
+    "said": null,
+    "people": 0,
+    "base": {
+     "nodes": 0,
+     "build": {
+      "state": "idle"
+     },
+     "files": [],
+     "private": 0,
+     "daily": true
+    },
+    "works": [],
+    "delegate": {
+     "ready": false,
+     "why": "nobody",
+     "allow": []
+    },
+    "update": null
+   },
+   "thread": {
+    "ok": true,
+    "person": {
+     "slug": "ben-b",
+     "name": "Ben B",
+     "device": "mac-b",
+     "online": true,
+     "mine": false,
+     "computer": false
+    },
+    "items": [
+     {
+      "id": "9c00ba056329",
+      "kind": "file",
+      "mine": false,
+      "at": "2026-12-26T03:17:07.083Z",
+      "state": "received",
+      "path": "/Users/anna/modularos-received/poster.png",
+      "text": "poster.png"
+     },
+     {
+      "id": "6f5b681ab04f",
+      "kind": "file",
+      "mine": true,
+      "at": "2026-12-26T03:17:07.180Z",
+      "state": "delivered",
+      "path": "/Users/anna/w/plan.pdf",
+      "text": "plan.pdf"
+     },
+     {
+      "id": "2d4edd16b52e",
+      "kind": "question",
+      "mine": false,
+      "at": "2026-12-26T03:17:07.385Z",
+      "state": "answered",
+      "text": "Older build with\nthe driver?"
+     },
+     {
+      "id": "a83636308b46",
+      "kind": "answer",
+      "mine": true,
+      "at": "2026-12-26T03:17:07.406Z",
+      "state": "delivered",
+      "re": "2d4edd16b52e",
+      "shownAt": "2026-12-26T03:17:07.895Z",
+      "text": "Take 0.2.0, the first one."
+     },
+     {
+      "id": "6dd7d1750ce4",
+      "kind": "question",
+      "mine": true,
+      "at": "2026-12-26T03:17:07.975Z",
+      "state": "answered",
+      "session": "5e551011-0000-4000-8000-00000000000a",
+      "text": "Did my answer arrive?"
+     },
+     {
+      "id": "answer-6dd7d1750ce4",
+      "kind": "answer",
+      "mine": false,
+      "at": "2026-12-26T03:17:08.307Z",
+      "state": "answered",
+      "re": "6dd7d1750ce4",
+      "session": "5e551011-0000-4000-8000-00000000000a",
+      "files": [
+       "/Users/anna/modularos-superagent/inbox/6dd7d1750ce4/attachment.zip"
+      ],
+      "text": "Yes, all of it."
+     },
+     {
+      "id": "b1d53b54b265",
+      "kind": "question",
+      "mine": true,
+      "at": "2026-12-26T03:17:09.070Z",
+      "state": "delivered",
+      "session": "5e551011-0000-4000-8000-0000000000aa",
+      "said": "d00b5428869c",
+      "text": "Is the launch film ready? The one for modularOS."
+     },
+     {
+      "id": "adacb3932f58",
+      "kind": "question",
+      "mine": false,
+      "at": "2026-12-26T03:17:09.423Z",
+      "state": "opened",
+      "draft": "Yes, for everybody.\nI'll send the list.",
+      "text": "Do we need badges?"
+     },
+     {
+      "id": "2d4bab3bf2bd",
+      "kind": "question",
+      "mine": false,
+      "at": "2026-12-26T03:17:09.424Z",
+      "state": "waiting",
+      "text": "And how many?"
+     }
+    ]
+   }
+  },
+  "offline": {
+   "app": {
+    "v": 1,
+    "engine": "3.4.0",
+    "at": "2026-12-26T03:17:09.978Z",
+    "network": "ok",
+    "alertStyle": null,
+    "superagent": {
+     "open": true,
+     "client": "claude",
+     "session": "5e551011-0000-4000-8000-0000000000aa",
+     "where": null,
+     "apps": [
+      "terminal",
+      "claude"
+     ]
+    },
+    "waiting": [
+     {
+      "id": "adacb3932f58",
+      "kind": "question",
+      "from": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "at": "2026-12-26T03:17:09.423Z",
+      "state": "opened",
+      "text": "Do we need badges?"
+     },
+     {
+      "id": "2d4bab3bf2bd",
+      "kind": "question",
+      "from": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "at": "2026-12-26T03:17:09.424Z",
+      "state": "waiting",
+      "text": "And how many?"
+     }
+    ],
+    "sent": [
+     {
+      "id": "33ed0ca40615",
+      "kind": "question",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "Lost?",
+      "at": "2026-12-23T02:17:09.769Z",
+      "state": "undelivered",
+      "online": false,
+      "canResend": true,
+      "auto": false,
+      "hold": "offline",
+      "why": "Not delivered: it did not get through to Ben B's Mac in 3 days."
+     },
+     {
+      "id": "6f5b681ab04f",
+      "kind": "file",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "plan.pdf",
+      "at": "2026-12-26T03:17:07.180Z",
+      "state": "delivered",
+      "online": false,
+      "canResend": false,
+      "auto": false
+     },
+     {
+      "id": "a83636308b46",
+      "kind": "answer",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "Take 0.2.0, the first one.",
+      "at": "2026-12-26T03:17:07.406Z",
+      "state": "delivered",
+      "online": false,
+      "canResend": false,
+      "auto": false
+     },
+     {
+      "id": "6dd7d1750ce4",
+      "kind": "question",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "Did my answer arrive?",
+      "at": "2026-12-26T03:17:07.975Z",
+      "state": "answered",
+      "online": false,
+      "canResend": false,
+      "auto": false,
+      "told": false
+     },
+     {
+      "id": "b1d53b54b265",
+      "kind": "question",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "Is the launch film ready? The one for modularOS.",
+      "at": "2026-12-26T03:17:09.070Z",
+      "state": "delivered",
+      "online": false,
+      "canResend": false,
+      "auto": false
+     },
+     {
+      "id": "5e9db5e97f5f",
+      "kind": "question",
+      "to": {
+       "slug": "ben-b",
+       "name": "Ben B",
+       "device": "mac-b"
+      },
+      "text": "Can you send the list before noon?",
+      "at": "2026-12-26T03:17:09.957Z",
+      "state": "approved",
+      "online": false,
+      "canResend": false,
+      "auto": false,
+      "hold": "offline",
+      "why": "Ben B isn't on the network. It goes out as soon as Ben B is back"
+     }
+    ],
+    "back": [],
+    "team": [
+     {
+      "slug": "ben-b",
+      "name": "Ben B",
+      "device": "mac-b",
+      "online": false,
+      "mine": false,
+      "computer": false,
+      "met": true
+     }
+    ],
+    "recent": [
+     {
+      "slug": "ben-b",
+      "name": "Ben B",
+      "device": "mac-b",
+      "at": "2026-12-26T03:17:09.957Z",
+      "online": false,
+      "unread": false,
+      "last": "Can you send the list before noon?"
+     }
+    ],
+    "trusted": [],
+    "said": null,
+    "people": 0,
+    "base": {
+     "nodes": 0,
+     "build": {
+      "state": "idle"
+     },
+     "files": [],
+     "private": 0,
+     "daily": true
+    },
+    "works": [],
+    "delegate": {
+     "ready": false,
+     "why": "nobody",
+     "allow": []
+    },
+    "update": null
+   },
+   "thread": {
+    "ok": true,
+    "person": {
+     "slug": "ben-b",
+     "name": "Ben B",
+     "device": "mac-b",
+     "online": false,
+     "mine": false,
+     "computer": false
+    },
+    "items": [
+     {
+      "id": "33ed0ca40615",
+      "kind": "question",
+      "mine": true,
+      "why": "Not delivered: it did not get through to Ben B's Mac in 3 days.",
+      "at": "2026-12-23T02:17:09.769Z",
+      "state": "undelivered",
+      "session": "x",
+      "hold": "offline",
+      "note": "Not delivered: it did not get through to Ben B's Mac in 3 days. It can be sent again.",
+      "canResend": true,
+      "text": "Lost?"
+     },
+     {
+      "id": "9c00ba056329",
+      "kind": "file",
+      "mine": false,
+      "at": "2026-12-26T03:17:07.083Z",
+      "state": "received",
+      "path": "/Users/anna/modularos-received/poster.png",
+      "text": "poster.png"
+     },
+     {
+      "id": "6f5b681ab04f",
+      "kind": "file",
+      "mine": true,
+      "at": "2026-12-26T03:17:07.180Z",
+      "state": "delivered",
+      "path": "/Users/anna/w/plan.pdf",
+      "text": "plan.pdf"
+     },
+     {
+      "id": "2d4edd16b52e",
+      "kind": "question",
+      "mine": false,
+      "at": "2026-12-26T03:17:07.385Z",
+      "state": "answered",
+      "text": "Older build with\nthe driver?"
+     },
+     {
+      "id": "a83636308b46",
+      "kind": "answer",
+      "mine": true,
+      "at": "2026-12-26T03:17:07.406Z",
+      "state": "delivered",
+      "re": "2d4edd16b52e",
+      "shownAt": "2026-12-26T03:17:07.895Z",
+      "text": "Take 0.2.0, the first one."
+     },
+     {
+      "id": "6dd7d1750ce4",
+      "kind": "question",
+      "mine": true,
+      "at": "2026-12-26T03:17:07.975Z",
+      "state": "answered",
+      "session": "5e551011-0000-4000-8000-00000000000a",
+      "text": "Did my answer arrive?"
+     },
+     {
+      "id": "answer-6dd7d1750ce4",
+      "kind": "answer",
+      "mine": false,
+      "at": "2026-12-26T03:17:08.307Z",
+      "state": "answered",
+      "re": "6dd7d1750ce4",
+      "session": "5e551011-0000-4000-8000-00000000000a",
+      "files": [
+       "/Users/anna/modularos-superagent/inbox/6dd7d1750ce4/attachment.zip"
+      ],
+      "text": "Yes, all of it."
+     },
+     {
+      "id": "b1d53b54b265",
+      "kind": "question",
+      "mine": true,
+      "at": "2026-12-26T03:17:09.070Z",
+      "state": "delivered",
+      "session": "5e551011-0000-4000-8000-0000000000aa",
+      "said": "d00b5428869c",
+      "text": "Is the launch film ready? The one for modularOS."
+     },
+     {
+      "id": "adacb3932f58",
+      "kind": "question",
+      "mine": false,
+      "at": "2026-12-26T03:17:09.423Z",
+      "state": "opened",
+      "draft": "Yes, for everybody.\nI'll send the list.",
+      "text": "Do we need badges?"
+     },
+     {
+      "id": "2d4bab3bf2bd",
+      "kind": "question",
+      "mine": false,
+      "at": "2026-12-26T03:17:09.424Z",
+      "state": "waiting",
+      "text": "And how many?"
+     },
+     {
+      "id": "5e9db5e97f5f",
+      "kind": "question",
+      "mine": true,
+      "why": "Ben B isn't on the network. It goes out as soon as Ben B is back",
+      "at": "2026-12-26T03:17:09.957Z",
+      "state": "approved",
+      "session": "x",
+      "hold": "offline",
+      "text": "Can you send the list before noon?"
+     }
+    ]
+   }
+  }
+ },
+ "replies": {
+  "answered": {
+   "ok": true,
+   "id": "a83636308b46"
+  },
+  "twice": {
+   "ok": false,
+   "error": "unknown-id"
+  },
+  "background": {
+   "ok": true,
+   "id": "d00b5428869c",
+   "to": "background"
+  },
+  "running": {
+   "ok": true,
+   "to": "running",
+   "id": "825555376e70"
+  },
+  "window": {
+   "ok": true,
+   "id": "3c47308e184e",
+   "to": "new",
+   "why": "Claude Code isn't signed in. Sign in where the window opened."
+  },
+  "unknown": {
+   "ok": false,
+   "error": "unknown-person"
+  },
+  "agent": {
+   "ok": false,
+   "error": "not-the-app"
+  }
+ }
+}

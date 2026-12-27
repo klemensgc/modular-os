@@ -46,8 +46,6 @@ public enum TourPolicy {
     public var autoLine = false
     public var plusOpen = false
     public var customizes = false
-    /// Ktoś ogląda ten ekran (udostępnianie, nagranie zdalne) albo jest on klonowany.
-    public var screenShared = false
     public var fullScreen = false
     /// Zablokowany albo zgaszony: nikt by karty nie zobaczył, a otwiera się raz.
     public var screenLocked = false
@@ -56,7 +54,7 @@ public enum TourPolicy {
   }
 
   public enum Wait: String, Equatable, Sendable, CaseIterable {
-    case testRun, noScreen, choice, update, engine, locked, shared, fullScreen, customize, ask, line, plus, notch
+    case testRun, noScreen, choice, update, engine, locked, fullScreen, customize, ask, line, plus, notch
   }
 
   /// Pierwszy powód czekania; nil = można pokazać.
@@ -64,7 +62,7 @@ public enum TourPolicy {
     let reasons: [(Bool, Wait)] = [
       (m.testRun, .testRun), (!m.hasScreen, .noScreen), (m.choosesApp, .choice), (m.restartsForUpdate, .update),
       (m.engineLate, .engine),
-      (m.screenLocked, .locked), (m.screenShared, .shared), (m.fullScreen, .fullScreen), (m.customizes, .customize),
+      (m.screenLocked, .locked), (m.fullScreen, .fullScreen), (m.customizes, .customize),
       (m.appAsks, .ask), (m.autoLine, .line), (m.plusOpen, .plus), (!m.notchAtRest, .notch),
     ]
     return reasons.first { $0.0 }?.1
@@ -72,8 +70,9 @@ public enum TourPolicy {
 
   public static func quiet(_ m: Moment) -> Bool { wait(m) == nil }
 
-  /// Karta, która otwarła się sama, ustępuje też później: nie stoi na udostępnianym ekranie ani nad pełnym ekranem.
-  public static func hushes(_ m: Moment) -> Bool { m.screenShared || m.fullScreen }
+  /// Karta, która otwarła się sama, ustępuje też później: nie stoi nad pełnym ekranem. Udostępnianie ekranu nic nie
+  /// zmienia (decyzja właściciela): inaczej na Macu obsługiwanym zdalnie nie otwarłaby się nigdy.
+  public static func hushes(_ m: Moment) -> Bool { m.fullScreen }
 
   // MARK: pełny ekran
 

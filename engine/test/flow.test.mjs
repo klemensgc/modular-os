@@ -120,11 +120,14 @@ test('R2, R3: nothing leaves on its own, and there is no other way to send', asy
   const sent = B.helperCalls().length;
   await sleep(1500); // about 15 ticks of both listeners
   assert.ok(!fs.existsSync(path.join(A.inbox, q3, 'answer.md')));
-  for (const args of [['send', q3], ['ask', 'draft', '--to', 'ben-b', '--text', 'x'], ['answer', 'draft', q3, '--text', 'x'], ['answer', 'send', q3, '--file', 'x']]) {
+  for (const args of [['send', q3], ['ask', 'draft', '--to', 'ben-b', '--text', 'x'], ['answer', 'send', q3, '--file', 'x']]) {
     const r = B.cli(args);
     assert.equal(r.status, 1, args.join(' '));
     assert.match(r.stderr, /unknown command: send|usage:/);
   }
+  ok(B, ['answer', 'draft', q3, '--text', 'ZA-FLOW-3 a draft']); // only for the app (K0-141)
+  await sleep(500);
+  assert.ok(!fs.existsSync(path.join(A.inbox, q3, 'answer.md')));
   assert.equal(B.helperCalls().length, sent);
   ok(B, ['inbox', 'take', q3]); // opened, so the next test starts with an empty inbox
 });

@@ -94,7 +94,7 @@ struct WciecieBetaTests {
       ([], ask, [.person(ask)]), ([mac], nil, [.mac(mac)]), ([mac], ask, [.mac(mac), .person(ask)]),
     ]
     for (macs, person, cells) in cases {
-      let s = base.withPeers(macs, person: person, budget: 400)
+      let s = base.withPeers(macs, people: person.map { [$0] } ?? [], budget: 400)
       #expect(s.right.count == base.right.count + 1 && Array(s.right.prefix(1)) == base.right)
       guard case let .macs(w)? = s.right.last else { Issue.record("brak grupy"); continue }
       #expect(w.cells == cells && w.more == 0)
@@ -104,7 +104,7 @@ struct WciecieBetaTests {
     }
     let many = (1...7).map { MacSignCell(peerId: "p\($0)", label: "\($0)", name: "Mac \($0)") }
     for budget: CGFloat in [168, 192, 216] {
-      guard case let .macs(w)? = base.withPeers(many, person: ask, budget: budget).right.last else { Issue.record("brak grupy"); return }
+      guard case let .macs(w)? = base.withPeers(many, people: [ask], budget: budget).right.last else { Issue.record("brak grupy"); return }
       #expect(w.width <= budget && w.more > 0 && w.cells.count + w.more == many.count + 1)
       #expect(w.cells.last == .person(ask) && w.firstHidden != nil)
     }

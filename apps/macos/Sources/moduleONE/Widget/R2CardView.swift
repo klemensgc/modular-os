@@ -1,8 +1,8 @@
 // Karta pytania i zgody pod wcięciem: nagłówek z kropką, nazwą
 // pogrubioną (klik = terminal) i czasem krojem maszynowym; pytanie krojem zwykłym 15 pt do trzech wierszy,
 // dłuższe z przyciskiem „Show more”; opcje jako kafle 36 pt z plakietką cyfry, pierwsza z pomarańczową obwódką; zgoda
-// „Allow Bash?”, polecenie krojem maszynowym w bloku i dwie pigułki: Allow (kremowa) i Deny (obrys). Allow tylko przy
-// całym poleceniu na karcie (`WidgetOpenCard.approveAction`); inaczej w tym miejscu „Open terminal”. Mikrofon tylko
+// „Allow Bash?”, polecenie krojem maszynowym w bloku i dwie pigułki: Allow (kremowa) i Deny (obrys). Allow przy
+// całym poleceniu na karcie, długie przewija się w bloku (`WidgetOpenCard.approveAction`); inaczej w tym miejscu „Open terminal”. Mikrofon tylko
 // z dodatkiem dyktowania. Pod kaflami pole własnej odpowiedzi „Type your own answer…” (decyzja 1, 2.13.0): pisanie
 // zaczyna wyłącznie klik w pole, Enter nic nie wysyła, tekst wysyła tylko klik „Next”/„Send” (`CardAnswerField`).
 // Wymiary z `R2CardLayout` (MOCore), wysokość liczy MOCore, widok rysuje w tych ramkach.
@@ -267,12 +267,17 @@ struct R2CardView: View {
         Text(verbatim: WidgetPermission.tooLongCodexText).font(R2UI.text(13)).foregroundStyle(WidgetUI.dim)
           .lineLimit(1).frame(height: C.commandLine, alignment: .leading)
       } else {
-        ForEach(Array(cmd.lines.prefix(g.commandLines).enumerated()), id: \.offset) { _, l in
-          // Całe polecenie: wiersz w swojej szerokości, bez ściskania i bez cięcia (zmierzony, mieści się).
-          Text(verbatim: l).font(R2UI.counter()).foregroundStyle(WidgetUI.tx2)
-            .lineLimit(1).truncationMode(.tail)
-            .fixedSize(horizontal: cmd.fullyShown, vertical: false)
-            .frame(height: C.commandLine, alignment: .leading)
+        if cmd.scrolls {
+          // Długie polecenie przewija się w bloku; zanik na dole mówi, że jest dalszy ciąg.
+          ScrollView(.vertical) {
+            commandLines(cmd)
+            Color.clear.frame(height: MoreFade.height)
+          }
+          .scrollIndicators(.visible)
+          .frame(height: C.commandLine * CGFloat(g.commandLines))
+          .mask(MoreFade(on: true))
+        } else {
+          commandLines(cmd)
         }
       }
     }
@@ -283,6 +288,18 @@ struct R2CardView: View {
     .help(cmd.full)
     Color.clear.frame(height: C.gap)
     decision(cmd)
+  }
+
+  private func commandLines(_ cmd: WidgetOpenCard.Command) -> some View {
+    LazyVStack(alignment: .leading, spacing: 0) {
+      ForEach(Array(cmd.lines.enumerated()), id: \.offset) { _, l in
+        // Całe polecenie: wiersz w swojej szerokości, bez ściskania i bez cięcia (zmierzony, mieści się).
+        Text(verbatim: l).font(R2UI.counter()).foregroundStyle(WidgetUI.tx2)
+          .lineLimit(1).truncationMode(.tail)
+          .fixedSize(horizontal: cmd.fullyShown, vertical: false)
+          .frame(height: C.commandLine, alignment: .leading)
+      }
+    }
   }
 
   @ViewBuilder private func decision(_ cmd: WidgetOpenCard.Command) -> some View {

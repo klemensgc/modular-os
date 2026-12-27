@@ -317,10 +317,13 @@ test("hostApp (WP-FOLLOW-CUSTOMIZE C-7): sesja aplikacji Claude — spacer pomij
     " 3000     1 ??       S       05:00:00 /Applications/Claude.app/Contents/MacOS/Claude",
     " 3010  3000 ??       S       04:59:00 /Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper --type=utility",
     ` 3020  3010 ??       S       01:00:00 /Users/x/Library/Application Support/Claude/claude-code/2.1.325/485fdac4332e/claude.app/Contents/MacOS/claude --output-format stream-json --resume ${SID_OBS}`,
+    " 3030  3000 ??       S       01:00:00 /Applications/Claude.app/Contents/Helpers/disclaimer --pgroup -- /Users/x/Library/Application Support/Claude/claude-code-fixed/a/claude.app/Contents/MacOS/claude --args-from-env",
+    " 3040  3030 ??       S       01:00:00 /Users/x/Library/Application Support/Claude/claude-code-fixed/a/claude.app/Contents/MacOS/claude --args-from-env",
   ].join("\n");
   const t = new ProcTable({ run: fixedRun(lines).run });
   await t.refresh();
   assert.deepEqual(t.hostApp(3020), { app: "Claude", appPath: "/Applications/Claude.app", tty: null, chain: [3020, 3010] });
+  assert.deepEqual(t.hostApp(3040), { app: "Claude", appPath: "/Applications/Claude.app", tty: null, chain: [3040, 3030] }, "układ od 19.39161");
   assert.equal(t.hostOf(3020).app, "unknown", "rodzaj gospodarza: inna aplikacja (nie Obsidian ani terminal)");
   assert.equal(t.hostOf(3020).hostPid, 3000, "gospodarz = najbardziej zewnętrzny proces Claude.app, nie binarka agenta");
 });

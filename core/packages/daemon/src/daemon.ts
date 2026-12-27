@@ -15,8 +15,8 @@ import { collectReportNames } from "./telemetry/agent-report";
 import { SNAPSHOT_KEYS } from "./telemetry/snapshot";
 import { noteSwallowed } from "./telemetry/counters";
 import { createHash, randomBytes } from "node:crypto";
-import { chmod, lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { chmod, lstat, mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import type { Readable } from "node:stream";
 import type { ConfigAccess, DockCoreDeps } from "./dock-core";
 import { DockCore } from "./dock-core";
@@ -33,7 +33,12 @@ import { CommanderVoice, VOICE_DEFAULT_FFMPEG, VOICE_DEFAULT_WHISPER, type Voice
 import type { DockConfigBin } from "./core/dock-server";
 import { tableDescendant } from "./core/terminal-input";
 import { hostOfTable } from "./core/host-app";
-import { TerminalApp } from "./terminal-app";
+import { TerminalApp, type TerminalAppLike } from "./terminal-app";
+import { LinuxTerminal, openFolder, openLink } from "./linux-terminal";
+import { LINUX } from "./platform";
+import { isWindowProgram } from "./core/window-guard";
+import { WindowRoutes } from "./core/window-routes";
+import { WindowSettings } from "./core/window-settings";
 import { ProcTable } from "./proc-table";
 import { HostRegistry } from "./hosts";
 import { HostSocketServer } from "./host-socket";
@@ -54,6 +59,7 @@ export { codexDefaultBin } from "./codex-bin";
 import type { DockPaths } from "./paths";
 // WP-REMOTE: zdalny dostęp tylko w trybie demona (dock-core.ts nic z src/remote nie importuje).
 import { Remote } from "./remote/remote";
+import { WINDOW_CSP, WINDOW_HTML } from "./window-page";
 import { AGENT_SWITCH, SupervisorFrameDecoder, type SupervisorFrame } from "./remote/supervisor-frames";
 // Multiplayer (experimental, off by default): only with a supervisor on stdin, switched on only by its frame.
 import { MultiplayerCore, type MultiplayerCoreOptions } from "./multiplayer/core";
@@ -88,6 +94,9 @@ export const STOP_HARD_MS = 5000;
 /** Twardy limit stopu po zniknięciu nadzorcy (`MC_DOCK_SUPERVISOR=stdin`, K0-03, D5-24): aplikacja
  *  uruchomiona ponownie czeka na zwolniony port i lock, a awaria nie może zostawić sieroty. */
 export const SUPERVISOR_HARD_MS = 1000;
+/** Nowa wersja programu: jak często sprawdzać i kod wyjścia, po którym systemd uruchamia usługę od nowa. */
+const UPDATE_CHECK_MS = 5_000;
+export const EXIT_UPDATED = 75;
 /** Po upływie twardego limitu najwyżej tyle ms na dopisanie logu; potem wyjście bez względu na wynik. */
 const HARD_FLUSH_MS = 200;
 
@@ -170,7 +179,7 @@ export interface DaemonCoreDepsInput {
 export interface DaemonCoreDeps extends DockCoreDeps {
   claudeAgents: ClaudeAgentsSource;
   claudeBin: string | null;
-  terminalApp: TerminalApp | null;
+  terminalApp: TerminalAppLike | null;
   /** Jeden getter profilu (K0-14, spec D5 §8.4) z settings.json — commander (WP1-B4), zadania (D1),
    *  rutyny (D2); każdy czyta go przy każdym użyciu. */
   profile: () => DockProfile;
@@ -216,6 +225,19 @@ export async function dockdBundleSha256(file: string | undefined): Promise<strin
   catch { return null; }
 }
 
+/** Na Linuksie usługa leży w `linux/` paczki silnika i ma jej wersję. */
+async function packageVersion(file: string | undefined): Promise<string | null> {
+  try { return sanitizeVersion(JSON.parse(await readFile(join(dirname(file!), "..", "package.json"), "utf8")).version) ?? null; } catch { return null; }
+}
+
+/** Czy program usługi na dysku jest już inny niż ten, który działa. Podmiana całego folderu: nowy plik ma inny i-węzeł;
+ *  chwilowy brak pliku to podmiana w toku. */
+export async function bundleWatch(file: string): Promise<() => Promise<boolean>> {
+  const stamp = () => stat(file).then((s) => `${s.ino}:${s.size}:${s.mtimeMs}`, () => null);
+  const mine = await stamp();
+  return async () => { const s = await stamp(); return mine !== null && s !== null && s !== mine; };
+}
+
 /** Opcje głosu Glauki w demonie (spec D5 v2 §8.5b, K0-14c; WP1-B4): ścieżki whisper/ffmpeg z `bins` (zmiana
  *  po restarcie, jak dziś), a `language` (`-l` whispera) i `voice.backend` (`available()`) jako gettery
  *  `settings.json` czytane przy każdym wywołaniu — `POST /api/config` działa bez restartu. */
@@ -231,6 +253,12 @@ export function journalDirFor(paths: Pick<DockPaths, "custom" | "dir" | "home">)
   return paths.custom ? join(paths.dir, "journal") : join(paths.home, ".modular-context", "journal");
 }
 
+/** PATH z powłoki logowania, czytany raz; po nieudanej próbie następne pytanie próbuje znowu. */
+function loginPath(home: string): () => Promise<string | null> {
+  let got: Promise<string | null> | null = null;
+  return () => got ??= loginShellVar("PATH", { env: { ...process.env, HOME: home } }).then((p) => { if (!p) got = null; return p; });
+}
+
 /** Deps DockCore w demonie: host = HostRegistry, ścieżki z DockPaths, binarki z settings.json,
  *  hostOf/isLiveDescendant/refreshProcs z ProcTable (bez `ps` na żądanie). */
 export function buildDaemonCoreDeps(i: DaemonCoreDepsInput): DaemonCoreDeps {
@@ -241,7 +269,8 @@ export function buildDaemonCoreDeps(i: DaemonCoreDepsInput): DaemonCoreDeps {
   // Te same funkcje co domyślne w DockCore (embedded) — jedna implementacja na ProcTable.
   const hostOf = hostOfTable(() => table);
   const isLiveDescendant = tableDescendant(() => table, now, PROC_FRESH_MS);
-  const terminalApp = process.platform === "darwin" ? new TerminalApp({ log: i.log, run: daemonOsaRunner(i.supervisor ?? null, registry) }) : null;
+  const linuxTerminal = LINUX ? new LinuxTerminal({ procs: () => table, home: paths.home, log: i.log, path: loginPath(paths.home) }) : null;
+  const terminalApp = process.platform === "darwin" ? new TerminalApp({ log: i.log, run: daemonOsaRunner(i.supervisor ?? null, registry) }) : linuxTerminal;
   // Jeden getter profilu (K0-14) dla rdzenia, Glauki (prompt, `capabilities.voice`), zadań i rutyn.
   const profile = () => store.profile();
   // Jedna instancja Claude Code demona (K0-19a): `/api/health.claude`, zadania D1 i detektor rutyn.
@@ -271,6 +300,8 @@ export function buildDaemonCoreDeps(i: DaemonCoreDepsInput): DaemonCoreDeps {
     isLiveDescendant,
     refreshProcs: () => table.refresh(),
     terminalApp,
+    // Linux: linki przez xdg-open w środowisku pulpitu; samej aplikacji bez linku nie da się wyciągnąć.
+    ...(linuxTerminal ? { openUrl: (url: string) => openLink(linuxTerminal, url), openBundle: async () => false } : {}),
     auditDir: paths.audit,
     // R3 C1 (kontrakt R3 §5): <dockDir>/r3 — księga końców workflowów (C1) i stan superagenta (C2).
     r3StateDir: join(paths.dir, "r3"),
@@ -407,6 +438,7 @@ export async function runDaemon(paths: DockPaths, opts: RunDaemonOptions = {}): 
     return 0;
   }
   const supervisor = supervisorMode(process.env);
+  const windowOnly = process.env.MC_DOCK_WINDOW === "1";
   log("daemon.start", { pid: process.pid, version: DOCKD_VERSION, port: paths.port, custom: paths.custom, supervisor });
   // Strażnik nadzorcy od zdobycia locka (D5-24). Koniec rury przed startem serwera (aplikacja padła
   // w trakcie uruchamiania) = stop bez próby bindu; potem stop z twardym limitem SUPERVISOR_HARD_MS.
@@ -609,7 +641,16 @@ export async function runDaemon(paths: DockPaths, opts: RunDaemonOptions = {}): 
     mpFlow.install(mpRoutes);
     mpRoutes.controlOf = (sid) => mpFlow.controlOf(sid);
   }
-  deps.serverOptions = { ...deps.serverOptions, remote: remote.serverHooks, ...(mpRoutes ? { multiplayer: mpRoutes } : {}),
+  // Pełne okno: lista z zapisów rozmów, prośby do silnika i terminal przejętej pracy.
+  const windowRoutes = new WindowRoutes({
+    home: paths.home, codexDir: paths.codexDir, version: sanitizeVersion(process.env.MC_APP_VERSION)?.split("+")[0] ?? (LINUX ? await packageVersion(process.argv[1]) : null) ?? DOCKD_VERSION, log,
+    core: () => core, terminal: deps.terminalApp, settings: new WindowSettings(join(paths.dir, "window.json")),
+    ...(deps.terminalApp instanceof LinuxTerminal ? { open: (args: string[]) => openFolder(deps.terminalApp as LinuxTerminal, args) } : {}),
+    clients: () => [...(deps.claudeBin ? ["claude" as const] : []), ...(deps.codexBin?.() ? ["codex" as const] : [])],
+  });
+  deps.window = windowRoutes;
+  deps.serverOptions = { ...deps.serverOptions, remote: remote.serverHooks, window: windowRoutes, windowPage: { html: WINDOW_HTML, csp: WINDOW_CSP }, windowOnly,
+    ...(windowOnly && LINUX && process.argv[1] ? { isWindowProgram: (pid: number | null) => isWindowProgram(pid, join(dirname(process.argv[1]!), "modularos-window")) } : {}), ...(mpRoutes ? { multiplayer: mpRoutes } : {}),
     telemetry: telemetryServerHooks(tel),
     // `modularos-app report` and setup-flow events go through the telemetry service.
     agent: { ...(deps.serverOptions?.agent ?? {}),
@@ -635,6 +676,9 @@ export async function runDaemon(paths: DockPaths, opts: RunDaemonOptions = {}): 
   void removeOldLookFiles(paths.home);
   tel.start();
   tel.emit("service_started", { supervised: supervisor === "stdin" });
+  void windowRoutes.adopt();
+
+  const updated = windowOnly && process.argv[1] ? await bundleWatch(process.argv[1]) : null;
 
   return await new Promise<number>((resolve) => {
     /** Łagodny stop; po `hardMs` wyjście bez względu na stan (lock i gniazdo przejmie następny
@@ -642,17 +686,19 @@ export async function runDaemon(paths: DockPaths, opts: RunDaemonOptions = {}): 
     const shutdown = async (signal: string, hardMs = STOP_HARD_MS) => {
       if (stopping) return;
       stopping = true;
+      const code = signal === "updated" ? EXIT_UPDATED : 0;
       const stopStarted = Date.now();
       unwatchSupervisor();
       log("daemon.stop", { signal });
       const hard = setTimeout(() => {
         log("daemon.stop-timeout", { signal, ms: hardMs });
-        void settleWithin(logger.flush(), HARD_FLUSH_MS).then(() => resolve(0));
+        void settleWithin(logger.flush(), HARD_FLUSH_MS).then(() => resolve(code));
       }, hardMs);
       hard.unref?.();
       try {
         if (bindTimer) clearTimeout(bindTimer);
         bindTimer = null;
+        windowRoutes.stop();
         await socket.close().catch(() => undefined);
         // Furtka pierwsza: zamknięte gniazdo, zerwane połączenia, autorytet wymazany z pamięci.
         await remote?.close().catch(() => undefined);
@@ -665,15 +711,20 @@ export async function runDaemon(paths: DockPaths, opts: RunDaemonOptions = {}): 
         socketOwned = false;
         await unlink(paths.token).catch(() => undefined);
         await releaseLock(paths.lock, instanceId);
-        log("daemon.exit", { code: 0 });
+        log("daemon.exit", { code });
       } finally {
         uninstallFatal();
         restoreConsole();
         await logger.flush();
         clearTimeout(hard);
-        resolve(0);
+        resolve(code);
       }
     };
+    // Na Linuksie program podmienia silnik (WP-OKNO.md, punkt 7.3): nowa wersja rusza dopiero, gdy żadne
+    // pytanie nie czeka, nikt nie patrzy i nie otwiera się terminal.
+    if (updated) setInterval(() => {
+      void updated().then((yes) => { if (yes && core?.quiet && !windowRoutes.busy) return shutdown("updated"); });
+    }, UPDATE_CHECK_MS).unref();
     requestStop = (signal, hardMs) => void shutdown(signal, hardMs);
     process.once("SIGTERM", () => void shutdown("SIGTERM"));
     process.once("SIGINT", () => void shutdown("SIGINT"));

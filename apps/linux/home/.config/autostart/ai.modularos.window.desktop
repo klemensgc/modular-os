@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=modularOS
+Comment=Your agents on this computer
+Exec=sh -c "exec \\"\\$HOME/.local/share/modularos-engine/linux/modularos-window\\" --hidden"
+Icon=ai.modularos.window
+StartupWMClass=ai.modularos.window
+Categories=Development;

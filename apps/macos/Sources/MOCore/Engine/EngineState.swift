@@ -8,22 +8,25 @@ public struct EngineState: Equatable, Sendable {
     public var slug: String
     public var name: String
     public var device: String?
+    /// Wspólny komputer pod własną nazwą, nigdy osoba: nie wiadomo, kto przy nim pisze.
+    public var computer = false
 
     /// „Ann Lee · Ann's MacBook”: kto i na którym Macu.
-    public var full: String { device.map { "\(name) · \($0)" } ?? name }
+    public var full: String { computer ? "\(name) · shared computer" : device.map { "\(name) · \($0)" } ?? name }
 
-    /// „Ann” z „Ann Lee”.
-    public var first: String { name.split(separator: " ").first.map(String.init) ?? name }
+    /// „Ann” z „Ann Lee”; komputer ma tylko całą nazwę.
+    public var first: String { computer ? name : name.split(separator: " ").first.map(String.init) ?? name }
   }
 
   /// Pytanie, odpowiedź albo plik: czekające na człowieka (`waiting`) albo wysłane przez niego (`sent`).
   public struct Item: Equatable, Sendable, Identifiable {
-    public enum Kind: String, Sendable { case question, answer, file }
+    /// `computer` = nowy wspólny komputer prosi o zgodę na pisanie (w pliku to `file` z `computer: true`).
+    public enum Kind: String, Sendable { case question, answer, file, computer }
     public enum Stage: String, Sendable {
       case waiting, later, opened, approved, delivered, answered, closed, undelivered, withdrawn
     }
-    /// Dlaczego rzecz jeszcze nie doszła (`hold`); `box` = czeka zaklejona w skrzynce zespołu.
-    public enum Hold: String, Sendable { case offline, silent, accept, busy, box, own = "self" }
+    /// Dlaczego rzecz jeszcze nie doszła (`hold`); `box` = czeka zaklejona w skrzynce zespołu, `old` = tamten modularOS jest za stary.
+    public enum Hold: String, Sendable { case offline, silent, accept, busy, box, old, own = "self" }
     public var id: String
     public var kind: Kind
     public var person: Person
@@ -37,6 +40,8 @@ public struct EngineState: Equatable, Sendable {
     public var told = false
     /// Tylko przy `approved` i `undelivered`; nil = nie wiadomo (także wartość, której aplikacja nie zna).
     public var hold: Hold?
+    /// `hold` zdaniem silnika, bez kropki na końcu.
+    public var why: String?
     /// Powód wycofania jednym zdaniem silnika, bez kropki na końcu; tylko przy `withdrawn`.
     public var note: String?
     /// Tamta osoba skończyła z pytaniem: odpowiedziała albo zamknęła je bez odpowiedzi.
@@ -79,6 +84,15 @@ public struct EngineState: Equatable, Sendable {
     public var at: Date?
   }
 
+  /// Osoba z wymianą z ostatniej doby (WP-ROZMOWA §3).
+  public struct Recent: Equatable, Sendable {
+    public var person: Person
+    public var at: Date?
+    public var online: Bool
+    /// Jej odpowiedzi człowiek jeszcze nie widział.
+    public var unread: Bool
+  }
+
   public struct Update: Equatable, Sendable {
     public var version: String
     public var state: String
@@ -94,8 +108,12 @@ public struct EngineState: Equatable, Sendable {
   public var waiting: [Item] = []
   public var sent: [Item] = []
   public var back: [Back] = []
+  /// Najnowsze najpierw; nil = starszy silnik bez rozmów z osobami.
+  public var recent: [Recent]?
   /// Identyfikatory („ann-lee”); dla człowieka `trustedNames`.
   public var trusted: [String] = []
+  /// Identyfikatory wspólnych komputerów, które zna silnik.
+  public var computers: Set<String> = []
   public var said: Said?
   public var people = 0
   public var nodes = 0
@@ -131,12 +149,19 @@ public struct EngineState: Equatable, Sendable {
                                 place: (a["where"] as? String).flatMap(TourPlace.init),
                                 places: (a["apps"] as? [Any] ?? []).compactMap { ($0 as? String).flatMap(TourPlace.init) })
     }
-    s.waiting = items(o["waiting"], who: "from", stages: [.waiting, .later, .opened])
-    s.sent = items(o["sent"], who: "to", stages: [.approved, .delivered, .opened, .answered, .closed, .undelivered, .withdrawn])
+    let shared = { (k: String) in (o[k] as? [[String: Any]] ?? []).filter { $0["computer"] as? Bool == true } }
+    let computers = Set((shared("team") + shared("waiting").compactMap { $0["from"] as? [String: Any] }).compactMap { line($0["slug"], 80) })
+    s.computers = computers
+    let person = { (p: [String: Any]) in Self.person(p, computers) }
+    s.waiting = items(o["waiting"], who: person, "from", stages: [.waiting, .later, .opened])
+    s.sent = items(o["sent"], who: person, "to", stages: [.approved, .delivered, .opened, .answered, .closed, .undelivered, .withdrawn])
     s.back = (o["back"] as? [[String: Any]] ?? []).compactMap { b in
       let ids = (b["ids"] as? [String] ?? []).filter(safeId)
       guard let p = person(b), !ids.isEmpty else { return nil }
       return Back(person: p, ids: ids)
+    }
+    s.recent = (o["recent"] as? [[String: Any]])?.compactMap { r in
+      person(r).map { Recent(person: $0, at: date(r["at"]), online: r["online"] as? Bool ?? false, unread: r["unread"] as? Bool ?? false) }
     }
     s.trusted = (o["trusted"] as? [Any] ?? []).compactMap { line($0, 80) }
     if let t = o["said"] as? [String: Any], let id = t["id"] as? String, let text = line(t["text"], textMax) {
@@ -160,32 +185,42 @@ public struct EngineState: Equatable, Sendable {
   /// Identyfikator trafia do polecenia silnika jako argument, więc nigdy nie zaczyna się od `-`.
   public static func safeId(_ s: String) -> Bool { s.range(of: "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", options: .regularExpression) != nil }
 
-  private static func items(_ raw: Any?, who: String, stages: Set<Item.Stage>) -> [Item] {
+  private static func items(_ raw: Any?, who person: ([String: Any]) -> Person?, _ who: String, stages: Set<Item.Stage>) -> [Item] {
     (raw as? [[String: Any]] ?? []).compactMap { o in
-      guard let id = o["id"] as? String, safeId(id), let kind = (o["kind"] as? String).flatMap(Item.Kind.init),
+      guard let id = o["id"] as? String, safeId(id), let kind = kind(o),
             let stage = (o["state"] as? String).flatMap(Item.Stage.init), stages.contains(stage),
             let p = (o[who] as? [String: Any]).flatMap(person) else { return nil }
       var i = Item(id: id, kind: kind, person: p, text: line(o["text"], textMax) ?? "", at: date(o["at"]), stage: stage,
                    canResend: o["canResend"] as? Bool ?? false, auto: o["auto"] as? Bool ?? false, told: o["told"] as? Bool ?? false)
-      if stage == .approved || stage == .undelivered { i.hold = (o["hold"] as? String).flatMap(Item.Hold.init) }
-      if stage == .withdrawn, let n = line(o["note"], textMax) { i.note = n.hasSuffix(".") ? String(n.dropLast()) : n }
+      if stage == .approved || stage == .undelivered { (i.hold, i.why) = ((o["hold"] as? String).flatMap(Item.Hold.init), sentence(o["why"])) }
+      if stage == .withdrawn { i.note = sentence(o["note"]) }
       return i
     }
   }
 
-  private static func person(_ o: [String: Any]) -> Person? {
+  static func person(_ o: [String: Any], _ computers: Set<String> = []) -> Person? {
     guard let slug = line(o["slug"], 80), let name = line(o["name"], 40) else { return nil }
-    return Person(slug: slug, name: name, device: line(o["device"], 60))
+    return Person(slug: slug, name: name, device: line(o["device"], 60), computer: o["computer"] as? Bool == true || computers.contains(slug))
+  }
+
+  static func kind(_ o: [String: Any]) -> Item.Kind? {
+    let k = (o["kind"] as? String).flatMap(Item.Kind.init)
+    return k == .file && o["computer"] as? Bool == true ? .computer : k
+  }
+
+  /// Zdanie silnika bez kropki na końcu.
+  static func sentence(_ raw: Any?) -> String? {
+    line(raw, textMax).map { $0.hasSuffix(".") ? String($0.dropLast()) : $0 }
   }
 
   /// Jedna linia tekstu do `max` znaków; nil = brak albo pusty.
-  private static func line(_ raw: Any?, _ max: Int) -> String? {
+  static func line(_ raw: Any?, _ max: Int) -> String? {
     guard let s = raw as? String else { return nil }
     let c = MultiplayerPane.clean(s).trimmingCharacters(in: .whitespaces)
     return c.isEmpty ? nil : (c.count <= max ? c : String(c.prefix(max - 1)) + "…")
   }
 
-  private static func date(_ raw: Any?) -> Date? {
+  static func date(_ raw: Any?) -> Date? {
     guard let s = raw as? String else { return nil }
     return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(s)) ?? (try? Date.ISO8601FormatStyle().parse(s))
   }

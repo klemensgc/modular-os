@@ -90,8 +90,7 @@ export const denyRules = () => [
   ...new Set(readExclusions().flatMap(p => ['NFC', 'NFD'].map(f => `Read(${glob(p.normalize(f))})`))), `Read(${glob(path.join(P.base, 'private'))})`,
   `Read(${glob(P.inbox).replace('**', '*/question.md')})`, // a question comes through `inbox take`, so that the conversation is known to hold it
   `Bash(${TOOL} install)`, `Bash(${TOOL} install *)`,
-  `Edit(${glob(P.base)})`, `Write(${glob(P.base)})`,
-  `Edit(${glob(P.data)})`, `Write(${glob(P.data)})`,
+  `Edit(${glob(P.base)})`, `Edit(${glob(P.data)})`, // also what Write does; a rule named Write matches nothing
 ];
 
 export function writeDenyRules() {

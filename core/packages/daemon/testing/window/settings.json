@@ -1,0 +1,74 @@
+{
+  "default": {
+    "agents": "both",
+    "by": "time",
+    "newest": "wrote",
+    "first": "needs",
+    "back": 7,
+    "logo": true,
+    "project": true,
+    "time": true,
+    "people": true,
+    "fold": { "today": null, "yesterday": null, "earlier": null, "people": null }
+  },
+  "save": {
+    "route": "POST /api/window/settings",
+    "body": { "by": "folder" },
+    "status": 200,
+    "reply": {
+      "ok": true,
+      "settings": {
+        "agents": "both",
+        "by": "folder",
+        "newest": "wrote",
+        "first": "needs",
+        "back": 7,
+        "logo": true,
+        "project": true,
+        "time": true,
+        "people": true,
+        "fold": { "today": null, "yesterday": null, "earlier": null, "people": null }
+      }
+    }
+  },
+  "fold": {
+    "route": "POST /api/window/settings",
+    "body": { "fold": { "people": true } },
+    "status": 200,
+    "reply": {
+      "ok": true,
+      "settings": {
+        "agents": "both",
+        "by": "time",
+        "newest": "wrote",
+        "first": "needs",
+        "back": 7,
+        "logo": true,
+        "project": true,
+        "time": true,
+        "people": true,
+        "fold": { "today": null, "yesterday": null, "earlier": null, "people": true }
+      }
+    }
+  },
+  "reset": {
+    "route": "POST /api/window/settings",
+    "body": { "reset": true },
+    "status": 200,
+    "reply": {
+      "ok": true,
+      "settings": {
+        "agents": "both",
+        "by": "time",
+        "newest": "wrote",
+        "first": "needs",
+        "back": 7,
+        "logo": true,
+        "project": true,
+        "time": true,
+        "people": true,
+        "fold": { "today": null, "yesterday": null, "earlier": null, "people": true }
+      }
+    }
+  }
+}

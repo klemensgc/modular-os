@@ -139,6 +139,11 @@ public struct WidgetAutoLines: Equatable, Sendable {
     return fx
   }
 
+  /// Odłożone linie agentów, którzy w międzyczasie dostali odpowiedź i ruszyli dalej, już o niczym nie mówią.
+  public mutating func drop(over isOver: (String) -> Bool) {
+    pending.removeAll { k in if case let .alarm(id) = k { return isOver(id) }; return false }
+  }
+
   /// Skorupa wróciła do spoczynku: następna z kolejki (zdarzenia odłożone, gdy skorupa była rozwinięta bez listy
   /// albo gdy linię zastąpiło kliknięcie). Nil = kolejka pusta albo linia już stoi.
   public mutating func resume(now: Int) -> WidgetAutoKind? {

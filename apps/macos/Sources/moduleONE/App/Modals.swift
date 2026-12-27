@@ -12,7 +12,7 @@ import Cocoa
 /// Rodzaj okna modalnego do dziennika (`lifecycle.window raise what=…`) i do atrap testów.
 enum ModalKind: String, CaseIterable {
   case quitBusy, relaunchBusy, relaunchFailed, screenshotRelaunch, updateBusy, multiplayerRemove, glaukaDeletePrompts,
-       moveToApplications, learnDelete, openPanel, savePanel
+       moveToApplications, learnDelete, openPanel, savePanel, folderFailed
 }
 
 enum Modals {
@@ -43,6 +43,14 @@ enum Modals {
   static func run(_ p: NSSavePanel, _ k: ModalKind = .openPanel) -> NSApplication.ModalResponse {
     if let r = stand(in: k) { return r }
     return WindowRegistry.shared.modal(p, what: k.rawValue) { p.runModal() }
+  }
+
+  /// Panel otwierania bez okna-rodzica i bez pętli modalnej (pełny widok przy wcięciu nie ma ramki, na której stanąłby
+  /// arkusz). Aplikacja zostaje poza Dockiem i ⌘Tab: panelu nie ma w rejestrze zwykłych okien.
+  static func open(_ p: NSSavePanel, _ k: ModalKind = .openPanel, done: @escaping (NSApplication.ModalResponse) -> Void) {
+    if let r = stand(in: k) { return done(r) }
+    p.begin(completionHandler: done)
+    WindowRegistry.shared.front(p)
   }
 
   /// Alert jako arkusz okna `host` (rodzic najpierw na wierzch).

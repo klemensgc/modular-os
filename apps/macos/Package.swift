@@ -27,9 +27,9 @@ let package = Package(
       swiftSettings: [.swiftLanguageMode(.v5)] + sparkleSwift,
       linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])] + sparkleLink),
     // Wzorce JSON demona czytane przez #filePath (R3: api-r3-c1.json, api-r3-c2.json; odczyty usługi z nagranych zdarzeń:
-    // api-pytanie-prawdziwe.json), nie zasoby paczki testów.
+    // api-pytanie-prawdziwe.json; prawdziwy silnik: engine-rozmowa.json z engine/scripts/app-samples.mjs), nie zasoby paczki testów.
     .testTarget(name: "MOCoreTests", dependencies: ["MOCore"], exclude: ["Fixtures/api-r3-c1.json", "Fixtures/api-r3-c2.json",
-                                                                               "Fixtures/api-pytanie-prawdziwe.json"],
+                                                                               "Fixtures/api-pytanie-prawdziwe.json", "Fixtures/engine-rozmowa.json"],
                 swiftSettings: [.swiftLanguageMode(.v5)]),
     // Klawisze i wiersze okien aplikacji (cel moduleONE) prawdziwą drogą: NSEvent → klawisz okna → akcja.
     .testTarget(name: "AppTests", dependencies: ["MOCore", "moduleONE"], swiftSettings: [.swiftLanguageMode(.v5)]),

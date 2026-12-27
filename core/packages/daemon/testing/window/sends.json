@@ -1,0 +1,49 @@
+{
+  "ask": {
+    "route": "POST /api/window/people",
+    "body": { "do": "ask", "who": "ann", "text": "Which price list is current?" },
+    "status": 200,
+    "reply": { "ok": true }
+  },
+  "answer": {
+    "route": "POST /api/window/people",
+    "body": { "do": "answer", "id": "0a1b2c3d4e5f", "text": "Done, all five are paid." },
+    "status": 200,
+    "reply": { "ok": true }
+  },
+  "draft": {
+    "route": "POST /api/window/people",
+    "body": { "do": "draft", "who": "tom", "id": "0a1b2c3d4e5f", "text": "" },
+    "status": 200,
+    "reply": { "ok": true }
+  },
+  "again": {
+    "route": "POST /api/window/people",
+    "body": { "do": "again", "id": "6b7c8d9e0112" },
+    "status": 200,
+    "reply": { "ok": true }
+  },
+  "forget": {
+    "route": "POST /api/window/people",
+    "body": { "do": "forget", "who": "studio-box" },
+    "status": 200,
+    "reply": { "ok": true }
+  },
+  "file": { "route": "POST /api/window/file?who=ann&name=prices.pdf", "body": null, "status": 200, "reply": { "ok": true } },
+  "stopFile": { "route": "POST /api/window/people", "body": { "do": "stop", "who": "ann" }, "status": 200, "reply": { "ok": true } },
+  "openRequest": { "route": "POST /api/window/superagent", "body": { "id": "3d4e5f607182" }, "status": 200, "reply": { "ok": true } },
+  "openWithText": {
+    "route": "POST /api/window/superagent",
+    "body": { "text": "Plan the launch week with me." },
+    "status": 200,
+    "reply": { "ok": true }
+  },
+  "showFile": {
+    "route": "POST /api/window/show",
+    "body": { "who": "ann", "id": "7c8d9e011223" },
+    "status": 200,
+    "reply": { "ok": true }
+  },
+  "showFiles": { "route": "POST /api/window/show", "body": { "what": "files" }, "status": 200, "reply": { "ok": true } },
+  "showTailscale": { "route": "POST /api/window/show", "body": { "what": "tailscale" }, "status": 200, "reply": { "ok": true } }
+}

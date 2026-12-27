@@ -235,6 +235,25 @@ import Testing
     func removeObject(forKey key: String) { values[key] = nil }
   }
 
+  /// Wspólny komputer rysuje się bez sowy: znak nie zależy od barwy głowy i jest jednobarwny.
+  @Test func komputerBezSowy() throws {
+    func image(_ metal: String, _ computer: Bool) throws -> NSBitmapImageRep {
+      let host = NSHostingView(rootView: PersonAskMark(metal: metal, count: 0, computer: computer).padding(6).background(Color.black).environment(\.colorScheme, .dark))
+      host.frame = NSRect(origin: .zero, size: host.fittingSize)
+      host.layoutSubtreeIfNeeded()
+      let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+      host.cacheDisplay(in: host.bounds, to: rep)
+      if let dir = ProcessInfo.processInfo.environment["MO_ENGINE_ZRZUTY"], !dir.isEmpty {
+        try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir + "/znak-\(metal)-\(computer).png"))
+      }
+      return rep
+    }
+    let a = try image("copper", true), b = try image("moss", true), owl = try image("copper", false)
+    #expect(a.size == owl.size && a.tiffRepresentation == b.tiffRepresentation && a.tiffRepresentation != owl.tiffRepresentation)
+    let lit = (0..<a.pixelsWide).flatMap { x in (0..<a.pixelsHigh).compactMap { a.colorAt(x: x, y: $0)?.usingColorSpace(.deviceRGB) } }.filter { $0.brightnessComponent > 0.5 }
+    #expect(lit.count > 20 && lit.allSatisfy { $0.saturationComponent < 0.15 })
+  }
+
   /// Sam plik nie jest dla czytnika ekranu pytaniem.
   @Test func glowaMowiCoCzeka() {
     func ask(_ n: Int, _ files: Int) -> String { MultiplayerBandAsk(peerId: "a", metal: "steel", count: n, files: files, questionId: "q").spoken }
@@ -325,6 +344,7 @@ import Testing
     r.sent([("a", "answered", "Tom Reed", "nova", [:]), ("b", "closed", "Ann Lee", "mini", ["told": false]), ("c", "opened", "Sam Wood", "sam", [:])])
     #expect(r.c.engine.rows.map(\.title) == ["Tom answered", "Ann closed your question", "To Sam"])
     try draw(r.c.engine.rows, to: "ludzie-zamkniete")
+    try draw([EngineRow(id: "c", title: "studio-box wants to write to you", text: "Shared computer. Anyone who uses it could.", hue: .amber, item: "c")], to: "ludzie-komputer")
     // Najdłuższe nazwy: wiersz zostaje w karcie, a „Send again” na miejscu.
     let long = String(repeating: "Maximiliana ", count: 6)
     try draw([EngineRow(id: "l", title: "\(long)(studio) is back", text: "Ready?", hue: .green, item: "l", resend: ["l"])], to: "ludzie-dlugie")
@@ -358,7 +378,7 @@ import Testing
     b.linesHeight = WidgetLineLayout.listRow
     b.height = CGFloat(rows.count + (marks ? 1 : 0)) * WidgetLineLayout.line + b.linesHeight + WidgetLineLayout.listPadBottom
     let head = PersonAskMark(metal: EngineRows.metal("ann-lee")).padding(8)
-    let green = PersonAskMark(metal: EngineRows.metal("tom-reed"), back: true).padding(8)
+    let green = PersonAskMark(metal: EngineRows.metal("tom-reed"), green: true).padding(8)
     let v = VStack(alignment: .trailing, spacing: 0) {
       if marks { HStack(spacing: 8) { head; green } }
       WidgetLinesView(body_: b, animate: false, actions: WidgetActions())

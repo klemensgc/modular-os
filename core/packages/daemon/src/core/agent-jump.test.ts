@@ -4,12 +4,15 @@
  *  `POST /api/focus` z `resume` i `reason`. Zero prawdziwego `open`, osascript i procesów: same atrapy. */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { HostTerminalFact } from "@mc/shared";
 import { agent, baseFixture, coreFromFixture, NOW, transcript, VAULT } from "../testing/fixtures";
 import { FakeHost } from "../testing/fake-host";
 import type { DockFixture } from "../testing/legacy-collect";
 import { SessionStore } from "../session-store";
-import { codexThreadUrl, isCodexDesktop, waitSteps, JUMP_REASONS, type JumpReason } from "./agent-jump";
+import { claudeThreadUrl, codexThreadUrl, isCodexDesktop, waitSteps, JUMP_REASONS, type JumpReason } from "./agent-jump";
 import { startDockServer, type DockServerHooks } from "./dock-server";
 import { PeerGuard } from "./peer-guard";
 
@@ -219,6 +222,44 @@ test("C-7 (WP-FOLLOW-CUSTOMIZE): sesja aplikacji Claude → where „Claude”, 
   assert.equal((await jump(core, `c:${D}`, { mayOpen: async () => false })).reason, "agent-caller");
   assert.equal(bundles.length, 1);
   assert.ok(JUMP_REASONS.includes("claude-app"));
+});
+
+test("sesja aplikacji Claude otwiera się jej własnym linkiem: numer rozmowy z zapisów aplikacji, nowszy zapis wygrywa, bez zapisu sama aplikacja", async (t) => {
+  const D = "dddddddd-1111-4222-8333-00000000000e";
+  const root = mkdtempSync(join(tmpdir(), "claude-zapisy-"));
+  const put = (dir: string, id: string, cli: string, at: number, extra = {}) => {
+    mkdirSync(join(root, dir), { recursive: true });
+    writeFileSync(join(root, dir, `${id}.json`), JSON.stringify({ sessionId: id, cliSessionId: cli, lastActivityAt: at, ...extra }));
+  };
+  put("konto/org", "local_stary", D, 1);
+  put("konto2/org", "local_nowy-1", D, 5);
+  put("konto/org", "local_inny", "dddddddd-1111-4222-8333-00000000000f", 9, { previous: D });
+  writeFileSync(join(root, "konto/org/local_uszkodzony.json"), `{"cliSessionId":"${D}"`);
+  assert.equal(await claudeThreadUrl(D, root), "claude://code/continue?session=local_nowy-1");
+  assert.equal(await claudeThreadUrl("dddddddd-1111-4222-8333-0000000000aa", root), null);
+  assert.equal(await claudeThreadUrl("../x", root), null);
+  assert.equal(await claudeThreadUrl(D, join(root, "nie-ma")), null);
+  const inner = "/Users/x/Library/Application Support/Claude/claude-code-fixed/a/claude.app";
+  const f = baseFixture("klik-claude-link", {
+    claude: [agent({ sessionId: D, pid: 3020, status: "idle" })],
+    transcripts: { [D]: transcript() },
+    hosts: { 3020: { app: "claude", appPath: inner, tty: null, chain: [3020, 3010] } },
+    views: [],
+  });
+  const urls: string[] = [], bundles: string[] = [], fronts: unknown[] = [];
+  let works = true;
+  const { core } = await coreFromFixture(f, {
+    claudeThreadUrl: (sid) => claudeThreadUrl(sid, root), openUrl: async (u) => { urls.push(u); return works; },
+    openBundle: async (b) => { bundles.push(b); return true; }, focusHost: (h) => { fronts.push(h); return true; },
+  });
+  t.after(() => { core.stop(); rmSync(root, { recursive: true, force: true }); });
+  assert.deepEqual(await jump(core, `c:${D}`), { result: "opened", app: "claude", reason: "claude-thread" });
+  assert.deepEqual([urls, bundles, fronts], [["claude://code/continue?session=local_nowy-1"], [], []]);
+  works = false;
+  assert.deepEqual(await jump(core, `c:${D}`), { result: "elsewhere", app: "claude", reason: "claude-app" });
+  assert.deepEqual(bundles, ["com.anthropic.claudefordesktop"]);
+  assert.equal((await jump(core, `c:${D}`, { mayOpen: async () => false })).reason, "agent-caller");
+  assert.equal(urls.length, 2, "odmowa guardu niczego nie otwiera");
 });
 
 test("wiersz rozmowy Codexa w kształcie z żywej tablicy (rollout, bez pid i terminala, `where: Codex` w pamięci) → codex://threads; odmowa guardu → reason agent-caller", async (t) => {

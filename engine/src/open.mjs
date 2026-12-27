@@ -18,17 +18,20 @@ export const places = (client, app = client === 'claude' && claudeApp()) =>
 export const chosen = () => readJson(P.where, {}).where ?? null;
 
 // request: what stands after /superagent, for example "answer <id>". Codex gets its sandbox on the
-// command line; answering a question it is read-only. A test (another home) opens nothing, whatever it forgot to set.
+// command line; answering a question it is read-only.
+const promptFor = (client, request) => `${client === 'claude' ? '/' : '$'}superagent${request && ` ${request}`}`;
+const sandbox = (client, request) => (client === 'codex' ? ['-s', /^answer [0-9a-f]{12}$/.test(request) ? 'read-only' : 'workspace-write', '-a', 'on-request'] : []);
+export const commandFor = (client, request) => [...(request ? sandbox(client, request) : []), promptFor(client, request)];
+// A test (another home) opens nothing, whatever it forgot to set.
 export function openSession(client, request = '') {
-  const prompt = `${client === 'claude' ? '/' : '$'}superagent${request && ` ${request}`}`;
+  const prompt = promptFor(client, request);
   const file = path.join(P.program, 'superagent.command'), dry = testing();
   const all = places(client), run = args => dry || spawnSync('/usr/bin/open', args, { stdio: 'ignore' }).status === 0;
   if ((all.includes(chosen()) ? chosen() : all.at(-1)) === 'claude') {
     const url = `claude://code/new?folder=${encodeURIComponent(P.home)}&q=${encodeURIComponent(prompt)}`;
     if (run([url])) return { opened: 'claude', text: dry ? url : 'Opened a new conversation in the Claude app: press Enter there.' };
   }
-  const flags = client === 'codex' ? ` -s ${/^answer [0-9a-f]{12}$/.test(request) ? 'read-only' : 'workspace-write'} -a on-request` : '';
-  atomicWrite(file, `#!/bin/sh\ncd ${q(P.home)} || exit 1\nexport PATH=${q(path.dirname(P.shim))}:"$PATH"\nexec ${client}${flags} ${q(prompt)}\n`);
+  atomicWrite(file, `#!/bin/sh\ncd ${q(P.home)} || exit 1\nexport PATH=${q(path.dirname(P.shim))}:"$PATH"\nexec ${[client, ...sandbox(client, request)].join(' ')} ${q(prompt)}\n`);
   fs.chmodSync(file, 0o755);
   if (!run(['-a', 'Terminal', file])) throw new Error('could not open Terminal');
   return { opened: 'terminal', text: dry ? file : `Opened a new Terminal in ${tildify(P.home)} with ${client}.` };

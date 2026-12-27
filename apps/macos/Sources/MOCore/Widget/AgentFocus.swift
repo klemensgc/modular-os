@@ -39,7 +39,7 @@ public enum AgentFocus {
   public static let terminalClosedText = "Its terminal was closed. The session still runs."
   public static let automationText = "Allow modularOS to control Terminal: System Settings › Privacy & Security › Automation."
   public static let codexAppText = "Opened Codex, but not this conversation."
-  /// FOLLOW C-7: sesja z aplikacji Claude — demon wyciąga Claude na wierzch, ale nie zna linku do rozmowy.
+  /// FOLLOW C-7: sesja z aplikacji Claude, której zapisu demon nie znalazł: Claude jest tylko na wierzchu.
   public static let claudeAppText = "Opened Claude, but not this conversation."
   public static let reconnectingText = "Obsidian is reconnecting. Try again in a moment."
   public static let transcriptGoneText = "Can't resume: the session transcript is gone."

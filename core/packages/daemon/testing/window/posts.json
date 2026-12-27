@@ -1,0 +1,99 @@
+{
+  "code": {
+    "route": "POST /api/window/code", "body": { "for": "window" }, "status": 200,
+    "reply": { "ok": true, "code": "Q2h5YmEtdGFrLW5pZS1wcmF3ZHppd3k", "ms": 30000 }
+  },
+  "codeBrowser": {
+    "route": "POST /api/window/code", "body": { "for": "browser" }, "status": 200,
+    "reply": { "ok": true, "code": "VGVuLXRlei1uaWUtcHJhd2R6aXd5", "ms": 30000 }
+  },
+  "enter": {
+    "route": "POST /api/window/enter", "body": { "code": "Q2h5YmEtdGFrLW5pZS1wcmF3ZHppd3k" }, "status": 200,
+    "reply": { "ok": true, "in": "window" }
+  },
+  "take": {
+    "route": "POST /api/window/work", "body": { "id": "3f9a1c77b2e0", "do": "take" }, "status": 200,
+    "reply": { "ok": true, "held": "asked" }
+  },
+  "takeOpen": {
+    "route": "POST /api/window/work", "body": { "id": "3f9a1c77b2e0", "do": "take" }, "status": 200,
+    "reply": { "ok": true, "held": "ready" }
+  },
+  "finish": {
+    "route": "POST /api/window/work", "body": { "id": "3f9a1c77b2e0", "do": "finish" }, "status": 200,
+    "reply": { "ok": true }
+  },
+  "send": {
+    "route": "POST /api/window/work", "body": { "id": "3f9a1c77b2e0", "do": "send" }, "status": 200,
+    "reply": { "ok": true }
+  },
+  "superagent": { "route": "POST /api/window/superagent", "body": {}, "status": 200, "reply": { "ok": true } },
+  "daily": {
+    "route": "POST /api/window/daily", "body": { "on": false }, "status": 200, "reply": { "ok": true, "daily": false }
+  },
+  "open": {
+    "route": "POST /api/focus", "body": { "id": "c:3f9c5d3b-9d4e-4c3b-8d88-4a5c6d7e8f90", "resume": true },
+    "status": 200, "reply": { "ok": true, "result": "focused", "app": "terminal", "reason": "terminal" }
+  },
+  "openChatGPT": {
+    "route": "POST /api/focus", "body": { "id": "c:01a1fd11-aed1-72e1-b58b-266f59058b4b", "resume": true },
+    "status": 200, "reply": { "ok": true, "result": "opened", "app": "codex", "reason": "codex-thread" }
+  },
+  "openClaude": {
+    "route": "POST /api/focus", "body": { "id": "c:9f41a2b6-13c4-4d5e-8f60-7a8b9c0d1e2f", "resume": true },
+    "status": 200, "reply": { "ok": true, "result": "opened", "app": "claude", "reason": "claude-thread" }
+  },
+  "openResumed": {
+    "route": "POST /api/focus", "body": { "id": "c:6c2f806e-c071-4f6e-90bb-7d8f90011223", "resume": true },
+    "status": 200, "reply": { "ok": true, "result": "opened", "app": "terminal", "reason": "resumed" }
+  },
+  "openBehind": {
+    "route": "POST /api/focus", "body": { "id": "c:5b1e7f5d-bf60-4e5d-8faa-6c7e8f900112", "resume": true },
+    "status": 200, "reply": { "ok": true, "result": "elsewhere", "reason": "other-window" }
+  },
+  "openGone": {
+    "route": "POST /api/focus", "body": { "id": "c:c274d5e9-46f7-4081-9c93-0d1e2f304152", "resume": true },
+    "status": 404, "reply": { "ok": false, "result": "gone", "reason": "transcript-gone" }
+  },
+  "spawn": {
+    "route": "POST /api/spawn",
+    "body": {
+      "project": "p_0a1b2c3d", "prompt": "Check every link on our website", "provider": "claude", "from": "plus",
+      "confirm": true
+    },
+    "status": 200,
+    "reply": {
+      "ok": true, "spawnId": "s_4f1c09ab", "provider": "claude",
+      "sessionId": "3f9c5d3b-9d4e-4c3b-8d88-4a5c6d7e8f90", "target": "terminal",
+      "id": "c:3f9c5d3b-9d4e-4c3b-8d88-4a5c6d7e8f90",
+      "project": { "id": "p_0a1b2c3d", "label": "website" }
+    }
+  },
+  "allow": {
+    "route": "POST /api/permission",
+    "body": {
+      "id": "c:0c6f2f0e-6a1b-4f0e-9a55-1d2f3a4b5c6d", "requestId": "b7d0c1de-51f2-4a0c-8a39-2f6a1c0e9d11",
+      "allow": true
+    },
+    "status": 200, "reply": { "ok": true, "via": "decision", "allow": true }
+  },
+  "answer": {
+    "route": "POST /api/answer",
+    "body": {
+      "id": "c:1d7a3b1f-7b2c-4a1f-8b66-2e3a4b5c6d7e", "requestId": "c8e1d2ef-62a3-4b1d-9b4a-3a7b2d1f0e22", "option": 0
+    },
+    "status": 200, "reply": { "ok": true, "via": "decision" }
+  },
+  "answerParts": {
+    "route": "POST /api/answer",
+    "body": {
+      "id": "c:1d7a3b1f-7b2c-4a1f-8b66-2e3a4b5c6d7e", "requestId": "c8e1d2ef-62a3-4b1d-9b4a-3a7b2d1f0e22",
+      "answers": [0, [0, 2], "Something else"]
+    },
+    "status": 200, "reply": { "ok": true, "via": "decision" }
+  },
+  "viewer": {
+    "route": "POST /api/viewer", "body": { "viewerId": "window-5d1c7a2e90b1", "ready": true }, "status": 200,
+    "reply": { "ok": true }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "note": {
+    "ok": true, "path": "people/ann.md", "title": "Ann", "at": "2026-12-24", "sure": false,
+    "text": "Ann runs partnerships. She keeps the partner list and answers questions about contracts.\n\nShe likes short messages and a clear date.",
+    "open": ["Does she also sign off the supplier list?"], "people": [{ "path": "people/tom.md", "title": "Tom" }],
+    "related": [{ "path": "projects/partner-list.md", "title": "Partner list" }]
+  },
+  "lately": {
+    "ok": true, "path": "lately.md", "title": "Daily summaries", "at": "2026-12-25", "sure": true,
+    "text": "2026-12-24 · Weekly numbers\nWeekly numbers come from one sheet now.\n\n2026-12-24 · Safari login fix\nAn old cookie broke the Safari login.",
+    "open": [], "people": [], "related": []
+  }
+}

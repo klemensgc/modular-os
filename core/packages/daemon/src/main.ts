@@ -31,6 +31,7 @@ import { telemetryMain } from "./telemetry-cli";
 import { buildTelemetryConfig } from "./telemetry/config";
 import { SERVICE_CHANNEL } from "./telemetry/service";
 import { homedir } from "node:os";
+import { loginShell, LSOF } from "./platform";
 import { SHIM_FILE, locateDockd, readNodePathSetting, resolveHookNode } from "./node-path";
 
 const USAGE = "użycie: dockd <run|install|uninstall|status|doctor> [--dry-run] [--deep] [--label <etykieta>]\n"
@@ -83,7 +84,8 @@ const isDaemon = (h: HttpResult | null) => h?.status === 200 && h.json?.mode ===
 /** Absolutne ścieżki binarek z powłoki logowania (PATH użytkownika, nie launchd). */
 async function resolveBins(): Promise<{ bins: DockBins; warnings: string[] }> {
   const script = `for b in ${BINS.join(" ")}; do printf '%s=%s\\n' $b "$(command -v $b)"; done`;
-  const r = await run("/bin/zsh", ["-lc", script], 10_000);
+  const shell = loginShell();
+  const r = await run(shell.path, [shell.flags, script], 10_000);
   const found = new Map<string, string>();
   for (const line of r.stdout.split("\n")) {
     const m = /^([\w-]+)=(.*)$/.exec(line.trim());
@@ -199,7 +201,7 @@ async function status(paths: DockPaths): Promise<number> {
 }
 
 async function portHolder(port: number): Promise<string> {
-  const r = await run("/usr/sbin/lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fpc"], 5000);
+  const r = await run(LSOF, ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fpc"], 5000);
   const pid = /^p(\d+)$/m.exec(r.stdout)?.[1];
   const cmd = /^c(.+)$/m.exec(r.stdout)?.[1];
   return pid ? `pid ${pid} (${cmd ?? "?"})` : "nikt";

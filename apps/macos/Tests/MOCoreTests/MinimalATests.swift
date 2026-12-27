@@ -701,7 +701,7 @@ struct MinimalAMacSignTests {
       let budget = SurfaceTokens.macWingBudget(screenWidth: w)
       #expect(budget == 168)
       for (macs, person, wing) in [(2, true, CGFloat(97)), (4, true, 167), (5, false, 167), (5, true, 155), (6, true, 155), (1, false, 27)] {
-        let s = WidgetViewState.empty.withPeers(cells(macs), person: person ? nora : nil, budget: budget)
+        let s = WidgetViewState.empty.withPeers(cells(macs), people: person ? [nora] : [], budget: budget)
         #expect(s.rightWing == wing, "\(w): \(macs) Maków\(person ? " i osoba" : "") → \(wing) pt")
         let rw = g.wingWidth(s.rightWing)
         let shell = g.expandedShell(left: left, right: rw)
@@ -715,7 +715,7 @@ struct MinimalAMacSignTests {
     }
     // Przy 1280 pt i pełnym skrzydle (167 pt) prawa powierzchnia ma 319 pt (tabela położenia).
     let g = try #require(NotchGeometry(screen: screen(1280)))
-    let full = WidgetViewState.empty.withPeers(cells(4), person: nora, budget: 168)
+    let full = WidgetViewState.empty.withPeers(cells(4), people: [nora], budget: 168)
     let r = RightSurfacePlacement.frame(RightSurfaceAnchor(geometry: g, leftWing: left, rightWing: full.rightWing), height: 0).rect
     #expect(r.width == 319 && 1280 - r.maxX == 8)
   }

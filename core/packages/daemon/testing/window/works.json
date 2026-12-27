@@ -1,0 +1,72 @@
+{
+  "checking": {
+    "id": "1a2b3c4d5e6f", "session": null, "title": "Compare the five suppliers", "from": "MacBook Air",
+    "state": "checking", "reason": null, "until": null, "held": null, "open": false, "busy": false,
+    "at": "2026-12-25T13:08:00.000Z", "said": null, "sent": false
+  },
+  "needs": {
+    "id": "1a2b3c4d5e6f", "session": null, "title": "Compare the five suppliers", "from": "MacBook Air",
+    "state": "needs", "reason": null, "until": null, "held": null, "open": false, "busy": false,
+    "at": "2026-12-25T13:08:00.000Z", "said": null, "sent": false
+  },
+  "starting": {
+    "id": "3f9a1c77b2e0", "session": null, "title": "Finish the pricing page", "from": "MacBook Pro",
+    "state": "starting", "reason": null, "until": null, "held": null, "open": false, "busy": false,
+    "at": "2026-12-25T13:08:00.000Z", "said": null, "sent": false
+  },
+  "working": {
+    "id": "3f9a1c77b2e0", "session": "8e41a280-e293-4180-92dd-9f0112233445", "title": "Finish the pricing page",
+    "from": "MacBook Pro", "state": "working", "reason": null, "until": null, "held": null, "open": false,
+    "busy": true, "at": "2026-12-25T13:08:00.000Z", "said": null, "sent": false
+  },
+  "waiting": {
+    "id": "3f9a1c77b2e0", "session": "8e41a280-e293-4180-92dd-9f0112233445", "title": "Finish the pricing page",
+    "from": "MacBook Pro", "state": "waiting", "reason": "limit", "until": "2026-12-25T15:00:00.000Z", "held": null,
+    "open": false, "busy": false, "at": "2026-12-25T13:08:00.000Z", "said": null, "sent": false
+  },
+  "asked": {
+    "id": "3f9a1c77b2e0", "session": "8e41a280-e293-4180-92dd-9f0112233445", "title": "Finish the pricing page",
+    "from": "MacBook Pro", "state": "working", "reason": null, "until": null, "held": "asked", "open": false,
+    "busy": true, "at": "2026-12-25T13:08:00.000Z", "said": null, "sent": false
+  },
+  "ready": {
+    "id": "3f9a1c77b2e0", "session": "8e41a280-e293-4180-92dd-9f0112233445", "title": "Finish the pricing page",
+    "from": "MacBook Pro", "state": "working", "reason": null, "until": null, "held": "ready", "open": true,
+    "busy": false, "at": "2026-12-25T13:08:00.000Z", "said": null, "sent": false
+  },
+  "readyBusy": {
+    "id": "3f9a1c77b2e0", "session": "8e41a280-e293-4180-92dd-9f0112233445", "title": "Finish the pricing page",
+    "from": "MacBook Pro", "state": "working", "reason": null, "until": null, "held": "ready", "open": true,
+    "busy": true, "at": "2026-12-25T13:08:00.000Z", "said": null, "sent": false
+  },
+  "readyClosed": {
+    "id": "3f9a1c77b2e0", "session": "8e41a280-e293-4180-92dd-9f0112233445", "title": "Finish the pricing page",
+    "from": "MacBook Pro", "state": "working", "reason": null, "until": null, "held": "ready", "open": false,
+    "busy": false, "at": "2026-12-25T13:08:00.000Z", "said": null, "sent": false
+  },
+  "done": {
+    "id": "3f9a1c77b2e0", "session": null, "title": "Finish the pricing page", "from": "MacBook Pro", "state": "done",
+    "reason": null, "until": null, "held": null, "open": false, "busy": false, "at": "2026-12-25T13:19:00.000Z",
+    "said": "The pricing page is finished and works on a phone. All 14 page tests pass.", "sent": false
+  },
+  "sent": {
+    "id": "a01b77c2d9e4", "session": null, "title": "Partner list", "from": "MacBook Air", "state": "done",
+    "reason": null, "until": null, "held": null, "open": false, "busy": false, "at": "2026-12-25T12:40:00.000Z",
+    "said": "One list, 42 partners. Six addresses are missing.", "sent": true
+  },
+  "failed": {
+    "id": "b12c88d3eaf5", "session": null, "title": "Translate the guide", "from": "MacBook Pro", "state": "failed",
+    "reason": "cut-off", "until": null, "held": null, "open": false, "busy": false, "at": "2026-12-25T11:10:00.000Z",
+    "said": "Two chapters of five are translated.", "sent": false
+  },
+  "stopped": {
+    "id": "c23d99e4fb06", "session": null, "title": "Old banner", "from": "MacBook Pro", "state": "stopped",
+    "reason": null, "until": null, "held": null, "open": false, "busy": false, "at": "2026-12-25T10:30:00.000Z",
+    "said": null, "sent": false
+  },
+  "untitled": {
+    "id": "d34eaaf50c17", "session": "9f52b391-f3a4-4291-a3ee-a01223344556", "title": "Work from a laptop",
+    "from": null, "state": "working", "reason": null, "until": null, "held": null, "open": false, "busy": true,
+    "at": "2026-12-25T13:08:00.000Z", "said": null, "sent": false
+  }
+}

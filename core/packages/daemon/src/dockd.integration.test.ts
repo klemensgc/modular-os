@@ -7,7 +7,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -145,6 +145,14 @@ test("dockd run: health, hosty przez host.sock, focus, log bez treści, drugi ru
     const h = await until(() => health(port).then((x) => x?.mode === "daemon" && x), 10_000, "health");
     assert.equal(h.daemon.pid, d.child.pid);
     assert.equal(h.hosts, 0);
+    // Strona pełnego okna: własna, ostrzejsza polityka treści; tablica na `/` zostaje przy swojej.
+    const page = await fetch(`http://127.0.0.1:${port}/window`);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get("content-security-policy") ?? "", /^default-src 'none'; script-src 'sha256-/);
+    assert.match(await page.text(), /<title>modularOS<\/title>/);
+    const board = await fetch(`http://127.0.0.1:${port}/`);
+    assert.match(board.headers.get("content-security-policy") ?? "", /^default-src 'self'; /);
+    await board.body?.cancel();
     // 5. host A
     const a = new FakeHost(dir, "abc12345", "obsidian:1:abc12345");
     const w = await a.welcome();
@@ -410,7 +418,7 @@ test("supervisor stdin: bez zmiennej zamknięcie stdin nie kończy demona przez 
 
 // ── WP1-B4 (spec D5 v2 §8.5c–d, P12; K0-03, K0-22b, K0-32) ─────────────────────────────────────────────
 
-test("dockd install z bundla moduleONE (…/X.app/Contents/Resources/daemon/) → kod 2, bez plista, bez kopii, settings.json nietknięte", { skip, timeout: 60_000 }, async () => {
+test("dockd install z bundla moduleONE (…/X.app/Contents/Resources/daemon/) → kod 2, bez plista, bez kopii, settings.json nietknięte", { skip: skip || (process.platform !== "darwin" && "tylko macOS"), timeout: 60_000 }, async () => {
   const dir = setupDir();
   const port = await freePort();
   const daemonDir = join(dir, "X.app", "Contents", "Resources", "daemon");
@@ -538,6 +546,32 @@ test("Claude Code w żywym demonie (atrapa claude w bins.claude): dockd doctor m
     assert.deepEqual(c.filter((l) => !["--help", "--version", "auth status", "agents --json --all"].includes(l)), [], "żadnych innych wywołań (bez claude -p)");
     d.child.kill("SIGTERM");
     assert.equal(await d.exited, 0);
+    assert.doesNotMatch(log(dir), /sync-spawn/);
+  } finally {
+    if (d.child.exitCode === null) d.child.kill("SIGKILL");
+  }
+});
+
+test("okno (MC_DOCK_WINDOW=1): bez ciasteczka tylko stan bez treści, wszystko inne 403; nowa wersja programu = wyjście 75, gdy nikt nie patrzy", { skip, timeout: 60_000 }, async () => {
+  const dir = setupDir(), port = await freePort(), script = join(dir, "dockd.cjs");
+  copyFileSync(BUNDLE!, script);
+  mkdirSync(join(dir, ".claude", "projects", "-Users-x-app"), { recursive: true });
+  const sid = "aaaaaaaa-1111-4222-8333-000000000001";
+  writeFileSync(join(dir, ".claude", "projects", "-Users-x-app", `${sid}.jsonl`), JSON.stringify({ type: "user", sessionId: sid, cwd: "/Users/x/app", message: { role: "user", content: "Tajny tytuł" } }) + "\n");
+  const d = spawnDockd(dir, port, ["run"], { script, env: { MC_DOCK_WINDOW: "1" } });
+  try {
+    await until(() => health(port), 15_000, "health");
+    const get = async (path: string) => { const r = await fetch(`http://127.0.0.1:${port}${path}`); return { status: r.status, text: await r.text() }; };
+    const brief = await get("/api/window");
+    assert.equal(brief.status, 200);
+    assert.deepEqual(Object.keys(JSON.parse(brief.text)).sort(), ["at", "can", "engine", "in", "ok", "version"]);
+    for (const path of ["/api/agents", "/api/window/note?path=people/ann.md", "/api/projects"]) assert.equal((await get(path)).status, 403, path);
+    assert.ok(!brief.text.includes("Tajny"));
+    // Silnik wymienia cały folder: nowy plik pod tą samą nazwą.
+    copyFileSync(BUNDLE!, `${script}.new`);
+    renameSync(`${script}.new`, script);
+    assert.equal(await Promise.race([d.exited, sleep(20_000).then(() => "żyje")]), 75);
+    assert.match(log(dir), /daemon\.stop.*updated/);
     assert.doesNotMatch(log(dir), /sync-spawn/);
   } finally {
     if (d.child.exitCode === null) d.child.kill("SIGKILL");

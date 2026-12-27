@@ -219,7 +219,9 @@ test("agent w tle: koniec z meta, koniec po end_turn i 60 s, skończeni przez 5 
   assert.deepEqual(ids.slice(1, 3).map((x) => x[0]).sort(), ["asked", "fresh"], "end_turn przed 60 s albo z nowym poleceniem to jeszcze nie koniec");
   assert.deepEqual([ids[0], ...ids.slice(3)], [["again", "running"], ["api", "failed"], ["fin", "done"], ["quiet", "done"]]);
   const fin = (await r.subs()).find((a) => a.id === "fin")!;
-  assert.deepEqual([fin.startedAt, fin.endedAt, fin.action], [T - 9 * MIN, T - 4 * MIN, undefined]);
+  // Początek to chwila powstania pliku; na Linuksie `utimes` jej nie cofnie.
+  const START = process.platform === "darwin" ? T - 9 * MIN : fin.startedAt;
+  assert.deepEqual([fin.startedAt, fin.endedAt, fin.action], [START, T - 4 * MIN, undefined]);
   assert.deepEqual(r.sr.runsFor(CWD, "bbbbbbbb-1111-4222-8333-0000000000f2"), []);
   for (let i = 0; i < 20; i++) r.bg(`many${i}`, [tool("Read", { file_path: "/a/b.md" })], T - 60 * MIN + i * SEC, T - SEC, { description: `Many ${i}` });
   const many = await r.subs();

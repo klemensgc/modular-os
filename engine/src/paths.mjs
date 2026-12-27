@@ -8,19 +8,20 @@ export const TOOL = 'modularos';
 export const WIRE = 'modularos-c'; // the name on the network: Macs from before 3.0 answer only to it
 export const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const ENGINE = 'modularos-engine';
-export const SKILLS = ['superagent', 'ask', 'send-file'];
+export const SKILLS = ['superagent', 'ask', 'send-file', 'delegate'];
 export const PORT = 48231;
+export const WORK_SINCE = '3.4.0'; // the release that brings /delegate: an older one says no `work` in hello
 export const LABEL = 'ai.modularos.engine';
 export const SKILL_MARK = '<!-- modularos-engine -->';
 export const GENERATED = '[[modularos-generated]]';
-export const SHELVES = ['projects', 'people', 'rules', 'me', 'private'];
+export const SHELVES = ['projects', 'people', 'setup', 'rules', 'me', 'private'];
 export const RULES_FILE = `${TOOL}.rules`;
 
 const H = () => os.homedir();
 const claude = () => process.env.CLAUDE_CONFIG_DIR || join(H(), '.claude');
 const codex = () => process.env.CODEX_HOME || join(H(), '.codex');
 const home = () => join(H(), 'modularos-superagent');
-const data = () => join(H(), 'Library', 'Application Support', ENGINE);
+const MAC = process.platform === 'darwin', data = () => (MAC ? join(H(), 'Library', 'Application Support', ENGINE) : join(H(), '.local', 'state', ENGINE));
 
 export const P = {
   get user() { return H(); },
@@ -56,7 +57,7 @@ export const P = {
   get batchState() { return join(home(), 'state', 'batch.json'); },
   get peopleState() { return join(home(), 'state', 'people.json'); },
   get claudeSettings() { return join(claude(), 'settings.json'); },
-  get claudeManaged() { return join(os.userInfo().homedir !== H() ? claude() : '/Library/Application Support/ClaudeCode', 'managed-settings.json'); },
+  get claudeManaged() { return join(os.userInfo().homedir !== H() ? claude() : MAC ? '/Library/Application Support/ClaudeCode' : '/etc/claude-code', 'managed-settings.json'); },
   get homeSettings() { return join(home(), '.claude', 'settings.json'); },
   get homeSettingsLocal() { return join(home(), '.claude', 'settings.local.json'); },
   // outside home
@@ -81,6 +82,8 @@ export const P = {
   get buildAsk() { return join(data(), 'build'); }, // the app's click: start or stop
   get where() { return join(data(), 'where.json'); }, // where the person wants the superagent to open
   get say() { return join(data(), 'say'); }, // words from the app for the superagent
+  get began() { return join(data(), 'began'); }, // conversations the window began or opened again: they may be summed up
+  get daily() { return join(data(), 'daily.json'); }, // {off}: no daily summaries
   get said() { return join(data(), 'said.json'); }, // the superagent's last sentence for the app
   get update() { return join(data(), 'update.json'); }, // {off} and what became of the last update
   get outbox() { return join(data(), 'outbox'); }, // copies of files on their way
@@ -89,8 +92,14 @@ export const P = {
   get watch() { return join(data(), 'watch.json'); }, // the running inbox wait: {pid}
   get received() { return join(H(), 'modularos-received'); }, // files from other people; uninstall leaves them
   get accepted() { return join(data(), 'accepted.json'); }, // logins whose files the person accepted
+  // /delegate. The laptop: its targets, and a folder for each piece of work. The target: who may send, and its last trial
+  get delegate() { return join(data(), 'delegate'); },
+  get targets() { return join(data(), 'delegate', 'targets.json'); },
+  get workAllow() { return join(data(), 'delegate', 'allow.json'); },
+  get workReady() { return join(data(), 'delegate', 'ready.json'); },
+  get work() { return join(H(), 'modularos-work'); }, // the work itself, on the target
   // never collected (R7, FAKTY 6)
   get ownHomes() {
-    return [home(), join(H(), 'modularos-c'), join(H(), 'modularOS-guide'), join(H(), '.modular-context')];
+    return [home(), P.work, join(H(), 'modularos-c'), join(H(), 'modularOS-guide'), join(H(), '.modular-context')];
   },
 };

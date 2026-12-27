@@ -1,0 +1,95 @@
+{
+  "permission": {
+    "id": "c:0c6f2f0e-6a1b-4f0e-9a55-1d2f3a4b5c6d", "session": "0c6f2f0e-6a1b-4f0e-9a55-1d2f3a4b5c6d",
+    "project": "booking", "folder": "~/work/booking", "title": "Node 22 upgrade", "client": "claude",
+    "superagent": false, "state": "needs", "line": null, "at": "2026-12-25T13:17:00.000Z", "opens": "terminal",
+    "ask": {
+      "kind": "permission", "request": "b7d0c1de-51f2-4a0c-8a39-2f6a1c0e9d11", "tool": "Bash", "text": "npm install",
+      "about": "Install the packages for Node 22", "cut": false
+    }
+  },
+  "question": {
+    "id": "c:1d7a3b1f-7b2c-4a1f-8b66-2e3a4b5c6d7e", "session": "1d7a3b1f-7b2c-4a1f-8b66-2e3a4b5c6d7e",
+    "project": "launch", "folder": "~/work/launch", "title": "Launch page", "client": "claude", "superagent": false,
+    "state": "needs", "line": null, "at": "2026-12-25T13:12:00.000Z", "opens": "terminal",
+    "ask": {
+      "kind": "question", "request": "c8e1d2ef-62a3-4b1d-9b4a-3a7b2d1f0e22",
+      "parts": [
+        {
+          "text": "Which date goes on the page?", "multi": false,
+          "options": [
+            { "label": "14 January", "about": "The day of the event" },
+            { "label": "7 January", "about": "" }
+          ]
+        }
+      ]
+    }
+  },
+  "elsewhere": {
+    "id": "c:2e8b4c2a-8c3d-4b2a-9c77-3f4b5c6d7e8f", "session": "2e8b4c2a-8c3d-4b2a-9c77-3f4b5c6d7e8f",
+    "project": "numbers", "folder": "~/work/numbers", "title": "Weekly numbers", "client": "codex",
+    "superagent": false, "state": "needs", "line": null, "at": "2026-12-25T13:05:00.000Z", "opens": "chatgpt-app",
+    "ask": { "kind": "open", "text": "Which sheet is the right one?" }
+  },
+  "working": {
+    "id": "c:3f9c5d3b-9d4e-4c3b-8d88-4a5c6d7e8f90", "session": "3f9c5d3b-9d4e-4c3b-8d88-4a5c6d7e8f90",
+    "project": "website", "folder": "~/work/website", "title": "Website copy", "client": "claude", "superagent": false,
+    "state": "working", "line": "Reading files", "at": "2026-12-25T13:19:58.000Z", "opens": "terminal", "ask": null
+  },
+  "claudeApp": {
+    "id": "c:9f41a2b6-13c4-4d5e-8f60-7a8b9c0d1e2f", "session": "9f41a2b6-13c4-4d5e-8f60-7a8b9c0d1e2f",
+    "project": "website", "folder": "~/work/website", "title": "Image sizes", "client": "claude", "superagent": false,
+    "state": "working", "line": "Editing files", "at": "2026-12-25T13:18:00.000Z", "opens": "claude-app", "ask": null
+  },
+  "background": {
+    "id": "c:a052b3c7-24d5-4e6f-9a71-8b9c0d1e2f30", "session": "a052b3c7-24d5-4e6f-9a71-8b9c0d1e2f30",
+    "project": "launch", "folder": "~/work/launch", "title": "Check the links", "client": "claude",
+    "superagent": false, "state": "working", "line": "Reading files", "at": "2026-12-25T13:16:00.000Z",
+    "opens": "new-terminal", "ask": null
+  },
+  "failed": {
+    "id": "c:4a0d6e4c-ae5f-4d4c-9e99-5b6d7e8f9001", "session": "4a0d6e4c-ae5f-4d4c-9e99-5b6d7e8f9001",
+    "project": "website", "folder": "~/work/website", "title": "Press photos", "client": "claude", "superagent": false,
+    "state": "failed", "line": "The Claude limit is used up.", "at": "2026-12-25T12:58:00.000Z", "opens": "terminal",
+    "ask": null
+  },
+  "done": {
+    "id": "c:5b1e7f5d-bf60-4e5d-8faa-6c7e8f900112", "session": "5b1e7f5d-bf60-4e5d-8faa-6c7e8f900112",
+    "project": "launch", "folder": "~/work/launch", "title": "Launch captions", "client": "claude",
+    "superagent": false, "state": "done", "line": "Three lengths are ready: 15, 30 and 60 seconds.",
+    "at": "2026-12-25T13:02:00.000Z", "opens": "terminal", "ask": null
+  },
+  "idle": {
+    "id": "c:b163c4d8-35e6-4f70-8b82-9c0d1e2f3041", "session": "b163c4d8-35e6-4f70-8b82-9c0d1e2f3041",
+    "project": "website", "folder": "~/work/website", "title": null, "client": "claude", "superagent": false,
+    "state": "idle", "line": null, "at": "2026-12-25T13:19:00.000Z", "opens": "terminal", "ask": null
+  },
+  "over": {
+    "id": "c:6c2f806e-c071-4f6e-90bb-7d8f90011223", "session": "6c2f806e-c071-4f6e-90bb-7d8f90011223",
+    "project": "website", "folder": "~/work/website", "title": "Safari login fix", "client": "claude",
+    "superagent": false, "state": "over", "line": "The website now clears the old cookie.",
+    "at": "2026-12-24T15:40:00.000Z", "opens": "new-terminal", "ask": null
+  },
+  "codexOver": {
+    "id": "c:01a1fd11-aed1-72e1-b58b-266f59058b4b", "session": "01a1fd11-aed1-72e1-b58b-266f59058b4b",
+    "project": "numbers", "folder": "~/work/numbers", "title": "Monday totals", "client": "codex", "superagent": false,
+    "state": "over", "line": "Two old formulas counted Monday twice.", "at": "2026-12-24T16:20:00.000Z",
+    "opens": "chatgpt-app", "ask": null
+  },
+  "codexTerminal": {
+    "id": "c:01a1fe22-bfe2-73f2-869c-377f6a169c5c", "session": "01a1fe22-bfe2-73f2-869c-377f6a169c5c",
+    "project": "numbers", "folder": "~/work/numbers", "title": "Rename the columns", "client": "codex",
+    "superagent": false, "state": "over", "line": null, "at": "2026-12-23T11:05:00.000Z", "opens": "new-terminal",
+    "ask": null
+  },
+  "gone": {
+    "id": "c:c274d5e9-46f7-4081-9c93-0d1e2f304152", "session": "c274d5e9-46f7-4081-9c93-0d1e2f304152",
+    "project": "old-site", "folder": "~/work/old-site", "title": "Old banner", "client": "claude", "superagent": false,
+    "state": "over", "line": null, "at": "2026-12-10T09:00:00.000Z", "opens": null, "ask": null
+  },
+  "superagent": {
+    "id": "c:7d30917f-d182-407f-81cc-8e9001122334", "session": "7d30917f-d182-407f-81cc-8e9001122334", "project": null,
+    "folder": "~/modularos-superagent", "title": "Who keeps the partner list", "client": "claude", "superagent": true,
+    "state": "working", "line": "Reading files", "at": "2026-12-25T13:19:30.000Z", "opens": "terminal", "ask": null
+  }
+}

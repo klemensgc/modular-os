@@ -1,7 +1,8 @@
 # What we collect
 
 The modularOS app sends usage and error reports to its authors: which features are used, what failed, and version
-numbers, tied to a random installation ID. The commands `/ask`, `/superagent` and `/send-file` send no reports at all.
+numbers, tied to a random installation ID. The commands `/ask`, `/superagent`, `/send-file` and `/delegate` send no
+reports at all, and modularOS on Linux sends none either.
 modularOS never sends your prompts, your code, file names, paths, or the names of your
 machines and networks.
 

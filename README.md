@@ -19,6 +19,7 @@ Your agent checks your Mac, installs everything, repairs what gets in the way an
 
 You need a Mac with Apple Silicon and macOS 14 or later, and Claude Code or Codex. To ask people, both of you need
 [Tailscale](https://tailscale.com) in the same network. Prefer to do it by hand? See [INSTALL.md](INSTALL.md).
+There is an early version for [Linux](INSTALL.md#linux) too.
 
 ## What it adds
 
@@ -48,8 +49,8 @@ In Codex, type `$` instead of `/`.
 | `/superagent` | This conversation becomes your superagent. Questions from people land here, it drafts the answers, and you say yes. It also builds a knowledge base from your own past prompts, on your Mac. |
 | `/send-file Ann report.pdf` | The file or folder goes straight to Ann's Mac, any size, without a cloud. |
 
-- **You say yes to every answer.** Claude Code or Codex shows the whole text and asks. For someone you mark as trusted,
-  text answers go out without asking, and you still see each one.
+- **You say yes to every answer.** Claude Code or Codex shows the whole text and asks, or you click Send in the app. For
+  someone you mark as trusted, text answers go out without asking, and you still see each one.
 - **Somebody is away?** It goes out by itself when their Mac is back within 3 days. Later than that, you are asked
   first. A computer of yours that is always on can be your team's
   [mailbox](engine/README.md#mailbox): then it arrives also while your Mac is off.
@@ -66,8 +67,11 @@ to Applications.
 - **A short tour** opens at the notch once: five pictures, and on the last one **Build my knowledge base**. To see it again:
   the menu bar icon, “See how it works”.
 - **One dot per agent**, next to the camera. Point at them to see who works, who is done and who needs you.
-- **People who wait** stand above your agents. A click opens the question in your superagent; the first one asks
-  where, Terminal or the Claude app.
+- **People who wait** stand above your agents, and as owls on the right. A click opens your thread with that person: ask
+  or answer right there, and see whether it arrived.
+- **The blue dot** is your superagent while it runs. A click opens its conversation.
+- **Full view:** the two arrows under the list. The panel grows into one list of all your agents, running and finished, with
+  search, your people and your superagent's files. A click on an agent opens its conversation where it lives.
 - **Allow** or **Deny** a permission request without looking for the right terminal.
 - **+** starts an agent in the project you pick. Superagent is in the same menu.
 
@@ -101,7 +105,7 @@ Traces and other ways to install: [INSTALL.md](INSTALL.md#uninstall).
 | The person you ask or answer | The question, answer or file, over your Tailscale network, straight to their Mac. There is no server of ours in between. If your team runs its own mailbox and their Mac doesn't answer, a sealed copy waits there; the mailbox cannot read it. | Don't send it |
 | GitHub | Requests for updates. No data about you or your work. | `modularos update off`; for the app the check stays, the install can be turned off |
 | Us, from the app only | Usage and error reports: which features are used and what failed. Never prompts, code, file names or paths. On by default, sent only after the app showed you the notice. The commands send nothing. | **Settings › About**, or `export DO_NOT_TRACK=1` in `~/.zprofile` |
-| Anthropic or OpenAI | What your agents do on your own account, as always. | |
+| Anthropic or OpenAI | What your agents do on your own account, as always. In the full view also your question after Enter, with your own messages from conversations that may fit, and once a day the end of conversations you began or opened again there, and of `/delegate` work done on this computer (a private beta, off until you set it up), for a short summary. | Don't press Enter; turn off the daily summaries under the superagent's files |
 | `api.anthropic.com`, from the app | A connectivity check every 30 seconds, without data. | Quit the app |
 
 Phone, the cloud voice and the Obsidian plugin add more when you turn them on. The full list is in
@@ -126,7 +130,7 @@ with Apple Silicon it also installs the app, and a short window lets you say no.
 
 | Part | Where |
 |---|---|
-| The commands, `/ask`, `/superagent`, `/send-file` (Node, no dependencies) | `engine/` |
+| The commands, `/ask`, `/superagent`, `/send-file`, `/delegate` (Node, no dependencies) | `engine/` |
 | The app (Swift) | `apps/macos/` |
 | The service behind the app (Node, `127.0.0.1` only) | `core/packages/daemon/` |
 | The Obsidian plugin | `core/packages/plugin/` |

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { buildPlist, parseLaunchctlPrint, stableNodePath, xmlEscape } from "./launchd";
 import { resolveDockPaths } from "./paths";
 
-test("buildPlist: klucze launchd, escape XML, env (MC_DOCK_* tylko gdy podane)", () => {
+test("buildPlist: klucze launchd, escape XML, env (MC_DOCK_* tylko gdy podane)", { skip: process.platform !== "darwin" && "tylko macOS" }, () => {
   const paths = resolveDockPaths({ env: {}, home: "/Users/a&b" });
   const plist = buildPlist({ paths, nodePath: "/opt/homebrew/bin/node", lang: "pl_PL.UTF-8", extraEnv: { MC_DOCK_PORT: "47898", EVIL: "x" } });
   assert.match(plist, /<key>Label<\/key><string>com\.modular-context\.dock<\/string>/);

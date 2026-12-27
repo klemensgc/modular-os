@@ -2,10 +2,10 @@
 
 modularOS has two parts. Most people need only the first line of this page.
 
-- **The commands** `/ask`, `/superagent` and `/send-file` in Claude Code and Codex. They come first and work alone.
+- **The commands** `/ask`, `/superagent`, `/send-file` and `/delegate` in Claude Code and Codex. They come first and work alone.
 - **The app** at the top of the screen: your agents and the people who wait for you.
 
-You need a Mac with Apple Silicon, macOS 14 or later, and Claude Code or Codex. To ask other people, install
+You need a Mac with Apple Silicon, macOS 14 or later, and Claude Code or Codex. [Linux](#linux) has the commands and a window of its own. To ask other people, install
 [Tailscale](https://tailscale.com/download) and join the same network (tailnet) as they. You can do that later.
 
 ## With your agent
@@ -31,6 +31,26 @@ curl -fsSL https://raw.githubusercontent.com/klemensgc/modular-os/main/engine/in
 
 It needs no password. What it adds, how questions and trusted people work, and all options:
 [engine/README.md](engine/README.md). `modularos doctor` says in plain words what is wrong.
+
+## Linux
+
+This is an early version: it has run on very few computers, so [tell us](CONTRIBUTING.md) what breaks. You need Ubuntu
+24.04 or later, or another Linux with systemd. In a terminal, in your own account, without `sudo`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/klemensgc/modular-os/main/engine/install.sh | sh
+```
+
+A fresh Ubuntu may lack `curl`: `sudo apt install curl`. Then open **modularOS** in the menu of your programs: all your
+agents in one list. To answer them there, the window needs `gir1.2-webkit2-4.1`, which Ubuntu Desktop usually has; without
+it the list opens in your browser, to read only.
+
+**A computer that the whole team uses:** end the line with `| sh -s -- --shared`. It then takes work of `/delegate` from
+everybody on your network and is their [mailbox](engine/README.md#mailbox).
+
+**Work from laptops needs one permission on Ubuntu.** That work runs in a closed room, and Ubuntu blocks such rooms. The
+installer, `modularos doctor` and the window show the command an administrator runs once. Until then laptops hear a clear
+no, and everything else works.
 
 ## The app
 

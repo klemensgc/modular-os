@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { spawnSync, execFile } from 'node:child_process';
+import { spawn, spawnSync, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const REPO = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -24,7 +24,7 @@ function setup(t) {
   write(path.join(root, 'bin', 'launchctl'), `#!/bin/sh\necho "$@" >> '${calls}'\n`);
   fs.chmodSync(path.join(root, 'bin', 'launchctl'), 0o755);
   write(path.join(root, 'tailnet.json'), JSON.stringify({ self: { ip: '127.0.0.1', id: 'nA', login: 'a@x', name: 'Ann A', device: 'mac-a' }, peers: [], whois: {} }));
-  for (const s of ['superagent', 'ask', 'send-file']) {
+  for (const s of ['superagent', 'ask', 'send-file', 'delegate']) {
     write(path.join(repo, 'skills', s, 'SKILL.md'),
       `---\nname: ${s}\ndescription: dummy\nallowed-tools: Bash(modularos *)\n---\n<!-- modularos-engine -->\nDummy ${s}.\n`);
   }
@@ -69,8 +69,10 @@ function tree(dir) {
 const ok = r => assert.equal(r.status, 0, r.text);
 const count = (s, sub) => s.split(sub).length - 1;
 
-const ASK = ['Bash(*modularos*answer*send*--text*)', 'Bash(*modularos*file*send*--re *)', 'Bash(*modularos*ask*send*--confirm*)', 'Bash(*modularos*trust*add*--answers*)', 'Bash(*modularos*people*link*--confirm*)', 'Bash(*modularos*install*--yes*)', 'Bash(*modularos*uninstall*--yes*)'];
-const DENY = ['Bash(modularos app say*)', 'Bash(*/modularos app say*)', 'Bash(modularos app build*)', 'Bash(*/modularos app build*)'];
+const ASK = ['Bash(*modularos*answer*send*--text*)', 'Bash(*modularos*file*send*--re *)', 'Bash(*modularos*file*accept*--computer*)', 'Bash(*modularos*ask*send*--confirm*)', 'Bash(*modularos*trust*add*--answers*)', 'Bash(*modularos*people*link*--confirm*)', 'Bash(*modularos*install*--yes*)', 'Bash(*modularos*uninstall*--yes*)',
+  ...['allow *', 'use *', 'apply *'].map(c => `Bash(*modularos*delegate ${c})`), ...['net', 'secret', 'confirm'].map(o => `Bash(*modularos*delegate*--${o} *)`)];
+const DENY = ['Bash(modularos app say*)', 'Bash(*/modularos app say*)', 'Bash(modularos app answer*)', 'Bash(*/modularos app answer*)', 'Bash(modularos app thread*)', 'Bash(*/modularos app thread*)', 'Bash(modularos app build*)', 'Bash(*/modularos app build*)',
+  ...['file', 'forget', 'find', 'open --from'].flatMap(c => [`Bash(modularos app ${c}*)`, `Bash(*/modularos app ${c}*)`])];
 const ALLOW = ['Bash(modularos *)', 'Bash(~/.local/bin/modularos *)', 'Read(~/modularos-superagent/drafts/**)', 'Read(~/modularos-received/**)', 'Edit(~/modularos-superagent/drafts/**)'];
 const PERMISSIONS = { ask: ASK, deny: DENY, allow: ALLOW };
 
@@ -110,8 +112,9 @@ test('install on an empty HOME, then doctor and open', t => {
   assert.ok(rules.every(l => l.startsWith(`prefix_rule(pattern=[["modularos","~/.local/bin/modularos","${s.h('.local/bin/modularos')}"], `)));
   assert.equal(of('allow').length, 1);
   assert.doesNotMatch(of('allow')[0], /"(un)?install"|permissions/);
-  assert.deepEqual(of('prompt'), ['"answer", "send"', '"file", "send", "--re"', '"ask", "send", "--confirm"', '"trust", "add"', '"people", "link", "--confirm"', '"install"', '"uninstall"']);
-  assert.deepEqual(of('forbidden'), ['"app", "say"', '"app", "build"']);
+  assert.deepEqual(of('prompt'), ['"answer", "send"', '"file", "send", "--re"', '"file", "accept", "--computer"', '"ask", "send", "--confirm"', '"trust", "add"', '"people", "link", "--confirm"', '"install"',
+    '"delegate", ["allow", "use"]', '"delegate", "apply"', '"delegate", "send", ["--confirm", "--net", "--secret"]', '"delegate", "more"', '"uninstall"']);
+  assert.deepEqual(of('forbidden'), ['"app", "say"', '"app", "answer"', '"app", "thread"', '"app", "build"', '"app", "file"', '"app", "forget"', '"app", "find"', '"app", "open", "--from"']);
   assert.deepEqual(JSON.parse(s.read('.claude/settings.json')), { permissions: PERMISSIONS });
   assert.equal(s.read('modularos-superagent/CLAUDE.md'), 'Dummy instructions.\n');
   assert.equal(s.read('modularos-superagent/AGENTS.md'), 'Dummy instructions.\n');
@@ -183,6 +186,28 @@ test('a foreign ask skill is left alone and reported', t => {
   assert.match(s.read('.claude/skills/superagent/SKILL.md'), /modularos/);
   assert.match(s.read('.agents/skills/ask/SKILL.md'), /modularos/);
   assert.match(s.run(['doctor']).stdout, /problem: ~\/\.claude\/skills\/ask\/SKILL\.md is not ours/);
+  ok(s.tty(['uninstall', '--delete-data']));
+  assert.deepEqual(tree(s.home), before);
+});
+
+test('/delegate is a private beta: no skill before the first target; a skill of that name stays, and doctor names it only then', t => {
+  const s = setup(t), mine = '---\nname: delegate\n---\nTo our server.\n';
+  s.write('.claude/skills/delegate/SKILL.md', mine);
+  s.write('.claude/skills/delegate/spark.sh', 'echo hi\n');
+  const before = tree(s.home), r = s.run(['--yes']);
+  ok(r);
+  ok(s.run(['--refresh']));
+  assert.deepEqual((r.stdout + s.run(['doctor']).stdout).split('\n').filter(l => /delegate/.test(l)), [], 'who does not use it reads nothing about it');
+  assert.ok(!fs.existsSync(s.h('.agents/skills/delegate')));
+  assert.match(s.read('.claude/skills/ask/SKILL.md'), /<!-- modularos-engine -->/);
+  s.write(`${DATA}/delegate/targets.json`, TARGETS);
+  ok(s.run(['--refresh']));
+  assert.match(s.run(['--plan']).stdout, /skip ~\/\.claude\/skills\/delegate: the path is taken by ~\/\.claude\/skills\/delegate\/SKILL\.md, which is not ours/);
+  assert.equal(s.read('.claude/skills/delegate/SKILL.md'), mine);
+  assert.match(s.read('.agents/skills/delegate/SKILL.md'), /<!-- modularos-engine -->/);
+  const d = s.run(['doctor']).stdout;
+  assert.match(d, /^note: ~\/\.claude\/skills\/delegate\/SKILL\.md is not ours, so \/delegate of modularOS is not there; to have it, move that folder away/m);
+  assert.doesNotMatch(d, /^problem: .*skill|remove that folder/m);
   ok(s.tty(['uninstall', '--delete-data']));
   assert.deepEqual(tree(s.home), before);
 });
@@ -347,9 +372,10 @@ test('background process: listed, plist in the manifest, no launchctl; uninstall
   s.write('Library/Application Support/modularos-engine/queue/0123456789ab.json', '{}\n');
   s.write('Library/Application Support/modularos-engine/queue/0123456789ac.json', '{"id":"0123456789ac","state":"undelivered"}\n');
   s.write('modularos-superagent/drafts/returned-0123456789ac.md', 'x\n');
+  s.write('Library/Application Support/modularos-engine/say/0123456789ad.json', '{"id":"0123456789ad","ask":"Written in the app, not sent yet"}\n');
   const u = s.tty(['uninstall', '--delete-data']);
   ok(u);
-  assert.match(u.stdout, /^1 unsent question\(s\), answer\(s\) or file\(s\) will not be sent any more$/m);
+  assert.match(u.stdout, /^2 unsent question\(s\), answer\(s\) or file\(s\) will not be sent any more$/m);
   assert.deepEqual(tree(s.home), before);
   assert.ok(!s.launchctlCalled(), 'launchctl was called');
 });
@@ -366,14 +392,23 @@ test('the helper: copied from the package when prebuilt, otherwise one note', t 
   assert.equal(s.read('.local/share/modularos-engine/Helper.app/Contents/MacOS/Helper'), 'bin');
 });
 
+test('a person at a terminal reads what it comes to in a few sentences; the marker and the list of files come with --plan', t => {
+  const s = setup(t), short = s.tty([], 'n').stdout;
+  assert.doesNotMatch(short, /modularos-generated|SKILL|copy the program/);
+  assert.match(short, /~\/modularos-superagent[\s\S]*without asking each time\. Nothing goes to another person without your yes\.[\s\S]*uninstall[\s\S]*--plan[\s\S]*Install\? \[y\/N\]/);
+  assert.ok(short.split('\n').length < 10, short);
+  assert.match(s.tty(['--plan']).stdout, /^\[\[modularos-generated\]\]\n[\s\S]*copy the program to/);
+});
+
 test('home settings: the agent writes only in drafts/; private reads stay denied', t => {
   const s = setup(t);
   ok(s.run(['--yes', '--no-open']));
   const local = JSON.parse(s.read('modularos-superagent/.claude/settings.local.json')).permissions.deny;
   for (const r of ['base/**', 'prompts/**', 'inbox/**', 'state/**', '.claude/**', 'CLAUDE.md']) {
-    for (const tool of ['Edit', 'Write']) assert.ok(local.includes(`${tool}(/${s.h('modularos-superagent', r)})`), `${tool} ${r}`);
+    assert.ok(local.includes(`Edit(/${s.h('modularos-superagent', r)})`), r);
   }
   assert.ok(!local.some(r => r.includes('drafts')));
+  assert.ok(!local.some(r => r.startsWith('Write(')), 'Edit holds for every tool that writes; Claude Code warns that a rule named Write matches nothing');
   const deny = JSON.parse(s.read('modularos-superagent/.claude/settings.json')).permissions.deny;
   for (const r of [`Read(/${s.h('modularos-superagent/base/private')}/**)`]) assert.ok(deny.includes(r), r);
 });
@@ -482,6 +517,17 @@ test('--no-allow leaves out only what loosens; modularos permissions adds it, an
   assert.match(s.run(['doctor']).stdout, /^ok: permission rules$/m);
 });
 
+test('an update that brings the delegate rule for Codex is no problem for somebody who sends no work', t => {
+  const s = setup(t), rules = '.codex/rules/modularos.rules';
+  ok(s.run(['--yes']));
+  s.write(rules, s.read(rules).replace('"delegate",', '')); // the list of 3.2.0
+  ok(s.run(['--refresh']));
+  assert.doesNotMatch(/.*decision="allow".*/.exec(s.read(rules))[0], /"delegate"/, 'an update adds nothing that allows');
+  assert.match(s.run(['doctor']).stdout, /^ok: permission rules$/m);
+  s.write(`${DATA}/delegate/targets.json`, TARGETS);
+  assert.match(s.run(['doctor']).stdout, /^problem: 1 permission rule\(s\) missing/m);
+});
+
 test('a client that refuses the rules does not break the install', t => {
   const s = setup(t);
   s.write('locked/settings.json', '{}\n');
@@ -495,4 +541,157 @@ test('a client that refuses the rules does not break the install', t => {
   assert.match(r.stdout, /^Installed, with the notes above\.$/m);
   assert.match(r.text, /Your client did not let me change its permission rules\. Type modularos permissions in Terminal/);
   assert.match(s.run(['doctor']).stdout, /^problem: Codex answers its own permission prompts/m);
+});
+
+// What delegate.mjs and the listener leave: a saved target, and work of another computer.
+const DATA = 'Library/Application Support/modularos-engine', TARGETS = JSON.stringify({ default: 'mini', list: { mini: { node: 'nM', login: 'a@x', device: 'mini', name: 'Mac mini' } } });
+const hook = s => ({ matcher: 'resume|fork', hooks: [{ type: 'command', command: `'${s.h('.local/bin/modularos')}' delegate hook`, asyncRewake: true, timeout: 86400 }] });
+
+test('the hook of /delegate: only on a Mac that has a target, once, beside the ones of others; uninstall takes ours out', t => {
+  const s = setup(t), theirs = { matcher: 'resume', hooks: [{ type: 'command', command: 'say hi' }] }, text = JSON.stringify({ hooks: { SessionStart: [theirs], Stop: [theirs] } }, null, 2) + '\n';
+  const starts = () => JSON.parse(s.read('.claude/settings.json')).hooks.SessionStart;
+  s.write('.claude/settings.json', text);
+  ok(s.run(['--yes']));
+  assert.deepEqual(starts(), [theirs]);
+  s.write(`${DATA}/delegate/targets.json`, TARGETS);
+  assert.match(s.run(['--plan']).stdout, /  - refresh the hook in ~\/\.claude\/settings\.json that brings finished work back/);
+  for (const args of [['--yes'], ['--refresh'], ['--refresh']]) ok(s.run(args));
+  assert.deepEqual(starts(), [theirs, hook(s)]);
+  // one piece of work is still away, one came back, one never went; and here is work that another computer sent
+  for (const [i, j] of [{ state: 'working' }, { state: 'done', fetched: true }, { state: 'not-sent' }, { state: 'done', fetched: true, size: 9 }, { state: 'done', fetched: true, size: 9, applied: true }].entries()) s.write(`${DATA}/delegate/${String(i).repeat(12)}/job.json`, JSON.stringify({ id: String(i).repeat(12), at: '2026-12-23', to: { node: 'nMini', login: 'a@x', device: 'Mac mini' }, ...j }));
+  for (const i of '34') s.write(`${DATA}/delegate/${i.repeat(12)}/result/files/a.txt`, 'made there');
+  s.write('modularos-work/0123456789ab/state.json', '{"state":"done"}');
+  const u = s.run(['uninstall', '--yes']);
+  ok(u);
+  assert.match(u.stdout, /^1 piece\(s\) of work on another computer will not come back any more$\n^Mac mini doesn't answer, so work may go on there$/m);
+  assert.match(u.stdout, /^finished work that is not in a project yet: moved to ~\/modularos-received\/work-333333333333$/m);
+  assert.equal(s.read('modularos-received/work-333333333333/files/a.txt'), 'made there');
+  assert.deepEqual(fs.readdirSync(s.h('modularos-received')), ['work-333333333333']);
+  assert.ok(!fs.existsSync(s.h('modularos-work')));
+  assert.equal(s.read('.claude/settings.json'), text);
+  assert.ok(!fs.existsSync(s.h(DATA)));
+});
+
+test('uninstall stops the superagents that work without a window; one that is over is no news, the one it runs in is only named', t => {
+  const s = setup(t), log = s.h('claude.log');
+  ok(s.run(['--yes']));
+  s.write('.local/bin/claude', `#!/bin/sh\necho "$*" >> '${log}'\ncase "$2" in\n  aaaaaaaa) echo stopped ;;\n  bbbbbbbb) echo "No session matching 'bbbbbbbb'. Run 'claude agents'" >&2; exit 1 ;;\n  *) echo broken >&2; exit 1 ;;\nesac\n`);
+  fs.chmodSync(s.h('.local/bin/claude'), 0o755);
+  s.write(`${DATA}/superagent.json`, JSON.stringify({ client: 'claude', bg: ['aaaaaaaa', 'bbbbbbbb', 'cccccccc', 'dddddddd'] }));
+  s.env.CLAUDE_CODE_SESSION_ID = 'dddddddd-1111-2222-3333-444444444444';
+  const u = s.run(['uninstall', '--yes']);
+  ok(u);
+  assert.deepEqual(s.read('claude.log').trim().split('\n'), ['stop aaaaaaaa', 'stop bbbbbbbb', 'stop cccccccc']);
+  assert.deepEqual(u.stdout.split('\n').filter(l => /superagent (that|may)/.test(l)), ['stopped the superagent that worked without a window; its conversation stays in Claude Code',
+    ...['cccccccc', 'dddddddd'].map(i => `a superagent may still work without a window; to stop it, type: claude stop ${i}`)]);
+  assert.match(u.stdout, /Uninstalled\./);
+});
+
+test('editHook: moved in with a hook of the person, on and off; settings that are not JSON are named and stay', t => {
+  const s = setup(t), edit = on => spawnSync(process.execPath, ['--input-type=module', '-e', `import { editHook } from ${JSON.stringify(path.join(s.repo, 'src', 'clients.mjs'))}; editHook(${on});`], { env: s.env, encoding: 'utf8' });
+  const mine = { type: 'command', command: 'modularos delegate hook --mine' }, read = () => JSON.parse(s.read('.claude/settings.json'));
+  assert.equal(edit(false).status, 0);
+  assert.ok(!fs.existsSync(s.h('.claude')));
+  assert.equal(edit(true).status, 0);
+  assert.deepEqual(read(), { hooks: { SessionStart: [hook(s)] } });
+  s.write('.claude/settings.json', JSON.stringify({ hooks: { SessionStart: [{ matcher: '', hooks: [mine, ...hook(s).hooks] }, { matcher: 'x' }] } }));
+  assert.equal(edit(true).status, 0);
+  assert.deepEqual(read().hooks.SessionStart, [{ matcher: '', hooks: [mine] }, { matcher: 'x' }, hook(s)]);
+  assert.equal(edit(false).status, 0);
+  assert.deepEqual(read().hooks.SessionStart, [{ matcher: '', hooks: [mine] }, { matcher: 'x' }]);
+  s.write('.claude/settings.json', '{ broken');
+  assert.match(edit(true).stderr, /~\/\.claude\/settings\.json is not valid JSON; fix it first/);
+  assert.equal(s.read('.claude/settings.json'), '{ broken');
+});
+
+// ---- Linux, where the package also carries linux/ (apps/linux and the agents service). systemctl and the service are stand-ins;
+// so is Ubuntu itself (helpers/as-linux.mjs), so they run on a Mac too.
+const asLinux = w => { w.env.NODE_OPTIONS = `--import=${new URL('helpers/as-linux.mjs', import.meta.url)}`; return w; };
+function linux(t, as = true) {
+  const w = setup(t), root = path.dirname(w.repo), log = path.join(root, 'calls.log'), bin = path.join(root, 'bin', 'systemctl');
+  fs.cpSync(path.join(REPO, '..', 'apps', 'linux', 'home'), path.join(w.repo, 'linux', 'home'), { recursive: true });
+  fs.cpSync(path.join(REPO, '..', 'apps', 'linux', 'modularos-window'), path.join(w.repo, 'linux', 'modularos-window'));
+  fs.writeFileSync(path.join(w.repo, 'linux', 'dockd.cjs'), `const fs = require('fs'), dir = process.env.HOME + '/.modular-context/dock';
+fs.appendFileSync(${JSON.stringify(log)}, 'dockd ' + process.argv.slice(2).join(' ') + '\\n'); if (process.argv[3] === 'install') { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(dir + '/dockd.log', ''); fs.writeFileSync(process.env.HOME + '/.claude/mc-dock-sessions.json', '{}'); }\n`);
+  fs.writeFileSync(bin, `#!/bin/sh\necho "$@" >> '${log}'\n`, { mode: 0o755 });
+  w.env.MODULAROS_ENGINE_SYSTEMCTL = bin;
+  if (as) asLinux(w);
+  const calls = () => { const s = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []; fs.rmSync(log, { force: true }); return s; };
+  return { ...w, calls };
+}
+const UNIT = '.config/systemd/user/modularos-engine.service', BOTH = 'modularos-engine modularos-window';
+const OURS = [UNIT, '.config/systemd/user/modularos-window.service', '.config/autostart/ai.modularos.window.desktop', '.local/share/applications/ai.modularos.window.desktop', '.local/share/icons/hicolor/512x512/apps/ai.modularos.window.png'];
+
+test('Linux: both services, the window in the menu and at sign-in; a second time changes nothing; uninstall leaves only the knowledge base', t => {
+  const w = linux(t);
+  w.write('.profile', 'export A=1\n');
+  w.write('.claude/CLAUDE.md', 'Mine.\n');
+  const before = tree(w.home);
+  const r = w.run(['--yes', '--no-open']); ok(r);
+  assert.deepEqual(w.calls(), ['--user daemon-reload', `--user enable ${BOTH}`, `--user restart ${BOTH}`, 'dockd hooks install --json --codex']);
+  for (const f of OURS) assert.ok(fs.existsSync(w.h(f)), f);
+  assert.match(w.read(UNIT), /^ExecStart="\/[^"@]+" %h\/\.local\/share\/modularos-engine\/src\/listener\.mjs$/m);
+  assert.match(w.read(UNIT), /^KillMode=process$/m);
+  assert.match(w.read(OURS[1]), /^ExecStart="\/[^"@]+" %h\/\.local\/share\/modularos-engine\/linux\/dockd\.cjs run$/m);
+  // What an administrator has to add comes first, whole and once.
+  assert.match(r.text, /The window: modularOS in the menu of your programs\nLaptops can't send work here yet[^]*sudo apt-get install bubblewrap socat\n[^]*sudo tee \/etc\/apparmor\.d\/bwrap[^]*sudo apparmor_parser -r \/etc\/apparmor\.d\/bwrap/);
+  assert.ok(!fs.existsSync(w.h('Library')) && !fs.existsSync(w.h('.zprofile')) && !/LaunchAgent|[Hh]elper/.test(r.text), r.text);
+  const once = tree(w.home), same = o => Object.fromEntries(Object.entries(o).filter(([k]) => !k.endsWith('manifest.json')));
+  ok(w.run(['--yes', '--no-open']));
+  assert.deepEqual(same(tree(w.home)), same(once));
+  w.calls();
+  // After an update the person's window and terminals stay; only the engine restarts, and update.mjs does that.
+  ok(w.run(['--refresh']));
+  assert.ok(w.calls().includes(`--user start ${BOTH}`));
+  assert.match(w.run(['doctor']).text, /ok: service modularos-engine\nok: service modularos-window\n/);
+  w.calls();
+  ok(w.run(['uninstall', '--yes']));
+  assert.deepEqual(w.calls(), [`--user disable --now ${BOTH}`, 'dockd hooks uninstall --json --codex', '--user daemon-reload']);
+  fs.rmSync(w.h('modularos-superagent'), { recursive: true }); // the person's own; it stays on a Mac too
+  assert.deepEqual(tree(w.home), before);
+});
+
+test('Linux: --shared runs the box, and an update keeps it; a mailbox started by hand stops the install before any change', async t => {
+  const w = linux(t), before = tree(w.home);
+  const old = http.createServer((q, r) => r.end('{"program":"modularos-box","v":1}'));
+  await new Promise(done => old.listen(48999, '127.0.0.1', done));
+  const r = await w.runAsync(['--yes', '--no-open', '--shared']);
+  old.closeAllConnections(); await new Promise(done => old.close(done));
+  assert.equal(r.status, 1);
+  assert.match(r.text, /port 48999 is taken.*systemctl --user disable --now modularos-mailbox.*run this again; its letters stay/);
+  assert.deepEqual(tree(w.home), before);
+  const s = w.run(['--yes', '--no-open', '--shared']); ok(s);
+  assert.match(s.text, /loginctl enable-linger/);
+  for (const again of [['--refresh'], ['--yes', '--no-open']]) {
+    assert.match(w.read(UNIT), /modularos-engine\/scripts\/box\.mjs --work$/m);
+    ok(w.run(again));
+  }
+});
+
+test('uninstall also ends a mailbox of ours that somebody started by hand: it would make its folders again', async t => {
+  const w = setup(t); ok(w.run(['--yes', '--no-open']));
+  const box = w.h('.local/share/modularos-engine/scripts/box.mjs');
+  w.write('.local/share/modularos-engine/scripts/box.mjs', "console.log('on'); setInterval(() => {}, 1000);\n");
+  const p = spawn(process.execPath, [box, '--work'], { env: w.env, stdio: ['ignore', 'pipe', 'ignore'] }), gone = new Promise(done => p.on('exit', (_, signal) => done(signal)));
+  t.after(() => p.kill('SIGKILL'));
+  await new Promise(done => p.stdout.once('data', done));
+  ok(w.run(['uninstall', '--yes']));
+  assert.equal(await Promise.race([gone, new Promise(done => setTimeout(done, 3000, 'still on').unref())]), 'SIGTERM');
+});
+
+test('Linux: a copy without its Linux part says so and installs the rest', t => {
+  const w = asLinux(setup(t)), r = w.run(['--yes', '--no-open']);
+  ok(r);
+  assert.match(r.text, /no window and no background services/);
+  assert.doesNotMatch(r.text, /The window:|Laptops/);
+  assert.ok(!fs.existsSync(w.h('.config')));
+});
+
+test('a Mac takes the same package: nothing of Linux outside the program folder', { skip: process.platform !== 'darwin' }, t => {
+  const w = linux(t, false), r = w.run(['--yes', '--no-open']);
+  ok(r);
+  assert.deepEqual(w.calls(), []);
+  assert.ok(!fs.existsSync(w.h('.config')) && !fs.existsSync(w.h('.modular-context')) && fs.existsSync(w.h('Library/LaunchAgents/ai.modularos.engine.plist')));
+  assert.doesNotMatch(r.text, /systemd|The window|Laptops/);
+  assert.equal(w.run(['--shared', '--yes']).status, 1);
 });

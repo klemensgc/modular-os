@@ -89,6 +89,8 @@ public enum WidgetPersonAskLayout {
   public static let height: CGFloat = 22
   /// Krążek: średnica, znak, pierścień i ile wystaje poza komórkę w prawo i w dół.
   public static let badge: CGFloat = 11
+  /// Zielona kropka bez znaku.
+  public static let dot: CGFloat = 8
   public static let badgeGlyph: CGFloat = 9
   public static let badgeRing: CGFloat = 2
   public static let badgeOut = CGSize(width: 6, height: 4)
@@ -109,12 +111,12 @@ public extension WidgetViewState {
     return label.hasPrefix(old) ? WidgetFollowCopy.following + ": " + label.dropFirst(old.count) : label
   }
 
-  /// Wejście kontrolera: prawy koniec prawego skrzydła to jedna grupa komórek `[znaki Twoich Maków…, głowa osoby]`
-  /// w budżecie szerokości (`MacWing.layout`, nadmiar w `+N`; głowa osoby nie ustępuje miejsca znakom).
-  /// Znaki przychodzą tylko dla aktywnych par własnych Maków (sterownik `OwnBandDriver`), głowa osoby ze stanu silnika
-  /// (`EngineRows.mark`). Bez żadnej komórki pas zostaje bez zmian.
-  func withPeers(_ macs: [MacSignCell], person: MultiplayerBandAsk? = nil, budget: CGFloat) -> WidgetViewState {
-    let cells = macs.map(MacWingCell.mac) + (person.map { [.person($0)] } ?? [])
+  /// Wejście kontrolera: prawy koniec prawego skrzydła to jedna grupa komórek `[znaki Twoich Maków…, sowy osób…]`
+  /// w budżecie szerokości (`MacWing.layout`, nadmiar w `+N`; sowy nie ustępują miejsca znakom).
+  /// Znaki przychodzą tylko dla aktywnych par własnych Maków (sterownik `OwnBandDriver`), sowy ze stanu silnika
+  /// (`EngineRows.owls`). Bez żadnej komórki pas zostaje bez zmian.
+  func withPeers(_ macs: [MacSignCell], people: [MultiplayerBandAsk] = [], budget: CGFloat) -> WidgetViewState {
+    let cells = macs.map(MacWingCell.mac) + people.map(MacWingCell.person)
     guard !cells.isEmpty else { return self }
     var s = self
     let item = WidgetBandItem.macs(macs.isEmpty ? MacWing(cells: cells) : MacWing.layout(cells, budget: budget))
@@ -125,9 +127,29 @@ public extension WidgetViewState {
 
   /// To samo co `withPeers` po filtrze widoczności przy wcięciu (`NotchVisibility`): bez ukrytych Maków (reszta układa
   /// się jak przy mniejszej liczbie Maków, `+N` przeliczone).
-  func withPeers(_ macs: [MacSignCell], person: MultiplayerBandAsk? = nil, budget: CGFloat,
+  func withPeers(_ macs: [MacSignCell], people: [MultiplayerBandAsk] = [], budget: CGFloat,
                  visibility v: NotchVisibility) -> WidgetViewState {
-    withPeers(v.visibleMacs(macs), person: person, budget: budget)
+    withPeers(v.visibleMacs(macs), people: people, budget: budget)
+  }
+
+  /// Kropka superagenta (K0-142): pierwsza z lewej po stronie kropek, niebieska albo bursztynowa, gdy superagent czeka
+  /// na człowieka. nil = nie działa: pas bez zmian. `hovered` = kursor nad nią w spoczynku (etykieta pod pasem).
+  func withSuperagent(_ hue: WidgetHue?, hovered: Bool = false) -> WidgetViewState {
+    guard let hue else { return self }
+    var s = self
+    let dot = WidgetBandItem.tab(id: SuperagentDot.id, name: WidgetPlusCopy.superagent, hue: hue, dimmed: false)
+    if sides.followOnLeft {
+      s.rightWing += (s.right.isEmpty && !s.pinned ? 0 : WidgetLayout.dotGap) + dot.width
+      s.right.insert(dot, at: 0)
+    } else {
+      s.leftWing += (s.left.isEmpty ? 0 : WidgetLayout.dotGap) + dot.width
+      s.left.insert(dot, at: 0)
+    }
+    if s.tabHover?.side == sides.dotsSide, s.tabHover?.tabId != "wing" { s.tabHover?.index += 1 }
+    if hovered, s.presentation == .resting {
+      s.tabHover = WidgetTabHover(tabId: SuperagentDot.id, name: WidgetPlusCopy.superagent, index: 0, side: sides.dotsSide)
+    }
+    return s
   }
 
   /// „+” (nowy agent) na ZEWNĘTRZNYM końcu strony kropek: po prawej za wszystkim, po lewej przed
@@ -144,6 +166,7 @@ public extension WidgetViewState {
     } else {
       s.leftWing += (s.left.isEmpty ? 0 : WidgetLayout.dotGap) + WidgetPlusLayout.hit
       s.left.insert(.plus, at: 0)
+      if s.tabHover?.tabId == SuperagentDot.id { s.tabHover?.index += 1 }
     }
     return s
   }
@@ -762,6 +785,8 @@ public struct WidgetR3Context: Equatable, Sendable {
   public var bandHeight: CGFloat = 38
   /// Co jeszcze ustawić (`NotchSetup`): jeden wiersz pod ludźmi; nil = nic.
   public var setup: NotchSetup?
+  /// Ikona pełnego widoku pod listą (sesje przykładowe w „Customize your notch” jej nie mają: nie ma tam czego otwierać).
+  public var window = false
   /// Ludzie ze stanu silnika (`EngineRows`), nad agentami; puste = brak silnika albo nic do pokazania.
   public var people: [EngineRow] = []
   /// Linia samoczynna na ekranie (tryb `auto`).

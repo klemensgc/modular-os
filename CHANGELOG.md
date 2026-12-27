@@ -2,6 +2,49 @@
 
 One entry per public release. Fixes that came from a pull request link to it.
 
+## 3.4.0
+
+### New
+
+- **Full view.** Click the two arrows under the list and the panel at the notch grows into one list of everything. Claude
+  Code and Codex stand together, running and finished, by the time of your last message. A click on an agent opens its
+  conversation where it lives: in its terminal, in Claude or in ChatGPT. An agent that needs you is at the top, with its
+  question and the buttons.
+- **Find or ask.** Type a word to find a conversation by its title, its project or what you wrote. Press Enter to ask your
+  superagent instead: it answers in one sentence and shows at most three conversations.
+- **People, in the full view too.** Who is online, who waits for your answer and what happened to the things you sent. Ask,
+  answer and send a file right there.
+- **Customize.** Six short questions decide how the full view looks, apart from those for the notch. Point at an answer and
+  the list shows what it changes.
+- **What your superagent knows.** Click the owl in the full view for its conversations and its files, ready to read.
+- **Daily summaries.** Once a day, and only when there is something new, your own Claude or Codex writes one line about each
+  conversation you began or opened again from the full view. A Codex
+  conversation counts once you open it again there. It uses a little of your limit. No other conversation is read. The
+  switch is under the superagent's files.
+- **A person's thread at the notch.** Click a teammate's owl: what passed between you in the last 30 days, files too, and
+  where the last thing you sent is. The owls of people you talked to lately show up when you point at the notch.
+- **Ask or answer right there.** “Send” is your yes. Your superagent sends the question and adds only what the other
+  person needs to understand it. An answer goes out exactly as you typed it. “Draft it” lets your superagent write one,
+  and it waits in the field until you send it.
+- **A blue dot is your superagent,** first from the left while it runs. A click opens its conversation. When it does not run and
+  you ask somebody, Claude Code starts it in the background, without a window.
+- **Linux, early.** One command installs the commands and a window with the same list. It has run on very few computers, so
+  please tell us what breaks.
+  - A Linux computer the whole team uses writes under its own name and asks you once before it can. That needs modularOS
+    3.4.0 on your Mac too.
+
+### Changed
+
+- The list under the notch keeps only the people who wait for you and what did not arrive. The rest is in their thread.
+- The whole command is on the card at the notch and scrolls there, so you can allow a long one without opening a terminal.
+- The tour opens by itself also while your screen is shared, so it shows up on a Mac you use from another one. It still
+  waits while you work in full screen.
+
+### Fixed
+
+- A click on an agent that runs in the Claude app opens that very conversation. Before, it only brought Claude forward.
+- A finished agent you already looked at no longer gets its green dot back after a restart.
+
 ## 3.2.0
 
 ### New

@@ -7,6 +7,7 @@ import type { FileHandle } from "node:fs/promises";
 import { CodexActionTracker } from "./codex-action-attention";
 import { codexCreated, codexDays, codexSource, codexTrackingInstalled, discoverCodexThreads, openCodexFile,
   type CodexProbeCache, type CodexSource, type ObservedThread } from "./codex-session-discovery";
+import { codexUserTexts } from "./core/codex-transcript";
 import { strongSecretKinds } from "./core/journal-mask";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import type { SessionStore } from "./session-store";
@@ -25,6 +26,8 @@ interface Stream {
   started: Set<string>;
   /** Last turn seen in this stream: `task_started` opens it, `task_complete` or `turn_aborted` closes it (file clock, ms). */
   turn: { open: boolean; startedAt: number; endedAt: number; id?: string; completed?: boolean };
+  /** The current turn was started by Codex's own schedule and nobody has written in it. */
+  byClock: boolean;
   metadata: { at: number; model?: string; reviewer?: CodexReviewer | null; permissionMode?: PermissionMode | null };
   source?: CodexSource;
 }
@@ -46,7 +49,9 @@ function codexPermissionModeOf(settings: unknown): PermissionMode | null | undef
   return null;
 }
 const stream = (offset: number): Stream => ({ offset, partial: Buffer.alloc(0), dropping: offset > 0, actions: new CodexActionTracker(), started: new Set(),
-  turn: { open: false, startedAt: 0, endedAt: 0 }, metadata: { at: 0 } });
+  turn: { open: false, startedAt: 0, endedAt: 0 }, byClock: false, metadata: { at: 0 } });
+/** Raport zadania z harmonogramu kończy się tym blokiem. Zastępuje znacznik startu, gdy ten leży przed ogonem pliku. */
+const CLOCK_REPORT = /<heartbeat>\s*<automation_id>[^<]{1,200}<\/automation_id>[\s\S]*<\/heartbeat>\s*$/;
 /** Turn state of a session file read to its end: whether a turn is open and when the last one started and ended. */
 export interface CodexTurnState { open: boolean; startedAt: number; endedAt: number; mtimeMs: number }
 export interface CodexMonitorOptions {
@@ -83,6 +88,12 @@ export class CodexSessionMonitor {
     const action = (c.tail ?? c.history).actions.pending(now);
     if (action?.kind === "question" && this.o.sessions.state.sessions[sid]?.codexObserved) return { ...action, text: "answer in Codex" };
     return action;
+  }
+
+  /** Ostatnią turę uruchomił harmonogram Codexa i nikt w niej nie pisał: jej koniec to raport, a nie pytanie do człowieka. */
+  byClock(sid: string): boolean {
+    const c = this.cursors.get(sid);
+    return !!c?.ready && (c.tail ?? c.history).byClock;
   }
 
   /** Plik sesji ostatnio przeczytany do końca: ścieżka po sprawdzeniu (pod `sessions/`, nazwa z identyfikatorem),
@@ -378,8 +389,12 @@ export class CodexSessionMonitor {
         c.metadata.at = at;
         return;
       }
-      if (event === "task_started") c.turn = { open: true, id, startedAt: at, endedAt: turn.endedAt };
+      if (event === "task_started") {
+        c.turn = { open: true, id, startedAt: at, endedAt: turn.endedAt };
+        c.byClock = String(p.turn_attribution?.turn_trigger ?? "").startsWith("automation");
+      } else if (codexUserTexts(p).length) c.byClock = false;
       else if (event === "task_complete" || event === "turn_aborted") {
+        if (!turn.startedAt && typeof p.last_agent_message === "string") c.byClock = CLOCK_REPORT.test(p.last_agent_message);
         c.turn = { open: false, id, startedAt: turn.startedAt, endedAt: at, completed: event === "task_complete" };
       }
       if (!c.turn.open && c.turn.endedAt && v.type === "response_item") return;

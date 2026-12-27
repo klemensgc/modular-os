@@ -347,7 +347,7 @@ extension SettingsRows {
   static func ownRows(_ s: SetupState, _ a: SetupActions) -> SettingsItem? {
     guard case .running = s.engine else { return nil }
     return toggle("ownRows", "your questions at the notch", s.ownRows,
-                  help: "Answers to you and what is still on its way. Questions from other people always show.", a.setOwnRows)
+                  help: "What you sent that did not arrive. Questions from other people always show.", a.setOwnRows)
   }
 
   /// Tylko gdy powiadomienia silnika znikają same (styl inny niż „alert”).

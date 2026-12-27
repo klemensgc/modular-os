@@ -159,6 +159,17 @@ struct PlusAgentAppTests {
     #expect(c.machine.presentation == .expanded && c.viewState.plusVisible)
     #expect(plusPoint(c, g) == p && c.plusAt(p))
     #expect(bandFrames(c, g) == restingBand)
+    // Pełny widok ma własny „+”, więc ten w pasie ustępuje; jego miejsce stoi, żeby pas się nie ruszył.
+    struct Mute: DaemonPoster {
+      func postJSON(path: String, body: Data, timeoutMs: Int, completion: @escaping @Sendable (LocalHTTPResult) -> Void) {}
+    }
+    c.makeFullPage = { FullViewPage(daemon: Mute()) }
+    c.reduceMotion = { true }
+    let window = c.makeActions().window
+    window()
+    #expect(c.machine.full && !c.viewState.plusVisible && !c.plusAt(p) && plusPoint(c, g) == p && bandFrames(c, g) == restingBand)
+    window()
+    #expect(!c.machine.full && c.viewState.plusVisible)
     c.toggleKeepOpen()
     #expect(c.machine.presentation == .resting && !c.viewState.plusVisible)
     // Ta sama migawka bez możliwości uruchamiania: „+” znika, kropki stoją w tych samych punktach.

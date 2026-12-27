@@ -79,23 +79,21 @@ struct TourAppTests {
     #expect(r.t.card?.kind == .dots(on: true), "„See how it works” zaczyna od początku")
   }
 
-  /// Karta, o którą nikt nie prosił, schodzi z udostępnianego ekranu i sprzed filmu, a potem wraca ta sama.
-  @Test func ustepujeUdostepnianiuIPelnemuEkranowi() throws {
+  /// Karta, o którą nikt nie prosił, schodzi sprzed filmu, a potem wraca ta sama.
+  @Test func ustepujePelnemuEkranowi() throws {
     let r = try Rig()
     r.e.state(more: Self.idle)
     #expect(r.t.check())
     try r.press("Keep them")
-    for path in [\TourPolicy.Moment.screenShared, \.fullScreen] {
-      r.moment[keyPath: path] = true
-      r.t.spaceChanged()
-      #expect(r.t.hushed && r.t.card?.kind == .skills)
-      r.moment[keyPath: path] = false
-      r.t.lookAround()
-      #expect(!r.t.hushed && r.t.card?.kind == .skills)
-    }
+    r.moment.fullScreen = true
+    r.t.spaceChanged()
+    #expect(r.t.hushed && r.t.card?.kind == .skills)
+    r.moment.fullScreen = false
+    r.t.lookAround()
+    #expect(!r.t.hushed && r.t.card?.kind == .skills)
     // Otwartej na życzenie nic nie chowa.
     r.t.open()
-    r.moment.screenShared = true
+    r.moment.fullScreen = true
     r.t.spaceChanged()
     #expect(!r.t.hushed && r.t.card?.kind == .dots(on: true))
   }

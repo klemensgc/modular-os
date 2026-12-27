@@ -20,8 +20,8 @@ const OFF = ['shell_tool', 'unified_exec', 'apps', 'plugins', 'browser_use', 'co
 const COMMAND = {
   claude: () => ['-p', '--safe-mode', '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--permission-mode', 'dontAsk', '--model', 'sonnet', '--output-format', 'json'],
   // Without the person's rules: ours let `modularos` out of the sandbox. -c takes also names that a version does not know.
-  codex: () => ['exec', '--json', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules', '-s', 'read-only',
-    '-c', `features={${OFF.map(f => `${f}=false`).join(',')}}`, '-c', 'web_search="disabled"', '-c', 'project_doc_max_bytes=0', '-o', reply(), '-'],
+  codex: file => ['exec', '--json', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules', '-s', 'read-only',
+    '-c', `features={${OFF.map(f => `${f}=false`).join(',')}}`, '-c', 'web_search="disabled"', '-c', 'project_doc_max_bytes=0', '-o', file, '-'],
 };
 // What the person has to do, by the words of the client's error. Anything else is tried once more, then "failed".
 const NEEDS = {
@@ -38,14 +38,16 @@ export function buildState() {
   return state ? { state, done: total - projects.length, total, need } : { state: fs.existsSync(P.analysedState) ? 'ready' : 'idle' };
 }
 
-let job = null, halted = false, kill = () => {};
+const kills = new Set();
+let job = null, halted = false;
 // In a process group of its own, so that everything the client started ends with it.
-function run(cmd, args, env, input, ms) {
+export function run(cmd, args, env, input, ms) {
   return new Promise(done => {
     if (halted) return done({});
-    const c = spawn(cmd, args, { cwd: P.home, env, detached: true }), r = { out: '', err: '' };
-    kill = () => { try { process.kill(-c.pid, 'SIGKILL'); } catch {} };
-    const timer = setTimeout(kill, ms), end = code => { clearTimeout(timer); done({ ...r, code }); };
+    const c = spawn(cmd, args, { cwd: fs.existsSync(P.home) ? P.home : P.user, env, detached: true }), r = { out: '', err: '' };
+    const kill = () => { try { process.kill(-c.pid, 'SIGKILL'); } catch {} };
+    const timer = setTimeout(kill, ms), end = code => { clearTimeout(timer); kills.delete(kill); done({ ...r, code }); };
+    kills.add(kill);
     c.stdout.setEncoding('utf8').on('data', d => { r.out += d; });
     c.stderr.setEncoding('utf8').on('data', d => { r.err += d; });
     c.stdin.on('error', () => {}).end(input);
@@ -55,24 +57,28 @@ function run(cmd, args, env, input, ms) {
 
 // The background process has only macOS's own PATH; the person's shell knows where their client and its folder are, and
 // their proxy. Written down for open.mjs: whether Terminal knows the client. No answer from the shell says nothing.
-async function environment() {
+export async function environment() {
   const shell = testing() ? testEnv('MODULAROS_ENGINE_SHELL') : os.userInfo().shell, r = shell && await run(shell, ['-ilc', '/usr/bin/env'], process.env, '', 10e3);
   const all = { ...process.env, ...Object.fromEntries((r?.out ?? '').split('\n').map(l => [l.split('=', 1)[0], l.slice(l.indexOf('=') + 1)])) };
-  all.PATH += `:${path.dirname(P.shim)}`;
+  // Linux: before the system's own, which may have an old one that nobody updates.
+  all.PATH = (process.platform === 'darwin' ? [all.PATH, path.dirname(P.shim)] : [path.dirname(P.shim), all.PATH]).join(':');
   for (const k of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME']) if (all[k]) process.env[k] = all[k]; // collecting reads there too
   if (/^PATH=/m.test(r?.out)) writeJson(P.listenerState, { ...readJson(P.listenerState, {}), terminal: all.PATH.split(':').some(d => fs.existsSync(path.join(d, installedClient() ?? 'claude'))) });
   return { HOME: P.user, ...Object.fromEntries(ENV.filter(k => all[k]).map(k => [k, all[k]])) };
 }
 
+// The client's full path, as the person's shell would find it.
+export const found = (client, env) => env.PATH.split(':').map(d => path.join(d, client)).find(f => fs.existsSync(f));
+
 // Listener, once an hour: somebody may have Claude Code only inside the Claude app.
 export const lookForClient = async () => { if (claudeApp() && !job) await environment(); };
 
-// {text} or {need}: undefined when nobody knows why.
-async function ask(client, env, prompt) {
-  const r = await run(client, COMMAND[client](), env, prompt, Number(testEnv('MODULAROS_ENGINE_BUILD_MS')) || 300e3);
+// {text} or {need}: undefined when nobody knows why. file: where Codex leaves its answer; two at one moment need two.
+export async function ask(client, env, prompt, ms = Number(testEnv('MODULAROS_ENGINE_BUILD_MS')) || 300e3, file = reply()) {
+  const r = await run(client, COMMAND[client](file), env, prompt, ms);
   let j = null; try { j = JSON.parse(r.out); } catch {}
-  const text = client === 'codex' ? readText(reply()) : j?.result;
-  fs.rmSync(reply(), { force: true });
+  const text = client === 'codex' ? readText(file) : j?.result;
+  fs.rmSync(file, { force: true });
   if (r.code === 0 && !j?.is_error && text) return { text };
   const said = `${r.err}\n${r.out}`.replace(/^\{"type":"item\..*$/gm, ''); // not what the model wrote
   return { need: r.code === 'ENOENT' ? 'no-client' : Object.keys(NEEDS).find(k => NEEDS[k].test(said)) };
@@ -153,7 +159,7 @@ export function build(log) {
 }
 export async function haltBuild() {
   halted = true;
-  kill();
+  for (const kill of kills) kill();
   await job;
   halted = false;
 }

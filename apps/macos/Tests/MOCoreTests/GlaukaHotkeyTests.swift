@@ -53,7 +53,7 @@ import Testing
   // MARK: Galeria 1A — ⌥G pokaż/schowaj (projekt §3)
 
   @Test func galeriaSkrotyRozneId() {
-    #expect(Set([GlaukaHotkey.toggleId, GlaukaHotkey.writeId, GlaukaHotkey.escapeId]).count == 3)
+    #expect(Set([GlaukaHotkey.toggleId, GlaukaHotkey.writeId, GlaukaHotkey.escapeId, GlaukaHotkey.fullViewEscapeId]).count == 4)
     #expect(GlaukaHotkey.toggleDefault.display == "⌥G" && GlaukaHotkey.toggleDefault.storage == "opt+g")
     #expect(WidgetSettings.defaults.toggleHotkey == .optionG)
     #expect(WidgetSettings.defaults.writeHotkey != WidgetSettings.defaults.toggleHotkey)

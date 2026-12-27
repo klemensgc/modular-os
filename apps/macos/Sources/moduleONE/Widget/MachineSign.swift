@@ -70,7 +70,7 @@ struct MacWingView: View {
   let wing: MacWing
   var animate = true
   var tapMac: (MacSignCell) -> Void = { _ in }
-  var tapPerson: (String) -> Void = { _ in }
+  var tapPerson: (MultiplayerBandAsk) -> Void = { _ in }
   var tapMore: (String?) -> Void = { _ in }
 
   var body: some View {
@@ -86,9 +86,10 @@ struct MacWingView: View {
             .accessibilityLabel(MacWingView.spoken(m))
             .accessibilityAddTraits(.isButton)
         case let .person(a):
-          PersonAskMark(metal: a.metal, count: a.count, back: a.back)
+          PersonAskMark(metal: a.metal, count: a.count, green: a.green, computer: a.computer)
             .contentShape(Rectangle())
-            .onTapGesture { tapPerson(a.questionId) }
+            .onTapGesture { tapPerson(a) }
+            .help(a.name)
             .accessibilityElement()
             .accessibilityLabel(a.spoken)
             .accessibilityAddTraits(.isButton)
@@ -161,28 +162,39 @@ struct MacSignCellView: View {
   }
 }
 
-/// Głowa osoby, która pyta (bursztynowe `?` albo liczba) albo wróciła (zielona kropka); komórka 27 × 22 pt.
+/// Głowa osoby albo znak wspólnego komputera: pyta (bursztynowe `?` albo liczba), odpowiedziała albo wróciła (zielona kropka), inaczej sama głowa;
+/// komórka 27 × 22 pt.
 struct PersonAskMark: View {
   let metal: String
   var count = 1
-  var back = false
+  var green = false
+  var computer = false
 
   var body: some View {
-    PersonHead(head: MPHead(metal: metal, outline: false))
+    head
       .frame(width: WidgetPersonAskLayout.width, height: WidgetPersonAskLayout.height)
-      .overlay(alignment: .bottomTrailing) {
-        ZStack {
-          Circle().fill(Color.black)
-            .frame(width: WidgetPersonAskLayout.badge + 2 * WidgetPersonAskLayout.badgeRing,
-                   height: WidgetPersonAskLayout.badge + 2 * WidgetPersonAskLayout.badgeRing)
-          Circle().fill(back ? WidgetHue.green.color : MPSurface.amber).frame(width: WidgetPersonAskLayout.badge, height: WidgetPersonAskLayout.badge)
-          if !back {
-            Text(count > 1 ? (count > 9 ? "9+" : "\(count)") : "?")
-              .font(.system(size: count > 9 ? 7 : WidgetPersonAskLayout.badgeGlyph, weight: .heavy, design: .rounded))
-              .foregroundStyle(Color.black)
-          }
-        }
-        .offset(x: WidgetPersonAskLayout.badgeOut.width, y: WidgetPersonAskLayout.badgeOut.height)
+      .overlay(alignment: .bottomTrailing) { if green || count > 0 { badge } }
+  }
+
+  @ViewBuilder private var head: some View {
+    if computer {
+      Image(systemName: "desktopcomputer").font(.system(size: 15, weight: .medium)).foregroundStyle(SurfaceUI.text)
+    } else {
+      PersonHead(head: MPHead(metal: metal, outline: false))
+    }
+  }
+
+  private var badge: some View {
+    let d = green ? WidgetPersonAskLayout.dot : WidgetPersonAskLayout.badge, ring = 2 * WidgetPersonAskLayout.badgeRing
+    return ZStack {
+      Circle().fill(Color.black).frame(width: d + ring, height: d + ring)
+      Circle().fill(green ? WidgetHue.green.color : MPSurface.amber).frame(width: d, height: d)
+      if !green {
+        Text(count > 1 ? (count > 9 ? "9+" : "\(count)") : "?")
+          .font(.system(size: count > 9 ? 7 : WidgetPersonAskLayout.badgeGlyph, weight: .heavy, design: .rounded))
+          .foregroundStyle(Color.black)
       }
+    }
+    .offset(x: WidgetPersonAskLayout.badgeOut.width, y: WidgetPersonAskLayout.badgeOut.height)
   }
 }

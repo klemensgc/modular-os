@@ -14,7 +14,7 @@ export const PS_ARGS: readonly string[] = ["-axo", "pid=,ppid=,tty=,stat=,etime=
 export interface ProcInfo {
   pid: number;
   ppid: number;
-  /** "ttys003"; "??" (brak terminala) → null. Bez prefiksu /dev/. */
+  /** "ttys003", na Linuksie "pts/3"; "??" albo "?" (brak terminala) → null. Bez prefiksu /dev/. */
   tty: string | null;
   /** Np. "S+", "Ss", "Z". */
   stat: string;
@@ -121,7 +121,7 @@ export function parsePsOutput(out: string): ProcInfo[] {
     procs.push({
       pid: Number(m[1]),
       ppid: Number(m[2]),
-      tty: m[3] === "??" || m[3] === "-" ? null : m[3],
+      tty: m[3] === "??" || m[3] === "?" || m[3] === "-" ? null : m[3],
       stat: m[4],
       etime: m[5],
       elapsedSec: parseEtime(m[5]),
@@ -203,7 +203,7 @@ export function agentOf(p: ProcInfo): AgentProcess | null {
 
 /** WP-FOLLOW-CUSTOMIZE C-7: wewnętrzna binarka agenta aplikacji Claude (`~/Library/Application Support/Claude/claude-code/
  *  <wersja>/<hash>/claude.app`) to sam agent, nie gospodarz — spacer w górę idzie dalej, do `Claude.app`. */
-export const CLAUDE_AGENT_BUNDLE_RE = /\/claude-code\/[^/]+\/[^/]+\/claude\.app$/;
+export const CLAUDE_AGENT_BUNDLE_RE = /\/claude-code(?:-[a-z]+)?\/[^/]+\/(?:[^/]+\/)?claude\.app$/;
 
 /** Rodzaj gospodarza dla jednego procesu; "bundle" = inna (nieznana) aplikacja .app,
  *  na której spacer w górę się zatrzymuje — jak core/host-app.ts. */
@@ -301,6 +301,16 @@ export class ProcTable {
     return this.ancestors(pid).some((p) => p.pid === ancestorPid);
   }
 
+  /** Procesy z tym terminalem (`pts/3`). */
+  onTty(tty: string): ProcInfo[] {
+    return [...this.procs.values()].filter((p) => p.tty === tty && !p.stat.startsWith("Z"));
+  }
+
+  /** Ile różnych terminali mają bezpośrednie dzieci procesu (karty programu terminala). */
+  childTtys(pid: number): number {
+    return new Set([...this.procs.values()].filter((p) => p.ppid === pid && p.tty && p.tty !== this.procs.get(pid)?.tty).map((p) => p.tty)).size;
+  }
+
   agentSessions(): AgentProcess[] {
     return this.agents;
   }
@@ -367,6 +377,8 @@ export class ProcTable {
       }
       cur = p.ppid;
     }
+    // Linux nie ma paczek .app: proces z pseudoterminalem stoi w oknie terminala.
+    if (out.app === null && self.tty?.startsWith("pts/")) out.app = "Terminal";
     return out;
   }
 

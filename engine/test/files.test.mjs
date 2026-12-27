@@ -11,6 +11,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { start } from './helpers/two-macs.mjs';
 
 const ROOT = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mosc-files-')));
+const MAC = process.platform === 'darwin'; // a mark on what came, and a second name of every path: only there
 let M, A, B;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(fn, what, ms = 10000) { for (const end = Date.now() + ms; Date.now() < end; await sleep(25)) { const v = fn(); if (v) return v; } assert.fail(`timed out: ${what}`); }
@@ -57,7 +58,7 @@ test('the first file from another account waits for Accept; then it arrives by i
   assert.ok(!fs.existsSync(path.join(A.data, 'outbox', mine.id)), 'the copy is gone');
   assert.equal(fs.readFileSync(at(B, 'plan ü.pdf'), 'utf8'), 'PLAN');
   assert.equal(fs.statSync(at(B, 'plan ü.pdf')).mode & 0o777, 0o600);
-  assert.match(spawnSync('/usr/bin/xattr', ['-p', 'com.apple.quarantine', at(B, 'plan ü.pdf')], { encoding: 'utf8' }).stdout, /^0081;/);
+  if (MAC) assert.match(spawnSync('/usr/bin/xattr', ['-p', 'com.apple.quarantine', at(B, 'plan ü.pdf')], { encoding: 'utf8' }).stdout, /^0081;/);
   // Ann sent something to Ben, so Ben's files are welcome without a question
   put(path.join(B.home, 'w', 'back.txt'), 'BACK');
   assert.match(send(B, ['--to', 'mac-a', path.join(B.home, 'w', 'back.txt')]).stdout, /^sent back\.txt/m);
@@ -122,8 +123,8 @@ test('what never leaves: excluded paths, modularOS data, keys, the whole home; a
   put(path.join(A.home, '.ssh', 'id_rsa'), 'K'); put(path.join(A.home, 'w', 'srv.pem'), 'K');
   fs.symlinkSync(path.join(A.home, '.ssh', 'id_rsa'), path.join(A.home, 'w', 'link.txt'));
   const n = got(B).length;
-  for (const [p, why] of [['w/private/x.md', /the path is excluded/], ['w', /contains an excluded folder/], ['', /the whole home|modularOS|excluded folder/], ['.ssh/id_rsa', /keys, passwords/], ['/System/Volumes/Data' + path.join(A.home, '.ssh/id_rsa'), /keys, passwords/], ['/System/Volumes/Data' + path.join(A.home, 'w/private/x.md'), /the path is excluded/], ['w/link.txt', /keys, passwords/], ['w/srv.pem', /keys, passwords/],
-    ['Library/Application Support/modularos-engine/exclusions.json', /modularOS data/], ['modularos-superagent/base/index.md', /knowledge base/], ['w/none.txt', /no such file/]]) {
+  for (const [p, why] of [['w/private/x.md', /the path is excluded/], ['w', /contains an excluded folder/], ['', /the whole home|modularOS|excluded folder/], ['.ssh/id_rsa', /keys, passwords/], ...(MAC ? [['/System/Volumes/Data' + path.join(A.home, '.ssh/id_rsa'), /keys, passwords/], ['/System/Volumes/Data' + path.join(A.home, 'w/private/x.md'), /the path is excluded/]] : []), ['w/link.txt', /keys, passwords/], ['w/srv.pem', /keys, passwords/],
+    [path.join(A.data, 'exclusions.json'), /modularOS data/], ['modularos-superagent/base/index.md', /knowledge base/], ['w/none.txt', /no such file/]]) {
     const r = send(A, ['--to', 'mac-b', path.resolve(A.home, p)]);
     assert.equal(r.status, 1, p);
     assert.match(r.stderr, why, p);

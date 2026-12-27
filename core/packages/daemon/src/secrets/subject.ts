@@ -9,6 +9,7 @@ import { realpath } from "node:fs/promises";
 import { basename } from "node:path";
 import { agentInProc, type PeerInfo } from "../core/peer-guard";
 import type { ProcInfo } from "../proc-table";
+import { LSOF } from "../platform";
 
 export interface SubjectProcs {
   get(pid: number): ProcInfo | undefined;
@@ -73,7 +74,7 @@ export type CwdReader = (pid: number) => Promise<string | null>;
 /** `lsof -a -p <pid> -d cwd -Fn`, limit 1 s; błąd = null. */
 export function defaultCwdOf(pid: number): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile("/usr/sbin/lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"], { timeout: 1000, killSignal: "SIGKILL", encoding: "utf8", maxBuffer: 64 * 1024 },
+    execFile(LSOF, ["-a", "-p", String(pid), "-d", "cwd", "-Fn"], { timeout: 1000, killSignal: "SIGKILL", encoding: "utf8", maxBuffer: 64 * 1024 },
       (err, stdout) => {
         if (err) return resolve(null);
         const line = String(stdout).split("\n").find((l) => l.startsWith("n/"));

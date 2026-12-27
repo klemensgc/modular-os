@@ -55,6 +55,8 @@ test("AskUserQuestion preserves original input and requires every answer", () =>
   const denied = enqueue(bridge, input("AskUserQuestion", { tool_input: { questions: [question] } }));
   respond(bridge, denied.requestId, "deny");
   assert.equal(denied.output.hookSpecificOutput.decision.behavior, "deny");
+  // Zdanie widzi człowiek w terminalu i Claude: po angielsku, jak cały produkt (próba na Sparku, 26.12).
+  assert.equal(denied.output.hookSpecificOutput.decision.message, "The person said no in modularOS.");
   assert.equal(typeof denied.output.hookSpecificOutput.decision.message, "string");
   bridge.close();
 });

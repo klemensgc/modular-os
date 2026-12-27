@@ -1,0 +1,81 @@
+{
+  "take": {
+    "command": "modularos app work take 3f9a1c77b2e0", "input": null, "output": { "ok": true, "held": "asked" }
+  },
+  "run": {
+    "command": "modularos app work run 3f9a1c77b2e0", "input": null,
+    "output": {
+      "ok": true,
+      "run": {
+        "cwd": "/home/ann/modularos-work/3f9a1c77b2e0/files",
+        "args": [
+          "/bin/sh", "-c", "[ -f \"$0\" ] && exec \"$@\"", "/home/ann/modularos-work/3f9a1c77b2e0/ran",
+          "/home/ann/.local/bin/claude", "--disable-slash-commands", "--restricted", "--strict-mcp-config",
+          "--no-chrome", "--permission-mode", "dontAsk", "--model", "claude-opus-5-6", "--tools",
+          "Bash,Read,Edit,Write,Glob,Grep,Skill,Agent", "--settings",
+          "/home/ann/modularos-work/3f9a1c77b2e0/settings.json", "--plugin-dir",
+          "/home/ann/modularos-work/3f9a1c77b2e0/person", "--append-system-prompt-file",
+          "/home/ann/modularos-work/3f9a1c77b2e0/rules.md", "--resume", "8e41a280-e293-4180-92dd-9f0112233445"
+        ],
+        "env": {
+          "PATH": "/home/ann/.local/bin:/usr/local/bin:/usr/bin:/bin",
+          "DISABLE_AUTOUPDATER": "1",
+          "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+          "CLAUDE_CODE_TMPDIR": "/home/ann/modularos-work/3f9a1c77b2e0/tmp",
+          "TMPDIR": "/home/ann/modularos-work/3f9a1c77b2e0/tmp",
+          "CLAUDE_ENV_FILE": "/home/ann/modularos-work/3f9a1c77b2e0/env.sh",
+          "SHELL": "/bin/bash",
+          "CLAUDE_CODE_SHELL_PREFIX": "/home/ann/modularos-work/3f9a1c77b2e0/bin/shell",
+          "CLAUDE_CODE_DISABLE_AGENT_VIEW": "1",
+          "EDITOR": "/usr/bin/false",
+          "VISUAL": "/usr/bin/false"
+        }
+      }
+    }
+  },
+  "runNotReady": {
+    "command": "modularos app work run 3f9a1c77b2e0", "input": null, "output": { "ok": false, "error": "not-ready" }
+  },
+  "finish": { "command": "modularos app work finish 3f9a1c77b2e0", "input": null, "output": { "ok": true } },
+  "send": { "command": "modularos app work send 3f9a1c77b2e0", "input": null, "output": { "ok": true } },
+  "over": {
+    "command": "modularos app work take 3f9a1c77b2e0", "input": null, "output": { "ok": false, "error": "over" }
+  },
+  "superagentLinux": {
+    "command": "modularos app open --from window", "input": null,
+    "output": {
+      "ok": true, "to": "start",
+      "run": {
+        "cwd": "/home/ann/modularos-superagent", "args": ["/home/ann/.local/bin/claude", "/superagent"], "env": {}
+      }
+    }
+  },
+  "superagentMac": {
+    "command": "modularos app open --from window", "input": null, "output": { "ok": true, "to": "running" }
+  },
+  "daily": { "command": "modularos app daily off", "input": null, "output": { "ok": true, "daily": false } },
+  "began": {
+    "command": "modularos app began",
+    "input": {
+      "session": "3f9c5d3b-9d4e-4c3b-8d88-4a5c6d7e8f90", "client": "claude", "cwd": "/home/ann/work/website"
+    },
+    "output": { "ok": true }
+  },
+  "note": {
+    "command": "modularos app note people/ann.md", "input": null,
+    "output": {
+      "ok": true, "path": "people/ann.md", "title": "Ann", "at": "2026-12-24", "sure": false,
+      "text": "Ann runs partnerships. She keeps the partner list and answers questions about contracts.\n\nShe likes short messages and a clear date.",
+      "open": ["Does she also sign off the supplier list?"],
+      "people": [{ "path": "people/tom.md", "title": "Tom" }],
+      "related": [{ "path": "projects/partner-list.md", "title": "Partner list" }]
+    }
+  },
+  "notePrivate": {
+    "command": "modularos app note private/pay.md", "input": null, "output": { "ok": false, "error": "gone" }
+  },
+  "agent": {
+    "command": "modularos app work take 3f9a1c77b2e0", "input": null,
+    "output": { "ok": false, "error": "not-the-app" }
+  }
+}

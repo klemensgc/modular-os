@@ -7,7 +7,11 @@ public extension AgentsSnapshot {
   /// Migawka bez wierszy dodatków, które są wyłączone. `codex: true` zwraca ją bez zmian.
   func withPlugins(codex: Bool) -> AgentsSnapshot {
     guard !codex else { return self }
-    let hidden = Set(agents.filter { $0.provider == "codex" }.map(\.id))
+    return removing(Set(agents.filter { $0.provider == "codex" }.map(\.id)))
+  }
+
+  /// Migawka bez tych wierszy.
+  internal func removing(_ hidden: Set<String>) -> AgentsSnapshot {
     guard !hidden.isEmpty else { return self }
     var s = self
     s.agents.removeAll { hidden.contains($0.id) }
@@ -27,6 +31,8 @@ public extension AgentsSnapshot {
       for id in hidden { m.pins[id] = nil }
       s.mine = m
     }
+    s.filter?.visible.removeAll { hidden.contains($0) }
+    s.filter?.others.removeAll { hidden.contains($0) }
     return s
   }
 }

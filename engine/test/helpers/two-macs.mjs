@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Two modularOS instances, A (Ann) and B (Ben), on loopback, for tests and rehearsals.
 // Each gets HOME <dir>/A or <dir>/B, a fake tailnet, the fake helper (fake-helper.mjs) and a port
-// in 48900-48999. The program is installed with src/install.mjs --yes --no-open (no launchd, no
+// in 48900-48999 or 47960-47999. The program is installed with src/install.mjs --yes --no-open (no launchd, no
 // helper build, no Terminal); each listener runs from the installed copy as a child process, with
 // a probe that logs every process it starts, and is stopped by PID only.
 //
@@ -30,14 +30,18 @@ const q = s => `'${String(s).replace(/'/g, `'\\''`)}'`;
 const NEW = { repo: REPO, tool: 'modularos', program: 'modularos-engine', data: 'modularos-engine', home: 'modularos-superagent' };
 // The version from before 3.0 (old: ['B']): the other Mac may still run it.
 const OLD = { repo: path.join(REPO, 'test', 'fixtures', '17a8932'), tool: 'modularos-c', program: 'modularos-c', data: 'modularos-c', home: 'modularos-c' };
+// Where the engine keeps its data. Before 3.4.0 in ~/Library on Linux too.
+export const dataOf = (home, name = 'modularos-engine', before = false) => path.join(home, process.platform === 'darwin' || before ? 'Library/Application Support' : '.local/state', name);
 const listenerOf = i => path.join(i.home, '.local', 'share', i.names.program, 'src', 'listener.mjs');
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const SPY = `import { createRequire, syncBuiltinESMExports } from 'node:module';
 import fs from 'node:fs';
+import { promisify } from 'node:util';
 const cp = createRequire(import.meta.url)('node:child_process');
 for (const k of ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork']) {
-  const orig = cp[k];
-  cp[k] = function (...a) { fs.appendFileSync(process.env.SPY_LOG, JSON.stringify([k, a[0], a[1]]) + '\\n'); return orig.apply(this, a); };
+  const orig = cp[k], spy = f => function (...a) { fs.appendFileSync(process.env.SPY_LOG, JSON.stringify([k, a[0], a[1]]) + '\\n'); return f.apply(this, a); };
+  cp[k] = spy(orig);
+  if (orig[promisify.custom]) cp[k][promisify.custom] = spy(orig[promisify.custom]); // {stdout, stderr}, as without the spy
 }
 syncBuiltinESMExports();
 `;
@@ -52,7 +56,7 @@ const hello = port => new Promise(resolve => {
 const lines = f => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : []);
 
 export async function start(dir, { port = 48980, actions = {}, tickMs = 100, old = [], repos = {}, retryMs = 60000 } = {}) {
-  if (!(port >= 48900 && port + 1 <= 48999)) throw new Error('ports must be in 48900-48999');
+  if (!(port >= 48900 && port + 1 <= 48999) && !(port >= 47960 && port + 1 <= 47999)) throw new Error('ports must be in 48900-48999, for /delegate 47960-47999');
   fs.mkdirSync(dir, { recursive: true });
   dir = fs.realpathSync(dir);
   const run = path.join(dir, 'run');
@@ -66,7 +70,7 @@ export async function start(dir, { port = 48980, actions = {}, tickMs = 100, old
   const make = (key, p, other, otherPort) => {
     const names = old.includes(key) ? OLD : repos[key] ? { ...NEW, repo: repos[key] } : NEW, home = path.join(dir, key), k = key.toLowerCase();
     fs.mkdirSync(home, { recursive: true });
-    const data = path.join(home, 'Library', 'Application Support', names.data);
+    const data = dataOf(home, names.data, names !== NEW);
     const inst = {
       key, names, home, port: p, pid: null, data, queue: path.join(data, 'queue'), mc: path.join(home, names.home),
       tailscaleFile: path.join(run, `tailscale-${k}.json`), helperLog: path.join(run, `helper-${k}.log`), spawnLog: path.join(run, `spawns-${k}.log`),
@@ -77,7 +81,7 @@ export async function start(dir, { port = 48980, actions = {}, tickMs = 100, old
     inst.env = { PATH: `${path.join(home, '.local', 'bin')}:/usr/bin:/bin`, HOME: home, TMPDIR: path.join(run, 'tmp'),
       MODULAROS_ENGINE_FAKE_TAILSCALE: inst.tailscaleFile, MODULAROS_ENGINE_PORT: String(p), MODULAROS_ENGINE_HELPER: wrap,
       MODULAROS_FAKE_HELPER_LOG: inst.helperLog, MODULAROS_FAKE_HELPER_ACTION: actions[key] || 'none', MODULAROS_ENGINE_TICK_MS: String(tickMs),
-      MODULAROS_ENGINE_NO_LAUNCHD: '1', MODULAROS_ENGINE_NO_HELPER_BUILD: '1', MODULAROS_ENGINE_DRY_OPEN: '1', MODULAROS_ENGINE_RETRY_MS: String(retryMs) };
+      MODULAROS_ENGINE_NO_LAUNCHD: '1', MODULAROS_ENGINE_NO_HELPER_BUILD: '1', MODULAROS_ENGINE_DRY_OPEN: '1', MODULAROS_ENGINE_PS: ' ', MODULAROS_ENGINE_RETRY_MS: String(retryMs) };
     for (const [k, v] of Object.entries(inst.env)) if (names === OLD && k.startsWith('MODULAROS_ENGINE_')) inst.env[k.replace('ENGINE', 'C')] = v;
     inst.setTailnet = (t = inst.defaultTailnet) => fs.writeFileSync(inst.tailscaleFile, JSON.stringify(t));
     // The tool as this person, through the installed command.

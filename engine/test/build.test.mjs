@@ -10,7 +10,7 @@ import { CLIENT } from './helpers/fake-client.mjs';
 const ROOT = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mosc-build-')));
 const TAILNET = path.join(ROOT, 'tailnet.json');
 fs.writeFileSync(TAILNET, JSON.stringify({ self: { ip: '127.0.0.1', id: 'nA', login: 'a@x', name: 'Ann A', device: 'mac-a' }, peers: [], whois: {} }));
-for (const k of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'CLAUDE_CODE_SESSION_ID']) delete process.env[k];
+for (const k of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'CLAUDE_CODE_SESSION_ID', 'CLAUDECODE']) delete process.env[k];
 Object.assign(process.env, { HOME: path.join(ROOT, 'h0'), PATH: '/usr/bin:/bin', MODULAROS_ENGINE_FAKE_TAILSCALE: TAILNET, MODULAROS_ENGINE_PORT: '48955',
   MODULAROS_ENGINE_CLAUDE_APP: path.join(ROOT, 'no', 'Claude.app'), MODULAROS_ENGINE_APP: path.join(ROOT, 'no', 'moduleONE.app') });
 const { P, GENERATED } = await import('../src/paths.mjs');
@@ -33,7 +33,8 @@ io.write = (s) => { said += s; };
 const spoken = (fn) => { said = ''; fn(); return said; };
 const logged = [], log = (...f) => logged.push(f.join(' '));
 
-const calls = () => (fs.existsSync(H('calls.jsonl')) ? fs.readFileSync(H('calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+// Whole lines only: the client may be writing one just now.
+const calls = () => (fs.existsSync(H('calls.jsonl')) ? fs.readFileSync(H('calls.jsonl'), 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l)) : []);
 const plan = (...p) => write(H('plan.json'), JSON.stringify(p.length ? p : [{}]));
 function history(rows) { // [folder, text] each a minute apart, the newest last
   const t = Date.now() - rows.length * 60e3;
@@ -403,6 +404,65 @@ test('the client is found where the person\'s shell finds it', async () => {
   process.env.MODULAROS_ENGINE_SHELL = H('shell');
   try { click(); await finish(); } finally { delete process.env.MODULAROS_ENGINE_SHELL; }
   assert.deepEqual([buildState().state, calls()[0].env.https_proxy, calls()[0].env.ANTHROPIC_API_KEY], ['ready', 'http://p:2', undefined]);
+});
+
+test('app open --from window: on Linux its start for a terminal, on a Mac the way of the dots; with words, or for one thing', async () => {
+  const ORDERS = JSON.parse(fs.readFileSync(new URL('../../core/packages/daemon/testing/window/orders.json', import.meta.url), 'utf8'));
+  const on = platform => Object.defineProperty(process, 'platform', { ...Object.getOwnPropertyDescriptor(process, 'platform'), value: platform }), was = process.platform, read = fs.readFileSync;
+  // input: what the window wrote, on the input of the command
+  const open = async (id, input = '') => {
+    let s = ''; const w = io.write; io.write = x => { s += x; }; fs.readFileSync = (f, ...o) => (f === 0 ? input : read(f, ...o));
+    try { await appCommand(['open', '--from', 'window', ...(id ? [id] : [])]); } finally { io.write = w; fs.readFileSync = read; }
+    process.exitCode = 0; return JSON.parse(s);
+  };
+  const like = (name, id, client) => { const o = structuredClone(ORDERS[name].output); o.run.cwd = P.home; o.run.args[0] = H('.local', 'bin', client); if (id) o.run.args[1] = o.run.args[1].replace(/\w{12}$/, id); return o; };
+  const id = '3d4e5f607182', from = { node: 'nB', login: 'b@x', name: 'Ben B', device: 'mac-b' };
+  process.env.MODULAROS_ENGINE_PS = `${process.ppid} 1 /bin/zsh\n`;
+  try {
+    on('linux');
+    assert.deepEqual(await open(), { ok: true, to: 'start', run: { cwd: P.home, args: [H('.local', 'bin', 'claude'), '/superagent'], env: {} } });
+    assert.deepEqual(await open('', JSON.stringify(ORDERS.openWithText.input)), like('openWithText', '', 'claude'));
+    assert.deepEqual((await open('', '{"text":"two\\nlines\\u001b[31m"}')).run.args[1], '/superagent two\nlines [31m');
+    assert.deepEqual(await open('', JSON.stringify({ text: 'x'.repeat(4001) })), { ok: false, error: 'too-long' });
+    assert.deepEqual([await open(id), await open('../x')], Array(2).fill({ ok: false, error: 'unknown-id' }));
+    write(path.join(P.queue, `${id}.json`), JSON.stringify({ id, kind: 'offer', state: 'offer', computer: true, from, createdAt: new Date().toISOString(), note: 'x' }));
+    assert.deepEqual(await open(id), like('openRequest', id, 'claude'));
+    write(path.join(P.inbox, 'aaaaaaaaaaaa', 'meta.json'), JSON.stringify({ id: 'aaaaaaaaaaaa', from, state: 'waiting', receivedAt: new Date().toISOString() }));
+    assert.equal((await open('aaaaaaaaaaaa')).run.args[1], '/superagent answer aaaaaaaaaaaa');
+    write(P.manifest, JSON.stringify({ client: 'codex' }));
+    assert.deepEqual(await open(), { ok: false, error: 'no-client' });
+    write(H('.local', 'bin', 'codex'), CLIENT, 0o755);
+    assert.deepEqual((await open()).run.args, [H('.local', 'bin', 'codex'), '$superagent']);
+    assert.deepEqual((await open('aaaaaaaaaaaa')).run.args.slice(1), ['-s', 'read-only', '-a', 'on-request', '$superagent answer aaaaaaaaaaaa'], "somebody else's question: it changes nothing here");
+    on('darwin');
+    assert.deepEqual(await open(), { ok: true, to: 'running' });
+    assert.match(fs.readFileSync(path.join(P.program, 'superagent.command'), 'utf8'), /exec codex .*superagent/);
+    assert.deepEqual(await open('', '{"text":"Plan it"}'), { ok: true, to: 'running' });
+    assert.match(fs.readFileSync(path.join(P.program, 'superagent.command'), 'utf8'), /exec codex -s workspace-write -a on-request '\$superagent Plan it'/);
+    for (const i of ['', id]) { process.env.CLAUDECODE = '1'; assert.deepEqual(await open(i), { ok: false, error: 'not-the-app' }); delete process.env.CLAUDECODE; }
+  } finally { on(was); delete process.env.CLAUDECODE; delete process.env.MODULAROS_ENGINE_PS; }
+});
+
+test('a question from the window on Linux, and nobody is signed in: its start for the terminal, and the question is kept', async () => {
+  const { say: [want] } = { say: [JSON.parse(fs.readFileSync(new URL('../../core/packages/daemon/testing/window/orders.json', import.meta.url), 'utf8')).sayStart] };
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform'), read = fs.readFileSync;
+  const say = async () => {
+    let s = ''; const w = io.write; io.write = x => { s += x; }; fs.readFileSync = (f, ...o) => (f === 0 ? want.input : read(f, ...o));
+    try { await appCommand(['say', '--from', 'person', '--to', 'ann']); } finally { io.write = w; fs.readFileSync = read; }
+    process.exitCode = 0; return JSON.parse(s);
+  }, kept = () => (fs.existsSync(P.say) ? fs.readdirSync(P.say) : []);
+  write(P.peopleState, JSON.stringify({ ann: { node: 'nB', login: 'b@x', name: 'Ann Miller', device: 'mac-b' } }));
+  process.env.MODULAROS_ENGINE_PS = `${process.ppid} 1 /bin/zsh\n`;
+  Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
+  try {
+    write(H('.local', 'bin', 'claude'), '#!/bin/sh\nexit 1\n', 0o755); // auth status
+    const r = await say();
+    assert.deepEqual({ ...r, id: want.output.id }, { ...want.output, run: { ...want.output.run, cwd: P.home, args: [H('.local', 'bin', 'claude'), want.output.run.args[1]] } });
+    assert.equal(json(path.join(P.say, `${r.id}.json`)).ask, want.input, 'the superagent finds it when it starts');
+    fs.rmSync(P.say, { recursive: true }); fs.rmSync(P.superagent, { force: true });
+    fs.rmSync(H('.local', 'bin', 'claude')); fs.mkdirSync(H('.claude'), { recursive: true });
+    assert.deepEqual([await say(), kept()], [{ ok: false, error: 'no-client' }, []], 'nothing is left behind that would go out later');
+  } finally { Object.defineProperty(process, 'platform', platform); delete process.env.MODULAROS_ENGINE_PS; }
 });
 
 test('app where: kept, obeyed by every new conversation; only places this Mac has', () => {

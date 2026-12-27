@@ -475,9 +475,10 @@ public enum WidgetDotTarget: Equatable, Sendable {
     }
   }
 
-  /// Identyfikator do `POST /api/follow` dla kropki; nil = nie do śledzenia („reszta”, „Other”). Bez `groups` kropka
+  /// Identyfikator do `POST /api/follow` dla kropki; nil = nie do śledzenia („reszta”, „Other”, superagent). Bez `groups` kropka
   /// to tab R3, a grupa taba ma id `tab:<tabId>`.
   public static func followId(dotId: String, groups: WidgetGroupsState?) -> String? {
+    guard dotId != SuperagentDot.id else { return nil }
     guard let g = groups else { return "tab:\(dotId)" }
     guard let grp = g.group(dotId), grp.followable else { return nil }
     return grp.id

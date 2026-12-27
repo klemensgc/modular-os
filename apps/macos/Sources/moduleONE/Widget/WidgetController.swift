@@ -77,6 +77,10 @@ final class WidgetController {
   lazy var engine: EngineLink = .shared
   /// Wiersze ludzi z chwili rozwinięcia: lista nie rusza się pod kursorem.
   private var heldPeople: Set<String>?
+  /// Kolejność sów z tego rozwinięcia: sowa nie ucieka spod kursora.
+  private var heldOwls: [String] = []
+  /// Sesja superagenta zdjęta z bieżącej listy.
+  private var dotSession: String?
   /// Notka po kliknięciu (§4.10; treść sprzed R2: w wierszu Glauki), znika po 4 s.
   private var note: WidgetNote?
   private var noteClear: DispatchWorkItem?
@@ -222,6 +226,25 @@ final class WidgetController {
   var onCustomizeLost: (() -> Void)?
   /// Widget wystartował (`start`), a nie zatrzymał się.
   var isStarted: Bool { started }
+
+  // MARK: pełny widok (ROZSTRZYGNIECIA 46) — stan
+  /// Strona w skorupie: powstaje przy pierwszym otwarciu i żyje dalej, także schowana.
+  private(set) var fullPage: FullViewPage?
+  var makeFullPage: () -> FullViewPage = { FullViewPage() }
+  /// „Reduce motion” systemu: skorupa i strona zmieniają się wtedy bez ruchu.
+  var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+  private(set) var pageKeyboard = PageKeyboard()
+  private var pageKeyboardTick: DispatchWorkItem?
+  /// Odsłonięcie strony po rozrośnięciu skorupy albo zwężenie skorupy po zgaśnięciu strony.
+  private var fullStep: DispatchWorkItem?
+  private var fullCloses = false
+  private let escapeKeys = GlaukaHotkeyRegistrar(id: GlaukaHotkey.fullViewEscapeId)
+  private(set) var takesEscape = false
+  private var outsideClick = OutsideClick()
+  private var outsideMonitors: [Any] = []
+  private var outsideApp: NSObjectProtocol?
+  /// Poprzednia ramka była pełnym widokiem (ruch z niego też szanuje „Reduce motion”).
+  private var framedFull = false
 
   // MARK: oprowadzenie (K0-130)
   /// Po każdym przeliczeniu: panel oprowadzenia ustępuje rozwiniętemu wcięciu i wraca, gdy ono spoczywa.
@@ -448,6 +471,7 @@ final class WidgetController {
     // „Show agents” ma pokazać prawdziwe sesje nawet przy otwartym podglądzie dopasowania.
     customize?.close()
     guard geometry != nil else { return }
+    if machine.full { panel?.show(raise: true); return }
     autoPinned = false
     if !machine.isPinned { toggleKeepOpen() }
     panel?.show(raise: true)
@@ -480,6 +504,7 @@ final class WidgetController {
   func useGeometryForTests(_ g: NotchGeometry, panel: NotchPanel? = nil) {
     geometry = g
     self.panel = panel
+    if let panel { wirePage(panel) }
     refresh(animated: false)
   }
 
@@ -527,11 +552,12 @@ final class WidgetController {
     // Klawisz rozłożonej karty idzie tą samą trasą co klik w jej linię klawiszy (i przez te same akcje z uzbrojeniem).
     p.onKey = { [weak self] e in
       guard let self else { return false }
-      return OpenLineKeys.handle(e, open: self.viewState.body?.lines?.open, field: self.interaction.answerField,
+      return OpenLineKeys.handle(e, open: self.shownCard, field: self.interaction.answerField,
                                  actions: acts)
     }
     // Pole własnej odpowiedzi w karcie: klik obok pola i utrata klawiatury kończą pisanie (tekst zostaje w szkicu).
     p.onFieldPointer = { [weak self] down, inText in self?.fieldPointer(down: down, inText: inText) }
+    wirePage(p)
     p.onResignKey = { [weak self] in
       self?.endAnswerField("resign")
       self?.endRename("resign", save: true)
@@ -546,6 +572,11 @@ final class WidgetController {
 
   /// Karta na ekranie i chwila, w której pojawiła się albo zmieniła treść pod kursorem (`WidgetOpenCardArm`).
   private var cardArm = WidgetOpenCardArm()
+  /// Karta, którą widać: rozmowa z osobą stoi na miejscu listy, więc zasłonięta karta nie przyjmuje klawiszy ani Allow,
+  /// a po zamknięciu rozmowy uzbraja się od nowa.
+  var shownCard: WidgetOpenLine? {
+    WidgetOpenCard.armedCard(viewState.body?.lines, expanded: machine.presentation == .expanded && store.thread == nil)
+  }
   /// Wiersz rozłożony kliknięciem w tej chwili (jego karta przy najbliższym przeliczeniu jest uzbrojona od razu).
   private var cardOpenedByClick: String?
 
@@ -554,7 +585,7 @@ final class WidgetController {
   private func syncCardArm() {
     syncAnswerField()
     syncRename()
-    let open = WidgetOpenCard.armedCard(viewState.body?.lines, expanded: machine.presentation == .expanded)
+    let open = shownCard
     let byClick = open != nil && open?.row.id == cardOpenedByClick
     cardOpenedByClick = nil
     if cardArm.observe(WidgetOpenCard.identity(open), nowMs: WidgetController.nowMs(), byClick: byClick) {
@@ -584,7 +615,14 @@ final class WidgetController {
     a.dismissWorkflow = { [weak self] s in self?.dismissWorkflow(s) }
     a.endMarkClick = { [weak self] id, n in self?.endMarkClick(id, clickCount: n) }
     a.personAsk = { [weak self] id in self?.personTapped(id) }
-    a.personRow = { [weak self] r in self?.openPerson(item: r.item, from: .card) }
+    a.talk = { [weak self] slug in self?.talk(slug) }
+    a.threadAction = { [weak self] t in self?.threadAction(t) }
+    a.showFile = { [weak self] path in
+      if !WidgetController.reveal(path) { self?.showNote(EngineLink.fileGone) }
+    }
+    a.personRow = { [weak self] r in
+      if let slug = r.slug { self?.talk(slug) } else { self?.openPerson(item: r.item, from: .card) }
+    }
     a.setup = { [weak self] s in self?.openSetup(s) }
     a.setupClose = { [weak self] s in self?.closeSetup(s) }
     a.sendAgain = { [weak self] r in self?.engine.resend(r.resend) { self?.showNote($0) } }
@@ -611,6 +649,8 @@ final class WidgetController {
     }
     a.pin = { [weak self] id in self?.togglePin(id) }
     a.more = { [weak self] in self?.othersTapped() }
+    a.window = { [weak self] in self?.toggleFullView() }
+    a.showAsk = { [weak self] in self?.closeFullView(toList: true) }
     a.back = { [weak self] in self?.setMode(.lines) }
     a.answerOption = { [weak self] id, opts, rid in
       guard let self, self.armed(id, action: "option") else { return }
@@ -686,11 +726,12 @@ final class WidgetController {
       let l = self.layoutStore.value
       self.plus.toggle(l.plus, engine: l.plusEngine)
     }
-    a.plusOpen = { [weak self] in self?.plus.state.open ?? false }
+    a.plusOpen = { [weak self] in self.map { $0.plus.state.open && $0.plus.state.person == nil } ?? false }
     a.plusType = { [weak self] t in self?.plus.type(t) }
     a.plusMenu = { [weak self] folders in self?.showPlusMenu(folders: folders) }
     a.plusSend = { [weak self] in self?.plus.send() }
     a.plusSubmit = { [weak self] in self?.plus.submit() }
+    a.plusDraft = { [weak self] in self?.plus.askDraft() }
     a.plusCancel = { [weak self] in self?.plus.cancel() }
     a.plusStart = { [weak self] in self?.plus.start() }
     return a
@@ -743,16 +784,69 @@ final class WidgetController {
 
   private static func appClass(_ app: String?) -> String {
     switch app {
-    case "obsidian", "terminal", "other", "app": return app!
+    case "obsidian", "terminal", "other", "app", "claude", "codex": return app!
     default: return "-"
     }
   }
 
-  /// Klik w głowę przy wcięciu (K0-133): jedna czekająca rzecz otwiera superagenta, kilka rozwija listę.
+  /// Klik w osobę (K0-140): rozmowa z nią w polu „+” na miejscu listy.
+  func talk(_ slug: String) {
+    guard let p = engine.person(slug) else { return }
+    log("widget.person talk")
+    guard machine.full, let page = fullPage else { return plus.toggle(p) }
+    // Nad pełnym widokiem rozmowa otwiera się w nim; strona, która jej nie zna, oddaje ją liście.
+    pageKeyboard.press(now: WidgetController.nowMs())
+    page.ask("person", slug) { [weak self] ok in if !ok, let self, self.plus.state.person?.slug != slug { self.plus.toggle(p) } }
+  }
+
+  /// Rozmowa z osobą na ekranie; karta pytania aplikacji ma pierwszeństwo.
+  private var talking: Bool { plus.state.person != nil && !appAskUp }
+
+  /// „Open” i „Send again” pod dymkiem.
+  private func threadAction(_ t: ThreadAction) {
+    let done: (String?) -> Void = { [weak self] note in
+      if let note { self?.showNote(note) }
+    }
+    switch t {
+    case let .resend(id): engine.resend([id], done: done)
+    case let .superagent(id?): openPerson(item: id, from: .notch, done: done)
+    case .superagent(nil): openSuperagent(from: .notch, done: done)
+    case let .session(sid):
+      guard let a = agent(session: sid) else { return done(AgentFocus.unreachableText) }
+      focusAgent(a.id, ackKey: nil)
+    }
+  }
+
+  /// Wiersz rozmowy o tej sesji, także superagenta, którego nie ma na liście.
+  private func agent(session sid: String) -> WidgetAgent? {
+    namelessSnapshot?.agents.first { $0.runs(sid) }
+  }
+
+  /// Gdzie stoi rozmowa, którą da się stąd otworzyć; nil = nie da się, więc nic o niej nie mówimy. O superagencie i
+  /// rozmowie w tle też nie: odpowiedź jest już tutaj, a do niego prowadzi jego kropka.
+  private func place(session sid: String) -> String? {
+    guard let a = agent(session: sid), !a.isHelperRun, engine.session.map(a.runs) != true else { return nil }
+    switch a.client {
+    case "claude-app": return "In your Claude app"
+    case "codex-app": return "In your Codex app"
+    case "obsidian": return "In Obsidian"
+    case "terminal": return "In Terminal"
+    default: return nil
+    }
+  }
+
+  /// Plik w Finderze; false = już go tam nie ma (testy podmieniają).
+  static var reveal: (String) -> Bool = { path in
+    guard FileManager.default.fileExists(atPath: path) else { return false }
+    if !TestRun.isActive { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+    return true
+  }
+
+  /// Klik w głowę przy wcięciu starszego silnika (K0-133): jedna czekająca rzecz otwiera superagenta, kilka rozwija listę.
   private func personTapped(_ id: String) {
     let waiting = engine.reader.state?.waiting ?? []
     guard waiting.count > 1, waiting.contains(where: { $0.id == id }) else { return openPerson(item: id, from: .notch) }
-    if atRest || machine.lineActive { showAgentsFromMenu() } else if interaction.mode != .lines { setMode(.lines) }
+    if machine.full { closeFullView(toList: true) } else if atRest || machine.lineActive { showAgentsFromMenu() } else if interaction.mode != .lines { setMode(.lines) }
   }
 
   /// Klik w osobę przy wcięciu: pytanie, które wzięła działająca rozmowa superagenta, prowadzi do niej jak do każdego
@@ -773,8 +867,10 @@ final class WidgetController {
 
   /// Wiersz czekających rzeczy w menu paska: pierwsza z nich, a gdy już nic nie czeka, sama rozmowa superagenta.
   func openWaiting(done: @escaping (String?) -> Void) {
-    guard let id = engine.reader.state?.waiting.first?.id else { return openSuperagent(from: .menu, done: done) }
-    openPerson(item: id, from: .menu, done: done)
+    guard let i = engine.reader.state?.waiting.first else { return openSuperagent(from: .menu, done: done) }
+    guard engine.talks, geometry != nil else { return openPerson(item: i.id, from: .menu, done: done) }
+    if plus.state.person?.slug != i.person.slug { talk(i.person.slug) }
+    done(nil)
   }
 
   /// Rozmowa superagenta (menu paska, „+”, sowa, Settings): skok do działającej, inaczej nowa poleceniem silnika.
@@ -796,11 +892,11 @@ final class WidgetController {
   private func jumpToSuperagent(done: @escaping (String?) -> Void, otherwise: @escaping () -> Void) {
     guard let sid = engine.session else { return otherwise() }
     let jump = { [weak self] (agents: [WidgetAgent]?) in
-      guard let self, let a = agents?.first(where: { $0.sessionId == sid && !$0.closed }) else { return otherwise() }
+      guard let self, let a = agents?.first(where: { $0.runs(sid) }) else { return otherwise() }
       if self.focusClient == nil, !TestRun.isActive { self.focusClient = .live(port: { AppConfig.paths.port }) }
       self.focusAgent(a.id, ackKey: nil, otherwise: otherwise, say: self.geometry == nil ? done : nil, done: { _ in done(nil) })
     }
-    if let s = lastSnapshot { jump(s.agents) } else { readAgents(jump) }
+    if let s = namelessSnapshot { jump(s.agents) } else { readAgents(jump) }
   }
 
   /// Klik w wiersz „co jeszcze ustawić”: właściwa strona Settings, okno aktualizacji albo rozmowa instalacji silnika.
@@ -865,7 +961,7 @@ final class WidgetController {
   /// Klik nic nie otworzył: powód widać zawsze, także gdy stoi karta pytania albo inna linia samoczynna (notki tam nie
   /// ma gdzie pokazać; 23.12.2026: dziewięć kliknięć w kropkę bez słowa). Pisanie w karcie nie jest przerywane.
   private func showRefusal(_ text: String?, agentId: String? = nil) {
-    if customize == nil, model.isMine, !listMode, interaction.answerField.editing == nil,
+    if customize == nil, !machine.full, model.isMine, !listMode, interaction.answerField.editing == nil,
        machine.presentation == .expanded {
       setMode(.lines)
       afterMachine(changed: true)
@@ -874,6 +970,8 @@ final class WidgetController {
   }
 
   private func showNote(_ text: String?, agentId: String? = nil) {
+    // Rozmowa z osobą stoi na miejscu listy, więc zdanie idzie pod jej pole.
+    if talking, let text { return plus.note(text) }
     noteClear?.cancel()
     noteClear = nil
     // Linia samoczynna już nie stoi (np. klik w nią i nieudany skok): skorupa pokazuje zwykłą listę.
@@ -902,7 +1000,17 @@ final class WidgetController {
   // MARK: widok i ramka
 
   /// Zmiana stanu silnika (ludzie przy wcięciu).
-  func peopleChanged() { refresh() }
+  func peopleChanged() {
+    readPerson()
+    // Sesja superagenta ma własną kropkę, więc jego wiersz znika razem ze słowem silnika, nie dopiero z migawką usługi.
+    if dotSession != engine.dotSession { reapplyNames() }
+    refresh()
+  }
+
+  /// Pole pod rozmową bierze świeży stan osoby także po wysyłce: w jej trakcie go pomija.
+  private func readPerson() {
+    if let slug = plus.state.person?.slug, let p = engine.person(slug) { plus.update(person: p) }
+  }
 
   /// Zmiana śladów sterowania (wiersz pochodzenia w liście, zegar tury).
   func trailsChanged() { refresh() }
@@ -917,6 +1025,7 @@ final class WidgetController {
 
   /// Przelicza stan widoku z modelu, maszyny i kolejki; przestawia ramkę panelu.
   private func refresh(animated: Bool = true) {
+    settleFullView()
     if let c = customize {
       refreshCustomize(c, animated: animated)
       return
@@ -932,19 +1041,29 @@ final class WidgetController {
     let holds = model.isMine && WidgetLineFreeze.holds(expanded: machine.presentation == .expanded, keepOpen: keepOpen,
                                                        cursorOver: machine.cursorOver)
     if !holds, !interaction.freeze.isEmpty { interaction.freeze = WidgetLineFreeze() }
+    let expanded = machine.presentation == .expanded
+    let owls = engine.owls(expanded: expanded, quietMs: layoutStore.value.quietAfter.ms, held: heldOwls)
+    heldOwls = expanded ? (owls ?? []).map(\.peerId) : []
+    let superagent: WidgetHue? = !engine.superagentRuns ? nil : namelessSnapshot?.superagentWaits(engine.dotSession) == true ? .amber : .blue
     heldPeople = holds ? (heldPeople ?? Set(r3.people.map(\.id))) : nil
     r3.people = EngineRows.steady(r3.people, held: heldPeople)
     // Prawy koniec prawego skrzydła: znaki Twoich aktywnych Maków (dodatek Other Macs włączony; inaczej
     // sterownik daje pustą listę) i na końcu głowa osoby ze
     // stanu silnika, jedną grupą w budżecie szerokości. Reszta pasa bez zmian.
     let budget = SurfaceTokens.macWingBudget(screenWidth: geometry?.screen.frame.width ?? 0)
-    var s = WidgetViewState.make(model: model, reason: machine.reason, flow: flow, link: link, turns: turns,
+    // Pełny widok nad listą „Keep open”: pas zostaje, jaki był.
+    let reason = machine.full && machine.isPinned ? .pinned : machine.reason
+    var s = WidgetViewState.make(model: model, reason: reason, flow: flow, link: link, turns: turns,
                                  pulse: pulse, boardAvailable: boardAvailable,
                                  notice: model.isMine ? nil : note?.text, interaction: interaction, r3: r3)
-      .withPeers(macCells, person: engine.mark, budget: budget, visibility: NotchVisibilityStore.shared.value)
-      .withPlus(plusShown, visible: WidgetPlus.visible(expanded: machine.presentation == .expanded, open: plus.state.open))
-    let plusState: WidgetPlus? = plus.state.open ? plus.state : nil
+      .withSuperagent(model.isMine ? superagent : nil, hovered: interaction.tabHover == SuperagentDot.id)
+      .withPeers(macCells, people: owls ?? engine.mark.map { [$0] } ?? [], budget: budget, visibility: NotchVisibilityStore.shared.value)
+      .withPlus(plusShown, visible: !machine.full && WidgetPlus.visible(expanded: expanded, open: plus.state.open))
+    let plusState: WidgetPlus? = plus.state.open && !machine.full ? plus.state : nil
     if store.plus != plusState { store.plus = plusState }
+    var thread = talking ? engine.thread(place: place(session:)) : nil
+    thread?.answering(plus.state.answers)
+    if store.thread != thread { store.thread = thread }
     // Karta (w liście albo rozłożona) z pytaniem, którego jeszcze nie zmierzono krojem: pomiar i przeliczenie raz.
     if let o = s.body?.lines?.open, measureCard(o.row.id) {
       refresh(animated: animated)
@@ -952,6 +1071,9 @@ final class WidgetController {
     }
     if holds { interaction.freeze.hold(s.body?.lines) }
     s = s.withAppAsk(appAskBody(r3: r3))
+    // W pełnym widoku listy nie ma: żadna karta nie przyjmuje klawiszy i nie trzyma pytania dla wcięcia.
+    if machine.full { s.body = nil }
+    if store.fullNote != fullNote { store.fullNote = fullNote }
     if s != viewState {
       viewState = s
       store.state = s
@@ -976,21 +1098,34 @@ final class WidgetController {
     }
     guard let p = panel else { return }
     let expanded = machine.presentation == .expanded || customize != nil
-    let glauka = customize == nil && glaukaButtonShown
+    let full = machine.full && customize == nil
+    let animated = animated && !((full || framedFull) && reduceMotion())
+    framedFull = full
+    let glauka = customize == nil && glaukaButtonShown && store.thread == nil
     let variant = glaukaVariant
     let (lw, rw) = (g.wingWidth(viewState.leftWing), g.wingWidth(viewState.rightWing))
+    // Rozmowa z osobą stoi na miejscu listy: tyle, ile ma dymków, najwyżej do sufitu nad polem.
+    if expanded, let t = store.thread {
+      let w = g.shellFrames(expanded: true, bodyHeight: 0, left: lw, right: rw).shell.width
+      let room = WidgetLineLayout.ceiling(screenHeight: g.screen.frame.height) - g.bandHeight - plusHeight(g, left: lw, right: rw)
+      let h = min(PersonThreadLayout.height(t, width: w), room)
+      if store.threadHeight != h { store.threadHeight = h }
+    }
     let rest = customize != nil ? customizeBody
+      : expanded && store.thread != nil ? store.threadHeight
       : viewState.bodyHeight
       + (glauka ? WidgetGlaukaButton.extraBody(variant, more: viewState.body?.lines?.more != nil) : 0)
     // „+”: pole nad listą (szerokość skorupy nie zależy od wysokości treści); lista jest już o nie niższa (`r3Context`).
     let plusHeight = expanded ? plusHeight(g, left: lw, right: rw) : 0
     let body = rest + plusHeight
     // Skorupa ma szerokość pasa, najmniej 360 pt, w każdym trybie: krawędzie nie ruszają się przy rozkładaniu.
-    let frames = g.shellFrames(expanded: expanded, bodyHeight: body, left: lw, right: rw)
+    let frames = g.shellFrames(expanded: expanded, full: full, bodyHeight: body, left: lw, right: rw)
     let shell = frames.shell
     // Postać dostaje skorupę z zasięgiem rozwinięcia: jej dom nie zależy od tego, czy lista jest rozwinięta.
     onShellFrame?(frames.figure)
-    onSurfaceAnchor?(RightSurfaceAnchor(geometry: g, leftWing: lw, rightWing: rw))
+    onSurfaceAnchor?(full ? RightSurfaceAnchor(screen: g.screen.frame, bandBottom: shell.maxY - g.bandHeight, shellRight: shell.maxX,
+                                               shellFloor: shell.minY)
+      : RightSurfaceAnchor(geometry: g, leftWing: lw, rightWing: rw))
     let below = glauka ? WidgetGlaukaButton.below(variant) : 0
     let radius = expanded ? g.metrics.expandedRadius : g.metrics.restingRadius
     var target = g.panelFrame(forShell: shell)
@@ -1023,12 +1158,17 @@ final class WidgetController {
     p.bandHeight = g.bandHeight
     shrink?.cancel()
     shrink = nil
+    func placePage(in panelFrame: CGRect) {
+      if full { p.shell.placePage(g.fullPage(inShell: shell).offsetBy(dx: -panelFrame.minX, dy: -panelFrame.minY)) }
+    }
     p.apply(panelFrame: host, shellFrame: shell, cornerRadius: radius, ear: ear, camera: frames.camera)
+    placePage(in: host)
     if keepBig {
       let item = DispatchWorkItem { [weak self, weak p] in
         guard let self, let p else { return }
         self.shrink = nil
         p.apply(panelFrame: target, shellFrame: shell, cornerRadius: radius, ear: ear, camera: frames.camera)
+        placePage(in: target)
         self.setCanvas(canvas(in: target), animated: false)
       }
       shrink = item
@@ -1109,7 +1249,7 @@ final class WidgetController {
       // Zwinięcie to nie lista na ekranie: odłożone w kolejce (powrót, alarmy) pokażą się teraz jako linia samoczynna,
       // zamiast przepaść albo potwierdzić powrót bez obejrzenia (§6.1).
       if model.isMine, geometry != nil, customize == nil, !machine.lineActive, autoGap == nil,
-         let next = autoLines.resume(now: now) {
+         let next = resumeLine(now: now) {
         present(next, now: now)
         wasExpanded = false
         afterMachine(changed: true)
@@ -1119,7 +1259,7 @@ final class WidgetController {
     // Lista na ekranie (najechanie, „Keep open”, „More”) jest podsumowaniem: bieżąca linia i kolejka znikają, powroty
     // potwierdzone. Rozłożona linia listy nie pokazuje — kolejka czeka do zwinięcia. W trybie dopasowania wcięcie
     // pokazuje sesje przykładowe, więc nic nie jest obejrzane: kolejka czeka do „Done”.
-    if expanded, listMode, customize == nil, autoLines.current != nil || !autoLines.pending.isEmpty {
+    if expanded, listMode, customize == nil, !machine.full, autoLines.current != nil || !autoLines.pending.isEmpty {
       perform(autoLines.expandedElsewhere(now: now))
     }
     wasExpanded = expanded
@@ -1179,10 +1319,16 @@ final class WidgetController {
     armDeadline()
   }
 
-  /// Treść pokazuje listę (linie albo „More”), nie linię samoczynną ani rozłożoną linię.
-  private var listMode: Bool { interaction.mode == .lines || interaction.mode == .more }
+  /// Treść pokazuje listę (linie albo „More”), nie linię samoczynną, rozłożoną linię ani rozmowę z osobą.
+  private var listMode: Bool { !talking && (interaction.mode == .lines || interaction.mode == .more) }
 
   // MARK: linia samoczynna
+
+  /// Następna z kolejki; bez agentów, którym człowiek odpowiedział, zanim przyszła na nich pora.
+  private func resumeLine(now: Int) -> WidgetAutoKind? {
+    autoLines.drop { id in !["needs", "done"].contains(model.rows[id]?.group ?? "") }
+    return autoLines.resume(now: now)
+  }
 
   /// Zdarzenie, które może pokazać linię samoczynną (§3.4). Przy rozwiniętej skorupie linii nie ma i nic się nie
   /// przestawia: widoczna linia agenta raz miga w swoim miejscu, niewidoczny daje bursztyn przy „More · N”
@@ -1190,10 +1336,10 @@ final class WidgetController {
   private func offerLine(_ k: WidgetAutoKind) {
     guard geometry != nil, model.isMine else { return }
     // Tryb dopasowania: nic nie otwiera się samo — linia czeka w kolejce (jak pod kartą Glauki), panel mówi, ile sesji
-    // czeka na człowieka.
-    if customize != nil {
+    // czeka na człowieka. Pełny widok też zostaje na ekranie: pytanie widać w nim samym, linia czeka na zamknięcie.
+    if customize != nil || machine.full {
       perform(autoLines.offer(k, now: WidgetController.nowMs(), expanded: true, listShown: false).effects)
-      log("widget.line queued under customize")
+      log("widget.line queued under \(machine.full ? "full view" : "customize")")
       return
     }
     // „Which agents?”: karta pytania sesji ukrytego silnika nie otwiera się sama (pytanie zostaje w menu sygnetu
@@ -1229,11 +1375,10 @@ final class WidgetController {
       log("widget.line skip ignored")
       return
     }
-    let opened: Bool = { if case .open = interaction.mode { return true }; return false }()
-    let r = autoLines.offer(k, now: now, expanded: elsewhere, listShown: !opened)
+    let r = autoLines.offer(k, now: now, expanded: elsewhere, listShown: listMode)
     perform(r.effects)
     if elsewhere {
-      if !opened, case let .alarm(id) = k { blink(id) }
+      if listMode, case let .alarm(id) = k { blink(id) }
       return
     }
     guard let show = r.show else { return }
@@ -1327,7 +1472,7 @@ final class WidgetController {
       // Tylko ze spoczynku: lista pod kursorem albo ręcznie rozłożona linia nie są przestawiane (kolejka czeka na
       // zwinięcie albo znika z listą na ekranie).
       guard self.model.isMine, self.geometry != nil, self.customize == nil, !self.machine.lineActive, !self.glaukaCardUp,
-            self.machine.presentation == .resting, let next = self.autoLines.resume(now: now) else { return }
+            self.machine.presentation == .resting, let next = self.resumeLine(now: now) else { return }
       self.present(next, now: now)
       self.afterMachine(changed: true)
     }
@@ -1520,7 +1665,7 @@ final class WidgetController {
     // Własne nazwy sesji wchodzą przed modelem: wiersz, karta, kropki, Follow i menu sygnetu widzą tę samą nazwę.
     namelessSnapshot = plain
     sessionNames.observe(plain, nowMs: WidgetController.wallMs())
-    let s0 = plain.withOlder(layoutStore.value).withNames(sessionNames.value)
+    let s0 = named(plain)
     // „Hide”: ukryci schodzą do „Others” zanim powstanie model (bez kropki, karty na górze, alarmu i linii).
     hiddenAgents.observe(s0, nowMs: Double(WidgetController.nowMs()))
     if !closedSessions.isEmpty {
@@ -1650,6 +1795,7 @@ final class WidgetController {
 
   /// Po skoku do terminala: zwinięcie, chyba że skorupę trzyma „Keep open”.
   private func collapseAfterJump() {
+    if machine.full { return closeFullView(toList: false) }
     if model.isMine, machine.isPinned, !autoPinned { return }
     collapse()
   }
@@ -1848,7 +1994,7 @@ final class WidgetController {
       interaction.wingHover = wing
       refresh()
     }
-    guard machine.presentation == .expanded, let p else {
+    guard machine.presentation == .expanded, !machine.full, let p else {
       if interaction.hoverRow != nil, p == nil {
         interaction.hoverRow = nil
         refresh()
@@ -2175,6 +2321,7 @@ final class WidgetController {
     c.sides = sides
     c.filterProject = filterProject
     c.setup = readSetupRow()
+    c.window = true
     c.people = engine.rows
     c.autoLine = interaction.mode == .auto ? autoLines.current : nil
     c.note = note
@@ -2518,6 +2665,10 @@ final class WidgetController {
   func gesture(_ e: NSEvent, at p: CGPoint) -> Bool {
     // Tryb dopasowania: bez menu prawego kliku i bez przeciągania kropek (lewy klik idzie do bezczynnych akcji widoku).
     if customize != nil { return e.type == .rightMouseDown }
+    // Pełny widok: pas działa jak zawsze, a pod stroną jest tylko ikona zwijania.
+    if machine.full, drag == nil, let s = panel?.shellOnScreen, let g = geometry, s.contains(p), p.y < s.maxY - g.bandHeight {
+      return e.type == .rightMouseDown
+    }
     // Ukryte skrzydła nie przechwytują kliknięć w kamerę, nawet na granicy rozszerzonego pola „+”.
     if let g = geometry, g.fitsNotch, g.notch.contains(p) {
       if e.type == .rightMouseDown { return bandMenu(e) }
@@ -2654,6 +2805,7 @@ final class WidgetController {
   func enterCustomize(_ c: CustomizeNotchModel) -> Bool {
     guard geometry != nil else { return false }
     if customize === c { return true }
+    if machine.full { send(.full(false)) }
     if plus.state.open, plus.state.phase != .starting { plus.cancel() }
     endAnswerField("customize")
     endRename("customize", save: true)
@@ -2687,7 +2839,7 @@ final class WidgetController {
     // Linie odłożone na czas trybu (bieżąca w chwili wejścia i nowe) pokazują się teraz, jak po zwinięciu.
     let now = WidgetController.nowMs()
     if model.isMine, geometry != nil, !machine.lineActive, autoGap == nil, machine.presentation == .resting,
-       let next = autoLines.resume(now: now) {
+       let next = resumeLine(now: now) {
       present(next, now: now)
       afterMachine(changed: true)
     }
@@ -2779,11 +2931,189 @@ final class WidgetController {
     return CGRect(x: f.minX, y: f.minY, width: f.width, height: max(0, f.height - bar))
   }
 
+  // MARK: pełny widok (ROZSTRZYGNIECIA 46)
+
+  /// Ikona dwóch strzałek: jedyna droga do pełnego widoku i z powrotem do listy.
+  private func toggleFullView() { machine.full ? closeFullView(toList: true) : openFullView() }
+
+  /// Skorupa rośnie z listy, a strona wchodzi w nią, gdy ruch już stoi. Klawiatura zostaje tam, gdzie była.
+  private func openFullView() {
+    guard geometry != nil, customize == nil, !machine.full else { return }
+    if plus.state.open, plus.state.phase != .starting { plus.cancel() }
+    endAnswerField("full")
+    endRename("full", save: true)
+    suspendAutoLine()
+    interaction.mode = .lines
+    interaction.hoverRow = nil
+    (rowFrames, cardFrames, chipFrames) = ([:], [:], [:])
+    let page = fullPage ?? makeFullPage()
+    fullPage = page
+    page.onMessage = { [weak self] m in self?.pageSaid(m) }
+    page.onReload = { [weak self] died in self?.pageReloads(died: died) }
+    page.onPicked = { [weak self] in self?.pageKeyboard.press(now: WidgetController.nowMs()) }
+    page.onAsks = { [weak self] in self?.syncEscape() }
+    if let shell = panel?.shell, page.view.superview !== shell { shell.install(page: page.view) }
+    log("widget.full open")
+    send(.full(true))
+    watchOutside()
+    page.view.wake()
+    page.shown()
+    let still = reduceMotion()
+    fullLater(still ? 0 : WidgetView.settleMs) { [weak page] in page?.view.reveal(still: still) }
+  }
+
+  /// Najpierw gaśnie strona, potem zwęża się skorupa: strona nigdy nie wystaje poza kształt. `toList`: została ikona, więc
+  /// człowiek wraca do listy; inaczej zostaje tylko to, co i tak stoi („Keep open”, czekająca karta).
+  func closeFullView(toList: Bool) {
+    guard machine.full, !fullCloses else { return }
+    fullCloses = true
+    dropPageKeyboard()
+    syncEscape()
+    let still = reduceMotion()
+    fullPage?.view.fade(still: still)
+    fullLater(still ? 0 : Int(FullViewHost.fadeOut * 1000)) { [weak self] in
+      guard let self else { return }
+      self.send(toList ? .backToList : .full(false))
+      // Kursor już nad listą (mała różnica rozmiarów): obszar śledzenia nie zgłosi wejścia drugi raz.
+      if toList, let p = self.panel, p.isVisible, p.mouseArea(contains: NSEvent.mouseLocation) { self.send(.mouseEntered) }
+    }
+  }
+
+  private func fullLater(_ ms: Int, _ step: @escaping () -> Void) {
+    fullStep?.cancel()
+    fullStep = nil
+    guard ms > 0 else { return step() }
+    let item = DispatchWorkItem { [weak self] in
+      self?.fullStep = nil
+      step()
+    }
+    fullStep = item
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms), execute: item)
+  }
+
+  /// Każde przeliczenie: pełny widok zamknięty jakąkolwiek drogą (skok, zmiana ekranu, wyłączone wcięcie) chowa stronę,
+  /// oddaje klawiaturę i przestaje patrzeć na kliknięcia poza panelem.
+  private func settleFullView() {
+    if store.full != machine.full { store.full = machine.full }
+    syncEscape()
+    guard !machine.full, let page = fullPage, !page.view.isHidden else { return }
+    log("widget.full close")
+    fullStep?.cancel()
+    fullStep = nil
+    fullCloses = false
+    page.view.sleep()
+    page.hidden()
+    pageKeyboard.drop()
+    syncPageKeyboard()
+    for m in outsideMonitors { NSEvent.removeMonitor(m) }
+    outsideMonitors = []
+    if let o = outsideApp { NSWorkspace.shared.notificationCenter.removeObserver(o) }
+    outsideApp = nil
+  }
+
+  /// Co panel mówi o stronie: wciśnięcie na niej (zgoda na klawiaturę) i utrata okna kluczowego.
+  private func wirePage(_ p: NotchPanel) {
+    p.onPagePress = { [weak self] in self?.pageKeyboard.press(now: WidgetController.nowMs()) }
+    p.onPageResign = { [weak self] in self?.dropPageKeyboard() }
+  }
+
+  private func pageSaid(_ m: FullViewPage.Message) {
+    guard machine.full, !fullCloses else { return }
+    switch m {
+    case let .field(on):
+      pageKeyboard.field(on, now: WidgetController.nowMs())
+      syncPageKeyboard()
+    case .close: closeFullView(toList: false)
+    }
+  }
+
+  private func pageReloads(died: Bool) {
+    if died { pageKeyboard.drop() } else { pageKeyboard.reloading(now: WidgetController.nowMs()) }
+    if machine.full { syncPageKeyboard() }
+  }
+
+  /// Escape z całego systemu, dopóki pełny widok stoi, a klawisze idą gdzie indziej. Gdy człowiek pisze na stronie albo
+  /// wybiera plik, klawisz należy do nich.
+  private func syncEscape() {
+    let takes = machine.full && !fullCloses && !pageKeyboard.holds && fullPage?.asks != true
+    guard takes != takesEscape else { return }
+    takesEscape = takes
+    guard !TestRun.isActive else { return }
+    guard takes else { return escapeKeys.unregister() }
+    escapeKeys.onPressed = { [weak self] in self?.escapePressed() }
+    if case let .failed(code) = escapeKeys.register(.escape) { log("widget.full escape failed \(code)") }
+  }
+
+  /// Strona cofa to, co ma otwarte, a bez tego zamyka panel; gdy milczy, zamyka go aplikacja.
+  func escapePressed() {
+    guard takesEscape, let page = fullPage else { return }
+    page.ask("escape") { [weak self] ok in if !ok { self?.closeFullView(toList: false) } }
+  }
+
+  /// Zdanie w wierszu pod stroną: notka po kliknięciu, a po niej karta, która czeka nad listą.
+  private var fullNote: FullViewNote? {
+    guard machine.full else { return nil }
+    if let note { return FullViewNote(text: note.text) }
+    guard let e = appAsks.queue.current else { return nil }
+    return FullViewNote(text: AppAskFace.make(e, row: nil, nowMs: appAsks.now(), armed: false).sentence, asks: true)
+  }
+
+  private func dropPageKeyboard() {
+    guard pageKeyboard != PageKeyboard() else { return }
+    pageKeyboard.drop()
+    syncPageKeyboard()
+  }
+
+  private func syncPageKeyboard() {
+    applyKeyboardNeed()
+    pageKeyboardTick?.cancel()
+    pageKeyboardTick = nil
+    guard let at = pageKeyboard.releaseAt else { return }
+    let item = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.pageKeyboard.tick(now: WidgetController.nowMs())
+      self.syncPageKeyboard()
+    }
+    pageKeyboardTick = item
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(max(1, at - WidgetController.nowMs())), execute: item)
+  }
+
+  /// Klik w inną aplikację, na pulpit albo w inne okno modularOS zamyka pełny widok; okno wyboru pliku nie.
+  private func watchOutside() {
+    guard outsideMonitors.isEmpty, !TestRun.isActive else { return }
+    let global: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .rightMouseDown]
+    if let m = NSEvent.addGlobalMonitorForEvents(matching: global, handler: { [weak self] e in
+      self?.pressedOutside(e.type, at: NSEvent.mouseLocation)
+    }) { outsideMonitors.append(m) }
+    if let m = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] e in
+      if let self, let w = e.window, w !== self.panel, self.fullPage?.asks != true { self.closeFullView(toList: false) }
+      return e
+    }) { outsideMonitors.append(m) }
+    outsideApp = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil,
+                                                                   queue: .main) { [weak self] _ in
+      if let self, self.panel?.isKeyWindow != true { self.dropPageKeyboard() }
+    }
+  }
+
+  /// Zdarzenie myszy poza oknami modularOS (testy podają je wprost).
+  func pressedOutside(_ type: NSEvent.EventType, at p: CGPoint) {
+    guard machine.full, fullPage?.asks != true else { outsideClick = OutsideClick(); return }
+    let inShell = panel?.mouseArea(contains: p) == true
+    switch type {
+    case .leftMouseDown:
+      outsideClick.down(p, inShell: inShell)
+      if !inShell { dropPageKeyboard() }
+    case .leftMouseUp: if outsideClick.up(p) { closeFullView(toList: false) }
+    case .rightMouseDown: if !inShell { closeFullView(toList: false) }
+    default: break
+    }
+  }
+
   // MARK: „+” — nowy agent
 
   /// Wysokość otwartego pola „+” w skorupie o tych skrzydłach (0 = zamknięte).
   private func plusHeight(_ g: NotchGeometry, left: CGFloat, right: CGFloat) -> CGFloat {
-    guard plus.state.open else { return 0 }
+    guard plus.state.open, !machine.full else { return 0 }
     let w = g.shellFrames(expanded: true, bodyHeight: 0, left: left, right: right).shell.width
     return PlusAgentLayout.height(plus.state, width: w)
   }
@@ -2804,7 +3134,7 @@ final class WidgetController {
     // Pytanie o ciche sesje i „Quiet after” (K0-135): agenci pominięci przez usługę wracają od razu, bez czekania na
     // następną migawkę.
     if layoutStore.value.quietAfter != before?.quietAfter || layoutStore.value.quiet != before?.quiet { reapplyNames() }
-    if layoutStore.value.plus == .off, plus.state.open, plus.state.phase == .compose { plus.cancel() }
+    if layoutStore.value.plus == .off, plus.state.open, plus.state.person == nil, plus.state.phase == .compose { plus.cancel() }
     log("notch.layout.changed")
     refresh()
   }
@@ -2812,14 +3142,18 @@ final class WidgetController {
   /// Zmiana pola albo karty: otwarte trzyma skorupę rozwiniętą (powód `listening`), pole przyjmuje klawiaturę.
   private func plusChanged() {
     let open = plus.state.open
+    // „+” albo osoba kliknięta w pasie nad pełnym widokiem: pole stoi nad listą, więc wraca lista.
+    if open, !plusWasOpen, machine.full { send(.backToList) }
     if open, interaction.mode == .auto { interaction.mode = .lines }
     // Otwarcie „+” kończy pisanie w karcie (tekst zostaje w szkicu): klawiatura przechodzi do pola „+”.
     if open, !plusWasOpen {
+      perform(autoLines.clicked(now: WidgetController.nowMs()))
       endAnswerField("plus", apply: false)
       endRename("plus", save: true, apply: false)
     }
     let moved = open != plusWasOpen
     plusWasOpen = open
+    engine.talk(plus.state.person?.slug)
     updateListenHold()
     applyKeyboardNeed()
     // Karta pytania aplikacji też się przesuwa: jej przycisk zgody uzbraja się od nowa.
@@ -2829,6 +3163,7 @@ final class WidgetController {
     if open, moved, case .open = interaction.mode { setMode(.lines) } else { refresh() }
     // Pole stoi nad kartą, więc jego otwarcie i zamknięcie ją przesuwa.
     if moved { cardArm.moved(nowMs: WidgetController.nowMs()) }
+    readPerson()
   }
 
   /// „+” był otwarty przy poprzedniej zmianie (otwarcie = przejście z zamkniętego).
@@ -2850,10 +3185,23 @@ final class WidgetController {
   /// Klawiatura panelu liczona w jednym miejscu (`WidgetKeyboardNeed`): pole „+” albo pole karty. Nigdy przypisanie
   /// wprost — zamknięcie jednego nie zabiera klawiatury drugiemu.
   private func applyKeyboardNeed() {
+    syncEscape()
+    if machine.full {
+      panel?.swallowsReturn = false
+      panel?.swallowsKeys = false
+      let takes = WidgetKeyboardNeed.acceptsInFullView(pageField: pageKeyboard.holds)
+      if takes, let panel, let web = fullPage?.web, !panel.acceptsKeys { panel.makeFirstResponder(web) }
+      panel?.acceptsKeys = takes
+      if !takes { panel?.leavePage() }
+      return
+    }
+    panel?.leavePage()
     let field = interaction.answerField.editing != nil
     let renaming = interaction.rename.editing != nil
     panel?.swallowsReturn = WidgetKeyboardNeed.swallowsReturn(answerFieldEditing: field, renaming: renaming)
-    panel?.acceptsKeys = WidgetKeyboardNeed.accepts(plusCompose: plus.state.open && plus.state.phase == .compose,
+    let sending = plus.state.phase == .starting
+    panel?.swallowsKeys = sending && plus.state.person != nil
+    panel?.acceptsKeys = WidgetKeyboardNeed.accepts(plusCompose: plus.state.open && (!sending || plus.state.person != nil),
                                                     answerFieldEditing: field, renaming: renaming)
   }
 
@@ -2969,8 +3317,7 @@ final class WidgetController {
   private func syncAnswerField() {
     guard let e = interaction.answerField.editing else { return }
     var shown = false
-    if machine.presentation == .expanded, let o = viewState.body?.lines?.open, o.row.id == e.agentId,
-       case let .question(q) = o.content {
+    if let o = shownCard, o.row.id == e.agentId, case let .question(q) = o.content {
       shown = q.fieldShown && q.requestId == e.requestId && q.step == e.step
     }
     if !shown { endAnswerField("card") }
@@ -3044,10 +3391,16 @@ final class WidgetController {
     if !shown { endRename("hidden", save: true) }
   }
 
+  /// Migawka usługi z nazwami człowieka, bez wiersza superagenta z kropką.
+  private func named(_ s: AgentsSnapshot) -> AgentsSnapshot {
+    dotSession = engine.dotSession
+    return s.withOlder(layoutStore.value).withNames(sessionNames.value).withSuperagent(dotSession)
+  }
+
   /// Przeliczenie po zmianie nazwy albo progu ciszy z ostatniej migawki (bez czekania na usługę): wcięcie i menu sygnetu od razu.
   private func reapplyNames() {
     guard let plain = namelessSnapshot else { return }
-    unhiddenSnapshot = plain.withOlder(layoutStore.value).withNames(sessionNames.value)
+    unhiddenSnapshot = named(plain)
     reapplyHidden(closing: [])
     onSnapshotForMenu?(lastSnapshot)
   }
@@ -3201,7 +3554,7 @@ final class WidgetController {
 
   /// Treść karty na ekranie: w wierszu agenta wołającego (sesja z `sid8`), inaczej samodzielnie „modularOS”.
   private func appAskBody(r3: WidgetR3Context) -> WidgetLinesBody? {
-    guard let e = appAsks.queue.current, machine.presentation == .expanded else {
+    guard let e = appAsks.queue.current, machine.presentation == .expanded, !machine.full else {
       appAsks.observe(contentKey: nil)
       return nil
     }
@@ -3346,6 +3699,7 @@ final class WidgetController {
   /// Skorupa przypięta „Keep open” (przełącznik maszyny). Z „Keep open” skorupa stoi w trybie linii albo „More”.
   func toggleKeepOpen() {
     autoPinned = false
+    if machine.full { send(.backToList) }
     if interaction.mode == .auto || { if case .open = interaction.mode { return true }; return false }() {
       interaction.mode = .lines
     }
@@ -3432,7 +3786,7 @@ extension WidgetController {
     switch e.type {
     case .rightMouseDown:
       if let id = tabAt(p) {
-        guard let fid = WidgetDotTarget.followId(dotId: id, groups: groups) else { return true }   // „reszta”: bez menu
+        guard let fid = WidgetDotTarget.followId(dotId: id, groups: groups) else { return true }   // „reszta”, superagent: bez menu
         let grp = groups?.group(id)
         showFollowMenu(id: fid, kind: fid.hasPrefix("agent:") ? .agent : .group, name: grp?.name ?? "",
                        state: grp?.state ?? .idle, event: e, customize: true, hide: hideDot(id))
@@ -3630,6 +3984,7 @@ extension WidgetController {
 
   /// Klik w kropkę (§3.4): tab → `/api/focus-tab`, projekt / agent → `/api/focus-group`, „reszta” → najpilniejszy.
   func dotTapped(_ id: String) {
+    if id == SuperagentDot.id { return openSuperagent(from: .notch) { [weak self] note in self?.superagentOpened(note) } }
     guard viewState.follow != nil else { focusTabPublic(id); return }
     switch WidgetDotTarget.resolve(dotId: id, groups: model.groups) {
     case let .tab(t): focusTabPublic(t)
@@ -3637,6 +3992,10 @@ extension WidgetController {
     case let .agent(a): enterTerminalPublic(a)
     case .none: break
     }
+  }
+
+  private func superagentOpened(_ note: String?) {
+    if note == nil { collapseAfterJump() } else { showRefusal(note) }
   }
 
   /// Skok do grupy (`POST /api/focus-group`); stary demon bez trasy → najpilniejszy agent grupy przez `/api/focus`.

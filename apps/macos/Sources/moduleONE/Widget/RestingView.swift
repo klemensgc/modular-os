@@ -103,7 +103,7 @@ struct WidgetWingView: View {
         .accessibilityElement()
         .accessibilityAddTraits(.isButton)
     case let .macs(w):
-      MacWingView(wing: w, animate: animate, tapMac: { actions.macSign($0) }, tapPerson: { actions.personAsk($0) },
+      MacWingView(wing: w, animate: animate, tapMac: { actions.macSign($0) }, tapPerson: { $0.name.isEmpty ? actions.personAsk($0.questionId) : actions.talk($0.peerId) },
                   tapMore: { actions.macMore($0) })
     case .plus:
       // „+” nowego agenta: cichy znak bez ramki, pole kliknięcia 22 × 22 pt; klik otwiera pole. Widać go tylko przy
@@ -147,6 +147,7 @@ struct WidgetWingView: View {
           .contentShape(Rectangle())
           .onTapGesture { mine ? actions.focusTab(id) : actions.bandTap() }
       )
+      .help(id == SuperagentDot.id ? name : "")
       .accessibilityElement()
       .accessibilityLabel(name.isEmpty ? "Tab" : name)
       .accessibilityAddTraits(mine ? .isButton : [])

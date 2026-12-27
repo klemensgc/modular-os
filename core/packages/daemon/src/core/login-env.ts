@@ -41,9 +41,11 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { dirname, isAbsolute } from "node:path";
 import { errorClass, type LogFields } from "../logger";
+import { loginShell } from "../platform";
 
-/** Powłoka logowania macOS (K0-03). */
-export const LOGIN_SHELL = "/bin/zsh";
+const SHELL = loginShell();
+/** Powłoka logowania (K0-03): `/bin/zsh`, na Linuksie powłoka konta. */
+export const LOGIN_SHELL = SHELL.path;
 /** Limit sondy powłoki logowania (K0-03, spec D1-21). */
 export const LOGIN_ENV_TIMEOUT_MS = 3000;
 /** Pamięć wyniku sondy (K0-19, spec D1-21). */
@@ -278,7 +280,7 @@ export async function probeLoginEnv(opts: LoginEnvOptions = {}): Promise<LoginEn
   const end = `__MC_LOGIN_ENV_${nonce}_END__`;
   const base = probeBaseEnv((opts.env ?? (() => process.env))());
   const run = opts.run ?? runBounded;
-  const r = await run(opts.shell ?? LOGIN_SHELL, ["-lc", PROBE_SCRIPT, "zsh", start, end], {
+  const r = await run(opts.shell ?? LOGIN_SHELL, [SHELL.flags, PROBE_SCRIPT, "zsh", start, end], {
     timeoutMs: opts.timeoutMs ?? LOGIN_ENV_TIMEOUT_MS, env: base, cwd: base.HOME, maxBytes: LOGIN_ENV_MAX_BYTES, until: Buffer.from(end),
   });
   const ms = Math.max(0, now() - started);
@@ -335,7 +337,7 @@ export async function loginShellVar(name: string, opts: LoginShellVarOptions = {
   const end = `__MC_LOGIN_VAR_${nonce}_END__`;
   const base = probeBaseEnv(opts.env ?? process.env);
   try {
-    const r = await (opts.run ?? runBounded)(opts.shell ?? LOGIN_SHELL, ["-lc", VAR_SCRIPT, "zsh", start, end, name], {
+    const r = await (opts.run ?? runBounded)(opts.shell ?? LOGIN_SHELL, [SHELL.flags, VAR_SCRIPT, "zsh", start, end, name], {
       timeoutMs: opts.timeoutMs ?? LOGIN_ENV_TIMEOUT_MS, env: base, cwd: base.HOME, maxBytes: LOGIN_ENV_MAX_BYTES, until: Buffer.from(end),
     });
     return r.truncated ? null : parseLoginShellVar(r.stdout, start, end);

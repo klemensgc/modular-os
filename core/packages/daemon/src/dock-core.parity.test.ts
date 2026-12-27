@@ -10,7 +10,16 @@ import type { DockFixture } from "./testing/legacy-collect";
 
 const noClient = (rows: DockAgent[]): DockAgent[] => rows.map(({ client: _c, attachable: _a, ...r }) => r as DockAgent);
 
+/** Obejrzenie należy do rozmowy (43.1), a dawny klej trzymał je przy wierszu: ta sama rozmowa w dwóch wierszach ma jedno. */
+function seenByConversation(fx: DockFixture): void {
+  const { legacy, registry } = legacyFromFixture({ ...fx, archived: {} }), at = new Map<string, number>(), rows = legacy.listDockAgents();
+  registry.stop();
+  for (const r of rows) if (r.sessionId && fx.seen[r.id]) at.set(r.sessionId, Math.max(at.get(r.sessionId) ?? 0, fx.seen[r.id]));
+  for (const r of rows) if (r.sessionId && at.has(r.sessionId)) fx.seen[r.id] = at.get(r.sessionId)!;
+}
+
 async function compare(fx: DockFixture) {
+  seenByConversation(fx);
   const { legacy, judge: lj, registry: lr } = legacyFromFixture(fx);
   const { core, judge: cj, registry: cr } = await coreFromFixture(fx);
   try {

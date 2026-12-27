@@ -106,6 +106,19 @@ test("§21 start z „+” (from: plus): claude --permission-mode auto przy Clau
   }
 });
 
+test("„+” w pełnym widoku (from: full): ten sam tryb co „+” przy wcięciu, a rozmowa Claude Code wchodzi do dziennych podsumowań także na Macu", async (t) => {
+  const r = await plusRig(t, "2.1.347"), began: unknown[] = [];
+  (r.core as unknown as { deps: { window: unknown } }).deps.window = { began: (s: unknown) => began.push(s) };
+  await r.spawn({ from: "plus", prompt: "x" });
+  assert.deepEqual(began, [], "„+” przy wcięciu jak dotąd");
+  const full = await r.spawn({ from: "full", prompt: "x" });
+  assert.match(r.term.opened[1]!, /--permission-mode auto/);
+  assert.deepEqual(began, [{ session: full.sessionId, client: "claude", cwd: join(r.H, "proj/x") }]);
+  await r.spawn({ from: "full", provider: "codex", prompt: "x" });
+  assert.equal(began.length, 1, "Codex nie zna numeru rozmowy przy starcie");
+  await r.fail(r.spawn({ project: r.guideProject, from: "full", prompt: "x" }), 409, "superagent-folder");
+});
+
 test("§21 start z „+” w folderze Superagenta = 409 superagent-folder, nic nie startuje; zwykły spawn przewodnika bez zmian", async (t) => {
   const r = await plusRig(t, "2.1.347");
   await r.fail(r.spawn({ project: r.guideProject, from: "plus", prompt: "x" }), 409, "superagent-folder");
@@ -140,7 +153,7 @@ test("§21 start z „+” przez host wtyczki: host dostaje permissionMode: auto
   assert.deepEqual(host.spawns.map((s) => (s as { permissionMode?: string }).permissionMode ?? null), ["auto", "auto", null]);
 });
 
-test("§21 parseSpawnRequest: from tylko \"plus\"; permissionMode nadal odrzucane także z from", () => {
+test("§21 parseSpawnRequest: from tylko \"plus\" albo \"full\"; permissionMode nadal odrzucane także z from", () => {
   const ok = { project: "g_0123abcd", confirm: true };
   const r = parseSpawnRequest({ ...ok, from: "plus" });
   assert.ok(r.ok && r.req.from === "plus");

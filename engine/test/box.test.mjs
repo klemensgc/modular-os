@@ -32,13 +32,16 @@ async function boxOn(who = ['nA', 'nB'], dir = DIR) {
   for (const id of who) {
     const ts = path.join(ROOT, `tailscale-${id}`);
     fs.writeFileSync(ts, `#!/bin/sh\n[ "$1" = ip ] && echo 127.0.0.1 && exit; [ -e '${ROOT}/no-whois' ] && exit 1; echo '${id === 'nobody' ? '{"Node":{"StableID":"nT","Tags":["tag:x"]}}' : `{"Node":{"StableID":"${id}"}}`}'\n`, { mode: 0o755 });
-    const p = boxes[id] = spawn(process.execPath, [BOX], { env: { PATH: '/usr/bin:/bin', HOME: ROOT, BOX_DIR: dir, BOX_PORT: String(PORTS[id] ?? 48966), BOX_TAILSCALE: ts }, stdio: ['ignore', 'pipe', 'pipe'] });
-    let up = false;
-    for (const s of [p.stdout, p.stderr]) s.on('data', d => { said += d; up = true; });
-    await until(() => up, 'the box starts');
+    // On a busy Mac `tailscale ip` may take longer than the box waits: it ends then, and whoever started it tries again.
+    for (let n = 3, up = false; !up; n--) {
+      const p = boxes[id] = spawn(process.execPath, [BOX], { env: { PATH: '/usr/bin:/bin', HOME: ROOT, BOX_DIR: dir, BOX_PORT: String(PORTS[id] ?? 48966), BOX_TAILSCALE: ts }, stdio: ['ignore', 'pipe', 'pipe'] });
+      for (const s of [p.stdout, p.stderr]) s.on('data', d => { said += d; up ||= s === p.stdout; });
+      await until(() => up || p.exitCode !== null, 'the box starts');
+      assert.ok(up || n > 1, `the box ended: ${said.slice(-300)}`);
+    }
   }
 }
-const boxOff = async () => { for (const [id, p] of Object.entries(boxes)) { delete boxes[id]; await new Promise(r => { p.on('exit', r); p.kill(); }); } };
+const boxOff = async () => { for (const [id, p] of Object.entries(boxes)) { delete boxes[id]; if (p.exitCode === null) await new Promise(r => { p.on('exit', r); p.kill(); }); } }; // one that found its port taken has ended already
 // both: each sees the other on the network; otherwise the other one is away.
 function network(both, more = {}, first = []) {
   for (const [i, me] of [[A, 'nA'], [B, 'nB']]) {
@@ -284,12 +287,15 @@ test('three days: the box throws a letter away, the sender takes it back and say
   await until(() => meta(B, q), 'arrives');
 });
 
-test('a computer that is not a Mac cannot ask, answer, send a file or teach a key, also on a known account', async () => {
+test('a computer that is not a Mac cannot answer or teach a key, also on a known account; its question and file only ask for a yes, unread', async () => {
   network(true, { os: 'linux' });
   const key = keys(B).nA;
   await B.startListener();
   const j = { id: 'abcdefabcdef', text: 'I am Ann' };
-  for (const p of ['question', 'answer', 'status', 'attachment?id=abcdefabcdef', `file?name=x.txt&sum=${'0'.repeat(64)}`]) assert.equal((await call(B.port, 'POST', `/v1/${p}`, j))[0], 403, p);
+  for (const p of ['question', `file?name=ZQ-NAME.txt&sum=${'0'.repeat(64)}`]) assert.deepEqual(await call(B.port, 'POST', `/v1/${p}`, j), [428, ''], p);
+  for (const p of ['answer', 'status', 'attachment?id=abcdefabcdef', 'work?id=abcdefabcdef&part=1']) assert.deepEqual(await call(B.port, 'POST', `/v1/${p}`, j), [403, ''], p);
+  const all = fs.readdirSync(B.home, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => path.join(e.parentPath, e.name));
+  assert.deepEqual(all.filter(f => /I am Ann|ZQ-NAME|abcdefabcdef/.test(f + fs.readFileSync(f, 'latin1'))), [], 'not a trace of the words or the name');
   assert.equal((await call(B.port, 'GET', `/v1/hello?key=${encodeURIComponent('A'.repeat(59) + '=')}`))[0], 200);
   await A.startListener();
   await sleep(300);
@@ -337,7 +343,7 @@ test('the box trusts nobody: names, sizes, other people\'s letters, too many, a 
   assert.equal(await post(b, 'letter', { to: 'nY', name, head }), 200);
   for (let n = 0; n < 40; n++) fs.rmSync(path.join(DIR, `nX${n}`), { recursive: true });
   const half = put(path.join(DIR, 'nX', 'nA.file-aaaaaaaaaaaa.body'), ''); // never got its head, and still takes the room
-  fs.truncateSync(half, 1e15);
+  fs.truncateSync(half, 1.5e13); // ext4 has no bigger file
   assert.equal(await post(a, 'letter', { to: 'nY', name, head }), 507);
   assert.equal(await post(b, 'letter', { to: 'nY', name, head }), 200);
   assert.equal((await call(a, 'GET', '/v1/letters', null, { origin: 'http://x' }))[0], 403, 'a web page opened on that Mac');
@@ -621,4 +627,91 @@ test('a broken key file is made anew, and a server on the account of somebody is
   const r = run(A, ['ask', 'send', '--confirm', '--to', 'ben@x', '--text', 'x?']);
   await until(() => /^sent \w{12} to/m.test(r.out), 'sent');
   r.kill();
+});
+
+// --work: what box.mjs does with src/work.mjs, here a stand-in that keeps to the contract. Port 47986.
+test('--work: hello says so, /v1/work goes to work.mjs and streams both ways; without it nothing of that is there', async t => {
+  const dir = path.join(ROOT, 'engine'), ts = path.join(ROOT, 'tailscale-work'), who = path.join(ROOT, 'who'), kept = path.join(ROOT, 'kept'), running = new Set();
+  t.after(() => { for (const p of running) p.kill(); });
+  put(path.join(dir, 'scripts', 'box.mjs'), fs.readFileSync(BOX));
+  put(path.join(ROOT, 'alone', 'box.mjs'), fs.readFileSync(BOX));
+  put(who, '{"Node":{"StableID":"nL","Hostinfo":{"Hostname":"MacBook Pro"}}}');
+  fs.writeFileSync(ts, `#!/bin/sh\n[ "$1" = ip ] && echo 127.0.0.1 && exit; [ "$1" = status ] && echo '{"Self":{"ID":"nSPARK","HostName":"Studio_01"}}' && exit; cat '${who}'\n`, { mode: 0o755 });
+  const HOME = path.join(ROOT, 'home-work'), net = put(path.join(ROOT, 'net.json'), JSON.stringify({ self: { id: 'nSPARK', login: 'team@x', name: 'Team', device: 'Studio_01' }, peers: [] })), V = json(path.join(path.dirname(BOX), '..', 'package.json')).version;
+  fs.cpSync(path.join(path.dirname(BOX), '..', 'src'), path.join(dir, 'src'), { recursive: true }); fs.cpSync(path.join(path.dirname(BOX), '..', 'package.json'), path.join(dir, 'package.json'));
+  fs.renameSync(path.join(dir, 'src', 'work.mjs'), path.join(dir, 'src', 'real-work.mjs'));
+  put(path.join(dir, 'src', 'work.mjs'), `export * from './real-work.mjs';
+import fs from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+let shared = false, steps = 0;
+export const shareWork = () => { shared = true; };
+export const workHello = node => (shared && node.id ? 'shared' : undefined);
+export const workStep = log => { log('step', ++steps); if (steps === 1) throw new Error('ZQ-SECRET'); return Promise.reject(new Error('ZQ-SECRET')); };
+export async function workRequest(node, query, method, size, open) {
+  if (query.id === 'full') return { status: 507 };
+  if (query.id === 'bad') throw new Error('ZQ-SECRET');
+  if (method === 'POST') { await pipeline(open(), fs.createWriteStream(${JSON.stringify(kept)})); return { status: 200, json: { node, query, size, state: 'checking' } }; }
+  return query.get ? { status: 200, file: ${JSON.stringify(kept)}, size: fs.statSync(${JSON.stringify(kept)}).size } : { status: 200, json: { state: 'working' } };
+}
+`);
+  const on = async (file, ...args) => {
+    const p = spawn(process.execPath, [file, ...args], { env: { PATH: '/usr/bin:/bin', HOME, MODULAROS_ENGINE_FAKE_TAILSCALE: net, BOX_DIR: path.join(ROOT, 'work-box'), BOX_PORT: '47986', BOX_TAILSCALE: ts }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let o = ''; running.add(p);
+    for (const s of [p.stdout, p.stderr]) s.on('data', d => { o += d; });
+    await until(() => o.includes('modularOS mailbox on') || p.exitCode !== null, 'it starts or ends');
+    return { said: () => o, code: () => p.exitCode, off: () => new Promise(r => { running.delete(p); p.on('exit', r); p.kill(); }) };
+  };
+  // A body sent only after "100 Continue"; null when the box refused it before that.
+  const send = (url, body) => new Promise((done, broken) => {
+    let let_in = false;
+    const r = http.request({ host: '127.0.0.1', port: 47986, method: 'POST', path: url, agent: false, headers: { expect: '100-continue', 'content-length': body.length } }, res => { let s = ''; res.on('data', d => { s += d; }); res.on('end', () => { r.destroy(); done([res.statusCode, let_in, JSON.parse(s)]); }); });
+    r.on('continue', () => { let_in = true; r.end(body); }).on('error', broken);
+    r.flushHeaders();
+  });
+
+  let box = await on(path.join(ROOT, 'alone', 'box.mjs')); // one file, as ever
+  assert.deepEqual(await call(47986, 'GET', '/v1/hello'), [200, '{"program":"modularos-box","v":1}']);
+  assert.equal((await call(47986, 'GET', '/v1/work?id=0123456789ab'))[0], 404);
+  await box.off();
+
+  box = await on(path.join(dir, 'scripts', 'box.mjs'), '--work');
+  assert.deepEqual(await call(47986, 'GET', '/v1/hello'), [200, '{"program":"modularos-box","v":1,"version":"' + V + '","work":"shared","people":true}']);
+  await until(() => /^On your laptop: modularos delegate use nSPARK --name studio-01$/m.test(box.said()), 'the line for the laptop');
+  const data = crypto.randomBytes(3e6);
+  assert.deepEqual(await send('/v1/work?id=0123456789ab&part=1&sum=x', data), [200, true, { node: { id: 'nL', device: 'MacBook Pro' }, query: { id: '0123456789ab', part: '1', sum: 'x' }, size: 3e6, state: 'checking' }]);
+  const back = await new Promise(done => http.get({ host: '127.0.0.1', port: 47986, path: '/v1/work?id=0123456789ab&get=result', agent: false }, async res => done([res.statusCode, Number(res.headers['content-length']), Buffer.concat(await Array.fromAsync(res))])));
+  assert.deepEqual(back.slice(0, 2), [200, 3e6]);
+  assert.ok(back[2].equals(data));
+  assert.deepEqual(await call(47986, 'GET', '/v1/work?id=0123456789ab'), [200, '{"state":"working"}']);
+  assert.deepEqual(await send('/v1/work?id=full', data), [507, false, {}]);
+  assert.equal((await call(47986, 'GET', '/v1/work?id=bad'))[0], 500);
+  assert.equal((await call(47986, 'PUT', '/v1/work?id=0123456789ab'))[0], 404);
+  assert.equal((await call(47986, 'GET', '/v1/work?id=0123456789ab', null, { origin: 'http://x' }))[0], 403);
+  assert.equal((await call(47986, 'GET', '/v1/letters'))[0], 200); // still a mailbox
+  await until(() => /step 2[\s\S]*error work/.test(box.said()), 'the steps go on after an error');
+  assert.doesNotMatch(box.said(), /ZQ-SECRET/);
+  // For the window on that computer: the same file as on a Mac, without what is one person's.
+  const data_ = fs.readdirSync(HOME, { recursive: true }).find(f => f.endsWith('/app.json')), app = json(path.join(HOME, data_));
+  assert.deepEqual([app.engine, app.network, app.works, app.base.daily, json(path.join(HOME, path.dirname(data_), 'listener.json')).shared], [V, 'ok', [], true, true]);
+  const second = await on(path.join(dir, 'scripts', 'box.mjs'), '--work');
+  assert.equal(second.code(), 1);
+  assert.doesNotMatch(second.said(), /step/);
+  await box.off();
+
+  // Tailscale is off: the window, the notes and the work already here go on, a second one still ends, and the network comes back by itself.
+  const up = fs.readFileSync(ts); fs.writeFileSync(ts, '#!/bin/sh\nexit 1\n'); fs.writeFileSync(net, JSON.stringify({ self: null, peers: [] })); fs.rmSync(path.join(HOME, data_));
+  const lone = on(path.join(dir, 'scripts', 'box.mjs'), '--work'), off = () => json(path.join(HOME, data_));
+  await until(() => off()?.delegate, 'app.json without Tailscale');
+  assert.deepEqual([off().network, off().delegate], ['no-tailscale', { ready: false, why: 'no-tailscale' }]);
+  assert.equal((await on(path.join(dir, 'scripts', 'box.mjs'), '--work')).code(), 1);
+  fs.writeFileSync(ts, up);
+  box = await lone;
+  assert.equal(box.code(), null);
+  assert.equal((await call(47986, 'GET', '/v1/hello'))[0], 200);
+  await box.off();
+
+  put(who, '{"Node":{"StableID":"nL","Tags":["tag:x"]}}'); // a tagged computer is nobody
+  box = await on(path.join(dir, 'scripts', 'box.mjs'), '--work');
+  assert.deepEqual([(await call(47986, 'GET', '/v1/hello'))[0], (await send('/v1/work?id=0123456789ab&part=1&sum=x', data)).slice(0, 2)], [403, [403, false]]);
+  await box.off();
 });

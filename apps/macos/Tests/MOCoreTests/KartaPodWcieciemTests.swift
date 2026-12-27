@@ -35,17 +35,17 @@ private let shortCmd = WidgetPermission(tool: "Bash", command: "npm run build &&
 struct KartaPodWcieciemTests {
   // MARK: polecenie w ośmiu wierszach
 
-  /// Polecenie w 6 wierszach: całe na karcie, Allow jest; w 9 wierszach: bez Allow, w tym miejscu terminal.
-  @Test func szescWierszyAllowDziewiecTerminal() throws {
+  /// Polecenie w 6 wierszach stoi całe; w 9 wierszach blok ma 8 wierszy i się przewija. Allow jest w obu.
+  @Test func dlugiePolecenieTezMaAllow() throws {
     let six = WidgetPermission(tool: "", command: (1...6).map { "step-\($0)" }.joined(separator: "\n"), requestId: "rq_6")
     let o6 = try #require(open(permission: six))
     let c6 = try #require(o6.command)
-    #expect(c6.fullyShown && c6.lines.count == 6 && o6.commandLines == 6 && WidgetOpenCard.approveAction(c6) == .allow)
+    #expect(c6.fullyShown && !c6.scrolls && c6.lines.count == 6 && o6.commandLines == 6 && WidgetOpenCard.approveAction(c6) == .allow)
     let nine = WidgetPermission(tool: "", command: (1...9).map { "step-\($0)" }.joined(separator: "\n"), requestId: "rq_9")
     let o9 = try #require(open(permission: nine))
     let c9 = try #require(o9.command)
-    #expect(!c9.fullyShown && o9.commandLines == 8 && WidgetOpenCard.approveAction(c9) == .terminal)
-    #expect(WidgetOpenCard.approveTitle(c9) == "Open terminal" && WidgetOpenCard.route("↵", open: o9, command: c9) == .terminal)
+    #expect(c9.fullyShown && c9.scrolls && c9.lines.count == 9 && o9.commandLines == 8)
+    #expect(WidgetOpenCard.approveTitle(c9) == "Allow" && WidgetOpenCard.route("↵", open: o9, command: c9) == .allow)
   }
 
   // MARK: dodatek dyktowania
@@ -89,15 +89,19 @@ struct KartaPodWcieciemTests {
     #expect(WidgetOpenCard.route("⌘⌫", open: o, command: c) == .deny)
   }
 
-  /// Dłuższe niż osiem wierszy: cięcie w środku, pełna treść w dymku, a zamiast Allow — terminal (`↵` też).
-  @Test func dluzszePolecenieOdsylaDoTerminala() throws {
+  /// Dłuższe niż osiem wierszy: na karcie są wszystkie wiersze (przewijane), żaden znak nie ginie, Allow jest.
+  @Test func dluzszePoleceniePrzewijaSieIMaAllow() throws {
     let long = WidgetPermission(tool: "Bash", command: String(repeating: "echo step && ", count: 40) + "echo done", requestId: "rq_3")
     let o = try #require(open(permission: long))
     let c = try #require(o.command)
-    #expect(!c.fullyShown && c.lines.count == 8 && c.lines[7].hasPrefix("…") && c.full == "Bash " + long.command)
-    #expect(c.lines[7].hasSuffix("echo done"), "koniec polecenia widać po cięciu")
-    #expect(WidgetOpenCard.approveTitle(c) == "Open terminal")
-    #expect(WidgetOpenCard.route("↵", open: o, command: c) == .terminal)
+    #expect(c.fullyShown && c.scrolls && c.lines.count > 8 && o.commandLines == 8)
+    #expect(c.lines.joined() == "Bash " + long.command, "żaden znak nie ginie")
+    #expect(WidgetOpenCard.approveTitle(c) == "Allow")
+    #expect(WidgetOpenCard.route("↵", open: o, command: c) == .allow)
+    var cut = long
+    cut.truncated = true
+    let oc = try #require(open(permission: cut))
+    #expect(oc.command?.scrolls == true && WidgetOpenCard.route("↵", open: oc, command: oc.command) == .terminal, "ucięte przez usługę: terminal")
     #expect(WidgetOpenCard.route("⌘⌫", open: o, command: c) == .deny, "odmowa zostaje")
   }
 
@@ -126,23 +130,23 @@ struct KartaPodWcieciemTests {
   }
 
   private static let przypadkiKolumn: [(String, Int, Bool)] = [
-    // (polecenie, wierszy, widać całe)
+    // (polecenie, wierszy, całe na karcie)
     (String(repeating: "a", count: 39), 1, true),                     // „Bash ” + 39 = 44 kolumny: jeden wiersz
     (String(repeating: "a", count: 40), 2, true),                     // 45 kolumn: dwa wiersze
     (String(repeating: "注", count: 30), 3, true),                     // „Bash ” · 22 znaki (44 kolumny) · 8
     (String(repeating: "注", count: 44), 3, true),                     // „Bash ” · 22 · 22
     (String(repeating: "注", count: 45), 4, true),                     // cztery wiersze: całe
-    (String(repeating: "注", count: 200), 8, false),                   // ponad osiem wierszy: cięcie w środku
+    (String(repeating: "注", count: 200), 11, true),                   // ponad osiem wierszy: blok się przewija
     ("echo " + String(repeating: "😀", count: 12), 2, true),           // 10 + 36 kolumn
     ("echo " + String(repeating: "👍🏽", count: 40), 4, true),          // emoji z modyfikatorem = jeden znak, trzy kolumny
-    ("echo " + String(repeating: "👍🏽", count: 120), 8, false),
+    ("echo " + String(repeating: "👍🏽", count: 120), 10, true),
     (String(repeating: "e\u{301}", count: 39), 1, true),              // litera z akcentem łączonym: jedna kolumna
     ("ls " + String(repeating: "注释", count: 20) + " && curl x", 4, true),
-    ("ls " + String(repeating: "注释", count: 90) + " && curl x", 8, false),
+    ("ls " + String(repeating: "注释", count: 90) + " && curl x", 10, true),
   ]
 
   /// Wiersze w kolumnach kroju mono, nie w znakach: znak szeroki to dwie kolumny, emoji trzy, znaki łączone jeden znak.
-  /// Każdy wiersz mieści się w 44 kolumnach; polecenie, które w kolumnach nie mieści się w ośmiu wierszach, nie ma Allow.
+  /// Każdy wiersz mieści się w 44 kolumnach, także gdy polecenie ma ponad osiem wierszy.
   @Test(arguments: Self.przypadkiKolumn)
   func wierszeWKolumnach(_ cmd: String, _ lines: Int, _ whole: Bool) throws {
     let p = WidgetPermission(tool: "Bash", command: cmd, requestId: "rq_w")
@@ -174,9 +178,10 @@ struct KartaPodWcieciemTests {
     #expect(sf.lines.allSatisfy { CGFloat($0.count) * 7.42 <= 318 } && sf.fullyShown)
   }
 
-  /// Strażnik lewego przycisku: Allow tylko przy całym poleceniu; przy niepełnym terminal, bez polecenia terminal.
+  /// Strażnik lewego przycisku: Allow przy całym poleceniu; przy uciętym przez usługę terminal, bez polecenia terminal.
   @Test func strażnikPrzyciskuAllow() throws {
-    let long = WidgetPermission(tool: "Bash", command: String(repeating: "echo step && ", count: 40), requestId: "rq_3")
+    var long = WidgetPermission(tool: "Bash", command: String(repeating: "echo step && ", count: 40), requestId: "rq_3")
+    long.truncated = true
     let full = try #require(open(permission: shortCmd)?.command)
     let partial = try #require(open(permission: long)?.command)
     #expect(WidgetOpenCard.approveAction(full) == .allow)

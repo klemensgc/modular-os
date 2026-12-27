@@ -5,13 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { dataOf } from './helpers/two-macs.mjs';
 
 // Temp HOME set before any path is read; paths follow HOME.
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'mosc-base-'));
 process.env.HOME = path.join(ROOT, 'home');
 process.env.MODULAROS_TEST_NOW = '2026-12-20T12:00:00.000Z';
 const REF = fileURLToPath(new URL('./fixtures/base/', import.meta.url));
-const base = await import('../src/base.mjs');
+const base = await import('../src/base.mjs'), { P } = await import('../src/paths.mjs');
 after(() => fs.rmSync(ROOT, { recursive: true, force: true }));
 
 const HOME = process.env.HOME, MC = path.join(HOME, 'modularos-superagent'), BASE = path.join(MC, 'base');
@@ -136,6 +137,28 @@ test('index above 200 lines keeps the 50 newest and writes shelf indexes', () =>
   assert.equal(base.reindex().split, false);
   assert.ok(!has('projects/index.md'));
   assert.equal(rd('index.md').split('\n').filter((l) => l.startsWith('- ')).length, 6);
+});
+
+test('for the app: the shelves with names and dates, private/ only as a number, a node to read with its people and neighbours', () => {
+  base.applyChanges({ nodes: [
+    node('people/ann.md', { type: 'person', state: 'Ann runs partnerships.\n\nShe likes short messages.', open: ['Does she sign off the list?'], people: ['tom'] }), node('people/tom.md', { type: 'person' }),
+    node('projects/partner-list.md', { people: ['ann'], status: 'confirmed' }), node('projects/launch.md'), node('setup/this-computer.md', { type: 'setup' }), node('me/writing.md', { type: 'me' }), node('private/pay.md', { people: ['ann'] })] });
+  assert.throws(() => base.applyChanges({ nodes: [node('setup/x.md', { type: 'rule' })] }));
+  base.reindex();
+  assert.match(rd('index.md'), /^- setup\/this-computer\.md \| /m);
+  const at = '2026-12-20', rows = ['me/writing.md', 'people/ann.md', 'people/tom.md', 'projects/launch.md', 'projects/partner-list.md', 'setup/this-computer.md'];
+  assert.deepEqual([base.shelves().files.map(f => f.path), base.shelves().private, base.shelves().files.at(-1)], [rows, 1, { path: 'setup/this-computer.md', title: 'This computer', at }]);
+  assert.deepEqual(base.noteOf('people/ann.md'), { ok: true, path: 'people/ann.md', title: 'Ann', at, sure: false, text: 'Ann runs partnerships.\n\nShe likes short messages.', open: ['Does she sign off the list?'],
+    people: [{ path: 'people/tom.md', title: 'Tom' }], related: [{ path: 'projects/partner-list.md', title: 'Partner list' }] });
+  assert.equal(base.noteOf('projects/partner-list.md').sure, true);
+  for (const p of ['private/pay.md', '../state/people.json', 'projects/../private/pay.md', 'projects/none.md', 'index.md', 'lately.md', 'undefined']) assert.deepEqual(base.noteOf(p), { ok: false, error: 'gone' }, p);
+  // On a shared computer nobody sees what was written about one person.
+  const state = path.join(dataOf(process.env.HOME), 'listener.json');
+  assert.equal(P.listenerState, state);
+  fs.mkdirSync(path.dirname(state), { recursive: true }); fs.writeFileSync(state, '{"shared":true}');
+  try {
+    assert.deepEqual([base.shelves().files.map(f => f.path), base.noteOf('me/writing.md')], [rows.slice(1), { ok: false, error: 'gone' }]);
+  } finally { fs.rmSync(state); }
 });
 
 test('dropSourcesUnder deletes emptied nodes and downgrades partly excluded ones', () => {

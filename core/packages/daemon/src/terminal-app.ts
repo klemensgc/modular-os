@@ -71,10 +71,14 @@ export type ReadTabResult =
   /** windowId = okno, w którym jest karta (przypięcie wysyłki do tej samej karty); brak = nieznane. */
   | { ok: true; raw: string; lines: string[]; nonEmpty: string[]; windowId?: number }
   | { ok: false; error: TerminalAppFailure };
-export type FocusTabResult = "focused" | "mismatch" | TerminalAppFailure;
+/** hidden = okno jest, ale nie da się go pewnie wyciągnąć na wierzch (Linux). */
+export type FocusTabResult = "focused" | "mismatch" | "hidden" | TerminalAppFailure;
 /** bad-text = ostatnia bramka sendToTab: tekst ze znakiem sterującym / niewidocznym (nic nie wysłano). */
 export type SendTabResult = "sent" | "changed" | "bad-text" | TerminalAppFailure;
 export type OpenWindowResult = { ok: true; tty: string | null } | { ok: false; error: TerminalAppFailure };
+
+/** Gotowe uruchomienie: program jest pierwszym elementem `args`. */
+export interface TerminalRun { cwd: string | null; args: string[]; env?: Record<string, string> }
 
 /** To, czego rdzeń (DockCore, InputService) potrzebuje od Terminal.app — atrapa w testach. */
 export interface TerminalAppLike {
@@ -85,6 +89,10 @@ export interface TerminalAppLike {
   /** windowId: karta musi być w tym oknie (inaczej „changed"); brak = dowolne okno z tym tty. */
   sendToTab(tty: string, text: string, expectedRaw: string, windowId?: number): Promise<SendTabResult>;
   openInNewWindow(shellCommand: string): Promise<OpenWindowResult>;
+  /** Linux: uruchomienie z osobnymi argumentami, bez powłoki. Brak = polecenie z `runCommand` w `openInNewWindow`. */
+  openRun?(run: TerminalRun): Promise<OpenWindowResult & { pid?: number }>;
+  /** Linux: czy na tym pulpicie da się wyciągnąć okno terminala. Brak = tak. */
+  raises?(): Promise<boolean>;
   probeTcc(): Promise<TccState>;
   /** Surowy osascript tym samym wykonawcą (skok do iTerm w core/host-app.ts — pod aplikacją ramką
    *  `osa`). Opcjonalne dla atrap w testach; brak = focusHost woła defaultOsaRunner (jak dziś). */
@@ -356,40 +364,65 @@ export type LaunchMode = "manual" | "auto";
  *  Nigdy `--dangerously-bypass-approvals-and-sandbox`, `--yolo` ani `danger-full-access`. */
 export const CODEX_AUTO_FLAGS: readonly string[] = Object.freeze(["--sandbox", "workspace-write", "--ask-for-approval", "on-request"]);
 
-/** `cd <cwd> && <claude> -r <sid>` — null, gdy cwd/bin nie są absolutne albo mają znaki sterujące (nowa linia = Enter
- *  w powłoce), a sid nie jest UUID. */
-export function resumeCommand(cwd: string, bin: string, sid: string): string | null {
-  if (!safeAbsPath(cwd) || !safeAbsPath(bin) || !/^[0-9a-f-]{36}$/.test(sid)) return null;
-  return `cd ${shq(cwd)} && ${shq(bin)} -r ${sid}`;
+/** Argumenty, które zna sam kod (przełączniki, tryby, numery rozmów), idą bez cytowania; cała reszta w apostrofach. */
+const PLAIN_ARG_RE = /^(?:--?[a-z-]+|attach|resume|manual|auto|workspace-write|on-request|[0-9a-f][0-9a-f-]{3,63})$/;
+
+/** `cd <cwd> && <program> <argumenty>` dla Terminal.app; środowiska nie przenosi (na Macu nikt go nie podaje). */
+export function runCommand(run: TerminalRun): string {
+  const line = run.args.map((a, i) => (i > 0 && PLAIN_ARG_RE.test(a) ? a : shq(a))).join(" ");
+  return run.cwd === null ? line : `cd ${shq(run.cwd)} && ${line}`;
 }
 
-/** Nowy agent w oknie Terminal.app (WP-NOC K.5 pkt 5–6, K0-62): `cd '<cwd>' && '<claude>' --session-id <sid>
- *  [--permission-mode manual|auto] [-n '<name>'] '<prompt>'` albo `cd '<cwd>' && '<codex>'
- *  [--sandbox workspace-write --ask-for-approval on-request] '<prompt>'`. ZAWSZE bez pomijania uprawnień (bez
- *  --dangerously-skip-permissions i --dangerously-bypass-approvals-and-sandbox). `mode` (wyłącznie z `LaunchMode`, nadaje
- *  go usługa, nigdy żądanie): dla claude `--permission-mode <mode>`, dla codex wyłącznie `"auto"` = `CODEX_AUTO_FLAGS`; inna wartość = null. null także, gdy cwd/bin nie są absolutne, sid nie jest UUID
- *  (claude), a prompt/nazwa mają znaki sterujące albo zaczynają się od „-” (argument wzięty za opcję). */
-export function spawnCommand(cwd: string, bin: string, provider: "claude" | "codex", sid: string | null,
-  prompt: string | null, name: string | null, mode: LaunchMode | null = null): string | null {
+/** Nowe okno terminala z tym uruchomieniem, na każdym systemie. */
+export function openTerminal(app: TerminalAppLike, run: TerminalRun): Promise<OpenWindowResult & { pid?: number }> {
+  return app.openRun ? app.openRun(run) : app.openInNewWindow(runCommand(run));
+}
+
+/** `<claude> -r <sid>` w folderze rozmowy — null, gdy cwd/bin nie są absolutne albo mają znaki sterujące (nowa linia = Enter
+ *  w powłoce), a sid nie jest UUID. */
+export function resumeRun(cwd: string, bin: string, sid: string): TerminalRun | null {
+  if (!safeAbsPath(cwd) || !safeAbsPath(bin) || !/^[0-9a-f-]{36}$/.test(sid)) return null;
+  return { cwd, args: [bin, "-r", sid] };
+}
+
+/** `<codex> resume <sid>` w folderze rozmowy; te same warunki co dla Claude Code. */
+export function codexResumeRun(cwd: string, bin: string, sid: string): TerminalRun | null {
+  if (!safeAbsPath(cwd) || !safeAbsPath(bin) || !UUID_RE.test(sid)) return null;
+  return { cwd, args: [bin, "resume", sid] };
+}
+
+/** Nowy agent w oknie terminala (WP-NOC K.5 pkt 5–6, K0-62): `<claude> --session-id <sid> [--permission-mode manual|auto]
+ *  [-n <name>] <prompt>` albo `<codex> [--sandbox workspace-write --ask-for-approval on-request] <prompt>`. ZAWSZE bez
+ *  pomijania uprawnień (bez --dangerously-skip-permissions i --dangerously-bypass-approvals-and-sandbox). `mode` (wyłącznie z
+ *  `LaunchMode`, nadaje go usługa, nigdy żądanie): dla claude `--permission-mode <mode>`, dla codex wyłącznie `"auto"` =
+ *  `CODEX_AUTO_FLAGS`; inna wartość = null. null także, gdy cwd/bin nie są absolutne, sid nie jest UUID (claude), a
+ *  prompt/nazwa mają znaki sterujące albo zaczynają się od „-” (argument wzięty za opcję). */
+export function spawnRun(cwd: string, bin: string, provider: "claude" | "codex", sid: string | null,
+  prompt: string | null, name: string | null, mode: LaunchMode | null = null): TerminalRun | null {
   if (!safeAbsPath(cwd) || !safeAbsPath(bin)) return null;
   if (!argText(prompt) || !argText(name)) return null;
-  const tail = prompt ? ` ${shq(prompt)}` : "";
+  const tail = prompt ? [prompt] : [];
   if (provider === "codex") {
     if (mode !== null && mode !== "auto") return null;
-    return `cd ${shq(cwd)} && ${shq(bin)}${mode === "auto" ? " " + CODEX_AUTO_FLAGS.join(" ") : ""}${tail}`;
+    return { cwd, args: [bin, ...(mode === "auto" ? CODEX_AUTO_FLAGS : []), ...tail] };
   }
   if (!sid || !UUID_RE.test(sid)) return null;
   if (mode !== null && mode !== "manual" && mode !== "auto") return null;
-  return `cd ${shq(cwd)} && ${shq(bin)} --session-id ${sid}${mode ? ` --permission-mode ${mode}` : ""}${name ? ` -n ${shq(name)}` : ""}${tail}`;
+  return { cwd, args: [bin, "--session-id", sid, ...(mode ? ["--permission-mode", mode] : []), ...(name ? ["-n", name] : []), ...tail] };
 }
 
 /** `<claude> attach <shortId>` — shortId wyłącznie [0-9a-f-]{4,64} i zaczyna się od cyfry
  *  szesnastkowej (`-abc` CLI wziąłby za opcję). */
 export const ATTACH_ID_RE = /^[0-9a-f][0-9a-f-]{3,63}$/;
-export function attachCommand(bin: string, shortId: string): string | null {
+export function attachRun(bin: string, shortId: string): TerminalRun | null {
   if (!safeAbsPath(bin) || !ATTACH_ID_RE.test(shortId)) return null;
-  return `${shq(bin)} attach ${shortId}`;
+  return { cwd: null, args: [bin, "attach", shortId] };
 }
+
+const commandOf = (run: TerminalRun | null): string | null => (run ? runCommand(run) : null);
+export const resumeCommand = (...a: Parameters<typeof resumeRun>): string | null => commandOf(resumeRun(...a));
+export const spawnCommand = (...a: Parameters<typeof spawnRun>): string | null => commandOf(spawnRun(...a));
+export const attachCommand = (...a: Parameters<typeof attachRun>): string | null => commandOf(attachRun(...a));
 
 export interface TerminalAppOptions {
   run?: OsaRunner;

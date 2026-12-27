@@ -10,9 +10,9 @@
  *    po `staleQuestionDropMs` (24 h) poza `mine`;
  *  - obejrzany sukces workflowu zostaje klientom `workflowSeenKeepMs` (10 min), potem znika z `workflowEnds`.
  *
- *  Księga (`TidyBook`): ręczne schowania (`POST /api/dismiss`, `POST /api/tidy`) po sessionId — trwałe w
- *  `<dockDir>/r3/tidy.json` (0600, katalog 0700, zapis atomowy), wracają same przy nowej aktywności agenta — oraz
- *  w pamięci: kiedy wiersz skończył turę i kiedy właściciel ją obejrzał (reguły 2–3). Niczego nie kasuje: sesje
+ *  Księga (`TidyBook`): ręczne schowania (`POST /api/dismiss`, `POST /api/tidy`) i ostatnie wejścia do rozmów (`look`)
+ *  po sessionId — trwałe w `<dockDir>/r3/tidy.json` (0600, katalog 0700, zapis atomowy); schowania wracają same przy
+ *  nowej aktywności agenta — oraz w pamięci: kiedy wiersz skończył turę i kiedy właściciel ją obejrzał (reguły 2–3). Niczego nie kasuje: sesje
  *  zostają w historii i są wznawialne. Zero *Sync (zapadka sync-spawn.test.ts). */
 import { randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
@@ -70,6 +70,7 @@ const DISMISS_STORE_MAX = 256;
 /** Schowanie bez nowej aktywności starsze niż tyle wypada z księgi (wiersz i tak wyszedł już z okna „Recent”). */
 const DISMISS_KEEP_MS = 30 * 24 * HOUR;
 const TURNS_MAX = 512;
+const LOOKS_MAX = 512;
 const SID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{7,127}$/;
 
 const validValue = (k: keyof TidyRules, v: unknown): v is number =>
@@ -139,6 +140,8 @@ const lastActiveOf = (a: DockAgent, now: number): number =>
 export class TidyBook {
   private dismissed = new Map<string, DismissEntry>();
   private turns = new Map<string, TurnEntry>();
+  /** Ostatnie wejście do rozmowy z listy; bez sesji (pusty terminal) kluczem jest wiersz i zapis go pomija. */
+  private looks = new Map<string, number>();
   private closed = false;
   /** Kod błędu odczytu pliku, który istnieje, ale nie da się go przeczytać: zapis zablokowany. */
   private unreadable: string | null = null;
@@ -176,6 +179,7 @@ export class TidyBook {
       entries.sort((a, b) => a[1].at - b[1].at);
       for (const [sid, e] of entries) if (!this.dismissed.has(sid)) this.dismissed.set(sid, e);
       while (this.dismissed.size > DISMISS_STORE_MAX) this.dismissed.delete(this.dismissed.keys().next().value!);
+      for (const [sid, at] of Object.entries(raw?.looks ?? {})) if (SID_RE.test(sid) && Number.isFinite(at) && !this.looks.has(sid)) this.looks.set(sid, at as number);
     } catch { this.o.log?.("tidy.load-failed", {}); }
   }
 
@@ -225,6 +229,16 @@ export class TidyBook {
     if (t && t.seenAt === null) t.seenAt = now;
   }
 
+  /** Wejście do rozmowy: skończona tura sprzed tej chwili jest przeczytana, także po restarcie usługi. */
+  look(key: string, now: number): void {
+    this.looks.delete(key);
+    this.looks.set(key, now);
+    while (this.looks.size > LOOKS_MAX) this.looks.delete(this.looks.keys().next().value!);
+    if (SID_RE.test(key)) this.persist();
+  }
+
+  lookedAt(key: string): number { return this.looks.get(key) ?? 0; }
+
   isDismissed(sid: string | null | undefined): boolean {
     return !!sid && this.dismissed.has(sid);
   }
@@ -257,7 +271,8 @@ export class TidyBook {
   private async writeState(file: string): Promise<void> {
     const dismissed: Record<string, DismissEntry> = {};
     for (const [sid, e] of this.dismissed) dismissed[sid] = { ...e };
-    const body = JSON.stringify({ version: 1, dismissed });
+    const looks = Object.fromEntries([...this.looks].filter(([key]) => SID_RE.test(key)));
+    const body = JSON.stringify({ version: 1, dismissed, looks });
     const tmp = `${file}.${randomBytes(4).toString("hex")}.tmp`;
     try {
       await mkdir(dirname(file), { recursive: true, mode: 0o700 });

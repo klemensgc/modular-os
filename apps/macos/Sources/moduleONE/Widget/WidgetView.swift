@@ -39,9 +39,14 @@ struct WidgetActions {
   var leftWing: () -> Void = {}
   /// Klik w kropkę tabu / grupy.
   var focusTab: (_ tabId: String) -> Void = { _ in }
-  /// Klik w głowę osoby przy wcięciu (pytanie czeka albo osoba wróciła) i w sowę People (`MacWingOwl.tapId`).
+  /// Klik w sowę osoby przy wcięciu: rozmowa z nią (drugi klik zamyka).
+  var talk: (_ slug: String) -> Void = { _ in }
+  /// Klik w głowę osoby przy starszym silniku: rozmowa superagenta z tą rzeczą.
   var personAsk: (_ questionId: String) -> Void = { _ in }
-  /// Klik w wiersz osoby nad agentami: rozmowa z tą rzeczą.
+  /// Mały napis pod dymkiem („Open”, „Send again”) i „Show” przy pliku.
+  var threadAction: (_ action: ThreadAction) -> Void = { _ in }
+  var showFile: (_ path: String) -> Void = { _ in }
+  /// Klik w wiersz osoby nad agentami: rozmowa z nią.
   var personRow: (_ row: EngineRow) -> Void = { _ in }
   /// „Send again” w wierszu osoby, która wróciła.
   var sendAgain: (_ row: EngineRow) -> Void = { _ in }
@@ -77,6 +82,10 @@ struct WidgetActions {
   var pin: (_ agentId: String) -> Void = { _ in }
   /// „More · N” i „‹” w widoku „More”.
   var more: () -> Void = {}
+  /// Ikona pod listą: pełny widok, a w nim z powrotem lista.
+  var window: () -> Void = {}
+  /// „Show” pod pełnym widokiem: lista z kartą, która czeka.
+  var showAsk: () -> Void = {}
   var back: () -> Void = {}
   /// Opcje pytania (indeksy od 0) i identyfikator decyzji.
   var answerOption: (_ agentId: String, _ options: [Int], _ requestId: String?) -> Void = { _, _, _ in }
@@ -126,6 +135,8 @@ struct WidgetActions {
   var plusSend: () -> Void = {}
   /// Enter w polu: wysyłka do Superagenta albo „Start” pola przewodnika; przy folderze nic.
   var plusSubmit: () -> Void = {}
+  /// „Draft it” przy pytaniu osoby.
+  var plusDraft: () -> Void = {}
   /// „Cancel” i Esc.
   var plusCancel: () -> Void = {}
   /// „Start” — jedyna akcja, która uruchamia agenta.
@@ -239,9 +250,16 @@ struct WidgetView: View {
   var glauka: WidgetGlaukaButtonState?
   /// „+”: pole albo karta nowego agenta nad listą (nil = zamknięte).
   var plus: WidgetPlus?
+  /// Rozmowa z osobą na miejscu listy, nad polem „+” (nil = zamknięta), i jej wysokość.
+  var thread: PersonThread?
+  var threadHeight: CGFloat = 0
   /// Tryb dopasowania (nil = zwykłe wcięcie): znaczniki podświetleń w środowisku, pierścienie nad wcięciem i podpis
   /// „Sample sessions” pod sesjami przykładowymi.
   var customize: CustomizeMarkContext?
+  /// Pełny widok: treść rysuje strona nad tym widokiem (`FullViewHost`), tu zostaje pas i wiersz pod stroną: zdanie
+  /// aplikacji (nil = brak) i ikona zwijania w rogu.
+  var full = false
+  var fullNote: FullViewNote?
 
   /// Układ współrzędnych ramek wierszy (host panelu, y w dół).
   static let space = "widget"
@@ -298,7 +316,24 @@ struct WidgetView: View {
         // Kontener treści (VStack, nie Group) wchodzi i wychodzi tylko przy rozwinięciu/zwinięciu, więc styl
         // odsłaniania (`reveal`) dotyczy wyłącznie tego ruchu; zmiana rodzaju treści w rozwiniętym to zwykłe przenikanie.
         ZStack(alignment: .top) {
-          if let b = state.body {
+          if full {
+            HStack(spacing: 8) {
+              if let n = fullNote { FullViewNoteView(note: n, show: actions.showAsk) }
+              Spacer(minLength: 0)
+              FullViewButton(open: true, action: actions.window)
+            }
+            .frame(height: WidgetLineLayout.windowRow)
+            .padding(.bottom, WidgetLineLayout.listPadBottom)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .transition(.opacity)
+          } else if let t = thread, let p = plus, state.presentation == .expanded {
+            VStack(spacing: 0) {
+              PersonThreadView(thread: t, width: canvas.shellWidth, height: threadHeight, actions: actions)
+              PlusAgentView(plus: p, width: canvas.shellWidth, animate: animate, actions: actions)
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
+            .transition(revealTransition)
+          } else if let b = state.body {
             // „+” zawsze nad listą, także przy otwartej karcie: lista jest o jego wysokość niższa (`WidgetPlusStack`).
             VStack(spacing: 0) {
               if let p = plus, p.open {
@@ -456,8 +491,14 @@ final class WidgetStore: ObservableObject {
   @Published var glauka: WidgetGlaukaButtonState?
   /// „+”: stan pola i karty nowego agenta (nil = zamknięte).
   @Published var plus: WidgetPlus?
+  /// Rozmowa z osobą (nil = zamknięta) i jej wysokość.
+  @Published var thread: PersonThread?
+  @Published var threadHeight: CGFloat = 0
   /// Tryb dopasowania (nil = zwykłe wcięcie): znaczniki podświetleń; ustawia kontroler przy każdym przeliczeniu.
   @Published var customize: CustomizeMarkContext?
+  /// Pełny widok otwarty.
+  @Published var full = false
+  @Published var fullNote: FullViewNote?
   /// Akcje wcięcia w trybie dopasowania (`CustomizeNotchActions`: kliknięcia w przykładowe wiersze nic nie robią).
   var customizeActions = WidgetActions()
 }
@@ -475,8 +516,8 @@ struct WidgetHostRoot: View {
   var body: some View {
     WidgetView(state: store.state, canvas: store.canvas, actions: Self.actions(actions, store: store), voiceTarget: store.voiceTarget,
                voiceLine: store.voiceLine,
-               ghost: store.ghost, reveal: store.reveal, glauka: store.glauka, plus: store.plus,
-               customize: store.customize)
+               ghost: store.ghost, reveal: store.reveal, glauka: store.glauka, plus: store.plus, thread: store.thread, threadHeight: store.threadHeight,
+               customize: store.customize, full: store.full, fullNote: store.fullNote)
   }
 
   /// Akcje, które dostaje widok: w trybie dopasowania bezczynne akcje sesji przykładowych, inaczej akcje kontrolera.

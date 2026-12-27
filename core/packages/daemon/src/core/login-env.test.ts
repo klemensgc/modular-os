@@ -9,6 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { loginShell } from "../platform";
 import {
   FALLBACK_PATH_DIRS, LOGIN_ENV_CACHE_MS, LOGIN_ENV_DROP, LOGIN_ENV_KEYS, LOGIN_ENV_PREFIXES, LOGIN_ENV_TIMEOUT_MS,
   LOGIN_SHELL, LoginEnv, filterLoginEnv, isLoginEnvKey, parseLoginEnvEntries, parseLoginEnvOutput, pathWithFallback,
@@ -18,6 +19,8 @@ import {
 
 const OK: Omit<RunResult, "stdout"> = { code: 0, signal: null, timedOut: false, truncated: false, matched: true, error: null };
 
+/** Mac: `-lc`; Linux: `-ilc`. */
+const FLAGS = loginShell().flags;
 /** Atrapa powłoki: śmieci profilu, znacznik `$1`, zmienne rozdzielone NUL-ami, znacznik `$2`, śmieci `.zlogout`. */
 function fakeShell(vars: Record<string, string>, calls: Array<{ file: string; args: readonly string[]; opts: RunOptions }> = []): Runner {
   return async (file, args, opts) => {
@@ -131,8 +134,8 @@ test("probeLoginEnv: /bin/zsh -lc, znaczniki jako argumenty pozycyjne, env bazow
   assert.equal(calls.length, 1);
   const c = calls[0];
   assert.equal(c.file, LOGIN_SHELL);
-  assert.equal(LOGIN_SHELL, "/bin/zsh");
-  assert.equal(c.args[0], "-lc");
+  if (process.platform === "darwin") assert.equal(LOGIN_SHELL, "/bin/zsh");
+  assert.equal(c.args[0], FLAGS);
   assert.match(c.args[1], /\/usr\/bin\/env -0/);
   assert.equal(c.args[2], "zsh");
   assert.match(c.args[3], /^__MC_LOGIN_ENV_[0-9a-f]{16}_START__$/);
@@ -270,7 +273,7 @@ test("runBounded + probeLoginEnv na atrapie powłoki: profil drukuje śmieci i e
     `echo "Witaj z .zprofile"`,
     `export CLAUDE_CONFIG_DIR=/tmp/cfg-alt TERM_PROGRAM=smiec NODE_OPTIONS=--zle`,
     `export ANTHROPIC_CUSTOM_HEADERS="$(printf 'a: 1\\nb: 2')"`,
-    `[ "$1" = "-lc" ] || exit 9`,
+    `[ "$1" = "${FLAGS}" ] || exit 9`,
     `s="$2"; shift 2`,
     `/bin/sh -c "$s" "$@"`,
     `echo "do widzenia z .zlogout"`,
@@ -295,7 +298,7 @@ test("runBounded + probeLoginEnv na atrapie powłoki, której `env` nie zna `-0`
   // Atrapa `/bin/zsh -lc <skrypt> zsh <start> <end>`: zamiast skryptu sondy znaczniki wokół `env` bez `-0` (wpisy po \n).
   const shell = await script(dir, "zsh", [
     `echo "Witaj z .zprofile"`,
-    `[ "$1" = "-lc" ] || exit 9`,
+    `[ "$1" = "${FLAGS}" ] || exit 9`,
     `printf '%s' "$4"; /usr/bin/env; printf '%s' "$5"`,
   ].join("\n"));
   const r = await probeLoginEnv({ shell, timeoutMs: 10_000, env: () => ({ HOME: dir, PATH: "/usr/bin:/bin", ANTHROPIC_API_KEY: "k" }) });

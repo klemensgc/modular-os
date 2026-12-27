@@ -18,8 +18,10 @@ test("domyślne: ~/.modular-context/dock, wspólny rejestr sesji z embedded, log
   assert.equal(p.judgeCache, "/Users/x/.modular-context/dock/judge.json");
   assert.equal(p.sessionsRegistry, "/Users/x/.claude/mc-dock-sessions.json");
   assert.equal(p.judgeCwd, "/Users/x/.claude/mc-dock-judge");
-  assert.equal(p.log, "/Users/x/Library/Logs/modular-context/dockd.log");
-  assert.equal(p.launchdErr, "/Users/x/Library/Logs/modular-context/dockd.stderr.log");
+  // Na Linuksie nie ma `~/Library`: dziennik leży obok danych usługi.
+  const logs = process.platform === "linux" ? "/Users/x/.modular-context/dock/logs" : "/Users/x/Library/Logs/modular-context";
+  assert.equal(p.log, `${logs}/dockd.log`);
+  assert.equal(p.launchdErr, `${logs}/dockd.stderr.log`);
   assert.equal(p.plist, "/Users/x/Library/LaunchAgents/com.modular-context.dock.plist");
   assert.equal(resolveDockPaths({ env: { HOME: "/Users/y" } }).dir, "/Users/y/.modular-context/dock");
 });

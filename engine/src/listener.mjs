@@ -7,23 +7,27 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
 import { P, WIRE, VERSION, GENERATED } from './paths.mjs';
 import { readJson, writeJson, atomicWrite, now, cut, io, testEnv, sha256, alive, unmark, KEEP } from './util.mjs';
 import { collect } from './collect.mjs';
-import { MAX_TEXT, MAX_PACKED, qdir, metaFile, who, blocked, packFiles, fileBytes } from './ask.mjs';
-import { receiveFile, accept, push, refusal } from './files.mjs';
+import { MAX_TEXT, MAX_PACKED, SENDING, qdir, metaFile, who, blocked, packFiles, fileBytes } from './ask.mjs';
+import { receiveFile, offerComputer, accept, push, refusal } from './files.mjs';
 import { copyOf, forget } from './outbox.mjs';
-import { hello } from './people.mjs';
+import { hello, letIn } from './people.mjs';
 import { publish, unheard, wasAway } from './app.mjs';
+import { lately } from './lately.mjs';
 import { build, haltBuild, lookForClient } from './build.mjs';
 import { holdOf, lateNote } from './why.mjs';
+import { workHello, workRequest, workStep } from './work.mjs';
+import { delegateStep } from './delegate.mjs';
 import { updateState, autoUpdate } from './update.mjs';
-import { myKey, hint, afresh, meet, leave, mailboxes, takeBack, look } from './mailbox.mjs';
-import { status, whois, trusted, isMac, port, ID_RE, newId, readItem, writeItem, listItems, questions, unanswered, holder, runHelper, httpJson, digest } from './tailnet.mjs';
+import { myKey, knownMacs, hint, afresh, meet, leave, mailboxes, takeBack, look } from './mailbox.mjs';
+import { status, whois, trusted, isMac, port, ID_RE, newId, readItem, writeItem, listItems, questions, unanswered, holder, runHelper, httpJson, digest, refrain } from './tailnet.mjs';
 
 const RETRY = Number(testEnv('MODULAROS_ENGINE_RETRY_MS')) || 60e3, DAY = 86400e3, HOUR = 3600e3, MAX_BODY = 65536, MAX_OPEN = 20; // open questions per sender
-const LIMITS = { 'GET /v1/hello': 0, 'POST /v1/question': MAX_BODY, 'POST /v1/answer': MAX_BODY, 'POST /v1/status': MAX_BODY, 'POST /v1/attachment': MAX_PACKED, 'POST /v1/file': 0 };
+const LIMITS = { 'GET /v1/hello': 0, 'POST /v1/question': MAX_BODY, 'POST /v1/answer': MAX_BODY, 'POST /v1/status': MAX_BODY, 'POST /v1/attachment': MAX_PACKED, 'POST /v1/file': 0, 'GET /v1/work': 0, 'POST /v1/work': 0 };
 const readMeta = id => { try { return readJson(metaFile(id), null); } catch { return null; } };
 // Data from another person goes between markers (R5); marker look-alikes inside are broken up.
 const frame = (kind, from, text) => `${GENERATED}\n<<<${kind} from ${who(from)}\n${unmark(text)}\n${kind}>>>\n`;
@@ -40,7 +44,8 @@ function log(...fields) {
 const tries = new Map(), gone = new Set();
 const due = key => { const t = tries.get(key), d = t && now() - t[0]; return !t || d >= RETRY || d < 0 || performance.now() - t[1] >= RETRY; };
 const tried = key => tries.set(key, [now().getTime(), performance.now()]);
-const post = async (peer, p, body) => (await httpJson(peer, 'POST', p, body))?.status ?? null; // null: nothing answered
+// null: nothing answered. 'old': a version this shared computer must not write to.
+const post = async (peer, p, body) => { const no = await refrain(st.self, peer); return no !== undefined ? no : (await httpJson(peer, 'POST', p, body))?.status ?? null; };
 
 // ---- server ----
 
@@ -106,19 +111,31 @@ function unclaimed() {
 
 const filed = { log, notify: id => { if (!alive(P.watch) || readItem(id).state === 'offer') runHelper('info', id); } };
 
-async function handle(req, res) {
+// Also of scripts/box.mjs --work, for the questions and files of people.
+export async function handle(req, res) {
   // Identity only from the socket's address (never headers): a person's device in this tailnet.
   const node = whois(String(req.socket.remoteAddress).replace(/^::ffff:/, ''));
   if (!trusted(node) || !node.id) { log('refused', 403); return reply(res, 403); }
   const url = new URL(req.url, 'http://x'), route = `${req.method} ${url.pathname}`;
   if (!Object.hasOwn(LIMITS, route)) return reply(res, 404); // R4: nothing else is served
-  if (route === 'GET /v1/hello') { hint(node, url.searchParams.get('key')); return reply(res, 200, { program: WIRE, v: 1, version: VERSION, key: myKey() }); }
-  // Origin: a web page opened on that Mac sends it, not its person. Not a Mac: a program on somebody's account.
-  if (req.headers.origin || !isMac(node)) { log('refused', 403); return reply(res, 403); }
+  if (route === 'GET /v1/hello') { hint(node, url.searchParams.get('key')); return reply(res, 200, { program: WIRE, v: 1, version: VERSION, key: myKey(), work: workHello(node), people: true }); }
+  // Origin: a web page opened on that Mac sends it, not its person. Not a Mac: a shared computer. It may ask for the
+  // person's yes; with it, it may ask questions and send files, never work.
+  const asks = ['/v1/question', '/v1/file'].includes(url.pathname), known = letIn(node.login);
+  if (req.headers.origin || (!isMac(node) && (url.pathname === '/v1/work' || !(known || asks)))) { log('refused', 403); return reply(res, 403); }
+  if (!known) return reply(res, offerComputer(node, filed.notify));
+  const idle = () => req.socket.setTimeout(60e3, () => req.destroy()), bytes = () => { idle(); if (req.headers.expect) res.writeContinue(); return req; };
   if (route === 'POST /v1/file') {
-    const bytes = () => { req.socket.setTimeout(60e3, () => req.destroy()); if (req.headers.expect) res.writeContinue(); return req; };
     const code = await receiveFile({ name: url.searchParams.get('name'), sum: url.searchParams.get('sum'), size: Number(req.headers['content-length']) }, node, bytes, filed);
     return reply(res, code, code === 200 && { ok: true });
+  }
+  if (url.pathname === '/v1/work') {
+    const r = await workRequest(node, Object.fromEntries(url.searchParams), req.method, Number(req.headers['content-length']), bytes);
+    if (r.status === 403) log('refused', 403);
+    if (!r.file) return reply(res, r.status, r.json);
+    idle();
+    res.writeHead(r.status, { 'content-type': 'application/gzip', 'content-length': r.size, connection: 'close' });
+    return pipeline(fs.createReadStream(r.file), res);
   }
   // An attachment is read only for our own question: no 10 MB body is held for anyone else.
   const att = route === 'POST /v1/attachment' && ours(url.searchParams.get('id'), node);
@@ -142,6 +159,11 @@ async function handle(req, res) {
 async function take(node, route, j, blob, at) {
   if (route === '/v1/file' && blob) return receiveFile({ ...j, size: blob.size, at }, node, blob.read, filed);
   if (!j || !ID_RE.test(String(j.id))) return 400;
+  if (route === '/v1/status' && j.state === 'shown') { // our answer stands in a conversation there
+    const a = listItems().find(i => i.kind === 'answer' && i.re === j.id && i.to.node === node.id && ['approved', 'delivered'].includes(i.state));
+    if (a) writeItem({ ...a, shownAt: a.shownAt ?? now().toISOString() });
+    return a ? 200 : 404;
+  }
   if (route === '/v1/status') {
     const it = ours(j.id, node);
     if (!it || it.state === 'answered' || !['opened', 'closed'].includes(j.state)) return 404;
@@ -169,7 +191,7 @@ async function bind(ip) {
   if (server) { server.close(); server.closeAllConnections(); server = null; boundIp = null; }
   if (!ip) return;
   const on = (req, res) => {
-    const t = setTimeout(() => !req.url.startsWith('/v1/file?') && req.destroy(), 120000); // a 10 MB attachment on a slow link; a file has its own idle limit
+    const t = setTimeout(() => !/^\/v1\/(file|work)\?/.test(req.url) && req.destroy(), 120000); // a 10 MB attachment on a slow link; a file and /delegate have their own idle limit
     res.on('close', () => clearTimeout(t));
     handle(req, res).catch(() => (res.headersSent ? res.destroy() : reply(res, 500)));
   };
@@ -187,7 +209,7 @@ async function bind(ip) {
 // ---- gestures (written only by the helper) ----
 
 function gesture(kind, id, content) {
-  if (kind === 'accept') { accept(id); tries.delete('mailbox'); return log('accepted', id); }
+  if (kind === 'accept') { accept(id, true); tries.delete('mailbox'); return log('accepted', id); }
   if (kind === 'send') {
     const it = readItem(id), [time, dg] = content.split(' ');
     if (it?.state !== 'undelivered') return log('ignored', kind, id);
@@ -210,8 +232,7 @@ function gesture(kind, id, content) {
     // The person's own text sent from the notification field: that gesture is the approval (R2).
     const text = cut(content.trim(), MAX_TEXT), t = now().toISOString();
     if (!text || listItems().some(i => i.kind === 'answer' && i.re === id && ['approved', 'delivered'].includes(i.state))) return log('ignored', kind, id);
-    const a = { id: newId(), kind: 'answer', re: id, to: { node: m.from.node, login: m.from.login, name: m.from.name, device: m.from.device },
-      text, attachments: [], attachmentSums: [], sources: [], packedBytes: 0, createdAt: t, state: 'approved', approvedAt: t, deliveredAt: null, lastTry: null, note: '' };
+    const a = { ...SENDING, id: newId(), kind: 'answer', re: id, to: m.from, text, createdAt: t, state: 'approved', approvedAt: t };
     writeItem({ ...a, approvedDigest: digest(a) });
     return log('approved', a.id, 're', id, text.length);
   }
@@ -279,7 +300,7 @@ async function deliver(it, list) {
   tried(it.id);
   let code, letter; // letter: the same for the mailbox, when nothing answers
   if (it.kind === 'file') {
-    code = await push(peer, { file: copyOf(it, 0), name: it.name, size: it.size, sum: it.sum });
+    code = await push(st.self, peer, { file: copyOf(it, 0), name: it.name, size: it.size, sum: it.sum });
     const why = refusal(code, it);
     if (why) return withdraw(it, `Not sent: ${why}.`);
     letter = ['/v1/file', { name: it.name, sum: it.sum }, it.size, () => fs.createReadStream(copyOf(it, 0))];
@@ -349,8 +370,16 @@ async function tellAsker(m, list) {
   writeJson(metaFile(m.id), { ...cur, statusPending: !over, statusCame: came });
   log('status', key, came);
 }
+// "shown" goes to the one who answered: a conversation here printed it. Straight only, and any reply ends it: a version
+// before 3.3 does not know the word (404).
+async function tellShown(i, list) {
+  const peer = list.find(p => p.id === i.to.node && p.online), key = `shown ${i.id}`;
+  if (!peer || !due(key)) return;
+  tried(key);
+  if (await post(peer, '/v1/status', { id: i.id, state: 'shown' }) !== null) writeItem({ ...readItem(i.id), shown: undefined });
+}
 // All at once: a Mac that does not answer takes five seconds each time.
-const statuses = list => Promise.all(questions().filter(m => m.statusPending).map(m => tellAsker(m, list)));
+const statuses = list => Promise.all([...questions().filter(m => m.statusPending).map(m => tellAsker(m, list)), ...listItems().filter(i => i.shown === false).map(i => tellShown(i, list))]);
 
 // Somebody we could not reach for a day is back: on the network and answering. Said once per return.
 const reached = new Map();
@@ -371,7 +400,7 @@ async function returns(list) {
 const backNow = () => new Set([...reached].filter(([, ok]) => ok).map(([n]) => n));
 
 // Once a day: collect (only when the person consented) and notify again about waiting questions.
-function daily() {
+function daily(log) {
   const last = readJson(P.listenerState, {})?.lastDaily, d = now() - Date.parse(last);
   if (d >= 0 && d < DAY) return; // a clock set back runs it, it never stops it
   writeJson(P.listenerState, { ...readJson(P.listenerState, {}), lastDaily: now().toISOString() });
@@ -381,44 +410,69 @@ function daily() {
   for (const m of unanswered()) if (m.state !== 'opened' || !holder(m)) runHelper('notify', m.id); // opened: its conversation is gone
   autoUpdate();
   for (const it of listItems()) if (it.state === 'undelivered' && now() - Date.parse(it.approvedAt) > 30 * DAY) end(it, 'withdrawn', `Not delivered to ${it.to.name} in 30 days.`, true);
+  return lately(log);
 }
+
+const each = (log, fns) => { for (const [name, fn] of Object.entries(fns)) try { fn()?.catch?.(() => log('error', name)); } catch { log('error', name); } };
+// What a computer does without the network, at every tick.
+export const localStep = log => each(log, { daily: () => daily(log), build: () => build(log), unheard, work: () => workStep(log) });
 
 // Whoever is slow holds up the ticks for three seconds, not longer: it goes on beside them.
 const going = new Map(), brief = p => Promise.race([p, new Promise(r => setTimeout(r, 3000).unref())]);
 let st = { network: 'no-tailscale', self: null, peers: [] }, off = 0, up = false, styleAsked = -Infinity;
-async function step() {
-  st = status(); // one tailscale call per tick: self and peers agree
+// Something for somebody else is due now.
+export const waits = () => listItems().some(i => i.state === 'approved' && due(i.id)) || questions().some(m => m.statusPending && due(`${word(m)} ${m.id}`));
+// Who the app can name without a word between you: Macs that said they have modularOS, and accepted shared computers.
+// Written down with this account, so that the names stay the same while there is no network.
+function remember(me, list) {
+  const keys = knownMacs(), s = readJson(P.listenerState, {}), login = me.login, team = list.filter(p => (isMac(p) ? keys.includes(p.id) : letIn(p.login))).map(p => ({ node: p.id, login: p.login, name: p.name, device: p.device }));
+  if (JSON.stringify([s.login, s.team]) !== JSON.stringify([login, team])) writeJson(P.listenerState, { ...s, login, team });
+}
+// net, say: from scripts/box.mjs --work, which asks Tailscale and listens itself, and writes what happens elsewhere.
+async function step(net, say = log) {
+  st = net ?? status(); // one tailscale call per tick: self and peers agree
   const me = st.self;
-  await bind(me?.ip);
+  if (!net) await bind(me?.ip);
   // How notifications look is the person's choice in System Settings; the helper writes it down for the app.
-  if (performance.now() - styleAsked > 3600e3) { styleAsked = performance.now(); runHelper('check'); lookForClient().catch(() => log('error', 'client')); if (updateState()?.state === 'ready') autoUpdate(); }
-  for (const [name, fn] of [['gestures', gestures], ['daily', daily], ['build', () => build(log)], ['unclaimed', unclaimed], ['unheard', unheard]]) { try { fn(); } catch { log('error', name); } }
+  if (!net && performance.now() - styleAsked > 3600e3) { styleAsked = performance.now(); runHelper('check'); lookForClient().catch(() => log('error', 'client')); if (updateState()?.state === 'ready') autoUpdate(); }
+  each(say, { gestures, unclaimed });
+  localStep(say);
   off = me ? 0 : off + 1; // twice in a row: this Mac is off the network, not one slow call
   if (off > 1) for (const i of listItems()) if (i.state === 'approved' && !['self', 'box'].includes(i.hold)) { writeItem({ ...i, hold: 'self' }); log('not-reached', i.id, 'self'); }
   if (me?.online && !up) { tries.clear(); afresh(); } up = !!me?.online; // on the network again: try now, so that hold is not "self" for another minute
   if (!me) return; // tailscale not answering: no gate decision can be made now
   const list = st.peers.filter(trusted);
+  remember(me, list);
   if (me.online && due('mailbox')) { tried('mailbox'); await meet(list, 3 * RETRY); await brief(look(st, list, take, receipt)); }
   const go = async its => { for (const it of its) { try { await deliver(it, list); } catch { log('error', 'deliver', it.id); } } };
   const ready = listItems().filter(i => i.state === 'approved' && due(i.id));
   // One after another for each person. A big file takes minutes: files go beside the ticks, so that nothing waits for them.
-  const each = file => Object.entries(Object.groupBy(ready.filter(i => (i.kind === 'file') === file), i => `${file} ${i.to?.node}`)).filter(([n]) => !going.has(n))
+  const sending = file => Object.entries(Object.groupBy(ready.filter(i => (i.kind === 'file') === file), i => `${file} ${i.to?.node}`)).filter(([n]) => !going.has(n))
     .map(([n, its]) => { const p = go(its).finally(() => going.delete(n)); going.set(n, p); return p; });
-  each(true);
-  await brief(Promise.all(each(false)));
+  sending(true);
+  if (me.online && due('delegate') && !going.has('delegate')) {
+    tried('delegate');
+    going.set('delegate', delegateStep(list, log).catch(() => log('error', 'delegate')).finally(() => going.delete('delegate')));
+  }
+  await brief(Promise.all(sending(false)));
   await brief(statuses(list));
   if (me.online) await returns(list); // without the internet every other Mac looks away
 }
 
 const show = () => { try { publish(st, backNow()); } catch { log('error', 'app'); } };
-export const tick = () => (running ??= step().catch(() => log('error', 'tick')).finally(() => { running = null; show(); }));
+export const tick = (...from) => (running ??= step(...from).catch(() => log('error', 'tick')).finally(() => { running = null; show(); }));
+
+// This process is the one now. shared: on a computer several people use.
+export function begin(shared) {
+  writeJson(P.listenerState, { ...readJson(P.listenerState, {}), version: VERSION, pid: process.pid, shared, started: new Date().toISOString() }); // update.mjs waits for it
+  for (const f of fs.existsSync(P.received) ? fs.readdirSync(P.received) : []) if (/^\.[0-9a-f]{12}\.part$/.test(f)) fs.rmSync(path.join(P.received, f)); // cut off with the process
+}
 
 export async function start() {
-  writeJson(P.listenerState, { ...readJson(P.listenerState, {}), version: VERSION, pid: process.pid, started: new Date().toISOString() }); // update.mjs waits for it
-  for (const f of fs.existsSync(P.received) ? fs.readdirSync(P.received) : []) if (/^\.[0-9a-f]{12}\.part$/.test(f)) fs.rmSync(path.join(P.received, f)); // cut off with the process
+  begin();
   await tick();
   shown ??= setInterval(show, 10e3); // also while one tick waits for a slow Mac
-  timer ??= setInterval(tick, Number(testEnv('MODULAROS_ENGINE_TICK_MS')) || 2000);
+  timer ??= setInterval(() => tick(), Number(testEnv('MODULAROS_ENGINE_TICK_MS')) || 2000);
 }
 
 export async function stop() {

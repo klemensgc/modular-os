@@ -6,6 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { dataOf } from './helpers/two-macs.mjs';
 
 // The version under test and the ones after it, so that raising the version breaks no test.
 const V = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -56,7 +57,6 @@ async function until(fn, ms = 8000) {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(25)) { const v = fn(); if (v) return v; }
   assert.fail('timed out');
 }
-const dataOf = home => path.join(home, 'Library', 'Application Support', 'modularos-engine');
 const queueOf = home => path.join(dataOf(home), 'queue');
 const inboxOf = home => path.join(home, 'modularos-superagent', 'inbox');
 const readJ = f => (fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : null);
@@ -107,7 +107,7 @@ after(async () => {
 test('A listens on its tailnet address and answers hello', async () => {
   const r = await tailnet.httpJson({ ip: '127.0.0.1', port: PA }, 'GET', '/v1/hello');
   assert.match(r.json.key, /^[\w+/]{59}=$/); // for the mailbox
-  assert.deepEqual(r, { status: 200, json: { program: 'modularos-c', v: 1, version: V, key: r.json.key } });
+  assert.deepEqual(r, { status: 200, json: { program: 'modularos-c', v: 1, version: V, key: r.json.key, people: true } }); // people: takes questions also from a shared computer, after a yes
 });
 
 test('unreachable recipient: the approved question waits, is retried after 60 s, then delivered', async () => {
@@ -175,6 +175,17 @@ test('identity from whois: tagged, shared and unknown senders get 403 with an em
   assert.deepEqual(await raw('POST', '/v1/question', body, { 'x-forwarded-for': '10.0.0.9' }), { status: 200, body: '{"ok":true}' });
   assert.equal(metaOf(HOME_A, id(90)).from.login, 'b@x');
   fs.rmSync(path.join(P.inbox, id(90)), { recursive: true });
+});
+
+test('/v1/work: only from a person\'s Mac and never from a web page; hello without a word about it for a Mac that is not allowed', async () => {
+  for (const o of [{ whois: { '127.0.0.1': 'nT' } }, { whois: { '127.0.0.1': 'nS' } }, { whois: {} }, { peers: [{ ...BEN, port: PB, os: 'linux' }] }]) {
+    fakeA(o);
+    for (const m of ['GET', 'POST']) assert.deepEqual(await raw(m, `/v1/work?id=${id(95)}&part=1`), { status: 403, body: '' });
+  }
+  fakeA();
+  for (const m of ['GET', 'POST']) assert.deepEqual(await raw(m, `/v1/work?id=${id(95)}`, null, { origin: 'http://x' }), { status: 403, body: '' });
+  assert.ok(!('work' in JSON.parse((await raw('GET', '/v1/hello')).body)));
+  assert.ok(!fs.existsSync(P.work), 'nothing stored');
 });
 
 test('nothing else is served: base paths and unknown routes are 404 with an empty body; size limits hold', async () => {

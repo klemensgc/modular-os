@@ -3,6 +3,7 @@
 import { P } from './paths.mjs';
 import { readJson, writeJson, out, now } from './util.mjs';
 import { recipient, slugOf } from './people.mjs';
+import { isShared } from './tailnet.mjs';
 
 const read = () => readJson(P.trust, {});
 // By device and login, never by a name alone.
@@ -13,6 +14,7 @@ export async function trustCommand([sub, person, ...rest] = []) {
   if (sub === 'list' && !person) return out(...(names.length ? names.map(s => `${s} (${all[s].login}), since ${all[s].at.slice(0, 10)}`) : ['nobody is trusted: every answer needs your yes']));
   if (sub === 'add' && person && rest.join() === '--answers') {
     const to = await recipient(person), slug = slugOf(to);
+    if (isShared(to.login)) throw new Error(`${to.name} is a shared computer: anyone could be asking, so every answer needs a yes`);
     writeJson(P.trust, { ...all, [slug]: { node: to.node, login: to.login, at: now().toISOString() } });
     return out(`trusted: ${to.name || slug} (${to.login}, ${to.device}). Text answers to them go out without a yes; files still ask. Undo: trust remove ${slug}`);
   }

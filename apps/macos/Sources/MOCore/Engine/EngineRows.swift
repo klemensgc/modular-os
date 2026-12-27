@@ -1,5 +1,6 @@
 // Ludzie przy wcięciu ze stanu silnika (WP-3.0 §3, §8): wiersze nad listą agentów i jedna głowa na końcu prawego
-// skrzydła. Wiersz mówi, kto i co; nie ma pola odpowiedzi ani Allow/Deny, bo zgoda pada tylko w rozmowie.
+// skrzydła. Wiersz mówi, kto i co; klik otwiera rozmowę z osobą (WP-ROZMOWA). Silnik, który zna rozmowy (`recent`), ma tu
+// tylko to, co czeka na człowieka, i to, co nie doszło; starszy dalej pokazuje też drogę wysłanych rzeczy.
 import Foundation
 
 public struct EngineRow: Equatable, Sendable, Identifiable {
@@ -18,8 +19,10 @@ public struct EngineRow: Equatable, Sendable, Identifiable {
   public var keys: [String] = []
   /// Pełna osoba i urządzenie („Ann Lee · Ann's MacBook”).
   public var who = ""
+  /// Osoba, z którą klik otwiera rozmowę; nil = starszy silnik, klik prowadzi do superagenta.
+  public var slug: String?
   /// Podpowiedź: kto i na którym Macu, cały tekst (w wierszu bywa ucięty) i co zrobi klik.
-  public var tip: String { [who, text, "Open in your superagent"].filter { !$0.isEmpty }.joined(separator: "\n") }
+  public var tip: String { [who, text, slug == nil ? "Open in your superagent" : ""].filter { !$0.isEmpty }.joined(separator: "\n") }
 }
 
 public enum EngineRows {
@@ -32,7 +35,18 @@ public enum EngineRows {
   /// `sending` = rzeczy kliknięte przed chwilą, `hidden` = klucze schowane krzyżykiem albo kliknięciem w odpowiedź,
   /// `own: false` = tylko to, co czeka na Ciebie. Odpowiedź i zamknięcie, które stoją już w rozmowie (`told`), nie mają tu wiersza.
   public static func rows(_ s: EngineState, sending: Set<String> = [], hidden: Set<String> = [], own shows: Bool = true) -> [EngineRow] {
-    let s = visible(s, hidden: hidden, own: shows)
+    var s = visible(s, hidden: hidden, own: shows)
+    guard s.recent == nil else {
+      s.recent = nil
+      s.sent.removeAll { $0.stage != .undelivered && $0.stage != .withdrawn }
+      let slugs = Dictionary((s.waiting + s.sent).map { ($0.id, $0.person.slug) }, uniquingKeysWith: { a, _ in a })
+        .merging(s.back.map { ($0.ids[0], $0.person.slug) }, uniquingKeysWith: { a, _ in a })
+      return rows(s, sending: sending).map { r in
+        var r = r
+        r.slug = slugs[r.item]
+        return r
+      }
+    }
     let returned = Set(s.back.flatMap(\.ids))
     let own = s.sent.filter { !returned.contains($0.id) }
     let mine = own.filter { !answeredForYou($0) }
@@ -97,6 +111,7 @@ public enum EngineRows {
       case .offline: why = "\(i.person.first) \(late ? "was" : "is") offline"
       case .silent: why = "modularOS \(late ? "wasn't" : "isn't") answering there"
       case .busy: why = "too many open questions there"
+      case .old: why = "\(i.person.first) needs \(late ? "a newer modularOS" : "modularOS 3.4.0")"
       case .own: why = late ? "you were offline" : "you're offline"
       }
       return (late ? "not delivered, " : "waiting, ") + why
@@ -116,6 +131,11 @@ public enum EngineRows {
     return "\(name) (\(short(device, of: p)))"
   }
 
+  /// Nagłówek rozmowy i podpowiedź sowy: pełna nazwa, a przy kimś innym o tej samej z Makiem. Kto jest kim, mówi `slug`.
+  public static func title(_ p: EngineState.Person, in s: EngineState) -> String {
+    label(p, among: ((s.recent ?? []).map(\.person) + (s.waiting + s.sent).map(\.person)).filter { $0.slug != p.slug }, full: true)
+  }
+
   /// „Ann's MacBook” → „MacBook”; długa nazwa traci środek, bo podobne Maki różni zwykle koniec.
   private static func short(_ device: String, of p: EngineState.Person) -> String {
     let own = ["'s ", "’s "].map { p.first + $0 }.first { device.lowercased().hasPrefix($0.lowercased()) }
@@ -128,7 +148,29 @@ public enum EngineRows {
     held.map { h in rows.filter { h.contains($0.id) } } ?? rows
   }
 
-  /// Głowa przy wcięciu: `?`, gdy coś czeka, inaczej zielona kropka, gdy ktoś wrócił.
+  /// Najwyżej tyle sów przy wcięciu.
+  public static let owlsShown = 3
+
+  /// Sowy przy wcięciu (K0-140): osoby, które na coś czekają, a po rozwinięciu (`expanded`) za nimi te z wymianą młodszą
+  /// niż „Quiet after” (`quietMs`; nil = cała doba, którą zna silnik) albo z nieprzeczytaną odpowiedzią. `held` = kolejność z tego rozwinięcia: sowa nie
+  /// ucieka spod kursora. nil = starszy silnik, który zna najwyżej jedną głowę (`mark`).
+  public static func owls(_ s: EngineState, expanded: Bool, quietMs: Double?, held: [String] = [], now: Date) -> [MultiplayerBandAsk]? {
+    guard let recent = s.recent else { return nil }
+    let near = recent.filter { r in expanded && (r.unread || quietMs == nil || r.at.map { now.timeIntervalSince($0) * 1000 < quietMs! } == true) }
+    var people: [EngineState.Person] = []
+    for p in s.waiting.map(\.person) + near.map(\.person) where !people.contains(where: { $0.slug == p.slug }) { people.append(p) }
+    if expanded {
+      let place = { (p: EngineState.Person) in held.firstIndex(of: p.slug) ?? held.count }
+      people = people.enumerated().sorted { (place($0.element), $0.offset) < (place($1.element), $1.offset) }.map(\.element)
+    }
+    return people.prefix(owlsShown).map { p in
+      let mine = s.waiting.filter { $0.person.slug == p.slug }
+      return MultiplayerBandAsk(peerId: p.slug, metal: metal(p.slug), count: mine.count, files: mine.filter { $0.kind == .file }.count,
+                                questionId: mine.first?.id ?? "", name: title(p, in: s) + (p.computer ? " · shared computer" : ""), unread: recent.first { $0.person.slug == p.slug }?.unread == true, computer: p.computer)
+    }
+  }
+
+  /// Głowa przy wcięciu starszego silnika: `?`, gdy coś czeka, inaczej zielona kropka, gdy ktoś wrócił.
   public static func mark(_ s: EngineState, hidden: Set<String> = [], own shows: Bool = true) -> MultiplayerBandAsk? {
     let s = visible(s, hidden: hidden, own: shows)
     if let w = s.waiting.first {
@@ -146,7 +188,12 @@ public enum EngineRows {
   }
 
   private static func asks(_ i: EngineState.Item, among all: [EngineState.Person]) -> EngineRow {
-    EngineRow(id: i.id, title: label(i.person, among: all, full: true) + (i.kind == .file ? " sends a file" : " asks"), text: i.text,
+    // Czyje jest konto, mówi zdanie silnika w rozmowie; tu nie może stać imię, które wygląda jak nadawca.
+    if i.kind == .computer {
+      return EngineRow(id: i.id, title: "\(i.person.name) wants to write to you", text: "Shared computer. Anyone who uses it could.",
+                       hue: .amber, item: i.id, incoming: true, who: i.person.name)
+    }
+    return EngineRow(id: i.id, title: label(i.person, among: all, full: true) + (i.kind == .file ? " sends a file" : " asks"), text: i.text,
               hue: .amber, item: i.id, incoming: true, who: i.person.full)
   }
 

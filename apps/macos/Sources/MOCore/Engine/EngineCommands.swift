@@ -1,6 +1,7 @@
-// Polecenia silnika, które wolno wołać aplikacji (WP-3.0 §2, WP-ONBOARDING-WCIECIE §4–§5): `app resend`, `app open`,
-// `app say`, `app build`, `app where`. Bez powłoki, argumenty osobno, tekst przez stdin. Odpowiedź to jedna linia JSON. Nie ma tu polecenia, które odpowiada osobie,
-// przyjmuje plik albo zmienia zaufanie, i nie wolno go dodać: te zgody padają tylko w rozmowie.
+// Polecenia silnika, które wolno wołać aplikacji (WP-3.0 §2, WP-ONBOARDING-WCIECIE §4–§5, WP-ROZMOWA §3): `app resend`,
+// `app open`, `app say`, `app thread`, `app answer`, `app build`, `app where`. Bez powłoki, argumenty osobno, tekst
+// przez stdin. Odpowiedź to jedna linia JSON. `app answer` niesie wyłącznie tekst, który człowiek wysłał kliknięciem
+// (K0-141). Nie ma tu polecenia, które przyjmuje plik albo zmienia zaufanie, i nie wolno go dodać: te zgody padają tylko w rozmowie.
 import Foundation
 
 public struct EngineCommands: Sendable {
@@ -8,13 +9,16 @@ public struct EngineCommands: Sendable {
     case ok
     /// Kod z §2 (`unknown-id`, `not-resendable`, `no-client`…) albo `unavailable`, gdy polecenie nie odpowiedziało.
     case failed(String)
+    /// Odmowa z gotowym zdaniem silnika (`note`).
+    case refused(String)
   }
 
   public enum Origin: String, Sendable { case owl, menu, look, voice }
 
   public typealias Runner = @Sendable (_ tool: String, _ args: [String], _ stdin: Data?) -> Data?
 
-  public static let timeout: TimeInterval = 20
+  /// Start superagenta to środowisko powłoki i dwa kroki po najwyżej 20 s, razem do 60 s (SAY_MS w usłudze).
+  public static let timeout: TimeInterval = 75
   /// Druga linia dawnego polecenia aplikacji pod tą samą nazwą: tego pliku nigdy nie wołamy.
   static let appMarker = "# modularOS command for agents"
 
@@ -42,6 +46,26 @@ public struct EngineCommands: Sendable {
     raw(["app", "say", "--from", from.rawValue] + (image.map { ["--image", $0] } ?? []), stdin: Data(text.utf8)) {
       done(Self.said($0))
     }
+  }
+
+  /// Wymiana z osobą; nil = silnik odmówił albo nie odpowiedział. `read` gasi „nieprzeczytane”.
+  public func thread(_ slug: String, read: Bool, done: @escaping (EngineThread?) -> Void) {
+    guard EngineState.safeId(slug) else { return done(nil) }
+    raw(["app", "thread", slug] + (read ? ["--read"] : [])) { done(EngineThread.decode($0)) }
+  }
+
+  /// Słowa do superagenta z adresatem; `re` = prośba o szkic odpowiedzi na to pytanie. `done` dostaje też identyfikator,
+  /// pod którym wróci wysłane pytanie, i zdanie, dlaczego superagent otworzył okno zamiast ruszyć w tle.
+  public func say(_ text: String, to slug: String, re: String? = nil, done: @escaping (SuperagentSay, _ id: String?, _ why: String?) -> Void) {
+    guard EngineState.safeId(slug) else { return done(.refusal("unknown-person"), nil, nil) }
+    raw(["app", "say", "--from", "person", "--to", slug] + (re.map { ["--re", $0] } ?? []), stdin: Data(text.utf8)) {
+      done(Self.said($0), Self.id($0), EngineState.line(Self.object($0)?["why"], 200))
+    }
+  }
+
+  /// Odpowiedź człowieka na pytanie osoby: wychodzi od razu i bez zmian.
+  public func answer(_ id: String, _ text: String, done: @escaping (Reply) -> Void) {
+    raw(["app", "answer", id], stdin: Data(text.utf8)) { done(Self.reply($0)) }
   }
 
   /// Baza wiedzy w tle: zgoda człowieka na czytanie dawnych promptów pada kliknięciem, które to woła. `stop` kończy po
@@ -73,15 +97,25 @@ public struct EngineCommands: Sendable {
   }
 
   static func reply(_ out: Data?) -> Reply {
-    guard let out, let o = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any] else { return .failed("unavailable") }
-    return o["ok"] as? Bool == true ? .ok : .failed(o["error"] as? String ?? "unavailable")
+    guard let o = object(out) else { return .failed("unavailable") }
+    if o["ok"] as? Bool == true { return .ok }
+    if let n = EngineState.line(o["note"], 200) { return .refused(n) }
+    return .failed(o["error"] as? String ?? "unavailable")
   }
 
   static func said(_ out: Data?) -> SuperagentSay {
     if case let .failed(code) = reply(out) { return .refusal(code) }
-    let o = out.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
-    if o?["to"] as? String == "running", let id = o?["id"] as? String, EngineState.safeId(id) { return .running(id: id) }
+    // `background` = superagent ruszył bez okna: jego zdanie wraca tak samo jak z działającej rozmowy.
+    if ["running", "background"].contains(object(out)?["to"] as? String), let id = id(out) { return .running(id: id) }
     return .new
+  }
+
+  private static func object(_ out: Data?) -> [String: Any]? {
+    out.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+  }
+
+  private static func id(_ out: Data?) -> String? {
+    (object(out)?["id"] as? String).flatMap { EngineState.safeId($0) ? $0 : nil }
   }
 
   /// Prawdziwe uruchomienie z limitem czasu; nil = nie ruszyło albo nie skończyło na czas.

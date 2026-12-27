@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { CodexSessionMonitor } from "./codex-session-monitor";
 import { SessionStore } from "./session-store";
 import { snapshotForStorage } from "./state";
-import { buildCodexDockAgent } from "./core/dock-model";
+import { asReport, buildCodexDockAgent } from "./core/dock-model";
 import { computeMine } from "./core/mine";
 
 const SID = "019a0000-1111-7222-8333-444455556666";
@@ -393,4 +393,40 @@ test("Codex (K0-135): samo otwarcie dawnej rozmowy nie odmładza wiersza; nowa t
   const a = row(NOW + 8 * H + 120_000);
   assert.deepEqual([a.group, a.lastActive, a.ageMs], ["done", NOW + 60_000, 8 * H + 60_000]);
   assert.ok(row(NOW + 50 * H), "bramka 48 h liczy się jak dotąd: od ostatniego zdarzenia");
+});
+
+test("Codex: raport zadania z harmonogramu nie czeka na człowieka; zgoda i tura, w której człowiek napisał, tak", async t => {
+  const line = (at: number, type: string, payload: object) => JSON.stringify({ timestamp: new Date(at).toISOString(), type, payload }) + "\n";
+  const start = (at: number, turn_trigger: string) => line(at, "event_msg", { type: "task_started", turn_attribution: { turn_trigger } });
+  const said = (at: number) => line(at, "response_item", { type: "message", role: "user", content: [{ type: "input_text", text: "And the logo?" }],
+    internal_chat_message_metadata_passthrough: { content_item_kinds: ["user.text"] } });
+  const verdict = (kind: "needs_input" | "needs_decision" | "needs_permission" | "error") => ({ kind, topic: "Weekly links", now: "11 of 20 links; the course needs its accreditation.", question: "Which accreditation?", nudge: "", sig: "1", at: NOW + 60_000 });
+  const r = await rig(t);
+  const row = (kind: Parameters<typeof verdict>[0]) => {
+    const v = verdict(kind);
+    return buildCodexDockAgent(NOW + 70_000, r.sessions.state.sessions[SID], 0, 0, undefined, r.monitor.byClock(SID) ? asReport(v) : v)!;
+  };
+  await appendFile(r.file, start(NOW + 1000, "automation_heartbeat_scheduled") + lifecycle("task_complete", NOW + 50_000));
+  await r.monitor.pollOnce();
+  assert.equal(r.monitor.byClock(SID), true);
+  for (const kind of ["needs_input", "needs_decision"] as const) assert.deepEqual([row(kind).group, row(kind).detail?.text], ["done", verdict(kind).now]);
+  for (const kind of ["needs_permission", "error"] as const) assert.equal(row(kind).group, "needs", kind);
+  await appendFile(r.file, start(NOW + 51_000, "automation_heartbeat_scheduled") + said(NOW + 52_000) + lifecycle("task_complete", NOW + 53_000));
+  await r.monitor.pollOnce();
+  assert.equal(r.monitor.byClock(SID), false, "człowiek dopisał się do zadania"); assert.equal(row("needs_input").group, "needs");
+  await appendFile(r.file, start(NOW + 54_000, "automation_heartbeat_scheduled") + lifecycle("task_complete", NOW + 55_000) + start(NOW + 56_000, "composer") + said(NOW + 56_100) + lifecycle("task_complete", NOW + 57_000));
+  await r.monitor.pollOnce();
+  assert.equal(r.monitor.byClock(SID), false, "następna tura należy do człowieka");
+});
+
+test("Codex: start zadania z harmonogramu leży daleko przed końcem dużego pliku: mówi o nim blok na końcu raportu", async t => {
+  const end = (text: string) => JSON.stringify({ timestamp: new Date(NOW + 60_000).toISOString(), type: "event_msg", payload: { type: "task_complete", last_agent_message: text } }) + "\n";
+  const report = "11 of 20.\n\n<heartbeat>\n  <automation_id>weekly</automation_id>\n  <decision>NOTIFY</decision>\n</heartbeat>";
+  for (const [text, want] of [[report, true], [`${report}\nWhat does this block mean?`, false], ["Which logo?", false]] as const) {
+    const r = await rig(t);
+    const pad = JSON.stringify({ timestamp: new Date(NOW + 2000).toISOString(), type: "world_state", payload: { text: "x".repeat(100_000) } }) + "\n";
+    await writeFile(r.file, pad.repeat(90) + end(text));
+    await r.monitor.pollOnce();
+    assert.equal(r.monitor.byClock(SID), want, text.slice(-20));
+  }
 });

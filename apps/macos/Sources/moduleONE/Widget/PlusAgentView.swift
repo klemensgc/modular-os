@@ -19,10 +19,17 @@ enum PlusRowButton: Hashable {
   case send(sending: Bool)
   /// „Open” (superagent, puste pole), w trakcie „Opening…”.
   case open(opening: Bool)
+  /// „Close” i „Draft it” przy rozmowie z osobą; `word` = sam napis („Drafting…”, „Superagent's draft”).
+  case close
+  case draft
+  case word(String)
 
   var title: String {
     switch self {
     case .cancel: return "Cancel"
+    case .close: return "Close"
+    case .draft: return WidgetPlusCopy.draftIt
+    case let .word(s): return s
     case let .start(starting): return starting ? WidgetPlusCopy.starting : WidgetPlusPrimary.start.title
     case let .send(sending): return sending ? WidgetPlusCopy.sending : WidgetPlusPrimary.send.title
     case let .open(opening): return opening ? WidgetPlusCopy.opening : WidgetPlusPrimary.open.title
@@ -31,7 +38,7 @@ enum PlusRowButton: Hashable {
 
   var role: MOButtonRole {
     switch self {
-    case .cancel: return .quiet
+    case .cancel, .close, .draft, .word: return .quiet
     case .start, .send, .open: return .primary
     }
   }
@@ -47,6 +54,8 @@ enum PlusAgentLayout {
   static let boxPad: CGFloat = 12
   static let fieldPadV: CGFloat = 8
   static let radius: CGFloat = 12
+  /// Wiersz nad polem: na które z kilku pytań idzie odpowiedź.
+  static let quote: CGFloat = 20
   static let spacing: CGFloat = 3
   static let fieldSize: CGFloat = 14
   static let textSize: CGFloat = 13
@@ -73,23 +82,32 @@ enum PlusAgentLayout {
 
   static func inner(_ width: CGFloat) -> CGFloat { max(120, width - 2 * edge) }
 
-  static func fieldLines(_ p: WidgetPlus, width: CGFloat) -> Int {
-    min(WidgetPlusLayout.fieldLines, lines(p.draft, size: fieldSize, width: inner(width) - 2 * boxPad - 4))
-  }
+  static func maxLines(_ p: WidgetPlus) -> Int { p.person == nil ? WidgetPlusLayout.fieldLines : WidgetPlusLayout.personLines }
+  private static func textLines(_ p: WidgetPlus, width: CGFloat) -> Int { lines(p.draft, size: fieldSize, width: inner(width) - 2 * boxPad - 4) }
+  static func fieldLines(_ p: WidgetPlus, width: CGFloat) -> Int { min(maxLines(p), textLines(p, width: width)) }
+  /// Przewijane pole (do osoby) rysuje linie bez odstępu; dłuższy tekst kończy się w pół linii: widać, że jest dalszy ciąg.
   static func fieldHeight(_ p: WidgetPlus, width: CGFloat) -> CGFloat {
-    CGFloat(fieldLines(p, width: width)) * lineHeight(fieldSize) + 2 * fieldPadV
+    let n = CGFloat(fieldLines(p, width: width))
+    guard p.person != nil else { return n * lineHeight(fieldSize) + 2 * fieldPadV }
+    let line = lineHeight(fieldSize) - spacing
+    return textLines(p, width: width) > maxLines(p) ? fieldPadV + (n + 0.5) * line : n * line + spacing + 2 * fieldPadV
   }
 
   static func noteHeight(_ s: String?, width: CGFloat, inset: CGFloat) -> CGFloat {
     guard let s, !s.isEmpty else { return 0 }
-    return CGFloat(min(3, lines(s, size: textSize, width: width - inset))) * lineHeight(textSize) + gap / 2
+    return CGFloat(min(3, lines(s, size: textSize, width: width - inset))) * lineHeight(textSize) + gap
   }
 
   // MARK: wiersz przycisków pola
 
-  /// Przyciski wiersza pola w kolejności: „Cancel” i główny.
+  /// Przyciski wiersza pola w kolejności: „Cancel” i główny. Przy osobie „Send” dopiero wtedy, gdy jest co wysłać.
   static func composeButtons(_ p: WidgetPlus) -> [PlusRowButton] {
     let busy = p.phase == .starting
+    if let person = p.person {
+      let draft: PlusRowButton = person.drafting ? .word(WidgetPlusCopy.drafting) : p.holdsDraft ? .word(WidgetPlusCopy.theirDraft) : .draft
+      let sending = busy && !person.drafting
+      return [.close] + (p.showsDraft ? [draft] : []) + (sending || p.primaryEnabled || p.unseen != nil ? [.send(sending: sending)] : [])
+    }
     switch p.primary {
     case .send: return [.cancel, .send(sending: busy)]
     case .open: return [.cancel, .open(opening: busy)]
@@ -160,6 +178,7 @@ enum PlusAgentLayout {
 
   /// Układ wiersza przycisków pola w szerokości wcięcia (`WidgetPlusRow.layout`), stały dla pola i celu.
   static func composeRow(_ p: WidgetPlus, width: CGFloat) -> WidgetPlusRow {
+    guard p.person == nil else { return WidgetPlusRow(twoRows: false, folderWidth: 0) }
     let f = folderText(p)
     return WidgetPlusRow.layout(width: inner(width), folder: pillWidth(f.text, mono: f.mono),
                                 folderMin: pillWidth(middle(f.text, chars: WidgetPlusRow.folderMinChars), mono: f.mono),
@@ -184,6 +203,7 @@ enum PlusAgentLayout {
   static func composeHeight(_ p: WidgetPlus, width: CGFloat) -> CGFloat {
     let w = inner(width)
     var h = top + fieldHeight(p, width: width) + gap + row
+    if p.showsDraft, p.person?.quote != nil { h += quote }
     if composeRow(p, width: width).twoRows { h += WidgetPlusRow.rowGap + row }
     h += noteHeight(p.sentence, width: w, inset: 0)
     if terminalInField(p) { h += noteHeight(WidgetPlusCopy.terminal, width: w, inset: 0) }
@@ -238,9 +258,14 @@ struct PlusAgentView: View {
 
   @ViewBuilder private var compose: some View {
     let starting = plus.phase == .starting
-    PlusField(text: plus.draft, lines: L.fieldLines(plus, width: width), placeholder: plus.placeholder, actions: actions)
+    if plus.showsDraft, let q = plus.person?.quote {
+      Text(verbatim: "Answering: \(q)").font(WidgetUI.sans(12)).foregroundStyle(WidgetUI.dim).lineLimit(1).truncationMode(.tail)
+        .frame(maxWidth: .infinity, alignment: .leading).frame(height: L.quote, alignment: .top)
+    }
+    PlusField(text: plus.draft, lines: L.fieldLines(plus, width: width), scrolls: plus.person != nil, placeholder: plus.placeholder, actions: actions)
       .frame(height: L.fieldHeight(plus, width: width))
-      .disabled(starting)
+      // Przy osobie pole zostaje aktywne: wyłączone oddałoby fokus, a następne słowa poszłyby do innej aplikacji.
+      .disabled(starting && plus.person == nil)
     Color.clear.frame(height: L.gap)
     // Układ z modelu (`PlusAgentLayout.composeRow`): przyciski nigdy nie są skracane, pigułka celu oddaje miejsce
     // pierwsza, a gdy i tak się nie mieści — wybory wyżej, przyciski niżej, wyrównane do prawej.
@@ -259,9 +284,11 @@ struct PlusAgentView: View {
       }
       .frame(height: L.row)
     } else {
-      HStack(spacing: WidgetPlusRow.spacing) {
-        folderMenu(layout.folderWidth).disabled(starting)
-        providerMenu.disabled(starting)
+      HStack(spacing: plus.person == nil ? WidgetPlusRow.spacing : 2 * WidgetPlusRow.spacing) {
+        if plus.person == nil {
+          folderMenu(layout.folderWidth).disabled(starting)
+          providerMenu.disabled(starting)
+        }
         Spacer(minLength: WidgetPlusRow.minGap)
         buttons(starting: starting)
       }
@@ -271,11 +298,15 @@ struct PlusAgentView: View {
     if L.terminalInField(plus) { note(WidgetPlusCopy.terminal, inset: 0) }
   }
 
-  /// „Cancel” i przycisk główny (`PlusAgentLayout.composeButtons`), każdy w pełnym napisie.
+  /// „Cancel” („Close” przy osobie), „Draft it” i przycisk główny (`PlusAgentLayout.composeButtons`), każdy w pełnym napisie.
   @ViewBuilder private func buttons(starting: Bool) -> some View {
     ForEach(L.composeButtons(plus), id: \.self) { b in
       switch b {
-      case .cancel:
+      case .draft:
+        Button(b.title) { actions.plusDraft() }.moButton(.quiet, size: .small).focusable(false).disabled(starting)
+      case .word:
+        Text(verbatim: b.title).font(WidgetUI.sans(13)).foregroundStyle(WidgetUI.dim).lineLimit(1).fixedSize()
+      case .cancel, .close:
         Button(b.title) { actions.plusCancel() }.moButton(.quiet, size: .small).disabled(starting)
       case .send, .open:
         // Wysyłka do superagenta: to samo co Enter w polu; „Open” otwiera samą rozmowę. Przycisk nie bierze fokusu (spacja go nie naciśnie).
@@ -342,7 +373,7 @@ struct PlusAgentView: View {
     return Text(verbatim: s).font(WidgetUI.sans(L.textSize)).foregroundStyle(tone)
       .lineSpacing(L.spacing).lineLimit(3)
       .frame(maxWidth: .infinity, alignment: .topLeading)
-      .frame(height: CGFloat(n) * L.lineHeight(L.textSize) + L.gap / 2, alignment: .topLeading)
+      .frame(height: CGFloat(n) * L.lineHeight(L.textSize) + L.gap, alignment: .bottomLeading)
   }
 }
 
@@ -351,6 +382,8 @@ struct PlusAgentView: View {
 struct PlusField: View {
   let text: String
   let lines: Int
+  /// Do osoby: cały tekst stoi w przewijanym polu, więc szkic da się przeczytać przed wysłaniem bez klikania w niego.
+  var scrolls = false
   /// Podpowiedź pustego pola (zależy od celu: `WidgetPlus.placeholder`).
   var placeholder: String = WidgetPlusCopy.placeholderSuperagent
   let actions: WidgetActions
@@ -360,19 +393,37 @@ struct PlusField: View {
   /// Okno, w którym stoi pole: zaznaczenie idzie wyłącznie do edytora tego okna, nigdy do przypadkowego okna aplikacji.
   @State private var host = PlusFieldHost()
 
-  var body: some View {
+  @ViewBuilder private var scrolled: some View {
+    if scrolls {
+      ScrollView(.vertical) {
+        // Zajęty Mac układa pole później niż po jednym obrocie pętli: gdy urośnie, widok idzie za kursorem jeszcze raz.
+        field.lineLimit(nil).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [host] _ in
+          DispatchQueue.main.async { if let e = host.window?.firstResponder as? NSTextView { host.follow(e) } }
+        }
+      }.scrollBounceBehavior(.basedOnSize)
+        .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { n in
+          // Po układzie: nowa linia ma już swoje miejsce.
+          if let e = n.object as? NSTextView { DispatchQueue.main.async { [host] in host.follow(e) } }
+        }
+    } else { field.lineLimit(1...WidgetPlusLayout.fieldLines) }
+  }
+
+  private var field: some View {
     TextField("", text: Binding(get: { text }, set: { actions.plusType($0) }),
               prompt: Text(verbatim: placeholder).foregroundColor(WidgetUI.dim), axis: .vertical)
       .textFieldStyle(.plain)
       .font(WidgetUI.sans(PlusAgentLayout.fieldSize))
       .foregroundStyle(WidgetUI.tx)
       .lineSpacing(PlusAgentLayout.spacing)
-      .lineLimit(1...WidgetPlusLayout.fieldLines)
       .focused($focused)
       .onSubmit { actions.plusSubmit() }
       .onExitCommand { actions.plusCancel() }
       .padding(.horizontal, PlusAgentLayout.boxPad)
       .padding(.vertical, PlusAgentLayout.fieldPadV)
+  }
+
+  var body: some View {
+    scrolled
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .background(RoundedRectangle(cornerRadius: PlusAgentLayout.radius, style: .continuous).fill(WidgetUI.command))
       .overlay(RoundedRectangle(cornerRadius: PlusAgentLayout.radius, style: .continuous)
@@ -391,7 +442,7 @@ struct PlusField: View {
   }
 }
 
-/// Okno pola „+” (słabe odwołanie). Zaznaczenie trafia tylko w edytor tekstu, który jest pierwszym odbiorcą tego okna;
+/// Okno pola „+” (słabe odwołanie). Zaznaczenie i przewijanie trafiają tylko w edytor tekstu, który jest pierwszym odbiorcą tego okna;
 /// gdy okna nie ma albo fokus jest gdzie indziej, nic się nie dzieje.
 final class PlusFieldHost {
   weak var window: NSWindow?
@@ -401,6 +452,21 @@ final class PlusFieldHost {
     guard let w = window, let editor = w.firstResponder as? NSTextView else { return false }
     editor.selectAll(nil)
     return true
+  }
+
+  /// Przewijane pole idzie za kursorem: edytor tekstu sam przesuwa tylko własną ramkę, w której mieści się cały.
+  func follow(_ e: NSTextView) {
+    guard e === window?.firstResponder, let doc = e.enclosingScrollView?.documentView, let caret = Self.caret(e) else { return }
+    doc.scrollToVisible(doc.convert(caret, from: e).insetBy(dx: 0, dy: -PlusAgentLayout.fieldPadV))
+  }
+
+  /// Miejsce kursora w edytorze; nil = zaznaczony fragment.
+  static func caret(_ e: NSTextView) -> CGRect? {
+    guard e.selectedRange().length == 0, let l = e.textLayoutManager,
+          let at = l.location(l.documentRange.location, offsetBy: e.selectedRange().location) else { return nil }
+    var r: CGRect?
+    l.enumerateTextSegments(in: NSTextRange(location: at), type: .standard, options: .rangeNotRequired) { _, f, _, _ in r = f; return false }
+    return r?.offsetBy(dx: e.textContainerOrigin.x, dy: e.textContainerOrigin.y)
   }
 }
 

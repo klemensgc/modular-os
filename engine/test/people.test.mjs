@@ -120,6 +120,15 @@ test('people link: needs a person node and exactly one trusted device', async ()
   assert.match(await run(['link', '--confirm', 'gus-g', 'mac-g']), /linked: gus-g/);
 });
 
+test('people link: a name somebody else already goes by is not given away without a word', async () => {
+  fs.writeFileSync(path.join(MC, 'base', 'people', 'gus-g.md'), 'x');
+  const q = path.join(MC, 'inbox', 'abcdefabcdee');
+  fs.mkdirSync(q, { recursive: true });
+  fs.writeFileSync(path.join(q, 'meta.json'), JSON.stringify({ id: 'abcdefabcdee', state: 'answered', from: { node: 'nZ', name: 'Gus G', login: 'gus@old', device: 'mac-old' } }));
+  await assert.rejects(run(['link', 'gus-g', 'mac-g']), /gus-g is Gus G \(gus@old, mac-old\) until now: use people link --confirm gus-g 'mac-g'/);
+  assert.match(await run(['link', '--confirm', 'gus-g', 'mac-g']), /linked: gus-g/);
+});
+
 test('httpJson: a large body gets time by its size (1 s per 100 KB), so a slow link still delivers', async t => {
   // A receiver that reads about 1 MB/s: 1.5 MB takes ~1.5 s, far over the 300 ms base timeout.
   const srv = http.createServer((req, res) => {

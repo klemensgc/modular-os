@@ -13,13 +13,12 @@ public struct MenuSession: Equatable, Sendable {
   public let id: String
   public let title: String
 
-  /// Trasa focus otwiera rozmowę w tle, ale nie przebieg pomocniczy (K0-135). Dla aplikacji Claude potrafi jedynie
-  /// aktywować aplikację. Dla Codexa wskazuje konkretny wątek, o ile identyfikator zawiera UUID rozmowy.
+  /// Trasa focus otwiera rozmowę w tle, ale nie przebieg pomocniczy (K0-135). Dla aplikacji Claude otwiera tę rozmowę
+  /// jej linkiem. Dla Codexa wskazuje konkretny wątek, o ile identyfikator zawiera UUID rozmowy.
   static func canFocus(_ row: WidgetAgent) -> Bool {
     guard row.isLive, !row.id.isEmpty else { return false }
     if row.isHelperRun { return false }
     switch row.client {
-    case "claude-app": return false
     case "codex-app": return row.id.hasPrefix("c:") && UUID(uuidString: String(row.id.dropFirst(2))) != nil
     default: return true
     }

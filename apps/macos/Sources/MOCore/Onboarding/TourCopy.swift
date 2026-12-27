@@ -114,7 +114,7 @@ public enum TourCopy {
       switch c.owl {
       case .notch:
         title = "An owl means a question"
-        text = "When a teammate asks, their owl appears here. Click it and your superagent helps you answer."
+        text = "When a teammate asks, their owl appears here. Click it to answer."
       case .notification:
         title = "A notification means a question"
         text = "When a teammate asks, macOS tells you. Click the notification and your superagent helps you answer."

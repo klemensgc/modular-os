@@ -1,0 +1,74 @@
+{
+  "unknown": {
+    "route": "POST /api/window/people",
+    "body": { "do": "ask", "who": "nobody", "text": "Hello?" },
+    "status": 404,
+    "reply": { "ok": false, "error": "gone" }
+  },
+  "settled": {
+    "route": "POST /api/window/people",
+    "body": { "do": "answer", "id": "0a1b2c3d4e5f", "text": "Yes." },
+    "status": 409,
+    "reply": { "ok": false, "error": "over" }
+  },
+  "notSent": {
+    "route": "POST /api/window/people",
+    "body": { "do": "answer", "id": "0a1b2c3d4e5f", "text": "The key is in the old mail." },
+    "status": 409,
+    "reply": { "ok": false, "error": "not-sent", "note": "the text looks like it contains a password" }
+  },
+  "tooLong": {
+    "route": "POST /api/window/people",
+    "body": { "do": "ask", "who": "ann", "text": "(over 4000 characters)" },
+    "status": 400,
+    "reply": { "ok": false, "error": "too-long" }
+  },
+  "tooMany": {
+    "route": "POST /api/window/people",
+    "body": { "do": "ask", "who": "ann", "text": "And this one?" },
+    "status": 429,
+    "reply": { "ok": false, "error": "rate-limit" }
+  },
+  "secretFile": {
+    "route": "POST /api/window/file?who=ann&name=.env",
+    "body": null,
+    "status": 409,
+    "reply": { "ok": false, "error": "not-sent", "note": "keys and passwords are never sent" }
+  },
+  "noRoom": {
+    "route": "POST /api/window/file?who=ann&name=film.mov",
+    "body": null,
+    "status": 507,
+    "reply": { "ok": false, "error": "no-room" }
+  },
+  "noClient": {
+    "route": "POST /api/window/ask",
+    "body": { "q": "price" },
+    "status": 502,
+    "reply": { "ok": false, "error": "no-client" }
+  },
+  "signIn": {
+    "route": "POST /api/window/ask",
+    "body": { "q": "price" },
+    "status": 502,
+    "reply": { "ok": false, "error": "sign-in" }
+  },
+  "limit": {
+    "route": "POST /api/window/ask",
+    "body": { "q": "price" },
+    "status": 502,
+    "reply": { "ok": false, "error": "limit" }
+  },
+  "noAnswer": {
+    "route": "POST /api/window/ask",
+    "body": { "q": "price" },
+    "status": 502,
+    "reply": { "ok": false, "error": "no-answer" }
+  },
+  "oldClient": {
+    "route": "POST /api/window/ask",
+    "body": { "q": "price" },
+    "status": 502,
+    "reply": { "ok": false, "error": "old-client" }
+  }
+}

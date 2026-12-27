@@ -13,7 +13,7 @@ async function around() {
   const st = status(), list = st.peers.filter(trusted), ok = await Promise.all(list.map(hello));
   const mine = p => p.login === st.self?.login, seen = new Set(), short = ({ name, login, device }) => ({ name: name || login, device });
   // One entry per person: their first Mac that answers.
-  const people = list.filter((p, i) => ok[i] && !mine(p) && !seen.has(p.login) && seen.add(p.login)).map(p => ({ slug: slugOf({ ...p, node: p.id }), node: p.id, login: p.login, ...short(p) }));
+  const people = list.filter((p, i) => ok[i] && isMac(p) && !mine(p) && !seen.has(p.login) && seen.add(p.login)).map(p => ({ slug: slugOf({ ...p, node: p.id }), node: p.id, login: p.login, ...short(p) }));
   return { network: st.network, people, otherMacs: list.filter(p => mine(p) && isMac(p)).map(p => p.device),
     without: list.filter((p, i) => !ok[i] && !mine(p) && isMac(p) && !seen.has(p.login)).map(short) };
 }
@@ -22,7 +22,7 @@ export async function start(args = []) {
   const usage = `usage: ${TOOL} start --json | start --yes [--skip <person>]... [--include-unknown]`, skip = [], init = ['--init'];
   if (args.join() === '--json') {
     const { network, people, otherMacs, without } = await around(), { conversations, projects, excluded, unknownFolder } = measure();
-    return out(JSON.stringify({ alreadyStarted: !!readJson(P.collectState, null)?.initialised, client: installedClient(), network,
+    return out(JSON.stringify({ alreadyStarted: !!readJson(P.collectState, null)?.initialised, client: installedClient(), network, shared: readJson(P.listenerState, {}).shared,
       people: people.map(({ slug, name, device }) => ({ slug, name, device })), otherMacs, withoutModularOS: without,
       conversations, projects: projects.length, mostActive: projects.slice(0, 10), skippedByExclusions: excluded, withoutFolder: unknownFolder,
       app: fs.existsSync(testEnv('MODULAROS_ENGINE_APP') ?? '/Applications/moduleONE.app') }, null, 2));

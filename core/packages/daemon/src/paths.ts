@@ -61,7 +61,7 @@ export interface DockPaths {
   sessionsRegistry: string;
   /** custom ? <dir>/judge-cwd : ~/.claude/mc-dock-judge */
   judgeCwd: string;
-  /** custom ? <dir> : ~/Library/Logs/modular-context */
+  /** custom ? <dir> : ~/Library/Logs/modular-context (Linux: <dir>/logs) */
   logDir: string;
   log: string;
   launchdOut: string;
@@ -170,7 +170,7 @@ export function resolveDockPaths(input: ResolveDockPathsInput = {}): DockPaths {
   if (Buffer.byteLength(socket) > SUN_PATH_MAX) {
     throw new DockPathsError(`ścieżka gniazda za długa (${Buffer.byteLength(socket)} B > ${SUN_PATH_MAX} B, limit sun_path macOS): ${socket}`);
   }
-  const logDir = custom ? dir : join(home, "Library", "Logs", "modular-context");
+  const logDir = custom ? dir : process.platform === "linux" ? join(dir, "logs") : join(home, "Library", "Logs", "modular-context");
   const claudeSettings = env.MC_DOCK_CLAUDE_SETTINGS?.trim() ? resolve(env.MC_DOCK_CLAUDE_SETTINGS.trim()) : join(home, ".claude", "settings.json");
   const codexDir = env.MC_DOCK_CODEX_DIR?.trim() ? resolve(env.MC_DOCK_CODEX_DIR.trim())
     : env.CODEX_HOME?.trim() ? resolve(env.CODEX_HOME.trim()) : join(home, ".codex");

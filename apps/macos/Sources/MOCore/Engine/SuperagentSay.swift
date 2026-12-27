@@ -15,6 +15,10 @@ public enum SuperagentSay: Equatable, Sendable {
   public static let sent = "Sent to your superagent."
   public static let sentNew = "It's in a new conversation. If it waits there, press Enter."
   public static let tooLong = "That's too long. Keep it under 4,000 characters."
+  /// Odpowiedź na pytanie osoby idzie wprost do niej, z limitem jej silnika.
+  public static let maxAnswer = 8000
+  public static let answerTooLong = "That's too long. Keep it under 8,000 characters."
+  public static let settled = "That one is already settled."
   public static let tooMany = "That's a lot for one hour. Go on in your superagent's conversation."
   public static let notReady = "Your superagent isn't ready yet. Try again in a moment."
   public static let notSetUp = "Set up your superagent first. It's in Settings."
@@ -33,6 +37,7 @@ public enum SuperagentSay: Equatable, Sendable {
   public static func refusal(_ code: String) -> SuperagentSay {
     switch code {
     case "too-long": return .refused(tooLong)
+    case "unknown-id": return .refused(settled)
     case "rate-limited": return .refused(tooMany)
     case "no-client": return .refused(noClient)
     default: return .refused(failed)

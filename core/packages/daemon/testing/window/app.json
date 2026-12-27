@@ -1,0 +1,34 @@
+{
+  "v": 1, "engine": "3.4.0", "at": "2026-12-25T13:20:00.000Z",
+  "works": [
+    {
+      "id": "3f9a1c77b2e0", "session": "8e41a280-e293-4180-92dd-9f0112233445", "title": "Finish the pricing page",
+      "from": "MacBook Pro", "state": "working", "reason": null, "until": null, "held": "asked", "open": false,
+      "at": "2026-12-25T13:08:00.000Z", "said": null, "sent": false
+    },
+    {
+      "id": "1a2b3c4d5e6f", "session": null, "title": "Compare the five suppliers", "from": "MacBook Air",
+      "state": "needs", "reason": null, "until": null, "held": null, "open": false, "at": "2026-12-25T13:08:00.000Z",
+      "said": null, "sent": false
+    },
+    {
+      "id": "a01b77c2d9e4", "session": null, "title": "Partner list", "from": "MacBook Air", "state": "done",
+      "reason": null, "until": null, "held": null, "open": false, "at": "2026-12-25T12:40:00.000Z",
+      "said": "One list, 42 partners. Six addresses are missing.", "sent": true
+    }
+  ],
+  "delegate": { "ready": false, "why": "ubuntu-userns" },
+  "superagent": { "open": false, "client": "claude", "session": null, "where": "terminal", "apps": [] },
+  "base": {
+    "files": [
+      { "path": "lately.md", "title": "Daily summaries", "at": "2026-12-25" },
+      { "path": "people/ann.md", "title": "Ann", "at": "2026-12-24" },
+      { "path": "people/tom.md", "title": "Tom", "at": "2026-12-20" },
+      { "path": "projects/launch.md", "title": "Launch", "at": "2026-12-24" },
+      { "path": "projects/partner-list.md", "title": "Partner list", "at": "2026-12-22" },
+      { "path": "rules/how-we-write.md", "title": "How we write", "at": "2026-12-18" },
+      { "path": "setup/this-computer.md", "title": "This computer", "at": "2026-12-25" }
+    ],
+    "private": 3, "daily": true
+  }
+}

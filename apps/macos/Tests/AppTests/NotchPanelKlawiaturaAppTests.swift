@@ -24,10 +24,10 @@ private final class EdytorIME: NSTextView {
 
 @MainActor @Suite("Panel wcięcia · klawiatura pola karty")
 struct NotchPanelKlawiaturaAppTests {
-  private func klawisz(_ p: NSPanel, _ code: UInt16, _ chars: String, _ mods: NSEvent.ModifierFlags = []) -> NSEvent {
+  private func klawisz(_ p: NSPanel, _ code: UInt16, _ chars: String, _ mods: NSEvent.ModifierFlags = [], held: Bool = false) -> NSEvent {
     NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
                      windowNumber: p.windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: chars,
-                     isARepeat: false, keyCode: code)!
+                     isARepeat: held, keyCode: code)!
   }
 
   private let returny: [(UInt16, String, NSEvent.ModifierFlags)] = [
@@ -74,6 +74,18 @@ struct NotchPanelKlawiaturaAppTests {
     p.sendEvent(klawisz(p, 36, "\r"))
     p.sendEvent(klawisz(p, 76, "\u{3}"))
     #expect(o.klawisze == [36, 76])
+  }
+
+  /// Przytrzymany Return wysłałby po tekście człowieka następny szkic, a litery pisane w trakcie wysyłki nie mają dokąd iść.
+  @Test func przytrzymanyReturnILiteryWTrakcieWysylki() {
+    let (p, o) = panel()
+    p.acceptsKeys = true
+    p.sendEvent(klawisz(p, 36, "\r", held: true))
+    p.sendEvent(klawisz(p, 0, "a", held: true))
+    #expect(o.klawisze == [0])
+    p.swallowsKeys = true
+    p.sendEvent(klawisz(p, 0, "a"))
+    #expect(o.klawisze == [0] && p.performKeyEquivalent(with: klawisz(p, 9, "v", .command)))
   }
 
   @Test func kompozycjaIMEKonczySieWPolu() {

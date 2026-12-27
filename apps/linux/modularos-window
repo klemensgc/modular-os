@@ -1,0 +1,320 @@
+#!/usr/bin/python3
+"""The modularOS window on Linux: one page of the agents service (GET /window) in a window of its own.
+
+It starts hidden when the person signs in (--hidden), so that work sent from a laptop can show itself. A second start
+only shows the first. Closing the window hides it; the agents and their terminals belong to the desktop, not to it.
+Questions and files from people are a notification without their words: a shared screen may be a TV.
+Without WebKitGTK the same page opens in the browser, to read only. Contract: WP-OKNO.md, 3.6 and 7.5; WP-OKNO-2.md, 4.5 and 5.4.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+ID = 'ai.modularos.window'  # also the name of the .desktop file and of the icon: that is how the dock knows the window
+URL = f"http://127.0.0.1:{int(os.environ.get('MC_DOCK_PORT') or 47823)}"
+LOOK = 15  # seconds between two looks for new work and new questions
+OVER = ('done', 'failed', 'stopped')
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # never through a proxy: it is this computer
+
+
+def call(path, body=None, **headers):
+    """The service's answer as (JSON, headers), or an OSError or ValueError."""
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(URL + path, data, {'X-MC-Dock': '1', 'Content-Type': 'application/json', **headers})
+    with OPENER.open(request, timeout=10) as r:
+        return json.load(r), r.headers
+
+
+def new_code(kind):
+    """Works once, for 30 seconds. It is never printed, logged or given to another program as an argument."""
+    return call('/api/window/code', {'for': kind})[0]['code']
+
+
+def in_browser():
+    """The browser gets the code over a connection, because everybody can read the command line of a program."""
+    class Once(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.server.done = True
+            try:
+                where = f"{URL}/window#{new_code('browser')}"
+            except (OSError, ValueError, KeyError):
+                where = f'{URL}/window'
+            self.send_response(302)
+            self.send_header('Location', where)
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    with HTTPServer(('127.0.0.1', 0), Once) as server:
+        server.done, server.timeout, end = False, 1, time.monotonic() + 30
+        subprocess.Popen(['xdg-open', f'http://127.0.0.1:{server.server_port}/'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        while not server.done and time.monotonic() < end:
+            server.handle_request()
+
+
+try:
+    import gi
+    for name, version in (('Gtk', '3.0'), ('Gdk', '3.0'), ('WebKit2', '4.1')):
+        gi.require_version(name, version)
+    from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2
+except (ImportError, ValueError):
+    if '--hidden' not in sys.argv:
+        in_browser()
+    sys.exit()
+
+
+def quiet(command):
+    """What a program printed, or nothing when it is not there, fails or hangs."""
+    try:
+        return subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=3, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ''
+
+
+def fullscreen():
+    """Whether any window on any monitor is full screen, or None when the system does not say (Wayland never does)."""
+    if os.environ.get('WAYLAND_DISPLAY') or 'X11' not in type(Gdk.Display.get_default()).__name__:
+        return None
+    windows = quiet(['xprop', '-root', '_NET_CLIENT_LIST'])
+    states = [quiet(['xprop', '-id', w, '_NET_WM_STATE']) for w in re.findall(r'0x[0-9a-f]+', windows)]
+    if any('_NET_WM_STATE_FULLSCREEN' in s for s in states):
+        return True
+    return False if 'window id #' in windows and all(states) else None  # a window that has just gone: not sure
+
+
+class Works:
+    """Looks at the work from laptops and at people with a cookie of its own; the page has another one."""
+    def __init__(self):
+        self.cookie, self.known = '', None
+
+    def window(self):
+        window = call('/api/window?monitor=1', Cookie=self.cookie)[0]
+        if window.get('in') != 'window':  # the service has started anew
+            _, headers = call('/api/window/enter', {'code': new_code('window')}, Origin=URL)
+            self.cookie = (headers.get('Set-Cookie') or '').split(';')[0]
+            window = call('/api/window?monitor=1', Cookie=self.cookie)[0]
+        return window
+
+    def new(self, works):
+        """Work that came since the last look. The first look only learns what is there."""
+        if works is None:
+            return []
+        before, self.known = self.known, {w['id'] for w in works}
+        return [] if before is None else [w for w in works if w['id'] not in before and w['state'] not in OVER]
+
+    @staticmethod
+    def needs(people):
+        """What waits for the person, as {id: a sentence without the words of it}, or None when nobody knows."""
+        say = {'question': 'New question from {}', 'file': 'New file from {}', 'computer': '{} wants to write to you'}
+        return people and {n['id']: say[n['kind']].format(p['name']) for p in people['list'] for n in p['needs'] if n['kind'] in say}
+
+    def add_folder(self, path):
+        """The project of a folder the person chose. The path goes to the service only, never to the page or a log."""
+        self.window()  # the cookie may be of a service that is gone
+        return call('/api/projects/add', {'cwd': path}, Cookie=self.cookie, Origin=URL)[0]['project']['id']
+
+
+class Window(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        self.works = app.works
+        super().__init__(application=app, title='modularOS', icon_name=ID, default_width=760, default_height=860)
+        self.set_size_request(420, 480)
+        context = WebKit2.WebContext.new_ephemeral()  # nothing on the disk
+        context.get_website_data_manager().set_network_proxy_settings(WebKit2.NetworkProxyMode.NO_PROXY, None)
+        settings = WebKit2.Settings(enable_page_cache=False, javascript_can_open_windows_automatically=False)
+        self.view = WebKit2.WebView(web_context=context, settings=settings)
+        self.view.set_background_color(Gdk.RGBA(0, 0, 0, 1))
+        self.view.connect('decide-policy', self.on_policy)
+        self.view.connect('permission-request', lambda _, request: request.deny() or True)
+        self.view.connect('context-menu', lambda *_: True)
+        self.view.connect('load-failed', lambda *_: self.later(2) or True)
+        self.view.connect('web-process-terminated', lambda *_: self.later(1))
+        self.connect('delete-event', lambda *_: self.hide() or True)
+        self.connect('key-press-event', self.on_key)
+        self.connect('window-state-event', self.on_state)
+        self.connect('focus-in-event', lambda *_: self.set_keep_below(False))
+        self.view.show()
+        self.add(self.view)
+        self.full, self.small, self.waiting, self.loads, self.chooser = False, False, False, 0, None
+        self.later(0)
+
+    def later(self, seconds):
+        """The page with a new code. One at a time, also when the service stays silent."""
+        if not self.waiting:
+            self.waiting = True
+            GLib.timeout_add(seconds * 1000, lambda: threading.Thread(target=self.fetch, daemon=True).start())
+
+    def fetch(self):
+        try:
+            code = new_code('window')
+        except (OSError, ValueError, KeyError):
+            code = None
+        GLib.idle_add(self.open, code)
+
+    def open(self, code):
+        self.waiting = False
+        if code:
+            self.loads += 1  # a new address: with only another #code WebKit would stay on the page it has
+            self.view.load_uri(f'{URL}/window?{self.loads}#{code}')
+        else:
+            self.view.load_html('<body style="background:#000;color:#b9b1a8;font:16px sans-serif;margin:24px">'
+                                "modularOS isn't answering. Trying again.", None)
+            self.later(2)
+
+    def on_policy(self, _, decision, kind):
+        """Only the service's own page. Links go to the browser."""
+        if kind == WebKit2.PolicyDecisionType.RESPONSE:
+            return False
+        action = decision.get_navigation_action()
+        uri = action.get_request().get_uri()
+        if uri == f'{URL}/window/enter':
+            decision.ignore()
+            self.later(1)
+        elif uri == f'{URL}/window/folder':
+            decision.ignore()
+            self.choose_folder()
+        elif kind == WebKit2.PolicyDecisionType.NAVIGATION_ACTION and (uri == 'about:blank' or re.split('[?#]', uri)[0] == f'{URL}/window'):
+            decision.use()
+        else:
+            decision.ignore()
+            if action.is_user_gesture() and re.match(r'https?://', uri):
+                Gio.AppInfo.launch_default_for_uri(uri, None)
+        return True
+
+    def choose_folder(self):
+        """The desktop's own choice of one folder; the page gets the number of the project it became. The window cannot be
+        closed under it: GTK holds it back, as it does under the choice of a file, which WebKit shows by itself."""
+        if self.chooser:
+            return
+        self.chooser = Gtk.FileChooserNative(title='Choose folder', transient_for=self, modal=True, action=Gtk.FileChooserAction.SELECT_FOLDER,
+                                             accept_label='Choose', create_folders=True)
+        self.chooser.connect('response', self.on_folder)
+        self.chooser.show()
+
+    def on_folder(self, chooser, response):
+        path, self.chooser = chooser.get_filename(), None
+        chooser.destroy()
+        if response == Gtk.ResponseType.ACCEPT and path:
+            threading.Thread(target=self.add_folder, args=[path], daemon=True).start()
+
+    def add_folder(self, path):
+        try:
+            project = self.works.add_folder(path)
+        except (OSError, ValueError, KeyError, TypeError):
+            project = None
+        GLib.idle_add(self.added, project)
+
+    def added(self, project):
+        if project:
+            self.view.run_javascript(f'window.__moFolder?.({json.dumps(project)})', None, None, None)
+        elif self.is_visible():
+            note = Gtk.MessageDialog(transient_for=self, modal=True, buttons=Gtk.ButtonsType.OK, text="Couldn't add that folder.")
+            note.connect('response', lambda *_: note.destroy())
+            note.show()
+
+    def on_key(self, _, event):
+        if event.keyval != Gdk.KEY_F11:
+            return False
+        (self.unfullscreen if self.full else self.fullscreen)()
+        return True
+
+    def on_state(self, _, event):
+        self.full = bool(event.new_window_state & Gdk.WindowState.FULLSCREEN)
+        self.small = bool(event.new_window_state & Gdk.WindowState.ICONIFIED)
+
+
+class App(Gtk.Application):
+    def __init__(self, hidden):
+        super().__init__(application_id=ID)
+        self.hidden, self.window, self.works, self.told = hidden, None, Works(), None
+
+    def do_startup(self):
+        Gtk.Application.do_startup(self)
+        Gtk.Settings.get_default().set_property('gtk-application-prefer-dark-theme', True)
+        show = Gio.SimpleAction.new('show', None)
+        show.connect('activate', lambda *_: self.present())
+        self.add_action(show)
+        # The service opens terminals and lives outside the desktop: systemd tells it which screen this is.
+        names = {'DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'XDG_SESSION_TYPE'}
+        for what, some in (('import', names & set(os.environ)), ('unset', names - set(os.environ))):
+            quiet(['systemctl', '--user', f'{what}-environment', *sorted(some)])
+        self.window = Window(self)
+        self.hold()
+        threading.Thread(target=self.look, daemon=True).start()
+
+    def do_activate(self):
+        if self.hidden:
+            self.hidden = False
+        else:
+            self.present()
+
+    def present(self):
+        self.withdraw_notification('work')
+        self.withdraw_notification('people')
+        self.window.set_focus_on_map(True)
+        self.window.present()
+
+    def look(self):
+        while True:
+            try:
+                window = self.works.window()
+                new = self.works.new(window.get('works'))
+                if new:
+                    GLib.idle_add(self.arrived, new[0].get('from'))
+                needs = self.works.needs(window.get('people'))
+                if needs is not None:
+                    GLib.idle_add(self.asked, needs)
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+            time.sleep(LOOK)
+
+    def notify(self, name, text):
+        note = Gio.Notification.new('modularOS')
+        note.set_body(text)
+        note.set_default_action('app.show')
+        self.send_notification(name, note)
+
+    def asked(self, needs):
+        """A question never opens the window. It is told about once, and only after a full screen, not over it."""
+        new = [n for n in needs if n not in (needs if self.told is None else self.told)]
+        if new and not self.window.is_active():
+            if fullscreen():
+                return  # the next look asks again
+            self.notify('people', needs[new[0]] if len(new) == 1 else f'{len(new)} things need you')
+        elif not needs:
+            self.withdraw_notification('people')
+        self.told = {*(self.told or ()), *needs}
+
+    def arrived(self, laptop):
+        """Work from a laptop shows the window, without the keyboard, under the one somebody types in, and only when surely
+        nothing is full screen."""
+        if self.window.is_visible() and not self.window.small:
+            return
+        full = fullscreen()
+        if full is False and not self.window.is_visible():
+            self.window.set_focus_on_map(False)
+            self.window.set_keep_below(bool(self.window.get_screen().get_active_window()))  # until the person comes to it
+            self.window.show()
+            self.window.get_window().set_user_time(0)
+        elif not full:  # a normal one: GNOME keeps it back while something is full screen
+            self.notify('work', f"New work from {laptop or 'a laptop'}")
+
+
+def main():
+    hidden = '--hidden' in sys.argv
+    GLib.set_prgname(ID)
+    app = App(hidden)
+    app.register()
+    return 0 if hidden and app.get_is_remote() else app.run()  # hidden, and one runs already: nothing to do
+
+
+if __name__ == '__main__':
+    sys.exit(main())

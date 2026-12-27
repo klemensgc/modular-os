@@ -34,6 +34,8 @@ import {
   type MinePermission, type MineQuestion, type MineTerminalQuestion, type MineView, type PinFlags,
 } from "./mine";
 import { parseSpawnRequest } from "./spawn";
+import { humanRefusal, isWindowApi, WINDOW_CODE_MS, WindowAccess } from "./window-guard";
+import type { WindowApi } from "./window-routes";
 import type { DockTab, DockTabsView } from "./dock-tabs";
 import { R3_C1_ROUTE_SET, r3C1Route, type R3C1RouteHooks } from "./r3-c1-routes";
 import { MUTE_SID_RE, type SessionMutes } from "./session-mute";
@@ -540,7 +542,7 @@ export interface DockServerHooks {
    *  hosta, która dostała fokus (`obsidian`, `app`, `terminal`, `other`), żeby klient mógł ją wyciągnąć na wierzch. */
   focusAgent(id: string, opts?: { mayOpen?: () => Promise<boolean>; open?: boolean; onApp?: (app: string) => void;
     /** KLIK: zamknięta sesja → nowy terminal Obsidiana z `claude -r`; `onReason` = klasa wyniku (`reason` w odpowiedzi). */
-    resume?: boolean; onReason?: (reason: string) => void }): DockFocusResult | Promise<DockFocusResult>;
+    resume?: boolean; onReason?: (reason: string) => void; window?: boolean }): DockFocusResult | Promise<DockFocusResult>;
   master(): DockMasterSettings;
   setMaster(patch: Partial<DockMasterSettings>): Promise<DockMasterSettings>;
   /** Stop a pending nudge or send it right away. */
@@ -692,6 +694,8 @@ export interface DockServerHandle {
   port: number;
   close(): void;
   hasPending(sessionId: string): boolean;
+  /** Ile próśb agentów czeka teraz na decyzję. */
+  pending?(): number;
   /** Ktoś trzyma tablicę otwartą (lease widza po prune) — wyciszenie banerów (krok 12). */
   viewerActive?(): boolean;
   /** Hak zamknięcia decyzji (tablica, terminal, limit, rozłączenie) — kolejka nadzorcy (S3). */
@@ -715,6 +719,8 @@ export interface DockServerLocal {
 }
 
 const MAX_BODY = 512 * 1024;
+/** Tyle ma klient na przysłanie całego żądania. */
+const BODY_MS = 30_000;
 /** Limit ciała tras /hook/* (PostToolUse niesie całe tool_response). */
 const HOOK_MAX_BODY = 4 * 1024 * 1024;
 const HOOK_ROUTES = new Set(["/hook/observe", "/hook/observe-lite", "/hook/decide"]);
@@ -792,6 +798,14 @@ export interface DockServerOptions {
    *  null bez nadzorcy), `capabilities` = pole `remote` w GET /api/capabilities (bez sekretów). Brak = tryb
    *  embedded: trasa odpowiada 501 remote-unavailable. */
   remote?: { sync(nonce: string): { payload: string; mac: string } | null; capabilities(): object };
+  /** Strona pełnego okna (`GET /window`, tylko demon); brak = 404. */
+  windowPage?: { html: string; csp: string };
+  /** Trasy `/api/window*` (tylko demon); brak = 404. */
+  window?: WindowApi;
+  /** `MC_DOCK_WINDOW=1`: jedynym klientem usługi jest okno, więc każda trasa spoza spisu w `window-guard.ts` jest zamknięta. */
+  windowOnly?: boolean;
+  /** Linux: jedyny proces, który dostaje kod okna. */
+  isWindowProgram?: (pid: number | null) => Promise<boolean>;
   /** Multiplayer (experimental, daemon only): local routes `/api/multiplayer/*`; absent or feature off = 404. */
   multiplayer?: { handle(req: IncomingMessage, res: ServerResponse, url: URL, identify: (req: IncomingMessage) => Promise<PeerInfo>): Promise<void>;
     /** Stage 1c: the session works on a prompt from another Mac of the owner (trail on every row, not only questions). */
@@ -842,6 +856,7 @@ interface DockContext {
   guard: PeerGuard;
   secrets: InstalledSecrets;
   agent: AgentRoutesDeps;
+  window: WindowAccess;
 }
 
 export function startDockServer(port: number, hooks: DockServerHooks, options: DockServerOptions = {}): Promise<DockServerHandle> {
@@ -881,7 +896,8 @@ export function startDockServer(port: number, hooks: DockServerHooks, options: D
         codexGraceMs: options.codexGraceMs,
         // Zgoda Codexa: wystarczy podłączona aplikacja (widget czyta listę co 1–2 s), bez rozłożonej karty — karta
         // pojawia się dopiero, gdy usługa trzyma decyzję. Widz nie zmienia przy tym banerów ani decyzji Claude Code.
-        codexAudience: () => { viewer.prune(); return viewer.active() || viewer.monitorActive(); },
+        // Okno odsyła zgodę Codexa do jego własnego terminala, więc przy samym oknie nikt na nią nie czeka w usłudze.
+        codexAudience: () => { viewer.prune(); return options.windowOnly !== true && (viewer.active() || viewer.monitorActive()); },
         // Rutyny (spec D2 §3.1, WP1-E3): odczyt `hooks.routines` przy każdym hooku, nie przy starcie.
         onPrompt: (p) => {
           // Rutyny: wyłącznie Claude (spec D2 §3.1). Dziennik Glauki: Claude i Codex (WP-GLAUKA-ROZMOWA §2.3).
@@ -916,10 +932,15 @@ export function startDockServer(port: number, hooks: DockServerHooks, options: D
       ...(options.peerLog ? { log: options.peerLog } : {}),
       ...(options.agent ?? {}),
     };
-    const ctx: DockContext = { options, bridge, viewer, serverInstanceId: randomUUID(), startedAt: Date.now(), leaseMs: viewerTimeoutMs, intake, guard, secrets, agent };
+    const ctx: DockContext = { options, bridge, viewer, serverInstanceId: randomUUID(), startedAt: Date.now(), leaseMs: viewerTimeoutMs, intake, guard, secrets, agent, window: new WindowAccess() };
     const stopReconcile = startReconcile(hooks, intake, options.syncIntervalMs ?? 2_000);
     const stopAll = () => { stopReconcile(); bridge.close(); intake.close(); if (!options.secrets) secrets.close(); if (!options.agent?.tree) (tree as ServiceTree).stop(); };
     const server: Server = createServer((req, res) => {
+      if (!req.url?.startsWith("/api/window/file?")) {
+        const late = setTimeout(() => { if (!req.complete) req.destroy(); }, BODY_MS);
+        late.unref();
+        req.once("close", () => clearTimeout(late));
+      }
       void handle(req, res, hooks, ctx).catch((error) => {
         const known = error instanceof BridgeError || error instanceof CommanderError || error instanceof CommanderVoiceError;
         // Telemetry: route id from a closed list, status and error class only; the message never leaves this handler.
@@ -935,7 +956,8 @@ export function startDockServer(port: number, hooks: DockServerHooks, options: D
     // The command hook can wait for a human for up to ten minutes. This is an
     // application timeout, not the HTTP socket's idle timeout.
     server.timeout = 0;
-    server.requestTimeout = 30_000;
+    // Okno wysyła pliki każdej wielkości, więc limitu całego żądania pilnuje niżej `BODY_MS`, z tym jednym wyjątkiem.
+    server.requestTimeout = 0;
     server.headersTimeout = 15_000;
     const onListenError = (error: Error) => { stopAll(); reject(error); };
     server.once("error", onListenError);
@@ -943,7 +965,7 @@ export function startDockServer(port: number, hooks: DockServerHooks, options: D
       server.off("error", onListenError);
       const address = server.address();
       const actualPort = typeof address === "object" && address ? address.port : port;
-      resolve({ port: actualPort, hasPending: (sid) => bridge.hasPending(sid), viewerActive: () => { viewer.prune(); return viewer.active(); },
+      resolve({ port: actualPort, hasPending: (sid) => bridge.hasPending(sid), pending: () => bridge.size, viewerActive: () => { viewer.prune(); return viewer.active(); },
         onDecisionSettled: (listener) => bridge.onSettled(listener), local: localApi(hooks, ctx), close: () => {
         stopAll();
         server.close();
@@ -1118,10 +1140,25 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
     return tel.handle(req, res, url, (r) => ctx.guard.identify(r));
   }
 
+  const windowOnly = ctx.options.windowOnly === true;
+  if (windowOnly && req.method === "GET" && url.pathname === "/") return redirect(res, "/window");
+  if (windowOnly || isWindowApi(url.pathname)) {
+    const refused = await ctx.window.refusal(req, url.pathname, (r) => ctx.guard.identify(r));
+    if (req.socket.destroyed) return;
+    if (refused) return sendJson(res, 403, { ok: false, error: refused });
+  }
   if (req.method === "GET" && url.pathname === "/") {
     send(res, 200, "text/html; charset=utf-8", PAGE_HTML);
     return;
   }
+  const windowPage = ctx.options.windowPage;
+  if (windowPage && req.method === "GET" && url.pathname === "/window") {
+    send(res, 200, "text/html; charset=utf-8", windowPage.html, "no-store", windowPage.csp);
+    return;
+  }
+  // Program okna przechwytuje ten adres i wraca z nowym kodem; zwykła przeglądarka trafia z powrotem na stronę.
+  if (windowPage && req.method === "GET" && url.pathname === "/window/enter") return redirect(res, "/window");
+  if (req.method === "GET" && isWindowApi(url.pathname)) return windowGet(req, res, url, hooks, ctx);
   if (req.method === "GET" && url.pathname === "/api/pets") {
     sendJson(res, 200, { pets: listPets() });
     return;
@@ -1313,6 +1350,13 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
     try { o = JSON.parse(body); } catch { intake.reject(); throw new BridgeError(400, "invalid JSON"); }
     return decideRoute(res, o, terminal, ctx);
   }
+  if (req.method === "POST" && url.pathname === "/api/window/file" && ctx.options.window) {
+    // Bajty pliku, bez zwykłego ciała JSON i jego limitu; obcą stronę zatrzymał już `Origin` w bramce okna.
+    const r = await ctx.options.window.file(req, Number(req.headers["content-length"]) || 0, url.searchParams.get("who"), url.searchParams.get("name"), closed(res));
+    // Przerwane w połowie bajtów: przeglądarka wysyłałaby dalej i na nic nie odpowiedziała, więc połączenie się kończy.
+    if (!req.complete) res.setHeader("Connection", "close");
+    return sendJson(res, r.status, r.body);
+  }
   if (req.method === "POST" && url.pathname.startsWith("/api/")) {
     // CSRF guard: a cross-origin page cannot send this header without a
     // preflight, and the server never answers preflights.
@@ -1425,6 +1469,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
       if (r.outcome === "refused" && r.reason === "unknown-target") return sendJson(res, 404, { ok: false, outcome: r.outcome, reason: r.reason, requestId: r.requestId });
       return sendJson(res, 200, { ok: r.outcome === "sent", ...r });
     }
+    if (isWindowApi(url.pathname)) return windowPost(req, res, url.pathname, o, ctx);
     const id = typeof o?.id === "string" && ID_RE.test(o.id) ? (o.id as string) : null;
     if (url.pathname === "/api/respond") {
       if (!id) throw new BridgeError(400, "bad id");
@@ -1460,7 +1505,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
       if (!id) return sendJson(res, 400, { ok: false, error: "bad id" });
       let app: string | null = null;
       let reason: string | null = null;
-      const result = await hooks.focusAgent(id, { mayOpen, open: o?.open !== false, resume: o?.resume === true,
+      const result = await hooks.focusAgent(id, { mayOpen, open: o?.open !== false, resume: o?.resume === true, window: ctx.window.of(req) === "window",
         onApp: (a) => { app = a; }, onReason: (r) => { reason = r; } });
       return sendJson(res, result === "gone" ? 404 : 200, { ok: result !== "gone", result, ...(app ? { app } : {}), ...(reason ? { reason } : {}) });
     }
@@ -1640,6 +1685,56 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: DockServ
     return;
   }
   send(res, 404, "text/plain; charset=utf-8", "Not found");
+}
+
+// ── Pełne okno (WP-OKNO.md §3); prawa sprawdziła już bramka `WindowAccess.refusal` ─────────────
+
+async function windowGet(req: IncomingMessage, res: ServerResponse, url: URL, hooks: DockServerHooks, ctx: DockContext): Promise<void> {
+  const win = ctx.options.window;
+  if (win && url.pathname === "/api/window") {
+    const kind = ctx.window.of(req);
+    if (!kind) return sendJson(res, 200, await win.brief());
+    // Przeglądarka tylko czyta i nie odpowie na pytanie, więc nikt nie czeka na nią z decyzją.
+    const monitor = url.searchParams.get("monitor") === "1";
+    if (kind === "window") { if (monitor) ctx.viewer.monitorTouch(); else ctx.viewer.touch(); }
+    return sendJson(res, 200, await win.state(kind, () => agentsBody(hooks, ctx, true, null).agents, monitor));
+  }
+  if (win && url.pathname === "/api/window/note") {
+    const r = await win.note(url.searchParams.get("path"));
+    return sendJson(res, r.status, r.body);
+  }
+  send(res, 404, "text/plain; charset=utf-8", "Not found");
+}
+
+/** Strona zamknęła żądanie, zanim dostała odpowiedź. */
+function closed(res: ServerResponse): AbortSignal {
+  const gone = new AbortController();
+  res.once("close", () => { if (!res.writableFinished) gone.abort(); });
+  return gone.signal;
+}
+
+async function windowPost(req: IncomingMessage, res: ServerResponse, path: string, o: Record<string, unknown>, ctx: DockContext): Promise<void> {
+  if (path === "/api/window/code") {
+    // O kod prosi program okna, nigdy strona: przeglądarka dokłada te nagłówki sama.
+    if (req.headers.origin !== undefined || req.headers["sec-fetch-site"] !== undefined) return sendJson(res, 403, { ok: false, error: "origin" });
+    if (o.for !== "window" && o.for !== "browser") return sendJson(res, 400, { ok: false, error: "bad-request" });
+    const peer = await ctx.guard.identify(req);
+    const refused = humanRefusal(peer) ?? (await ctx.options.isWindowProgram?.(peer.pid) === false ? "peer-unknown" : null);
+    if (refused) return sendJson(res, 403, { ok: false, error: refused });
+    return sendJson(res, 200, { ok: true, code: ctx.window.code(o.for), ms: WINDOW_CODE_MS });
+  }
+  if (path === "/api/window/enter") {
+    if (req.headers.origin === undefined) return sendJson(res, 403, { ok: false, error: "origin" });
+    const refused = humanRefusal(await ctx.guard.identify(req));
+    if (refused) return sendJson(res, 403, { ok: false, error: refused });
+    const got = ctx.window.enter(o.code);
+    if (!got) return sendJson(res, 403, { ok: false, error: "bad-code" });
+    res.setHeader("Set-Cookie", got.cookie);
+    return sendJson(res, 200, { ok: true, in: got.in });
+  }
+  const r = await ctx.options.window?.post(path, o, closed(res));
+  if (!r) { send(res, 404, "text/plain; charset=utf-8", "Not found"); return; }
+  sendJson(res, r.status, r.body);
 }
 
 // ── Runda nocna: projekty, spawn, interrupt (WP-NOC K.3–K.5) ────────────────────────────────────────
@@ -2075,21 +2170,29 @@ function readBody(req: IncomingMessage, limit = MAX_BODY): Promise<string> {
   });
 }
 
-function headers(type: string, cache: string): Record<string, string> {
+const PAGE_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+function headers(type: string, cache: string, csp = PAGE_CSP): Record<string, string> {
   return {
     "Content-Type": type,
     "Cache-Control": cache,
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "X-Frame-Options": "DENY",
-    "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "Content-Security-Policy": csp,
   };
 }
 
-function send(res: ServerResponse, status: number, type: string, body: string | Buffer, cache = "no-store") {
+function send(res: ServerResponse, status: number, type: string, body: string | Buffer, cache = "no-store", csp?: string) {
   if (res.destroyed || res.writableEnded) return;
-  res.writeHead(status, headers(type, cache));
+  res.writeHead(status, headers(type, cache, csp));
   res.end(body);
+}
+
+function redirect(res: ServerResponse, to: string) {
+  if (res.destroyed || res.writableEnded) return;
+  res.writeHead(302, { ...headers("text/plain; charset=utf-8", "no-store"), Location: to });
+  res.end();
 }
 
 /** Streams a file the caller already validated (pet sprite sheets). */

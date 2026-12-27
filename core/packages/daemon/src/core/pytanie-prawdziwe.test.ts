@@ -314,7 +314,8 @@ test("sonda 2.1.329: odpowiedzi z karty widgetu (Allow, opcja pytania, Deny) daj
   // Drugie polecenie: Deny z karty.
   await r.replay(71_721);
   await card("/api/permission", { allow: false });
-  assert.deepEqual(await r.held[2], decides[2].reply);
+  // Nagranie ma jeszcze polskie zdanie; od 26.12.2026 idzie angielskie, kształt odpowiedzi bez zmian.
+  assert.deepEqual(await r.held[2], JSON.parse(JSON.stringify(decides[2].reply).replace("Użytkownik odmówił na tablicy agentów.", "The person said no in modularOS.")));
   await r.replay(74_481);
   const end = await r.row();
   assert.equal(end.row.group, "done");

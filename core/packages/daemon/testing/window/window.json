@@ -1,0 +1,236 @@
+{
+  "window": {
+    "ok": true, "at": "2026-12-25T13:20:01.000Z", "version": "3.4.0", "in": "window", "host": "spark",
+    "can": { "act": true, "takeOver": true, "clients": ["claude", "codex"] },
+    "engine": { "ok": true, "version": "3.4.0", "at": "2026-12-25T13:20:00.000Z" },
+    "sessions": [
+      {
+        "id": "c:3f9c5d3b-9d4e-4c3b-8d88-4a5c6d7e8f90", "session": "3f9c5d3b-9d4e-4c3b-8d88-4a5c6d7e8f90",
+        "project": "website", "folder": "~/work/website", "title": "Website copy", "client": "claude",
+        "superagent": false, "state": "working", "line": "Reading files", "at": "2026-12-25T13:19:58.000Z",
+        "opens": "terminal", "ask": null
+      },
+      {
+        "id": "c:7d30917f-d182-407f-81cc-8e9001122334", "session": "7d30917f-d182-407f-81cc-8e9001122334",
+        "project": null, "folder": "~/modularos-superagent", "title": "Who keeps the partner list", "client": "claude",
+        "superagent": true, "state": "working", "line": "Reading files", "at": "2026-12-25T13:19:30.000Z",
+        "opens": "terminal", "ask": null
+      },
+      {
+        "id": "c:0c6f2f0e-6a1b-4f0e-9a55-1d2f3a4b5c6d", "session": "0c6f2f0e-6a1b-4f0e-9a55-1d2f3a4b5c6d",
+        "project": "booking", "folder": "~/work/booking", "title": "Node 22 upgrade", "client": "claude",
+        "superagent": false, "state": "needs", "line": null, "at": "2026-12-25T13:17:00.000Z", "opens": "terminal",
+        "ask": {
+          "kind": "permission", "request": "b7d0c1de-51f2-4a0c-8a39-2f6a1c0e9d11", "tool": "Bash",
+          "text": "npm install", "about": "Install the packages for Node 22", "cut": false
+        }
+      },
+      {
+        "id": "c:5b1e7f5d-bf60-4e5d-8faa-6c7e8f900112", "session": "5b1e7f5d-bf60-4e5d-8faa-6c7e8f900112",
+        "project": "launch", "folder": "~/work/launch", "title": "Launch captions", "client": "claude",
+        "superagent": false, "state": "done", "line": "Three lengths are ready: 15, 30 and 60 seconds.",
+        "at": "2026-12-25T13:02:00.000Z", "opens": "terminal", "ask": null
+      },
+      {
+        "id": "c:01a1fd11-aed1-72e1-b58b-266f59058b4b", "session": "01a1fd11-aed1-72e1-b58b-266f59058b4b",
+        "project": "numbers", "folder": "~/work/numbers", "title": "Monday totals", "client": "codex",
+        "superagent": false, "state": "over", "line": "Two old formulas counted Monday twice.",
+        "at": "2026-12-24T16:20:00.000Z", "opens": "chatgpt-app", "ask": null
+      },
+      {
+        "id": "c:6c2f806e-c071-4f6e-90bb-7d8f90011223", "session": "6c2f806e-c071-4f6e-90bb-7d8f90011223",
+        "project": "website", "folder": "~/work/website", "title": "Safari login fix", "client": "claude",
+        "superagent": false, "state": "over", "line": "The website now clears the old cookie.",
+        "at": "2026-12-24T15:40:00.000Z", "opens": "new-terminal", "ask": null
+      }
+    ],
+    "works": [
+      {
+        "id": "3f9a1c77b2e0", "session": "8e41a280-e293-4180-92dd-9f0112233445", "title": "Finish the pricing page",
+        "from": "MacBook Pro", "state": "working", "reason": null, "until": null, "held": null, "open": false,
+        "busy": true, "at": "2026-12-25T13:08:00.000Z", "said": null, "sent": false
+      },
+      {
+        "id": "1a2b3c4d5e6f", "session": null, "title": "Compare the five suppliers", "from": "MacBook Air",
+        "state": "needs", "reason": null, "until": null, "held": null, "open": false, "busy": false,
+        "at": "2026-12-25T13:08:00.000Z", "said": null, "sent": false
+      },
+      {
+        "id": "a01b77c2d9e4", "session": null, "title": "Partner list", "from": "MacBook Air", "state": "done",
+        "reason": null, "until": null, "held": null, "open": false, "busy": false, "at": "2026-12-25T12:40:00.000Z",
+        "said": "One list, 42 partners. Six addresses are missing.", "sent": true
+      }
+    ],
+    "delegate": { "ready": true, "why": null, "allow": [] },
+    "superagent": { "home": "~/modularos-superagent", "client": "claude", "running": true },
+    "base": {
+      "files": [
+        { "path": "lately.md", "title": "Daily summaries", "at": "2026-12-25" },
+        { "path": "people/ann.md", "title": "Ann", "at": "2026-12-24" },
+        { "path": "people/tom.md", "title": "Tom", "at": "2026-12-20" },
+        { "path": "projects/launch.md", "title": "Launch", "at": "2026-12-24" },
+        { "path": "projects/partner-list.md", "title": "Partner list", "at": "2026-12-22" },
+        { "path": "rules/how-we-write.md", "title": "How we write", "at": "2026-12-18" },
+        { "path": "setup/this-computer.md", "title": "This computer", "at": "2026-12-25" }
+      ],
+      "private": 3, "daily": true
+    }
+  },
+  "browser": {
+    "ok": true, "at": "2026-12-25T13:20:01.000Z", "version": "3.4.0", "in": "browser", "host": "spark",
+    "can": { "act": false, "takeOver": false, "clients": ["claude", "codex"] },
+    "engine": { "ok": true, "version": "3.4.0", "at": "2026-12-25T13:20:00.000Z" },
+    "sessions": [
+      {
+        "id": "c:3f9c5d3b-9d4e-4c3b-8d88-4a5c6d7e8f90", "session": "3f9c5d3b-9d4e-4c3b-8d88-4a5c6d7e8f90",
+        "project": "website", "folder": "~/work/website", "title": "Website copy", "client": "claude",
+        "superagent": false, "state": "working", "line": "Reading files", "at": "2026-12-25T13:19:58.000Z",
+        "opens": null, "ask": null
+      },
+      {
+        "id": "c:6c2f806e-c071-4f6e-90bb-7d8f90011223", "session": "6c2f806e-c071-4f6e-90bb-7d8f90011223",
+        "project": "website", "folder": "~/work/website", "title": "Safari login fix", "client": "claude",
+        "superagent": false, "state": "over", "line": "The website now clears the old cookie.",
+        "at": "2026-12-24T15:40:00.000Z", "opens": null, "ask": null
+      }
+    ],
+    "works": [
+      {
+        "id": "3f9a1c77b2e0", "session": "8e41a280-e293-4180-92dd-9f0112233445", "title": "Finish the pricing page",
+        "from": "MacBook Pro", "state": "working", "reason": null, "until": null, "held": null, "open": false,
+        "busy": true, "at": "2026-12-25T13:08:00.000Z", "said": null, "sent": false
+      }
+    ],
+    "delegate": { "ready": true, "why": null, "allow": [] },
+    "superagent": { "home": "~/modularos-superagent", "client": "claude", "running": true },
+    "base": {
+      "files": [
+        { "path": "lately.md", "title": "Daily summaries", "at": "2026-12-25" },
+        { "path": "people/ann.md", "title": "Ann", "at": "2026-12-24" },
+        { "path": "people/tom.md", "title": "Tom", "at": "2026-12-20" },
+        { "path": "projects/launch.md", "title": "Launch", "at": "2026-12-24" },
+        { "path": "projects/partner-list.md", "title": "Partner list", "at": "2026-12-22" },
+        { "path": "rules/how-we-write.md", "title": "How we write", "at": "2026-12-18" },
+        { "path": "setup/this-computer.md", "title": "This computer", "at": "2026-12-25" }
+      ],
+      "private": 3, "daily": true
+    }
+  },
+  "noCode": {
+    "ok": true, "at": "2026-12-25T13:20:01.000Z", "version": "3.4.0", "in": null,
+    "can": { "act": false, "takeOver": false, "clients": ["claude", "codex"] },
+    "engine": { "ok": true, "version": "3.4.0", "at": "2026-12-25T13:20:00.000Z" }
+  },
+  "mac": {
+    "ok": true, "at": "2026-12-25T13:20:01.000Z", "version": "3.4.0", "in": "window", "host": "MacBook Pro",
+    "can": { "act": true, "takeOver": false, "clients": ["claude", "codex"] },
+    "engine": { "ok": true, "version": "3.4.0", "at": "2026-12-25T13:20:00.000Z" },
+    "sessions": [
+      {
+        "id": "p:3:2", "session": "3f9c5d3b-9d4e-4c3b-8d88-4a5c6d7e8f90", "project": "website",
+        "folder": "~/work/website", "title": "Website copy", "client": "claude", "superagent": false,
+        "state": "working", "line": "Reading files", "at": "2026-12-25T13:19:58.000Z", "opens": "terminal",
+        "ask": null
+      },
+      {
+        "id": "c:9f41a2b6-13c4-4d5e-8f60-7a8b9c0d1e2f", "session": "9f41a2b6-13c4-4d5e-8f60-7a8b9c0d1e2f",
+        "project": "website", "folder": "~/work/website", "title": "Image sizes", "client": "claude",
+        "superagent": false, "state": "working", "line": "Editing files", "at": "2026-12-25T13:18:00.000Z",
+        "opens": "claude-app", "ask": null
+      },
+      {
+        "id": "c:0c6f2f0e-6a1b-4f0e-9a55-1d2f3a4b5c6d", "session": "0c6f2f0e-6a1b-4f0e-9a55-1d2f3a4b5c6d",
+        "project": "booking", "folder": "~/work/booking", "title": "Node 22 upgrade", "client": "claude",
+        "superagent": false, "state": "needs", "line": null, "at": "2026-12-25T13:17:00.000Z", "opens": "terminal",
+        "ask": {
+          "kind": "permission", "request": "b7d0c1de-51f2-4a0c-8a39-2f6a1c0e9d11", "tool": "Bash",
+          "text": "npm install", "about": "Install the packages for Node 22", "cut": false
+        }
+      },
+      {
+        "id": "c:01a1fd11-aed1-72e1-b58b-266f59058b4b", "session": "01a1fd11-aed1-72e1-b58b-266f59058b4b",
+        "project": "numbers", "folder": "~/work/numbers", "title": "Monday totals", "client": "codex",
+        "superagent": false, "state": "over", "line": "Two old formulas counted Monday twice.",
+        "at": "2026-12-24T16:20:00.000Z", "opens": "chatgpt-app", "ask": null
+      }
+    ],
+    "works": [
+      {
+        "id": "d34eaaf50c17", "session": "9f52b391-f3a4-4291-a3ee-a01223344556", "title": "Work from a laptop",
+        "from": null, "state": "working", "reason": null, "until": null, "held": null, "open": false, "busy": true,
+        "at": "2026-12-25T13:08:00.000Z", "said": null, "sent": false
+      }
+    ],
+    "delegate": { "ready": true, "why": null, "allow": [] },
+    "superagent": { "home": "~/modularos-superagent", "client": "claude", "running": true },
+    "base": {
+      "files": [
+        { "path": "lately.md", "title": "Daily summaries", "at": "2026-12-25" },
+        { "path": "people/ann.md", "title": "Ann", "at": "2026-12-24" },
+        { "path": "people/tom.md", "title": "Tom", "at": "2026-12-20" },
+        { "path": "projects/launch.md", "title": "Launch", "at": "2026-12-24" },
+        { "path": "projects/partner-list.md", "title": "Partner list", "at": "2026-12-22" },
+        { "path": "rules/how-we-write.md", "title": "How we write", "at": "2026-12-18" },
+        { "path": "setup/this-computer.md", "title": "This computer", "at": "2026-12-25" }
+      ],
+      "private": 3, "daily": true
+    }
+  },
+  "empty": {
+    "ok": true, "at": "2026-12-25T13:20:01.000Z", "version": "3.4.0", "in": "window", "host": "spark",
+    "can": { "act": true, "takeOver": true, "clients": ["claude", "codex"] },
+    "engine": { "ok": true, "version": "3.4.0", "at": "2026-12-25T13:20:00.000Z" }, "sessions": [], "works": [],
+    "delegate": { "ready": false, "why": "ubuntu-userns", "allow": [] },
+    "superagent": { "home": "~/modularos-superagent", "client": "claude", "running": false },
+    "base": { "files": [], "private": 0, "daily": true }
+  },
+  "engineSilent": {
+    "ok": true, "at": "2026-12-25T13:20:01.000Z", "version": "3.4.0", "in": "window", "host": "spark",
+    "can": { "act": true, "takeOver": true, "clients": ["claude", "codex"] },
+    "engine": { "ok": false, "version": "3.4.0", "at": "2026-12-25T13:16:00.000Z" },
+    "sessions": [
+      {
+        "id": "c:3f9c5d3b-9d4e-4c3b-8d88-4a5c6d7e8f90", "session": "3f9c5d3b-9d4e-4c3b-8d88-4a5c6d7e8f90",
+        "project": "website", "folder": "~/work/website", "title": "Website copy", "client": "claude",
+        "superagent": false, "state": "working", "line": "Reading files", "at": "2026-12-25T13:19:58.000Z",
+        "opens": "terminal", "ask": null
+      }
+    ],
+    "works": [
+      {
+        "id": "3f9a1c77b2e0", "session": "8e41a280-e293-4180-92dd-9f0112233445", "title": "Finish the pricing page",
+        "from": "MacBook Pro", "state": "working", "reason": null, "until": null, "held": null, "open": false,
+        "busy": true, "at": "2026-12-25T13:08:00.000Z", "said": null, "sent": false
+      }
+    ],
+    "delegate": { "ready": true, "why": null, "allow": [] },
+    "superagent": { "home": "~/modularos-superagent", "client": "claude", "running": true },
+    "base": {
+      "files": [
+        { "path": "lately.md", "title": "Daily summaries", "at": "2026-12-25" },
+        { "path": "people/ann.md", "title": "Ann", "at": "2026-12-24" },
+        { "path": "people/tom.md", "title": "Tom", "at": "2026-12-20" },
+        { "path": "projects/launch.md", "title": "Launch", "at": "2026-12-24" },
+        { "path": "projects/partner-list.md", "title": "Partner list", "at": "2026-12-22" },
+        { "path": "rules/how-we-write.md", "title": "How we write", "at": "2026-12-18" },
+        { "path": "setup/this-computer.md", "title": "This computer", "at": "2026-12-25" }
+      ],
+      "private": 3, "daily": true
+    }
+  },
+  "engineOld": {
+    "ok": true, "at": "2026-12-25T13:20:01.000Z", "version": "3.4.0", "in": "window", "host": "spark",
+    "can": { "act": true, "takeOver": true, "clients": ["claude", "codex"] },
+    "engine": { "ok": true, "version": "3.3.0", "at": "2026-12-25T13:20:00.000Z" },
+    "sessions": [
+      {
+        "id": "c:3f9c5d3b-9d4e-4c3b-8d88-4a5c6d7e8f90", "session": "3f9c5d3b-9d4e-4c3b-8d88-4a5c6d7e8f90",
+        "project": "website", "folder": "~/work/website", "title": "Website copy", "client": "claude",
+        "superagent": false, "state": "working", "line": "Reading files", "at": "2026-12-25T13:19:58.000Z",
+        "opens": "terminal", "ask": null
+      }
+    ],
+    "works": [], "delegate": null,
+    "superagent": { "home": "~/modularos-superagent", "client": "claude", "running": false }, "base": null
+  }
+}

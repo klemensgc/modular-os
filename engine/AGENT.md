@@ -12,7 +12,7 @@ In Codex, or any client with a sandbox: run every command on this page outside t
 sw_vers -productVersion; echo "apple silicon: $(sysctl -n hw.optional.arm64 2>/dev/null)"; df -h ~ | tail -1
 for p in ~ ~/.claude ~/.claude/skills ~/.codex ~/.codex/rules ~/.agents ~/.agents/skills ~/.local ~/.local/bin ~/.local/share ~/Library/LaunchAgents ~/Library/"Application Support" /Applications; do [ ! -d "$p" ] || [ -w "$p" ] || echo "not writable: $p"; done
 curl -fsSIo /dev/null https://github.com/klemensgc/modular-os && echo "github ok"
-ls -d /Applications/moduleONE.app ~/.claude/skills/ask ~/.claude/skills/superagent ~/.claude/skills/send-file 2>/dev/null
+ls -d /Applications/moduleONE.app ~/.claude/skills/ask ~/.claude/skills/superagent ~/.claude/skills/send-file ~/.claude/skills/delegate 2>/dev/null
 [ ! -x ~/.local/bin/modularos ] || ~/.local/bin/modularos doctor
 ```
 
@@ -41,7 +41,7 @@ f=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/klemensgc/modular-os
 ```
 
 - The first one ends with `Installed.` It is safe to run again after a repair. If your client refuses it because it changes permission rules, run it once more with ` --no-allow` at the end.
-- A line that starts with `!` names a piece that was left out and why. A folder or file that is not ours stays: tell them. `not valid JSON`: when it is a plain slip like a comma too many, copy the file next to itself as `<name>.before-modularos`, fix only that and run the command again, before the second command; say at the end what you fixed and the name of the copy; otherwise tell them where it is.
+- A line that starts with `!` names a piece that was left out and why. A folder or file that is not ours stays, for example a `/delegate` skill of their own: tell them. `not valid JSON`: when it is a plain slip like a comma too many, copy the file next to itself as `<name>.before-modularos`, fix only that and run the command again, before the second command; say at the end what you fixed and the name of the copy; otherwise tell them where it is.
 - `Moved from the version before 3.0`: their knowledge base, people and questions came along. Say so at the end.
 - The second one prints `not connected yet`: tell them to click Connect in the app's Settings › Agents.
 - The app is part of modularOS, not an extra. Leave it out only when they said so, or for a reason from "Look". An app that is already there stays and updates itself; if it does not show their agents, they click Connect in its Settings › Agents.
@@ -79,5 +79,7 @@ It is made from their own past prompts, so it needs one yes, asked in one place.
 - The app was there before: `A short tour, which also builds your knowledge base: the menu bar icon, "See how it works". If it isn't there yet, it comes with the app's next update.`
 
 **There is no app** (an Intel Mac, they left it out, or `app-install` did not work): have the first conversation right here, in the same message. Run `~/.local/bin/modularos guide` and follow its "First conversation". This conversation becomes the superagent: do not open another one and do not ask the person to type anything. Its one question is about their own past prompts and about other people, so that one you do ask. After a move from the version before 3.0 there is no first conversation: say that `/superagent` starts it.
+
+`/delegate` hands work to another computer of theirs. It is a private beta and not set up here: say nothing about it unless they ask. Then `modularos delegate` says the step for each computer.
 
 Until they start a new conversation, use the full path `~/.local/bin/modularos` when `modularos` is not found.

@@ -1,0 +1,80 @@
+{
+  "ann": {
+    "ok": true,
+    "person": { "who": "ann", "name": "Ann Miller", "device": "MacBook Pro", "online": true, "mine": false, "computer": false },
+    "items": [
+      {
+        "id": "5a6b7c8d9e01",
+        "kind": "question",
+        "mine": true,
+        "at": "2026-12-25T12:12:00.000Z",
+        "text": "Which price list is current?",
+        "state": "answered",
+        "shownAt": null,
+        "draft": null,
+        "why": null,
+        "again": false,
+        "re": null,
+        "session": "1d7a3b1f-7b2c-4a1f-8b66-2e3a4b5c6d7e",
+        "saved": false
+      },
+      {
+        "id": "answer-5a6b7c8d9e01",
+        "kind": "answer",
+        "mine": false,
+        "at": "2026-12-25T13:14:00.000Z",
+        "text": "The one from December. I'm sending the file too.",
+        "state": "answered",
+        "shownAt": null,
+        "draft": null,
+        "why": null,
+        "again": false,
+        "re": "5a6b7c8d9e01",
+        "session": "1d7a3b1f-7b2c-4a1f-8b66-2e3a4b5c6d7e",
+        "saved": false
+      },
+      {
+        "id": "7c8d9e011223",
+        "kind": "file",
+        "mine": false,
+        "at": "2026-12-25T13:15:00.000Z",
+        "text": "prices-december.pdf",
+        "state": "received",
+        "shownAt": null,
+        "draft": null,
+        "why": null,
+        "again": false,
+        "re": null,
+        "session": null,
+        "saved": true
+      },
+      {
+        "id": "8d9e01122334",
+        "kind": "question",
+        "mine": false,
+        "at": "2026-12-25T13:16:00.000Z",
+        "text": "Can I send it to the client today?",
+        "state": "waiting",
+        "shownAt": null,
+        "draft": "Yes, please do.",
+        "why": null,
+        "again": false,
+        "re": null,
+        "session": null,
+        "saved": false
+      }
+    ]
+  },
+  "nothingYet": {
+    "ok": true,
+    "person": {
+      "who": "peter",
+      "name": "Peter Wood",
+      "device": "MacBook Pro",
+      "online": true,
+      "mine": false,
+      "computer": false
+    },
+    "items": []
+  }
+}

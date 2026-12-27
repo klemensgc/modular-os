@@ -19,6 +19,7 @@ import { appendFile, chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, sym
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { LOGIN_SHELL } from "../core/login-env";
 import { classifyHooksError, hooksMain, type HooksCliDeps, type HooksCliIo } from "./cli";
 import { backupLabel, type ClaudeInfo, type ServerProbe } from "./install";
 import { HOOKS_JSON_SCHEMA } from "./render";
@@ -754,8 +755,9 @@ test("E2E z demonem: claude --version przez demona (atrapa w bins.claude), launc
   assert.equal(alive.health.shim.observed, 1);
   assert.ok(!codes(alive).includes("shim-silent"));
 
-  // CLAUDE_CONFIG_DIR z powłoki logowania (prawdziwy /bin/zsh -lc z HOME piaskownicy).
-  if (existsSync("/bin/zsh")) {
+  // CLAUDE_CONFIG_DIR z powłoki logowania (prawdziwa, z HOME piaskownicy): zsh, na Linuksie powłoka konta.
+  if (existsSync(LOGIN_SHELL)) {
+    await writeFile(join(H, ".bash_profile"), `export CLAUDE_CONFIG_DIR="${join(H, "inny-claude")}"\n`);
     await writeFile(join(H, ".zprofile"), `export CLAUDE_CONFIG_DIR="${join(H, "inny-claude")}"\n`);
     const cfg = doc(await runBundle(["hooks", "status", "--json", ...F], cliEnv), "status claude-config-dir");
     const w = cfg.warnings.find((x: any) => x.code === "claude-config-dir");

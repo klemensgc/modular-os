@@ -18,10 +18,11 @@ import { trustCommand } from './trust.mjs';
 import { start } from './start.mjs';
 import { update, selftest } from './update.mjs';
 import { peopleCommand } from './people.mjs';
+import { delegateCommand } from './delegate.mjs';
 import { askCommand, inboxCommand, readCommand, answerCommand } from './ask.mjs';
 
 const COMMANDS = { collect, exclude, batch: batchCommand, base: baseCommand, search: searchCommand, install, uninstall, doctor, open, permissions, start,
-  people: peopleCommand, ask: askCommand, inbox: inboxCommand, read: readCommand, answer: answerCommand, file: fileCommand, app: appCommand, said: saidCommand, trust: trustCommand, update, selftest,
+  people: peopleCommand, ask: askCommand, inbox: inboxCommand, read: readCommand, answer: answerCommand, file: fileCommand, delegate: delegateCommand, app: appCommand, said: saidCommand, trust: trustCommand, update, selftest,
   'app-install': args => { process.exitCode = spawnSync('/bin/sh', [fileURLToPath(new URL('../scripts/app-install.sh', import.meta.url)), ...args], { stdio: 'inherit' }).status ?? 1; },
   guide: () => out(fs.readFileSync(P.homeClaudeMd, 'utf8')) };
 const APP = ['status', 'list', 'get', 'log', 'set', 'do', 'show', 'report', 'mark']; // the app's own command before 3.0 had this name

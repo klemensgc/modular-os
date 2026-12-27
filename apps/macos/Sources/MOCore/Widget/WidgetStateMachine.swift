@@ -25,7 +25,8 @@ public enum WidgetPresentation: String, Equatable, Sendable {
 /// wstrzymuje). `alarm` zostaje wyłącznie dla demona sprzed R2 (treść `ExpandedView` na `alarmMs`).
 /// WIDGET-R4: `listening` (przycisk Glauki nagrywa) stoi zaraz po `pinned` — skorupa nie zwija się w trakcie słuchania,
 /// także gdy otwarta rozmowa wyłączyła najechanie (`blockHover`) albo kursor zjechał.
-public enum WidgetExpandReason: String, Equatable, Sendable { case pinned, listening, hover, open, line, alarm }
+/// `full` (ROZSTRZYGNIECIA 46) wygrywa ze wszystkim: pełny widok otwiera i zamyka człowiek, więc nic go nie podmienia.
+public enum WidgetExpandReason: String, Equatable, Sendable { case full, pinned, listening, hover, open, line, alarm }
 
 /// Czasy maszyny (ms).
 public struct WidgetTiming: Equatable, Sendable {
@@ -46,6 +47,8 @@ public struct WidgetTiming: Equatable, Sendable {
   public var collapseDelayMs: Int = 0
   /// Alarm obserwowanego rozwija widget na tyle (potem kropka do kliknięcia, DT-7).
   public var alarmMs: Int = 4_000
+  /// Po zwinięciu pełnego widoku ikoną kursor stoi daleko pod listą: lista czeka na niego tyle, zanim się schowa.
+  public static let backToListMs = 4_000
 
   public init(hoverDelayMs: Int = 0, collapseDelayMs: Int = 0, alarmMs: Int = 4_000) {
     self.hoverDelayMs = hoverDelayMs
@@ -72,6 +75,11 @@ public enum WidgetEvent: Equatable, Sendable {
   case open(Bool)
   /// WIDGET-R4: Glauka słucha (przycisk Glauki) albo przestała; dopóki słucha, skorupa stoi rozwinięta.
   case listen(Bool)
+  /// Pełny widok otwarty albo zamknięty. Zjechanie kursora go nie zamyka; po zamknięciu zostaje tylko to, co i tak
+  /// trzyma skorupę („Keep open”, karta pytania), a najechanie działa od następnego wejścia kursora.
+  case full(Bool)
+  /// Pełny widok zwinięty ikoną: zostaje lista.
+  case backToList
 }
 
 /// Stan widgetu; `handle`/`tick` z czasem `now` w ms.
@@ -104,6 +112,8 @@ public struct WidgetStateMachine: Equatable, Sendable {
   public private(set) var hoverBlocked = false
   /// WIDGET-R4: Glauka słucha (lease „listening”).
   public private(set) var listening = false
+  /// Pełny widok otwarty.
+  public private(set) var full = false
   /// STYK karta Glauki × linia samoczynna: od tej chwili linia stoi bez terminu (karta Glauki na ekranie); nil = brak.
   public private(set) var lineHeldSince: Int?
 
@@ -116,8 +126,9 @@ public struct WidgetStateMachine: Equatable, Sendable {
 
   public var presentation: WidgetPresentation { reason == nil ? .resting : .expanded }
 
-  /// Najsilniejszy powód rozwinięcia: przypięcie > najechanie > otwarta linia (łaska) > linia samoczynna > alarm.
+  /// Najsilniejszy powód rozwinięcia: pełny widok > przypięcie > najechanie > otwarta linia (łaska) > linia samoczynna > alarm.
   public var reason: WidgetExpandReason? {
+    if full { return .full }
     if pinned { return .pinned }
     if listening { return .listening }
     switch hover {
@@ -204,6 +215,7 @@ public struct WidgetStateMachine: Equatable, Sendable {
       alarmUntil = now + timing.alarmMs
     case .collapse:
       pinned = false
+      full = false
       listening = false
       alarmUntil = nil
       lineUntil = nil
@@ -216,6 +228,14 @@ public struct WidgetStateMachine: Equatable, Sendable {
       lineUntil = nil
     case let .listen(on):
       listening = on
+    case let .full(on):
+      guard on != full else { break }
+      full = on
+      if !on { hover = cursorOver ? .suppressed : .outside }
+    case .backToList:
+      guard full else { break }
+      full = false
+      hover = .leaving(at: now + WidgetTiming.backToListMs)
     case let .open(on):
       openActive = on
       openUntil = on && !cursorOver && !pinned ? now + WidgetLineTiming.openGraceMs : nil

@@ -50,7 +50,7 @@ comments are fine.
 From the root of the repository:
 
 ```bash
-(cd engine && node --test test/)                               # the commands: /ask, /superagent, /send-file
+(cd engine && node --test test/)                               # the commands: /ask, /superagent, /send-file, /delegate
 (cd core && npm ci && npm run test:daemon)                     # agents service (each test file: 120 s limit)
 (cd core && npx tsc --noEmit -p packages/daemon)               # types
 (cd core && npm run test:plugin)                               # Obsidian plugin

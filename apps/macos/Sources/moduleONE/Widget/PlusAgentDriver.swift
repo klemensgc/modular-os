@@ -33,6 +33,16 @@ final class PlusAgentDriver {
   /// Licznik wywołań (testy i diagnostyka): ile razy poszło `POST /api/spawn`.
   private(set) var spawnCalls = 0
 
+  /// Tekst, który sam stanął w polu, przez chwilę nie wychodzi (`WidgetPlus.unseen`).
+  private var shown: Int?
+  private func changed() {
+    if let n = state.unseen, n != shown {
+      shown = n
+      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(WidgetPlusLayout.unseenMs)) { [weak self] in self?.mutate { $0.seen(n) } }
+    }
+    onChange?()
+  }
+
   // MARK: wejścia z kontrolera
 
   /// Migawka usługi: foldery z `canSpawn` domyślny folder, Codex, okno Terminala.
@@ -60,6 +70,12 @@ final class PlusAgentDriver {
   func toggle(_ target: NotchLayout.Plus, engine: WidgetEngine = .claude) {
     perform(state.toggle(target, engine: engine))
   }
+  /// Klik w osobę: rozmowa z nią albo zamknięcie.
+  func toggle(_ p: WidgetPlusPerson) { perform(state.toggle(p)) }
+  func update(person p: WidgetPlusPerson) { mutate { $0.update(person: p) } }
+  func note(_ sentence: String?) { mutate { $0.note(sentence) } }
+  /// „Draft it”: szkic odpowiedzi od superagenta.
+  func askDraft() { perform(state.askDraft()) }
   /// Enter w polu: wysyłka do superagenta (cel „Superagent”); przy folderze samo zdanie.
   func submit() { perform(state.submit()) }
   func type(_ t: String) { mutate { $0.type(t) } }
@@ -76,7 +92,7 @@ final class PlusAgentDriver {
   private func mutate(_ f: (inout WidgetPlus) -> Void) {
     let before = state
     f(&state)
-    if state != before { onChange?() }
+    if state != before { changed() }
   }
 
   // MARK: efekty
@@ -89,10 +105,13 @@ final class PlusAgentDriver {
           perform(state.sent(token: token, .refused(installEngine() ?? WidgetPlusCopy.setUpFirst)))
           break
         }
-        engine().say(text, from: .menu) { [weak self] r in
-          guard let self else { return }
-          self.perform(self.state.sent(token: token, r))
-        }
+        engine().say(text, from: .menu) { [weak self] r in self?.sent(token, r) }
+      case let .askPerson(token, slug, text):
+        engine().say(text, to: slug) { [weak self] r in self?.sent(token, r) }
+      case let .draftAnswer(token, slug, question, text):
+        engine().say(text, to: slug, re: question) { [weak self] r in self?.sent(token, r) }
+      case let .answerPerson(token, question, text):
+        engine().answer(question, text) { [weak self] no in self?.sent(token, no.map { .refused($0) } ?? .running(id: question)) }
       case let .openSuperagent(token):
         guard !engine().absent else {
           mutate { $0.opened(token: token, installEngine() ?? WidgetPlusCopy.setUpFirst) }
@@ -118,8 +137,10 @@ final class PlusAgentDriver {
         log(c)
       }
     }
-    onChange?()
+    changed()
   }
+
+  private func sent(_ token: Int, _ r: SuperagentSay) { perform(state.sent(token: token, r)) }
 
   /// `POST /api/projects/add {cwd}` (ścieżka bezwzględna, bez znaków sterujących); wynik = folder wybrany od razu.
   private func addFolder(_ path: String) {

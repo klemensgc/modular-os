@@ -1,0 +1,43 @@
+{
+  "hits": {
+    "route": "POST /api/window/find",
+    "body": { "q": "price" },
+    "status": 200,
+    "reply": {
+      "ok": true,
+      "ready": true,
+      "hits": [
+        { "id": "c:1d7a3b1f-7b2c-4a1f-8b66-2e3a4b5c6d7e", "said": "Use the prices from December, not the old ones." },
+        { "id": "c:01a1fd11-aed1-72e1-b58b-266f59058b4b", "said": null }
+      ]
+    }
+  },
+  "nothing": {
+    "route": "POST /api/window/find",
+    "body": { "q": "unicorn" },
+    "status": 200,
+    "reply": { "ok": true, "ready": true, "hits": [] }
+  },
+  "reading": {
+    "route": "POST /api/window/find",
+    "body": { "q": "price" },
+    "status": 200,
+    "reply": { "ok": true, "ready": false, "hits": [{ "id": "c:01a1fd11-aed1-72e1-b58b-266f59058b4b", "said": null }] }
+  },
+  "ask": {
+    "route": "POST /api/window/ask",
+    "body": { "q": "where did we settle the date for the page?" },
+    "status": 200,
+    "reply": {
+      "ok": true,
+      "said": "You settled on 14 January in the launch page conversation.",
+      "ids": ["c:1d7a3b1f-7b2c-4a1f-8b66-2e3a4b5c6d7e"]
+    }
+  },
+  "askNothing": {
+    "route": "POST /api/window/ask",
+    "body": { "q": "who fixed the roof?" },
+    "status": 200,
+    "reply": { "ok": true, "said": "I found nothing about it in your conversations.", "ids": [] }
+  }
+}

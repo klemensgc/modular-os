@@ -1,8 +1,8 @@
 # modularOS engine
 
-A small macOS library for Claude Code and Codex. Your agent asks a teammate on the same Tailscale network and gets an answer that teammate approved, and it builds a knowledge base from your own prompts, on your Mac. No telemetry, no dependencies beyond Node 22+.
+A small library for Claude Code and Codex on a Mac, early on Linux too. Your agent asks a teammate on the same Tailscale network and gets an answer that teammate approved, and it builds a knowledge base from your own prompts, on your Mac. No telemetry, no dependencies beyond Node 22+.
 
-Names: command `modularos`, skills `/ask`, `/superagent` and `/send-file` (with `$` in Codex), home `~/modularos-superagent/`.
+Names: command `modularos`, skills `/ask`, `/superagent` and `/send-file` (with `$` in Codex), and `/delegate` for those who set it up, home `~/modularos-superagent/`.
 
 ## Install
 
@@ -16,7 +16,7 @@ The agent checks the Mac, installs the commands and the app, repairs what it can
 curl -fsSL https://raw.githubusercontent.com/klemensgc/modular-os/main/engine/install.sh | sh
 ```
 
-It needs macOS 14 and no password. It adds the program, the three skills for both clients, a marked block in `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`, permission rules in `~/.claude/settings.json` and `~/.codex/rules/`, the home, a background process that starts at login, and a helper that shows notifications. Every change is recorded; `modularos uninstall` takes it back (see Uninstall). An installation from before 3.0 is moved over with its data.
+It needs macOS 14 and no password. It adds the program, the four skills for both clients, a marked block in `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`, permission rules in `~/.claude/settings.json` and `~/.codex/rules/`, the home, a background process that starts at login, and a helper that shows notifications. Every change is recorded; `modularos uninstall` takes it back (see Uninstall). An installation from before 3.0 is moved over with its data.
 
 Options: `--plan` (only the list), `--yes` (no question), `--open` (opens the superagent at the end), `--client claude|codex`, `--no-allow` (see Permissions), `--from <folder>` (a local copy).
 
@@ -38,12 +38,56 @@ A new superagent opens in the Claude app or in Terminal: `modularos app where cl
 - **Ask:** `/ask Ann who signs off the results?` goes out at once, because you typed it. When the agent wants to ask somebody on its own, it asks you first. The answer lands in the conversation that asked.
 - **Answer:** the question lands in the conversation where `/superagent` runs. The agent writes the answer from the base and your files, and Claude Code or Codex shows the whole text and asks you. That is the only confirmation. With no such conversation it is a notification, and a click opens one.
 - **No answer:** tell the agent to close the question. The asker sees "closed without an answer" and nothing else, never why. The agent never closes one on its own. A file you do not accept is not reported.
+- **In the app:** click a person's owl to see what passed between you in the last 30 days and where each thing is. What you write there is yours: an answer goes out as you typed it, with no agent in between. A question goes through your superagent, which adds only the context the other person needs; Send is your yes, so nothing asks again. "Draft it" lets the superagent write an answer that waits in the field until you send it. With no superagent open, one starts in the background (Claude Code, signed in, and you once said that you trust its folder); otherwise a window opens and the app says why.
+- **Shown:** when an answer has really been printed in the conversation of the one who asked, the other Mac is told that one word. It does not mean that somebody read it.
 - **Trusted people:** "answer Ann without asking me" lets text answers to Ann go out on their own; you see each of them. Files, attachments, their very first question, long texts, and anything after 30 answers to one person in a day still ask. "Stop" takes it back.
 - **Somebody is away:** a question, answer or file goes out by itself when their Mac is back within 3 days. After that it waits 30 days for your word: "Tom is back · Send again". If your team has a [mailbox](#mailbox), it arrives also while your Mac is off.
 - **Files:** `/send-file Ann report.pdf` sends a file or folder of any size straight to that Mac, into `~/modularos-received/`, never over an existing file. The first file from another account waits for a click there. Keys and passwords inside a folder (`.env`, `*.pem` and the like) stay here, and you are told which.
 - **Exclusions:** excluded folders are never collected, read or attached. An agent may add one; only you remove one (`modularos exclude remove`).
 
 `modularos help` lists every command, `modularos doctor` says in plain words what is wrong.
+
+## Handing work over
+
+**Private beta:** off until you connect a second computer below; the command itself comes with that step.
+
+`/delegate finish the report` hands the work of this conversation to another computer of yours, so that you can close the laptop. The result comes back into the same conversation.
+
+**Set it up once.** `modularos delegate` on the laptop prints the line for the other Mac, which prints the line for the laptop:
+
+```sh
+modularos delegate allow n1234CNTRL              # on the other Mac: take work from this laptop, by its Tailscale number
+modularos delegate use n5678CNTRL --name mini    # on the laptop: send work there
+```
+
+The other Mac needs the same Tailscale account, modularOS 3.4.0 or newer and a Claude Code (2.1.356 or newer) that is signed in; `allow` tries it out with one short question to the model.
+
+- **What goes along:** your order, the conversation since its last summary, the files it needs, your `CLAUDE.md` rules and skills. To your own Mac also the project's files with keys, which are deleted there when the work ends. To a shared computer files with keys only when you name them; a filter looks for the rest, and no filter sees everything.
+- **When you can close the laptop.** First the agent there says what it is missing, and your laptop sends it. "You can close the laptop" comes only after the first real answer of the model at work.
+- **What it can do there:** work in a folder of its own, in the sandbox of Claude Code. No network, no other files, no sign-ins of yours. Before every piece of work modularOS tries to get out of that sandbox; when it can, nothing runs. You can open one address (`--net registry.npmjs.org`); whatever is opened can also be written to.
+- **Mail, posts and pushes** are prepared there and go out from your laptop.
+- **What comes back** waits in a folder. After one yes (`delegate apply`) it goes into the project, file by file; a file you changed meanwhile is left alone, and so are `.git` and `.claude`.
+- **When the other computer doesn't answer,** nothing is sent, and no other computer is tried. It works on after a restart once you sign in there, when Claude's limit is over, and when the internet or free space is back; your laptop says what it waits for. It has to stay awake: System Settings › Energy.
+- **From Codex** the conversation itself does not go along, only the order, the files and the rules (`AGENTS.md` too), and the result does not wake the conversation: ask for it.
+- **Stop:** `modularos delegate stop <id>`. Take the permission back: `delegate allow --remove <number>` there, `delegate use --remove mini` here.
+
+A result nobody fetched is deleted after 30 days. The work stands in `~/modularos-work`, readable by that account; a folder of yours with that name stays as it is. Uninstalling moves results that are not in a project yet to `~/modularos-received`.
+
+### A shared computer
+
+A Linux computer on your network can take work too, from everybody on it. It needs a Claude Code that is signed in. One command, without `sudo`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/klemensgc/modular-os/main/engine/install.sh | sh -s -- --shared
+```
+
+It starts after every sign-in; `loginctl enable-linger` keeps it on without one. A mailbox you started by hand there has to go first, its letters stay. For the sandbox it needs `bubblewrap`, `socat` and, on Ubuntu, one permission; without them it refuses, and `modularos doctor` shows the command an administrator runs once.
+
+The installer prints the line that each laptop runs once: `modularos delegate use <number> --name shared`.
+
+**Take over.** In the modularOS window there, press **Take over** next to the work and go on in a terminal, in the same conversation and the same sandbox. **Let it finish** gives it back to the agent, **Send back** sends it to the laptop that asked. Everybody works in one account there: whoever can sit down at it can read and take over the work while it runs.
+
+**Questions and files.** The computer can also write to people and be asked, under its own name, never as the person on whose Tailscale account it is. The first time you are asked once: "studio-box, a shared computer on Tom's account, wants to write to you. Anyone who uses it could." Until you say yes, nothing of what it wrote is kept on your Mac, not even the name of a file. After that its questions and files arrive like a teammate's, and you can write to it. **Stop** in its thread takes the yes back. Both sides need modularOS 3.4.0; to an older Mac it sends nothing and says so. Everybody who uses that computer sees what comes to it.
 
 ## Mailbox
 
@@ -79,7 +123,9 @@ Claude Code and Codex use `modularos` without asking each time. They always ask 
 
 - an answer is sent (`answer send`),
 - a file is sent after somebody's question (`file send --re`), or a question to a third person while somebody else's is open and for half an hour after (`ask send --confirm`),
+- a shared computer may write to you (`file accept --computer`),
 - somebody becomes trusted (`trust add`), or a person gets another Mac (`people link --confirm`),
+- another computer may send work here or gets work from here (`delegate allow`, `delegate use`), finished work goes into your project (`delegate apply`), or work leaves with an opened address, a named file with keys, or from a conversation that saw somebody else's question (`--net`, `--secret`, `--confirm`),
 - modularOS is installed again (`install --yes`),
 - modularOS is removed from a conversation (`uninstall --yes`).
 
@@ -99,29 +145,33 @@ The agent that sets modularOS up installs the app too; the command in Terminal a
 
 In Terminal, `modularos uninstall` asks once whether to delete your data too; `modularos uninstall --delete-data` also deletes the base, questions and exclusions.
 
-From a conversation the agent runs `modularos uninstall --yes`, your client asks, and your data stays. Files nobody changed since the install return to their exact previous bytes; in others, and in Claude Code's `settings.json`, only our part is cut out. Your base, received files and the list of excluded folders stay unless you delete them, so that a later install does not collect what you excluded.
+From a conversation the agent runs `modularos uninstall --yes`, your client asks, and your data stays. Files nobody changed since the install return to their exact previous bytes; in others, and in Claude Code's `settings.json`, only our part is cut out. A superagent that works without a window is stopped; its conversation stays in Claude Code. Work you sent to another computer is stopped there, and work that another computer sent here is stopped and deleted, each with a line about it. Your base, received files and the list of excluded folders stay unless you delete them, so that a later install does not collect what you excluded.
 
 ## Security
 
-What leaves this Mac: the questions, answers and files you send, and the fact that you opened or closed somebody's question, over Tailscale, straight to the other Mac, or sealed in your team's mailbox when that Mac doesn't answer and there is a mailbox; and requests to github.com for updates and the app (nodejs.org once, when Node is missing). Analysing your past prompts sends them once more to Claude or Codex, under your own account, as when you typed them. To find the others, it also says hello to every computer on your tailnet, once an hour and more often to a silent one: which program this is, and its public key for the mailbox. Nothing else.
+What leaves this Mac: the questions, answers and files you send, the fact that you opened or closed somebody's question, and that an answer was shown in your conversation, over Tailscale, straight to the other Mac, or sealed in your team's mailbox when that Mac doesn't answer and there is a mailbox; the work you hand over with `/delegate`, straight to the computer you chose; and requests to github.com for updates and the app (nodejs.org once, when Node is missing). Analysing your past prompts sends them once more to Claude or Codex, under your own account, as when you typed them. So does a search in the full view once you press Enter: your words, and what you wrote in the conversations that may fit, except those in excluded folders. Daily summaries send, at most once a day and only when there is something new, the last words of conversations you began or opened again from the full view and of `/delegate` work done here; one switch in the full view turns them off. To find the others, it also says hello to every computer on your tailnet, once an hour and more often to a silent one: which program this is, and its public key for the mailbox. Nothing else.
 
-- **Who can reach it.** The background process listens only on this Mac's Tailscale address, port 48231, and asks Tailscale who is calling. Only people in your tailnet can ask, only from a Mac, with at most 20 open questions each. A server on somebody's account cannot speak for them.
+- **Who can reach it.** The background process listens only on this Mac's Tailscale address, port 48231, and asks Tailscale who is calling. Only people in your tailnet can ask, from a Mac, with at most 20 open questions each. A computer that is not a Mac cannot speak for the person on whose account it is: it has its own name, its first question or file only asks for your yes, unread, and with that yes it may ask, send files and answer what you asked it. It can never be trusted and never send work here. What system a computer runs it says itself, through Tailscale: somebody with administrator rights on a server of your network who makes it claim to be a Mac would pass as the owner of that account.
+- **What may start a program here.** A question or a file starts nothing. Work of `/delegate` does, and only from a device you allowed on this Mac by its Tailscale number, never by a name or an account. Nobody is allowed until you do it.
+- **The sandbox is Claude Code's,** and its makers do not call it a security boundary. It holds back the agent, not somebody who broke into the account. What the agent reads goes to Anthropic, where the model runs, and a file it brings back can do harm once you run it: `delegate apply` names new programs.
 - **What others send is data.** The skills say so, but a model can be talked into things. That is why sending is guarded by your client's permission prompt and by checks in the program, not by the skill's text. Both are weaker than a separate window: another program running as you could call the same commands.
 - **Your yes must be yours.** In a mode that skips prompts, or in Codex with an automatic approvals reviewer, somebody other than you may say yes. `modularos doctor` warns about the Codex setting.
 - **Trusted people carry a risk.** For them nobody reads an answer before it leaves, so a cleverly worded question could draw out something from your base or your files. Trust only people you would let look over your shoulder; exclude folders they must not see.
-- **Words from the app.** `modularos app say` hands your agent text as if you had said it. Agents are denied that command and `modularos app build`, but a program running as you is not. Such text is never a yes to an answer, a file or a trusted person.
+- **Words from the app.** `modularos app say` hands your agent text as if you had said it, `modularos app answer` sends an answer in your name, and `modularos app thread` shows what passed between you and a person. `modularos app file` sends a file you chose there, `app forget` takes back a yes to a shared computer, and `app find` asks your Claude or Codex which conversation you mean. Agents are denied all of them, and `modularos app build`, by the permission rules; all but `app build` also look at the processes above them and refuse when Claude Code or Codex runs them. Another program running as you can still call them. What you write in a person's thread is a yes to one question to that person, whom the agent cannot change; no other text from the app is a yes to an answer, a file or a trusted person.
 - **Updates** need a signature made with the same key as the app's. The key is not in the repository or in the release.
-- **What is stored.** Your prompts, base and questions sit in your home folder, readable only by you. `app.json` holds the text of waiting and recent questions for the app; `sent.log` holds ids, recipients and sizes, never text.
+- **What is stored.** Your prompts, base and questions sit in your home folder, readable only by you. `app.json` holds the text of waiting and recent questions for the app; a question you wrote in the app, or your words for a draft, stays in `say/` until it is sent or written; a question nobody sent stays there for 30 days, so that you can read it; `sent.log` holds ids, recipients and sizes, never text. Work you handed over and its result stay in modularOS's data folder for 30 days.
 
 ## Development
 
 ```sh
-node --test test/             # temporary HOME only: no network, windows, sounds or real clients
-node scripts/loc.mjs          # at most 3 000 lines in src/, helper/ and install.sh
+node --test test/             # temporary HOME only: no network, windows or sounds; the real claude only in lock.test.mjs and delegate-e2e.test.mjs, against a made-up model
+node scripts/loc.mjs          # at most 4 300 lines in src/, helper/ and install.sh
 scripts/build-helper.sh       # the notification helper, for this Mac only
 scripts/build-helper.sh --sign "<Developer ID>" <dir>   # for a release; then notarise and staple it
 node scripts/pack.mjs --out <dir> --helper <dir>/Helper.app --sign-update <Sparkle's sign_update>
 ```
+
+A signed package is made only when `test/released.test.mjs` and `test/lock.test.mjs` are green on this Mac. The second one runs the real Claude Code against a made-up model, so nothing is paid for; without Claude Code it is skipped, and then there is no package.
 
 `pack.mjs` writes `modularos-engine-<version>.tar.gz` and `modularos-engine.json`. **Every release of the app must carry both**, because the address of the latest release is shared.
 

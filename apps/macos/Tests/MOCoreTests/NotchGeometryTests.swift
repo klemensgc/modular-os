@@ -67,7 +67,9 @@ private let mac16 = builtin(1728, 1117, notch: 200, top: 32)
         #expect(open.shell.maxY == mac.frame.maxY - mac.menuBarHeight)
         #expect(open.shell.midX == g.notch.midX && open.shell.width >= metrics.expandedWidth)
         #expect(collisions(rest.shell) + collisions(camera) + collisions(open.shell) == 0)
-        #expect(g.panelFrame(forShell: open.shell) == camera.union(open.shell).integral)
+        // Okno rozwiniętej listy ma od razu szerokość pełnego widoku, żeby skorupa nie skakała przy przejściu.
+        let wide = CGRect(x: camera.midX - metrics.fullWidth / 2, y: open.shell.minY, width: metrics.fullWidth, height: open.shell.height)
+        #expect(g.panelFrame(forShell: open.shell) == camera.union(open.shell).union(wide).integral)
         let wings = g.wingAnchors(left: left, right: right)
         #expect(wings.left.maxY == open.shell.maxY && wings.right.maxY == open.shell.maxY)
         #expect(wings.left.minX >= open.shell.minX && wings.right.maxX <= open.shell.maxX)
@@ -137,8 +139,8 @@ private let mac16 = builtin(1728, 1117, notch: 200, top: 32)
     #expect(g.expandedWidth(wing: 77) == 430)                // 6 tabów: skrzydło 77 → spoczynek 430 > 360
     #expect(g.expandedShell() == CGRect(x: 1028 - 180, y: 1329 - 38 - 167, width: 360, height: 38 + 167))
     #expect(g.expandedShell(bodyHeight: 100).height == 138)
-    // Okno: stała szerokość z zapasem 120 pt na skrzydło (ANIM): 2 × (110 + 10 + 120 + 18 + ucho 9) = 534.
-    #expect(g.panelFrame(forShell: g.restingShell) == CGRect(x: 1028 - 267, y: 1291, width: 534, height: 38))
+    // Okno: stała szerokość pełnego widoku z uszami, 2 × (310 + 9) = 638, więcej niż zapas 120 pt na skrzydło (534).
+    #expect(g.panelFrame(forShell: g.restingShell) == CGRect(x: 1028 - 319, y: 1291, width: 638, height: 38))
   }
 
   @Test func wciecie14i16Pogladowe() throws {
@@ -295,10 +297,10 @@ private func kod(_ rel: String) throws -> String {
     #expect(r.midX == 1028)                               // środek wcięcia
     #expect(r.width == 276)                               // wcięcie 220 + 2 × (10 + 18), pusty pas
     #expect(r.minX < g.notch.minX && r.maxX > g.notch.maxX && r.maxY == g.notch.maxY && r.minY == g.notch.minY)
-    // Okno panelu w układzie CGWindowList (to, co mierzy uprząż): Y = 0, X = 1028 − 267, 534 × 38 (ANIM: stała
+    // Okno panelu w układzie CGWindowList (to, co mierzy uprząż): Y = 0, X = 1028 − 319, 638 × 38 (ANIM: stała
     // szerokość okna, skorupa zmienia się w nim).
     let q = NotchGeometry.quartzRect(g.panelFrame(forShell: r), primaryHeight: 1329)
-    #expect(q == CGRect(x: 761, y: 0, width: 534, height: 38))
+    #expect(q == CGRect(x: 709, y: 0, width: 638, height: 38))
     #expect(q.midX == 1028)
   }
 
@@ -308,7 +310,7 @@ private func kod(_ rel: String) throws -> String {
     #expect(g.topInset(of: e) == 0 && e.height == 38 + 167 && e.midX == 1028)
     #expect(e.contains(CGPoint(x: g.notch.midX, y: g.notch.midY)))      // wcięcie dalej na górze skorupy
     let q = NotchGeometry.quartzRect(g.panelFrame(forShell: e), primaryHeight: 1329)
-    #expect(q == CGRect(x: 1028 - 267, y: 0, width: 534, height: 205))   // zgłoszenie miało y = 39
+    #expect(q == CGRect(x: 1028 - 319, y: 0, width: 638, height: 205))   // zgłoszenie miało y = 39
   }
 
   @Test func spoczynek14Cali() throws {

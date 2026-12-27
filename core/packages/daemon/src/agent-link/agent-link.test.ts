@@ -532,6 +532,8 @@ test("refresh: plik podmieniony między podglądem a zapisem zostaje (drugie spr
 // ── Polecenie sprzed 3.0 (`modularos`) ───────────────────────────────────────────────────────
 
 const oldText = (app: string) => commandText(app).replace(/modularos-app/g, "modularos");
+/** Prawa nowego folderu według umask konta (755 na Macu, 775 na Ubuntu). */
+const NEW_DIR = `dir ${(0o777 & ~process.umask()).toString(8)}`;
 const ENGINE = "#!/bin/bash\n# modularos-engine\nexec node cli.mjs\n";
 /** Układ po 2.14: stary skrypt i notka, stan zna obie ścieżki i założone katalogi. */
 async function before30(b: Box, state = true): Promise<void> {
@@ -559,7 +561,7 @@ for (const state of [true, false]) {
     assert.equal(await readFile(notePath(b), "utf8"), NOTE_TEXT);
     assert.equal((await refresh(b, b.app)).json.result, "unchanged");
     assert.equal((await uninstall(b)).json.result, "uninstalled");
-    if (state) assert.deepEqual(await tree(b.home), { ".claude": "dir 755" });
+    if (state) assert.deepEqual(await tree(b.home), { ".claude": NEW_DIR });
     else assert.ok(!existsSync(cmdPath(b)) && !existsSync(notePath(b)));
   });
 }
@@ -585,7 +587,7 @@ test("odinstalowanie bez wcześniejszego refresh: plik silnika pod starą nazwą
   const c = await box(t);
   await before30(c);
   assert.equal((await uninstall(c)).json.result, "uninstalled");
-  assert.deepEqual(await tree(c.home), { ".claude": "dir 755" });
+  assert.deepEqual(await tree(c.home), { ".claude": NEW_DIR });
 });
 
 test("stary skrypt zmieniony przez osobę zostaje, a modularos-app i tak powstaje", async (t) => {
@@ -607,7 +609,7 @@ test("Connect po 2.14: podgląd zapowiada zdjęcie starego polecenia, zapis je z
   assert.equal((await install(b, ["--expect", p.json.expect])).json.result, "installed");
   assert.ok(!existsSync(oldCmdPath(b)));
   assert.equal((await uninstall(b)).json.result, "uninstalled");
-  assert.deepEqual(await tree(b.home), { ".claude": "dir 755" });
+  assert.deepEqual(await tree(b.home), { ".claude": NEW_DIR });
 });
 
 test("ścieżka z App Translocation nie trafia do skryptu: refresh pomija, install zapisuje bez kandydata", async (t) => {

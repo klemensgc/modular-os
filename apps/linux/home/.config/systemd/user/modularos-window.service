@@ -1,0 +1,12 @@
+[Unit]
+Description=modularOS: the agents of this computer, for its window
+StartLimitIntervalSec=0
+
+[Service]
+Environment=MC_DOCK_WINDOW=1 MO_TELEMETRY=0
+ExecStart=@NODE@ %h/.local/share/modularos-engine/linux/dockd.cjs run
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -1,13 +1,14 @@
 // Every version people may still have (test/fixtures/released, the package of each release) and this one on one network,
 // in both directions: a question, "opened", an answer with an attachment, "closed", a file, and things that wait until
-// the other Mac is back. From 3.1.1 also through a mailbox, the released one and this one. A red test here means that
+// the other Mac is back. From 3.1.1 also through a mailbox, the released one and this one. /delegate to one of them says
+// that it is older and sends nothing. A red test here means that
 // people who have not updated yet would stop getting things: change this version, never the fixture. Ports 48980-48986.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { start } from './helpers/two-macs.mjs';
 
@@ -43,6 +44,16 @@ function send(x, y, n) {
   assert.match(r.stdout + r.stderr, /^(sent|not sent yet:) /m); // not yet: that Mac is away
 }
 
+// Before 3.4.0 a Mac took no work, and a mailbox takes some only with --work. It is told apart by its hello alone.
+function older(x, number, name, says = `${name} has an older modularOS; update it there\\.`) {
+  const cwd = path.join(x.home, 'w', 'shop'), delegate = (args, input = '') => spawnSync(path.join(x.home, '.local', 'bin', 'modularos'), ['delegate', ...args], { env: x.env, cwd, input, encoding: 'utf8' });
+  put(path.join(cwd, 'a.txt'), 'ZQ-WORK');
+  assert.match(delegate(['use', number, '--name', 'there']).stdout, new RegExp(`^${says}$`, 'm'));
+  const r = delegate(['send', '--file', 'a.txt', '-'], 'Goal: count the letters.\n');
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, new RegExp(`${says} Nothing was sent\\.`));
+}
+
 after(() => fs.rmSync(ROOT, { recursive: true, force: true }));
 const versions = fs.readdirSync(RELEASED).filter(v => /^\d+\.\d+\.\d+$/.test(v)), hasBox = v => fs.existsSync(path.join(RELEASED, v, 'scripts', 'box.mjs'));
 
@@ -52,12 +63,16 @@ for (const v of versions) {
     try {
       assert.equal(json(path.join(M.B.home, '.local/share/modularos-engine/package.json')).version, v);
       for (const i of [M.A, M.B]) put(path.join(i.data, 'accepted.json'), '["ann@x","ben@x"]');
+      older(M.A, 'nB', 'mac-b');
+      assert.equal(fs.existsSync(path.join(M.B.home, 'modularos-work')), false);
       for (const [x, y] of [[M.A, M.B], [M.B, M.A]]) {
         assert.match(x.cli(['people']).stdout, new RegExp(`${device(y)}$`, 'm'));
         const q = await ask(x, y, `Which limit, ${x.key}?`);
         await arrived(y, q);
         answer(y, q, `It is 500, ${y.key}.`);
         await answered(x, q, `It is 500, ${y.key}.`);
+        assert.match(x.cli(['ask', 'wait', q]).stdout, /It is 500/); // "shown" goes back; an older version answers 404, once
+        await until(() => !Object.hasOwn(item(x, q), 'shown'), 'told, or given up');
         const c = await ask(x, y, 'Anyone?');
         await arrived(y, c);
         assert.equal(y.cli(['inbox', 'drop', c]).status, 0);
@@ -85,9 +100,12 @@ for (const v of versions) {
         for (const id of ['nA', 'nB']) { // once as each Mac sees it: on loopback both have one address
           const ts = path.join(dir, `ts-${id}`);
           fs.writeFileSync(ts, `#!/bin/sh\n[ "$1" = ip ] && echo 127.0.0.1 && exit; echo '{"Node":{"StableID":"${id}"}}'\n`, { mode: 0o755 });
-          const p = spawn(process.execPath, [box], { env: { PATH: '/usr/bin:/bin', HOME: dir, BOX_DIR: path.join(dir, 'box'), BOX_PORT: String(PORT[id]), BOX_TAILSCALE: ts }, stdio: ['ignore', 'pipe', 'inherit'] });
-          boxes.push(p);
-          await new Promise(r => p.stdout.once('data', r));
+          for (let n = 3, up = false; !up; n--) { // slow Tailscale: it ends, and whoever started it tries again
+            const p = spawn(process.execPath, [box], { env: { PATH: '/usr/bin:/bin', HOME: dir, BOX_DIR: path.join(dir, 'box'), BOX_PORT: String(PORT[id]), BOX_TAILSCALE: ts }, stdio: ['ignore', 'pipe', 'inherit'] });
+            boxes.push(p);
+            up = await new Promise(r => { p.stdout.once('data', () => r(true)); p.once('exit', () => r(false)); });
+            assert.ok(up || n > 1, 'the box does not start');
+          }
         }
         for (const i of [M.A, M.B]) {
           const t = structuredClone(i.defaultTailnet);
@@ -96,6 +114,7 @@ for (const v of versions) {
         }
         const keys = i => Object.keys(json(path.join(i.data, 'mailbox.json'))?.keys ?? {}).length;
         await until(() => keys(M.A) && keys(M.B), 'they know each other');
+        older(M.A, 'nS', 'box', "box only keeps the team's mailbox: start box\\.mjs there with --work, from modularOS 3\\.4\\.0 or newer\\.");
         for (const [x, y] of [[M.A, M.B], [M.B, M.A]]) {
           const only = async i => { await (i === x ? y : x).stopListener(); if (!i.pid) await i.startListener(); };
           await only(x);

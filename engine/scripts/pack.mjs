@@ -23,9 +23,13 @@ for (let i = 0; i < argv.length; i += 2) {
 }
 if (!opt.out) fail('--out is missing');
 
-// People update on different days: a package that cannot talk to every released version is not made.
-const old = opt['sign-update'] && spawnSync(process.execPath, ['--test', path.join(ROOT, 'test', 'released.test.mjs')], { encoding: 'utf8' });
-if (old && old.status !== 0) fail(`this version does not work with a released one:\n${old.stdout}`);
+// People update on different days: a package that cannot talk to every released version is not made. Nor one whose closed
+// room for /delegate was not tried here with the real Claude Code: without it that test skips, and a skip counts as red.
+if (opt['sign-update']) for (const [test, why] of [['released', 'this version does not work with a released one'], ['lock', 'the closed room of /delegate does not hold, or was not tried in full']]) {
+  const file = path.join(ROOT, 'test', `${test}.test.mjs`), env = { ...process.env, NODE_TEST_CONTEXT: undefined };
+  const r = fs.existsSync(file) ? spawnSync(process.execPath, ['--test', '--test-reporter=tap', file], { encoding: 'utf8', env, maxBuffer: 1e9 }) : { stdout: `there is no ${file}` };
+  if (r.status !== 0 || !/^# pass [1-9]/m.test(r.stdout) || !/^# skipped 0$/m.test(r.stdout)) fail(`${why}:\n${r.stdout}`);
+}
 
 const { version } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')), stage = fs.mkdtempSync(path.join(os.tmpdir(), 'modularos-pack-'));
 try {
@@ -33,6 +37,14 @@ try {
   for (const n of ['src', 'skills', 'home', 'package.json', 'LICENSE', 'scripts/app-install.sh', 'scripts/box.mjs']) {
     fs.cpSync(path.join(ROOT, n), path.join(stage, n), { recursive: true, filter: f => path.basename(f) !== '.DS_Store' });
   }
+  // linux/: the window, its services and the agents service, built here and used only on Linux. A copy of the engine alone has none.
+  const shell = path.join(ROOT, '..', 'apps', 'linux'), daemon = path.join(ROOT, '..', 'core', 'packages', 'daemon'), linux = fs.existsSync(shell);
+  if (linux) {
+    run(process.execPath, [path.join(daemon, 'esbuild.config.mjs')]);
+    for (const [from, n] of [[shell, 'modularos-window'], [shell, 'home'], [path.join(daemon, 'dist'), 'dockd.cjs'], [path.join(daemon, 'dist'), 'dock-hook.cjs']]) {
+      fs.cpSync(path.join(from, n), path.join(stage, 'linux', n), { recursive: true, filter: f => path.basename(f) !== '.DS_Store' });
+    }
+  } else if (opt['sign-update']) fail(`a signed package needs the Linux window: there is no ${shell}`);
   if (opt.helper) {
     run('/usr/bin/codesign', ['--verify', '--strict', opt.helper]);
     if (opt['sign-update']) run('/usr/bin/xcrun', ['stapler', 'validate', '-q', opt.helper]); // notarised
@@ -52,5 +64,5 @@ try {
     url: `https://github.com/klemensgc/modular-os/releases/download/v${version}/${name}`, sha256: crypto.createHash('sha256').update(data).digest('hex'), ed, minMacOS: '14.0' }, null, 2) + '\n');
   // The next versions are tried against this one: commit it once the release is out.
   if (ed) for (const n of ['src', 'skills', 'home', 'package.json', 'scripts']) fs.cpSync(path.join(stage, n), path.join(ROOT, 'test', 'fixtures', 'released', version, n), { recursive: true });
-  console.log(`${file} (${data.length} bytes)${ed ? '' : ': NOT signed, for tests only'}${opt.helper ? '' : ', without Helper.app'}`);
+  console.log(`${file} (${data.length} bytes)${ed ? '' : ': NOT signed, for tests only'}${opt.helper ? '' : ', without Helper.app'}${linux ? '' : ', without the Linux window'}`);
 } finally { fs.rmSync(stage, { recursive: true, force: true }); }

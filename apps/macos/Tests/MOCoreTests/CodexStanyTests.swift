@@ -125,7 +125,8 @@ private func row(_ state: WidgetRowState, status: String) -> WidgetListRow {
   /// proponuje terminala, tylko Codex (ten sam przycisk otwiera rozmowę w aplikacji). Codex w terminalu i nieznany
   /// klient: jak dotąd.
   @Test func zgodaCodexaZAplikacjiBezTerminala() throws {
-    let long = String(repeating: "mcp site data assets ", count: 30)
+    // Znak, którego nie widać: karta nie daje Allow i odsyła tam, gdzie widać całość.
+    let long = String(repeating: "mcp site data assets ", count: 30) + "\u{200B}"
     for (client, title) in [("codex-app", "Open Codex"), ("terminal", "Open terminal"), (nil, "Open terminal")] as [(String?, String)] {
       var fields: [String: Any] = ["id": "c:1", "name": "Site", "group": "needs", "provider": "codex",
                                    "detail": ["kind": "confirm", "text": "allow?"],

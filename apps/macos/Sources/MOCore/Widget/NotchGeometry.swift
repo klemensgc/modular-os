@@ -96,6 +96,11 @@ public struct NotchMetrics: Equatable, Sendable {
   public var defaultBodyHeight: CGFloat = 167
   /// Margines od krawędzi ekranu, którego skorupa nie przekracza.
   public var screenMargin: CGFloat = 8
+  /// Pełny widok (ROZSTRZYGNIECIA 46): ta sama skorupa, szersza i wysoka na część ekranu, razem z pasem. Wysokość jest
+  /// stała: treść się w niej przewija.
+  public var fullWidth: CGFloat = 620
+  public var fullScreenShare: CGFloat = 0.76
+  public var fullCeiling: CGFloat = 820
 
   public init() {}
 }
@@ -276,6 +281,27 @@ public struct NotchGeometry: Equatable, Sendable {
     return place(minX: notch.midX - h.left, width: h.left + h.right, height: bandHeight + body)
   }
 
+  /// Połowy pełnego widoku od środka wcięcia: po równo, a gdy skrzydła są szersze, jego krawędź idzie za nimi (pas
+  /// zostaje w całości na skorupie).
+  private func fullHalves(left: CGFloat, right: CGFloat) -> (left: CGFloat, right: CGFloat) {
+    let h = expandedHalves(left: left, right: right), half = metrics.fullWidth / 2
+    return (max(half, h.left), max(half, h.right))
+  }
+
+  /// Skorupa pełnego widoku: ta sama góra, promień i uszy co lista, w całości na ekranie, także małym.
+  public func fullShell(left: CGFloat, right: CGFloat) -> CGRect {
+    let f = screen.frame, h = fullHalves(left: left, right: right)
+    let tall = min(metrics.fullCeiling, (f.height * metrics.fullScreenShare).rounded(.down),
+                   expandedTop - f.minY - metrics.screenMargin)
+    return place(minX: notch.midX - h.left, width: h.left + h.right, height: max(bandHeight, tall))
+  }
+
+  /// Strona w pełnym widoku: od pasa do wiersza z ikoną zwijania, na całą szerokość skorupy.
+  public func fullPage(inShell s: CGRect) -> CGRect {
+    let foot = WidgetLineLayout.fullFoot
+    return CGRect(x: s.minX, y: s.minY + foot, width: s.width, height: max(0, s.height - bandHeight - foot))
+  }
+
   /// Najwyższa treść pod pasem: sufit listy (`listCeiling`, najwyżej 80 % ekranu) minus pas.
   public var maxBodyHeight: CGFloat {
     max(0, min(metrics.listCeiling, WidgetLineLayout.ceiling(screenHeight: screen.frame.height)) - bandHeight)
@@ -298,23 +324,32 @@ public struct NotchGeometry: Equatable, Sendable {
   /// kliknięcia), `figure` = ramka podawana postaci Glauki (`onShellFrame`), z której kontroler postaci liczy dom, cel
   /// upuszczenia i strefę omijania (`GlaukaWidgetZone`). W spoczynku i po rozwinięciu `figure` ma te same krawędzie
   /// boczne, więc postać stoi w tym samym miejscu.
-  public func shellFrames(expanded: Bool, bodyHeight: CGFloat, left: CGFloat, right: CGFloat) -> NotchShellFrames {
-    let shell = expanded ? expandedShell(bodyHeight: bodyHeight, left: left, right: right)
+  public func shellFrames(expanded: Bool, full: Bool = false, bodyHeight: CGFloat, left: CGFloat, right: CGFloat) -> NotchShellFrames {
+    let shell = full ? fullShell(left: left, right: right)
+      : expanded ? expandedShell(bodyHeight: bodyHeight, left: left, right: right)
       : restingShell(left: left, right: right)
-    let bottom = expanded ? expandedTop : notch.minY
+    let bottom = expanded || full ? expandedTop : notch.minY
     let camera = CGRect(x: notch.minX, y: bottom, width: notch.width, height: notch.maxY - bottom)
     return NotchShellFrames(shell: shell, figure: figureShell(shell, left: left, right: right),
                             camera: fitsNotch ? camera : nil)
   }
 
   /// Ramka panelu: stała szerokość z zapasem na skrzydła (`panelWingReserve`), wyśrodkowana na wcięciu, z uszami;
-  /// szersza tylko wtedy, gdy skorupa + uszy się nie mieszczą. Wysokość = skorupa (rozwinięcie rośnie w dół).
+  /// szersza tylko wtedy, gdy skorupa + uszy się nie mieszczą. Wysokość = skorupa (rozwinięcie rośnie w dół). Zapas
+  /// obejmuje też pełny widok: okno, które zmieniłoby szerokość w chwili rozwinięcia, przesunęłoby skorupę o skok.
   public func panelFrame(forShell s: CGRect) -> CGRect {
     // AppKit zaokrągla początek okna do punktu. Zaokrąglamy na zewnątrz tylko przezroczysty
     // kontener. Obraz i pole kliknięcia zachowują granice kamery, np. 771,5…956,5.
-    if fitsNotch { return s.union(notch).integral }
     let f = screen.frame
-    let reserve = notch.width / 2 + metrics.notchGap + metrics.panelWingReserve + metrics.bandPadding
+    if fitsNotch {
+      let row = s.union(notch)
+      // W spoczynku samo wcięcie; rozwinięte ma od razu szerokość pełnego widoku.
+      guard s.minY < notch.minY else { return row.integral }
+      let w = min(metrics.fullWidth, f.width - 2 * (metrics.screenMargin + metrics.ear))
+      return row.union(CGRect(x: notch.midX - w / 2, y: s.minY, width: w, height: s.height)).intersection(f).integral
+    }
+    let reserve = max(notch.width / 2 + metrics.notchGap + metrics.panelWingReserve + metrics.bandPadding,
+                      min(metrics.fullWidth, f.width - 2 * (metrics.screenMargin + metrics.ear)) / 2)
     let half = max(reserve, notch.midX - s.minX, s.maxX - notch.midX) + metrics.ear
     var x = notch.midX - half
     let w = min(2 * half, f.width)

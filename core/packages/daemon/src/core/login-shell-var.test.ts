@@ -7,8 +7,11 @@ import assert from "node:assert/strict";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { loginShell } from "../platform";
 import { LOGIN_ENV_TIMEOUT_MS, LOGIN_SHELL, loginShellVar, parseLoginShellVar, type RunOptions, type RunResult, type Runner } from "./login-env";
 
+/** Mac: `-lc`; Linux: `-ilc`. */
+const FLAGS = loginShell().flags;
 const OK: Omit<RunResult, "stdout"> = { code: 0, signal: null, timedOut: false, truncated: false, matched: true, error: null };
 
 /** Proces albo grupa (`pid < 0`) zniknęły (ESRCH) w ciągu `ms` — zombie czeka chwilę na zebranie przez launchd. */
@@ -43,7 +46,7 @@ test("loginShellVar: /bin/zsh -lc, nazwa jako argument pozycyjny (nie w skrypcie
   assert.equal(calls.length, 1);
   const [c] = calls;
   assert.equal(c.file, LOGIN_SHELL);
-  assert.equal(c.args[0], "-lc");
+  assert.equal(c.args[0], FLAGS);
   assert.ok(!c.args[1].includes("CLAUDE_CONFIG_DIR"), "nazwa nie trafia do tekstu skryptu");
   assert.equal(c.args[5], "CLAUDE_CONFIG_DIR");
   assert.equal(c.opts.timeoutMs, LOGIN_ENV_TIMEOUT_MS);
@@ -70,7 +73,7 @@ test("loginShellVar przez prawdziwy proces: atrapa powłoki wykonuje skrypt sond
   t.after(() => rm(dir, { recursive: true, force: true }));
   // Atrapa `/bin/zsh -lc <skrypt> zsh <start> <end> <nazwa>`: „profil” z $HOME/profile, potem skrypt sondy.
   const shell = join(dir, "fake-zsh");
-  await writeFile(shell, `#!/bin/sh\n[ "$1" = "-lc" ] || exit 9\nscript="$2"\nshift 2\n. "$HOME/profile"\nexec /bin/sh -c "$script" "$@"\n`);
+  await writeFile(shell, `#!/bin/sh\n[ "$1" = "${FLAGS}" ] || exit 9\nscript="$2"\nshift 2\n. "$HOME/profile"\nexec /bin/sh -c "$script" "$@"\n`);
   await chmod(shell, 0o755);
   await writeFile(join(dir, "profile"), "echo 'witaj z profilu'\nexport CLAUDE_CONFIG_DIR=\"$HOME/inny katalog\"\nNIEEKSPORTOWANA=/x\n");
   const env = { HOME: dir };

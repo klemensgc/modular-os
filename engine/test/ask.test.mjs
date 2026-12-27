@@ -160,7 +160,7 @@ test('read asks nobody: no window, meta.read records the path', async () => {
 
 test('read and attach: hidden folders, ~/Library, key and password files, and folders as wide as the home are refused', async () => {
   question('d00000000003');
-  for (const p of [path.join(HOME, '.ssh', 'id_x'), path.join(HOME, 'Library', 'Prefs', 'a.plist'), path.join(W, 'proj', '.env'), path.join(W, 'proj', '.env.local'), path.join(W, 'proj', 'x.pem'), path.join(W, 'proj', 'credentials.json')]) {
+  for (const p of [path.join(HOME, '.ssh', 'id_x'), path.join(HOME, 'Library', 'Prefs', 'a.plist'), path.join(HOME, 'library', 'Prefs', 'b.plist'), path.join(W, 'proj', '.env'), path.join(W, 'proj', '.env.local'), path.join(W, 'proj', 'x.pem'), path.join(W, 'proj', 'credentials.json')]) {
     put(p, 'SECRET-KEY');
     await assert.rejects(rd(['d00000000003', p]), e => /refused: keys, passwords/.test(e.message) && !e.message.includes('SECRET'), p);
     await assert.rejects(run(answerCommand, ['send', 'd00000000003', '--text', 'x', '--attach', p]), /attachment refused: keys, passwords/, p);

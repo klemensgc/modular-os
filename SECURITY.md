@@ -18,6 +18,7 @@ server of ours.
 **What they can get.** Nothing by themselves. A question is text in your superagent. An answer or a file leaves only when:
 
 - Claude Code or Codex showed you the whole command and you said yes, or
+- you typed or corrected the answer in the app and clicked **Send**, or
 - the person is on your list of trusted people. Then text answers go out without your yes, and each one is shown to you.
   Files, attachments, long texts, their very first question, and anything after 30 answers to one person in a day still
   ask.
@@ -27,7 +28,8 @@ is guarded by the permission prompt of Claude Code or Codex and by checks in the
 Both are weaker than a separate window. What to know:
 
 - A conversation that has seen somebody's question sends nothing to another person without your yes, until half an hour
-  after the question is answered or closed.
+  after the question is answered or closed. The one exception is a question you sent from that person's thread in the app:
+  that **Send** was the yes, and the agent cannot change whom it goes to.
 - Keys and passwords, app data and your excluded folders are refused by the program itself. From a folder you send, files
   such as `.env` and private keys are left out, and you are told which. They are known by name, so a password written in
   an ordinary note is not noticed.
@@ -36,8 +38,22 @@ Both are weaker than a separate window. What to know:
   `modularos doctor` warns about the Codex setting.
 - For a trusted person nobody reads the answer first, so a cleverly worded question could draw out something from your
   knowledge base or files. Trust only people you would let look over your shoulder, and exclude folders they must not see.
-- `modularos app say` hands your superagent words from the app as if you had typed them. Agents are denied that command; a
-  program running as you is not. Such words never count as a yes to an answer, a file or a trusted person.
+- `modularos app say` hands your superagent words from the app as if you had typed them, and `modularos app answer` sends an
+  answer in your name. Both refuse when Claude Code or Codex runs them; another program running as you can still call them.
+  Words from the app are a yes to one question to the person you picked, never to an answer, a file or a trusted person.
+
+**Work from your other computer (private beta, off until you set it up).** `/delegate` is the one thing that starts a program
+here for somebody outside. Your Mac
+takes work only from a device you allowed on it yourself, by its Tailscale number, never by a name or an account; nobody is
+allowed until you do it. The agent then works in the sandbox of Claude Code, without the network, your files or your
+sign-ins, and modularOS tries to get out of that sandbox before every piece of work: when it can, nothing runs. Its makers
+do not call that sandbox a security boundary. The project's keys go only to your own Mac and are deleted at the end of the
+work. An address you open (`--net`) can also be written to. A result may hold a program that does harm once you run it.
+
+**A shared computer, not a person.** A Linux computer in your network writes under its own name, because anyone who uses it
+could be writing. Nothing it sends reaches you before you accept that one computer, once, by its Tailscale number; until
+then you see only its name and whose account it is on. You can take that back in its thread. It can never be on your
+trusted list.
 
 **What is stored.** Your prompts, knowledge base and questions stay in your home folder, readable only by your account:
 `~/modularos-superagent` and `~/Library/Application Support/modularos-engine`. The file `app.json` there holds the text
@@ -51,6 +67,13 @@ in the repository or in a release. An older version is never installed.
 
 **Its service** (`dockd`) listens on `127.0.0.1:47823` only. The phone page and your other Macs reach it over Tailscale,
 and only after you turn each of them on.
+
+**The full view** (a window on Linux) is a page of that service. It can do something only after the modularOS app, or its
+window on Linux, lets it in with a code that works once. The same address in a browser shows the list of agents without the people and
+without any button that acts. Searching while you type stays on this computer. After Enter your superagent gets your
+question with titles and your own messages from up to 60 conversations, through the Claude Code or Codex you already use.
+Once a day the same Claude Code or Codex gets the last words of conversations you began or opened again there, and of
+`/delegate` work done on this computer, to write one line about each. Excluded folders are left out, and you can turn it off.
 
 **Permission requests at the notch.** A click on **Allow** there answers Claude Code or Codex exactly like the prompt in
 the terminal. The card shows the whole command.
@@ -82,6 +105,7 @@ in **Changes by agents**.
   this Mac without your consent,
 - a change that opens your Mac to others without your click,
 - a key, a password or a token printed by a command or written to a log,
+- an agent of `/delegate` that reached the network or your other files, or work taken from a device you did not allow,
 - the installer or an update running something that was not in the list you agreed to.
 
 Never attach session files, prompts or keys to a report.

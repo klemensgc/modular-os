@@ -28,7 +28,7 @@ final class TourController {
   private(set) var card: TourCard?
   /// Karta czeka schowana, bo wcięcie się rozwinęło.
   private(set) var yields = false
-  /// Karta otwarła się sama, więc ustępuje udostępnianiu i pełnemu ekranowi także wtedy, gdy już stoi.
+  /// Karta otwarła się sama, więc ustępuje pełnemu ekranowi także wtedy, gdy już stoi.
   private var auto = false
   private(set) var hushed = false
   private var look: DispatchWorkItem?
@@ -133,12 +133,12 @@ final class TourController {
     (self.auto, hushed) = (auto, false)
     log("tour.show \(by)")
     refresh()
-    // Ta sama karta mogła być schowana na czas udostępniania: kliknięcie pokazuje ją także bez zmiany treści.
+    // Ta sama karta mogła być schowana na czas pełnego ekranu: kliknięcie pokazuje ją także bez zmiany treści.
     layout()
     lookAround()
   }
 
-  /// Co chwilę, dopóki stoi karta, o którą nikt nie prosił: schować ją na czas udostępniania i pełnego ekranu.
+  /// Co chwilę, dopóki stoi karta, o którą nikt nie prosił: schować ją na czas pełnego ekranu.
   func lookAround() {
     look?.cancel()
     look = nil
@@ -327,7 +327,6 @@ final class TourController {
     let id = g.screen.displayID
     let session = CGSessionCopyCurrentDictionary() as? [String: Any]
     m.screenLocked = session?["CGSSessionScreenIsLocked"] as? Bool == true || CGDisplayIsAsleep(id) != 0
-    m.screenShared = CGDisplayIsInMirrorSet(id) != 0 || Self.screenIsWatched()
     m.fullScreen = TourPolicy.fullScreen(Self.windows(), screen: CGDisplayBounds(id), cameraHeight: g.screen.safeAreaTop)
     return m
   }
@@ -339,12 +338,5 @@ final class TourController {
             let frame = CGRect(dictionaryRepresentation: bounds) else { return nil }
       return TourPolicy.Window(layer: layer, frame: frame)
     }
-  }
-
-  /// Czy ktoś ogląda ekran. Symbol systemowy bez publicznego nagłówka: gdy go nie ma, odpowiedź brzmi „nie wiadomo”,
-  /// czyli brak udostępniania.
-  private static func screenIsWatched() -> Bool {
-    guard let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGSIsScreenWatcherPresent") else { return false }
-    return unsafeBitCast(f, to: (@convention(c) () -> Bool).self)()
   }
 }

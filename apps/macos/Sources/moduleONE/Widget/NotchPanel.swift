@@ -49,6 +49,10 @@
 // (`acceptsKeys`). W trakcie pisania w karcie panel zgłasza kliknięcia (w polu tekstowym albo obok,
 // `onFieldPointer`) i utratę statusu okna kluczowego (`onResignKey`), a Return połyka (`swallowsReturn`): Enter, ⌘↵
 // i ⇧↵ niczego nie wysyłają. Klawiaturę zawsze oddaje `releaseKey()`; nigdy `NSApp.activate`.
+//
+// Pełny widok (ROZSTRZYGNIECIA 46): strona (`FullViewHost`) stoi nad hostem SwiftUI, w prostokącie skorupy docelowej pod
+// pasem. Mysz wciśnięta na stronie należy do strony aż do puszczenia, a klawisze, gdy strona ma fokus, idą do niej bez
+// żadnego połykania.
 import AppKit
 import MOCore
 
@@ -105,7 +109,57 @@ final class NotchPanel: NSPanel {
 
   private var mouseMonitors: [Any] = []
 
+  /// Człowiek wcisnął przycisk myszy na stronie pełnego widoku.
+  var onPagePress: (() -> Void)?
+  /// Panel przestał być oknem kluczowym (dla strony; pola wcięcia mają `onResignKey`).
+  var onPageResign: (() -> Void)?
+  private var pressInPage = false
+
+  /// Fokus klawiatury jest na stronie pełnego widoku.
+  private var pageTypes: Bool {
+    guard acceptsKeys, let page = shell.page, let v = firstResponder as? NSView else { return false }
+    return v.isDescendant(of: page)
+  }
+
+  /// Fokus schodzi ze strony: następne pole panelu nie dzieli z nią klawiszy.
+  func leavePage() {
+    if let page = shell.page, let v = firstResponder as? NSView, v.isDescendant(of: page) { makeFirstResponder(nil) }
+  }
+
+  /// Zdarzenie myszy należy do strony: wciśnięte na niej, a przeciągnięcie i puszczenie razem z tym wciśnięciem.
+  private func pageOwns(_ e: NSEvent) -> Bool {
+    switch e.type {
+    case .leftMouseDown, .rightMouseDown:
+      pressInPage = shell.pageTakes(e.locationInWindow)
+      if pressInPage { onPagePress?() }
+      return pressInPage
+    case .leftMouseDragged: return pressInPage
+    case .leftMouseUp:
+      defer { pressInPage = false }
+      return pressInPage
+    default: return false
+    }
+  }
+
+  /// ⌘C, ⌘X, ⌘V, ⌘A, ⌘Z i ⇧⌘Z w polu strony. Aplikacja paska menu bywa nieaktywna, więc skrót nie może zależeć od jej menu.
+  private func pageEdit(_ e: NSEvent) -> Bool {
+    let mods = e.modifierFlags.intersection([.command, .shift, .option, .control])
+    guard pageTypes, mods == .command || mods == [.command, .shift], let v = firstResponder else { return false }
+    let action: Selector
+    switch (e.charactersIgnoringModifiers?.lowercased(), mods == .command) {
+    case ("c", true): action = #selector(NSText.copy(_:))
+    case ("x", true): action = #selector(NSText.cut(_:))
+    case ("v", true): action = #selector(NSText.paste(_:))
+    case ("a", true): action = #selector(NSText.selectAll(_:))
+    case ("z", true): v.undoManager?.undo(); return true
+    case ("z", false): v.undoManager?.redo(); return true
+    default: return false
+    }
+    return v.tryToPerform(action, with: self)
+  }
+
   override func sendEvent(_ event: NSEvent) {
+    if pageOwns(event) || (pageTypes && (event.type == .keyDown || event.type == .keyUp)) { return super.sendEvent(event) }
     // Pole karty: wciśnięcie przed SwiftUI (w polu tekstowym czy obok), puszczenie po nim (akcja przycisku już poszła).
     if acceptsKeys, event.type == .leftMouseDown {
       onFieldPointer?(true, inTextField(event))
@@ -119,7 +173,9 @@ final class NotchPanel: NSPanel {
     case .keyDown:
       // Pole karty: Return (także z ⌘ i ⇧) nic nie wysyła i nic nie zatwierdza; tylko kończenie kompozycji IME idzie
       // do pola.
-      if acceptsKeys, swallowsReturn, event.keyCode == 36 || event.keyCode == 76, !composing { return }
+      // Przytrzymany Return też nie: wysłałby po tekście człowieka następny szkic.
+      if acceptsKeys, swallowsReturn || event.isARepeat, event.keyCode == 36 || event.keyCode == 76, !composing { return }
+      if swallowsKeys { return }
       // Pole „+” (nowy agent) albo pole karty: klawisze idą do pola tekstowego zwykłą drogą.
       if acceptsKeys { break }
       // Panel nie bierze klawiatury, więc system klawiszy tu nie przysyła. Gdyby klawisz tu trafił, idzie trasą
@@ -143,6 +199,9 @@ final class NotchPanel: NSPanel {
   var onResignKey: (() -> Void)?
   /// W trakcie pisania w polu karty: Return połykany.
   var swallowsReturn = false
+  /// Słowa do osoby właśnie wychodzą: panel trzyma klawiaturę, a klawisze nie trafiają ani do pola, ani do innej aplikacji.
+  var swallowsKeys = false
+  override func performKeyEquivalent(with event: NSEvent) -> Bool { pageEdit(event) || swallowsKeys || super.performKeyEquivalent(with: event) }
 
   /// Punkt zdarzenia trafia w pole tekstowe (pole karty albo „+”, także w jego edytor).
   private func inTextField(_ event: NSEvent) -> Bool {
@@ -167,6 +226,7 @@ final class NotchPanel: NSPanel {
   override func resignKey() {
     super.resignKey()
     log("widget.keyboard give notch")
+    onPageResign?()
     onResignKey?()
   }
 
@@ -345,6 +405,25 @@ final class NotchShellView: NSView {
   var fill: NSColor = .black { didSet { needsDisplay = true } }
   /// Treść (host SwiftUI, DT-6); nil = sam kształt rysowany tutaj.
   private(set) var content: NSView?
+  /// Strona pełnego widoku nad treścią i jej prostokąt (układ widoku); schowana trzyma ostatni rozmiar.
+  private(set) var page: NSView?
+
+  func install(page v: NSView) {
+    page?.removeFromSuperview()
+    v.autoresizingMask = []
+    addSubview(v, positioned: .above, relativeTo: content)
+    page = v
+  }
+
+  func placePage(_ r: CGRect) {
+    if let page, page.frame != r { page.frame = r }
+  }
+
+  /// Punkt okna, w którym mysz bierze strona.
+  func pageTakes(_ inWindow: CGPoint) -> Bool {
+    let p = convert(inWindow, from: nil)
+    return page?.hitTest(p) != nil && mouseArea(contains: p)
+  }
   /// ROZWIJANIE (16.11): stała wysokość hosta SwiftUI (pt), górna krawędź = górna krawędź okna; nil = host na całą
   /// ramkę widoku. Okno przy rozwinięciu od razu dostaje docelową wysokość (38 → 320 pt); gdy host rósł razem z nim,
   /// SwiftUI animował rozmiar korzenia (ta sama transakcja co `canvas`) i trzymał go wyśrodkowanego w nowym oknie —
@@ -390,7 +469,7 @@ final class NotchShellView: NSView {
   func install(content v: NSView) {
     content?.removeFromSuperview()
     v.autoresizingMask = []
-    addSubview(v)
+    addSubview(v, positioned: .below, relativeTo: page)
     content = v
     placeContent()
     needsDisplay = true

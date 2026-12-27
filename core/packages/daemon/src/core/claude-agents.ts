@@ -66,6 +66,8 @@ const MAX_TAIL_BYTES = 1024 * 1024;
 const HEAD_BYTES = 256 * 1024;
 const ACTIVITY_WINDOW_MS = 30 * 60_000;
 const MAX_ACTIVITY = 4000;
+/** Claude Code sprzed `agents --all` (np. 2.1.159) odmawia całej listy: tyle czasu pytamy bez tej opcji, potem próbujemy znowu. */
+const NO_ALL_MS = 3600_000;
 
 export interface ClaudeAgentsSourceOptions {
   /** Ścieżka CLI; null = polling wyłączony (np. smoke bez claude); brak = resolveClaudeBin(). */
@@ -77,6 +79,7 @@ export class ClaudeAgentsSource {
   private timer: ReturnType<typeof setInterval> | null = null;
   private running = false;
   private bin: string | null = null;
+  private noAllUntil = 0;
   private cache = new Map<string, { size: number; mtime: number; info: TranscriptInfo }>();
   private headCache = new Map<string, string>();
   ok = false;
@@ -112,12 +115,18 @@ export class ClaudeAgentsSource {
     const startedAt = Date.now();
     const { execFile } = require("child_process");
     const os = require("os");
+    const all = startedAt >= this.noAllUntil;
     execFile(
       this.bin,
-      ["agents", "--json", "--all"],
+      ["agents", "--json", ...(all ? ["--all"] : [])],
       { timeout: 5000, maxBuffer: 4 * 1024 * 1024, cwd: os.homedir() },
-      (err: any, stdout: string) => {
+      (err: any, stdout: string, stderr: string) => {
         this.running = false;
+        if (err && all && /unknown option '--all'/.test(stderr)) {
+          this.noAllUntil = startedAt + NO_ALL_MS;
+          this.poll();
+          return;
+        }
         if (err) {
           this.ok = false;
           return;
@@ -171,6 +180,7 @@ export function resolveClaudeBin(preferred?: string | null): string | null {
     path.join(os.homedir(), ".claude", "local", "claude"),
     "/opt/homebrew/bin/claude",
     "/usr/local/bin/claude",
+    ...(process.platform === "linux" ? ["/usr/bin/claude"] : []),
   ];
   for (const c of candidates) {
     try {

@@ -1,0 +1,32 @@
+{
+  "badId": { "status": 400, "route": "POST /api/window/work", "reply": { "ok": false, "error": "bad-id" } },
+  "badRequest": {
+    "status": 400, "route": "POST /api/window/daily", "reply": { "ok": false, "error": "bad-request" }
+  },
+  "badPath": {
+    "status": 400, "route": "GET /api/window/note?path=../secrets.md", "reply": { "ok": false, "error": "bad-path" }
+  },
+  "badCode": { "status": 403, "route": "POST /api/window/enter", "reply": { "ok": false, "error": "bad-code" } },
+  "windowToken": { "status": 403, "route": "POST /api/permission", "reply": { "ok": false, "error": "window-token" } },
+  "origin": { "status": 403, "route": "POST /api/focus", "reply": { "ok": false, "error": "origin" } },
+  "agent": { "status": 403, "route": "POST /api/window/work", "reply": { "ok": false, "error": "agent-caller" } },
+  "unknownCaller": {
+    "status": 403, "route": "POST /api/window/code", "reply": { "ok": false, "error": "peer-unknown" }
+  },
+  "gone": {
+    "status": 404, "route": "GET /api/window/note?path=people/nobody.md", "reply": { "ok": false, "error": "gone" }
+  },
+  "over": { "status": 409, "route": "POST /api/window/work", "reply": { "ok": false, "error": "over" } },
+  "notYet": { "status": 409, "route": "POST /api/window/work", "reply": { "ok": false, "error": "not-yet" } },
+  "notHeld": { "status": 409, "route": "POST /api/window/work", "reply": { "ok": false, "error": "not-held" } },
+  "busy": { "status": 409, "route": "POST /api/window/work", "reply": { "ok": false, "error": "busy" } },
+  "rate": {
+    "status": 429, "route": "POST /api/window/superagent",
+    "reply": { "ok": false, "error": "rate-limit", "retryAfterMs": 60000 }
+  },
+  "noTakeOver": { "status": 501, "route": "POST /api/window/work", "reply": { "ok": false, "error": "no-take-over" } },
+  "noTerminal": {
+    "status": 502, "route": "POST /api/window/superagent", "reply": { "ok": false, "error": "no-terminal" }
+  },
+  "engine": { "status": 502, "route": "POST /api/window/work", "reply": { "ok": false, "error": "engine" } }
+}

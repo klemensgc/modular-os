@@ -15,7 +15,7 @@ private func state(_ patch: [String: Any] = [:]) throws -> EngineState {
   @Test func kazdyPowodCzekaniaOsobno() {
     let cases: [(WritableKeyPath<TourPolicy.Moment, Bool>, TourPolicy.Wait)] = [
       (\.testRun, .testRun), (\.hasScreen, .noScreen), (\.choosesApp, .choice), (\.restartsForUpdate, .update), (\.engineLate, .engine), (\.notchAtRest, .notch),
-      (\.appAsks, .ask), (\.autoLine, .line), (\.plusOpen, .plus), (\.customizes, .customize), (\.screenShared, .shared),
+      (\.appAsks, .ask), (\.autoLine, .line), (\.plusOpen, .plus), (\.customizes, .customize),
       (\.fullScreen, .fullScreen), (\.screenLocked, .locked)]
     #expect(TourPolicy.quiet(TourPolicy.Moment()))
     for (path, want) in cases {

@@ -196,7 +196,7 @@ cp.execFile = function (file, ...rest) {
 };
 `;
 
-test("dockd run pod MC_DOCK_SUPERVISOR=stdin: bez aplikacji tcc=error (NO_HOST), z hostem moduleone ramka osa → ok; EOF kończy demona", { skip: !BUNDLE || !existsSync(BUNDLE) ? "brak MC_DOCKD_BUNDLE" : false }, async (t) => {
+test("dockd run pod MC_DOCK_SUPERVISOR=stdin: bez aplikacji tcc=error (NO_HOST), z hostem moduleone ramka osa → ok; EOF kończy demona", { skip: process.platform !== "darwin" ? "tylko macOS" : !BUNDLE || !existsSync(BUNDLE) ? "brak MC_DOCKD_BUNDLE" : false }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "mc-c9-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await writeFile(join(dir, "settings.json"), JSON.stringify({ version: 1, bins: { claude: null } }));

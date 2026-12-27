@@ -50,6 +50,23 @@ export const embedShim = {
   },
 };
 
+/** Wtyczka esbuild: `import script from "mc:window-js"` → `export default "<skrypt strony okna>"`. Skrypt trafia do
+ *  znacznika w dokumencie, więc `</script` i `<!--` dostają ucieczkę; w napisach JS znaczy to samo. */
+export const embedWindow = {
+  name: 'mc-embed-window',
+  setup(b) {
+    b.onResolve({ filter: /^mc:window-js$/ }, (args) => ({ path: args.path, namespace: 'mc-window-js' }));
+    b.onLoad({ filter: /.*/, namespace: 'mc-window-js' }, async () => {
+      const result = await build({
+        entryPoints: [join(root, 'src/window-page/app.ts')], absWorkingDir: root, bundle: true, write: false, minify: true,
+        platform: 'browser', target: 'es2022', format: 'iife', logLevel: 'warning',
+      });
+      const text = result.outputFiles[0].text.replace(/<(?=\/script|!--)/gi, '\\x3C');
+      return { contents: `export default ${JSON.stringify(text)};\n`, loader: 'js' };
+    });
+  },
+};
+
 // Kanał raportów usługi z adresu `origin` klonu (scripts/telemetry-channel.mjs): stable i candidate wysyłają, dev i other
 // nie. Liczony raz przy wczytaniu konfiguracji. Potok gotowej aplikacji (.dmg) podaje kanał jawnie w MO_RELEASE_CHANNEL
 // (tylko stable albo candidate; inna wartość przerywa budowę); bez tej zmiennej obowiązuje reguła z origin.
@@ -63,7 +80,7 @@ export const DOCKD_BUILD = {
   target: 'node22',
   format: 'cjs',
   loader: { '.png': 'binary', '.ttf': 'binary', '.wasm': 'binary', '.txt': 'text', '.py': 'text', '.md': 'text', '.sh': 'text' },
-  plugins: [embedShim],
+  plugins: [embedShim, embedWindow],
   logLevel: 'warning',
 };
 

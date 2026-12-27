@@ -27,8 +27,10 @@
  *
  *  Zero *Sync: lsof i ps przez asynchroniczny execFile z limitem czasu. */
 import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import type { ProcInfo, ProcTable } from "../proc-table";
+import { LINUX, LSOF } from "../platform";
 
 export type PeerKind = "human" | "agent" | "unknown";
 export type PeerUnknownReason = "lsof-error" | "timeout" | "no-match" | "no-chain" | "closed";
@@ -323,7 +325,7 @@ export function multiplayerPeerVerdict(guard: "human" | "human-or-agent", peer: 
 
 export function defaultLsof(args: string[], timeoutMs: number): Promise<LsofResult> {
   return new Promise((resolve) => {
-    execFile("/usr/sbin/lsof", args, { timeout: timeoutMs, killSignal: "SIGKILL", encoding: "utf8", maxBuffer: 1024 * 1024 },
+    execFile(LSOF, args, { timeout: timeoutMs, killSignal: "SIGKILL", encoding: "utf8", maxBuffer: 1024 * 1024 },
       (err, stdout) => {
         if (!err) return resolve({ code: 0, stdout: String(stdout) });
         const e = err as NodeJS.ErrnoException & { killed?: boolean; signal?: string | null; code?: number | string };
@@ -335,8 +337,10 @@ export function defaultLsof(args: string[], timeoutMs: number): Promise<LsofResu
   });
 }
 
-/** `ps -E -ww -o command= -p <pid>`: polecenie z doklejonym środowiskiem (macOS). */
+/** `ps -E -ww -o command= -p <pid>`: polecenie z doklejonym środowiskiem (macOS). Linux: `/proc/<pid>/environ`, wpisy
+ *  oddzielone nową linią, jak oczekuje `envHasAgent`; cudzy proces nie da się przeczytać = null (odmowa). */
 export function defaultEnvOf(pid: number): Promise<string | null> {
+  if (LINUX) return readFile(`/proc/${pid}/environ`, "utf8").then((s) => s.replace(/\0/g, "\n"), () => null);
   return new Promise((resolve) => {
     execFile("/bin/ps", ["-E", "-ww", "-o", "command=", "-p", String(pid)], { timeout: 500, killSignal: "SIGKILL", encoding: "utf8", maxBuffer: 1024 * 1024 },
       (err, stdout) => resolve(err ? null : String(stdout)));

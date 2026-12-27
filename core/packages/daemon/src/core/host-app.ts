@@ -7,7 +7,7 @@
  *  (Terminal i iTerm) wyłącznie wykonawcą TerminalApp demona — pod moduleONE.app to ramka `osa` do
  *  aplikacji, więc tu nie ma bezpośredniego wywołania `/usr/bin/osascript`. */
 import { execFile } from "node:child_process";
-import type { ProcTable } from "../proc-table";
+import { CLAUDE_AGENT_BUNDLE_RE, type ProcTable } from "../proc-table";
 import { defaultOsaRunner, osaArgs, OSA_TIMEOUT_MS, TerminalApp, type OsaRunner, type TerminalAppLike } from "../terminal-app";
 
 export interface HostApp {
@@ -57,10 +57,10 @@ const ITERM_FOCUS = [
 const TERMINAL_APPS = /^(?:Terminal|iTerm2?|Warp|Ghostty|kitty|Alacritty|WezTerm|Hyper|Tabby|Rio)$/i;
 
 /** Klient sesji spoza Obsidiana z łańcucha procesów: aplikacja Claude (`Claude.app` albo jej wewnętrzna binarka agenta
- *  `…/claude-code/<wersja>/<hash>/claude.app`), terminal (znana aplikacja-terminal albo proces z tty) albo inna aplikacja. */
+ *  `CLAUDE_AGENT_BUNDLE_RE`), terminal (znana aplikacja-terminal albo proces z tty) albo inna aplikacja. */
 export function hostClient(h: Pick<HostApp, "app" | "appPath" | "tty"> | null | undefined): "claude-app" | "terminal" | "other" {
   const path = h?.appPath ?? "";
-  if (/\/Claude\.app$/.test(path) || /\/claude-code\/[^/]+\/[^/]+\/claude\.app$/.test(path)) return "claude-app";
+  if (/\/Claude\.app$/.test(path) || CLAUDE_AGENT_BUNDLE_RE.test(path)) return "claude-app";
   if ((h?.app && TERMINAL_APPS.test(h.app)) || (h?.tty && /^\/dev\/ttys\d+$/.test(h.tty))) return "terminal";
   return "other";
 }

@@ -164,6 +164,7 @@ struct WciecieKolejnoscTests {
     #expect(bg.isHelperRun == false && MenuSession.canFocus(bg))
     bg.attachable = false
     #expect(bg.isHelperRun && !MenuSession.canFocus(bg))
+    #expect(MenuSession.canFocus(agent("cl", "waiting", ago: 1, client: "claude-app")))
   }
 
   /// „Quiet after”: próg z ustawień rozstrzyga, kto schodzi z listy; „Never” trzyma wszystkich.

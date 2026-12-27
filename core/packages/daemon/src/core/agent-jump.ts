@@ -12,6 +12,9 @@
  *  Dziennik demona (K0-32): `focus.jump kind=p|c|codex result=<wynik> reason=<powód> app=<klasa> waits=N ms=N` —
  *  bez id wiersza, nazwy sesji i ścieżek. */
 import { execFile } from "node:child_process";
+import { readdir, readFile, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { SessionRec } from "../state";
 
 /** Klasa wyniku skoku (pole `reason` odpowiedzi `/api/focus`). */
@@ -24,7 +27,9 @@ export type JumpReason =
   | "codex-thread"
   /** Link nie zadziałał: aplikacja Codex tylko na wierzchu. */
   | "codex-app"
-  /** Sesja aplikacji Claude (desktop): aplikacja na wierzch, rozmowy trzeba wybrać samemu (link do rozmowy nieznany). */
+  /** Rozmowa aplikacji Claude otwarta linkiem `claude://code/continue?session=local_<id>`. */
+  | "claude-thread"
+  /** Nie ma zapisu tej rozmowy albo link nie zadziałał: aplikacja Claude tylko na wierzchu. */
   | "claude-app"
   /** Przebieg w tle, którego nie da się otworzyć (bez krótkiego id do `claude attach`). */
   | "background"
@@ -36,14 +41,16 @@ export type JumpReason =
   | "reconnecting"
   /** Wznowienie niemożliwe: transkryptu albo folderu sesji już nie ma. */
   | "transcript-gone"
+  /** Linux: rozmowa żyje w oknie, którego nie da się pewnie wyciągnąć na wierzch. */
+  | "other-window"
   /** Peer guard odmówił otwarcia (klient rozpoznany jako agent — także aplikacja uruchomiona z powłoki agenta). */
   | "agent-caller"
   /** Nic do pokazania (nieznany wiersz, zamknięty terminal, sesja skończona). */
   | "no-terminal";
 
 export const JUMP_REASONS: readonly JumpReason[] = [
-  "terminal", "resumed", "codex-thread", "codex-app", "claude-app", "background", "terminal-closed", "automation", "reconnecting",
-  "transcript-gone", "agent-caller", "no-terminal",
+  "terminal", "resumed", "codex-thread", "codex-app", "claude-thread", "claude-app", "background", "terminal-closed", "automation", "reconnecting",
+  "transcript-gone", "other-window", "agent-caller", "no-terminal",
 ];
 
 /** Ponawianie skoku w karencji hosta: `steps` prób co `stepMs` (razem ≈ budgetMs). */
@@ -83,9 +90,56 @@ export function isCodexDesktop(rec: Pick<SessionRec, "agent" | "pid" | "terminal
 /** Identyfikator pakietu aplikacji Codex (ChatGPT.app, `CFBundleIdentifier` = com.openai.codex). */
 export const CODEX_BUNDLE_ID = "com.openai.codex";
 
-/** Identyfikator pakietu aplikacji Claude (`/Applications/Claude.app`, `CFBundleIdentifier` sprawdzony 16.11). Schemat
- *  `claude://` istnieje, ale format linku do konkretnej rozmowy jest nieznany — nie zgadujemy (WP-FOLLOW-CUSTOMIZE C-7). */
+/** Identyfikator pakietu aplikacji Claude (`/Applications/Claude.app`, `CFBundleIdentifier` sprawdzony 16.11). */
 export const CLAUDE_BUNDLE_ID = "com.anthropic.claudefordesktop";
+
+/** Link do rozmowy aplikacji Claude (C-7, sprawdzony na żywo na wersji 19.39161: otwiera wskazaną rozmowę). Aplikacja ma
+ *  własny numer rozmowy (`local_…`), a sesję Claude Code zapisuje obok, w `claude-code-sessions/<konto>/<organizacja>/`.
+ *  Czytane tylko przy kliknięciu. null = nie ma takiego zapisu: wtedy sama aplikacja na wierzch, bez zgadywania. */
+export async function claudeThreadUrl(sessionId: string,
+  root = join(homedir(), "Library/Application Support/Claude/claude-code-sessions")): Promise<string | null> {
+  if (!UUID_RE.test(sessionId)) return null;
+  const list = (dir: string) => readdir(dir).catch(() => [] as string[]);
+  let best: { id: string; at: number } | null = null;
+  for (const account of await list(root)) for (const org of await list(join(root, account))) {
+    const dir = join(root, account, org);
+    await Promise.all((await list(dir)).filter((n) => /^local_[\w-]+\.json$/.test(n)).map(async (n) => {
+      try {
+        const text = await readFile(join(dir, n), "utf8");
+        if (!text.includes(sessionId)) return;
+        const o = JSON.parse(text) as { sessionId?: unknown; cliSessionId?: unknown; lastActivityAt?: unknown };
+        if (o.cliSessionId !== sessionId || typeof o.sessionId !== "string" || !/^local_[A-Za-z0-9-]{1,64}$/.test(o.sessionId)) return;
+        const at = Number(o.lastActivityAt) || 0;
+        if (!best || at > best.at) best = { id: o.sessionId, at };
+      } catch {}
+    }));
+  }
+  const found = best as { id: string } | null;
+  return found && `claude://code/continue?session=${found.id}`;
+}
+
+/** Numery sesji Claude Code, które zna aplikacja Claude (te same zapisy co `claudeThreadUrl`, z pamięcią na plik). */
+const threadFiles = new Map<string, { stamp: string; sid: string | null }>();
+export async function claudeThreads(root = join(homedir(), "Library/Application Support/Claude/claude-code-sessions")): Promise<Set<string>> {
+  const list = (dir: string) => readdir(dir).catch(() => [] as string[]);
+  const out = new Set<string>();
+  for (const account of await list(root)) for (const org of await list(join(root, account))) {
+    const dir = join(root, account, org);
+    await Promise.all((await list(dir)).filter((n) => /^local_[\w-]+\.json$/.test(n)).map(async (n) => {
+      const file = join(dir, n);
+      try {
+        const st = await stat(file), stamp = `${st.size}:${st.mtimeMs}`;
+        let hit = threadFiles.get(file);
+        if (hit?.stamp !== stamp) {
+          const sid = (JSON.parse(await readFile(file, "utf8")) as { cliSessionId?: unknown }).cliSessionId;
+          threadFiles.set(file, hit = { stamp, sid: typeof sid === "string" ? sid : null });
+        }
+        if (hit.sid) out.add(hit.sid);
+      } catch { /* zapis w toku albo inny kształt */ }
+    }));
+  }
+  return out;
+}
 
 /** `open <url>` (LaunchServices: aplikacja-właściciel schematu na wierzch). */
 export function openUrl(url: string): Promise<boolean> {

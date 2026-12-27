@@ -26,9 +26,16 @@ const v4 = ips => (ips ?? []).map(a => a.split('/')[0]).find(a => /^\d+\.\d+\.\d
 const node = (n, u = {}) => ({
   id: String(n.StableID ?? n.ID ?? ''), ip: v4(n.TailscaleIPs ?? n.Addresses), login: clean(u.LoginName), name: clean(u.DisplayName),
   device: clean(n.HostName ?? n.Hostinfo?.Hostname ?? n.ComputedName), tags: n.Tags ?? [], shared: !!(n.ShareeNode || n.Sharer),
-  online: !!n.Online, os: clean(n.OS ?? n.Hostinfo?.OS), port: PORT,
+  online: !!n.Online, os: clean(n.OS ?? n.Hostinfo?.OS), port: PORT, host: clean((n.DNSName ?? n.Name)?.split('.')[0]),
 });
-const withDefaults = n => ({ port: PORT, tags: [], shared: false, online: true, ...n, login: clean(n.login), name: clean(n.name), device: clean(n.device) });
+const withDefaults = n => itself({ port: PORT, tags: [], shared: false, online: true, ...n, login: clean(n.login), name: clean(n.name), device: clean(n.device) });
+// Another system on somebody's account (a server, the mailbox, a shared computer) is never that person: here every
+// identity gets its own number and name instead, also this computer's. No account has a space in it. owner, whose: that
+// account and its name.
+const itself = n => (isMac(n) ? n : { ...n, login: `shared computer ${n.id}`, name: n.host || n.device, device: n.host || n.device, owner: n.login, whose: n.name || n.login });
+export const isShared = login => /^shared computer /.test(login);
+// Only /delegate asks whose computer it is: work goes between the computers of one account.
+export const account = n => n.owner ?? n.login;
 
 export function status() {
   const f = fake();
@@ -36,13 +43,12 @@ export function status() {
   const s = ts(['status', '--json']);
   // Off or signed out it may still list this Mac, with no peers: then nobody has left the network.
   if (!s?.Self || (s.BackendState && s.BackendState !== 'Running')) return { network: s ? 'signed-out' : 'no-tailscale', self: null, peers: [] };
-  const n = x => node(x, s.User?.[x.UserID]);
+  const n = x => itself(node(x, s.User?.[x.UserID]));
   return { network: 'ok', self: { ...n(s.Self), online: s.Self.Online !== false }, peers: Object.values(s.Peer ?? {}).map(n) };
 }
 
 // A node we deal with: a person's device in this tailnet, not tagged, not shared in.
 export const trusted = n => !!n && !n.tags?.length && !n.shared;
-// Another system on somebody's account (a server, the mailbox itself) is not that person: nothing is taken from it.
 export const isMac = n => !n.os || /mac/i.test(n.os);
 export const selfInfo = () => status().self;
 export const peers = () => status().peers.filter(trusted);
@@ -53,7 +59,7 @@ export function whois(ip) {
   if (!f) {
     const c = seen.get(ip);
     if (c && Date.now() - c[0] < 10e3) return c[1];
-    const w = ts(['whois', '--json', ip]), n = w?.Node ? node(w.Node, w.UserProfile) : null;
+    const w = ts(['whois', '--json', ip]), n = w?.Node ? itself(node(w.Node, w.UserProfile)) : null;
     if (seen.size > 1000) seen.clear();
     seen.set(ip, [Date.now(), n]);
     return n;
@@ -141,4 +147,12 @@ export function httpJson(peer, method, urlPath, body, timeoutMs = 5000) {
     req.on('error', () => done(null));
     req.end(raw ?? undefined);
   });
+}
+
+// A version before 3.4.0 knows no shared computers, and 3.0.2 would take one for the person on whose account it is. So
+// such a computer looks before everything it sends. Why it must not: 'old', or null when nothing answered.
+export async function refrain(self, peer) {
+  if (isMac(self)) return undefined;
+  const r = await httpJson(peer, 'GET', '/v1/hello');
+  return r?.status !== 200 ? null : r.json?.people ? undefined : 'old';
 }

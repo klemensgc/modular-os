@@ -3,8 +3,9 @@
 // klawiszy oraz uzbrojenie karty, która pojawiła się albo zmieniła pod kursorem. Czysta logika; rysuje
 // `Widget/OpenLineView.swift`.
 //
-// Zgoda: `Allow` (przycisk i `↵`) jest tylko wtedy, gdy karta pokazuje całe polecenie, które zostanie zatwierdzone:
-// mieści się w trzech wierszach, usługa go nie przycięła (`truncated`) i nie ma w nim znaków, których nie widać.
+// Zgoda: `Allow` (przycisk i `↵`) jest wtedy, gdy karta ma całe polecenie, które zostanie zatwierdzone: usługa go nie
+// przycięła (`truncated`) i nie ma w nim znaków, których nie widać. Długie polecenie przewija się w swoim bloku
+// (K0-143, decyzja właściciela: zgoda przy wcięciu także dla długich poleceń).
 // Inaczej w miejscu `Allow` stoi `Open terminal` (tam widać całość), a `Deny` zostaje. Zgoda Codexa dla polecenia
 // uciętego przez usługę (`answerInCodex`): zamiast polecenia jedno zdanie, bez `Allow`, sam `Deny`.
 //
@@ -41,6 +42,8 @@ public enum WidgetOpenCard {
     public var fullyShown: Bool
     /// Zgoda Codexa dla polecenia uciętego przez usługę: `lines` niesie jedno zdanie, karta nie ma `Allow`.
     public var answerInCodex = false
+    /// Polecenie ma więcej wierszy niż blok na karcie: blok się przewija.
+    public var scrolls: Bool { lines.count > WidgetLineLayout.maxCommandLines }
     /// Szerokość wiersza polecenia (pt), do której łamano wiersze; nil = nieznana (pomiar wtedy odbiera `Allow`).
     public var lineWidth: CGFloat?
     /// Sesja z aplikacji Codex (bez terminala): przycisk do miejsca odpowiedzi mówi „Open Codex”, nie „Open terminal”.
@@ -113,9 +116,8 @@ public enum WidgetOpenCard {
     return s
   }()
 
-  /// Polecenie `Bash npm run build` w wierszach po `chars` kolumn (łamane na spacji, inaczej twardo), najwyżej
-  /// `WidgetLineLayout.maxCommandLines`. Dłuższe: pierwsze wiersze bez ostatniego i koniec polecenia po `…` (cięcie
-  /// w środku); wtedy `fullyShown` = false.
+  /// Polecenie `Bash npm run build` w wierszach po `chars` kolumn (łamane na spacji, inaczej twardo). Zawsze wszystkie
+  /// wiersze: karta pokazuje naraz `WidgetLineLayout.maxCommandLines`, resztę po przewinięciu (`scrolls`).
   public static func command(_ p: WidgetPermission, chars: Int) -> Command {
     var c = wrapped(p, chars: chars)
     c.inCodexApp = p.inCodexApp
@@ -133,13 +135,7 @@ public enum WidgetOpenCard {
       return u == "\t" ? " " : u
     }))
     let all = wrap(shown, chars: max(1, chars))
-    let maxLines = WidgetLineLayout.maxCommandLines
-    if all.count <= maxLines {
-      return Command(lines: all, full: shown, fullyShown: !p.truncated && !invisible)
-    }
-    var tail = Substring(all.last!)
-    while tail.count > 1, cells(tail) > max(1, chars - 1) { tail = tail.dropFirst() }
-    return Command(lines: Array(all.prefix(maxLines - 1)) + [SurfaceYield.ellipsis + tail], full: shown, fullyShown: false)
+    return Command(lines: all, full: shown, fullyShown: !p.truncated && !invisible)
   }
 
   /// Wiersze po najwyżej `chars` kolumn (`cells`). Każda nowa linia zaczyna wiersz; dłuższy akapit łamie się po
@@ -282,7 +278,7 @@ public enum WidgetOpenCard {
 
   // MARK: przyciski zgody
 
-  /// Co robi lewy przycisk karty zgody (i `↵`): `Allow` tylko przy całym poleceniu na karcie (`fullyShown`), inaczej
+  /// Co robi lewy przycisk karty zgody (i `↵`): `Allow` przy całym poleceniu na karcie (`fullyShown`, także przewijanym), inaczej
   /// terminal; zgoda Codexa dla polecenia uciętego przez usługę: nil = lewego przycisku nie ma (sam `Deny`). Bez
   /// polecenia z budowy treści: terminal. Ta sama decyzja dla przycisku w widoku i dla `↵`.
   public static func approveAction(_ c: Command?) -> Action? {

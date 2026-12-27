@@ -63,6 +63,10 @@ public enum WidgetLineLayout {
   public static let listRow: CGFloat = 34
   /// Wiersz „› Others · N” pod listą: otwiera wszystkich.
   public static let othersRow: CGFloat = 34
+  /// Niski wiersz z samą ikoną pełnego widoku, gdy nie ma wiersza „Others”; tyle ma też pole tej ikony.
+  public static let windowRow: CGFloat = 28
+  /// Dół pełnego widoku: ikona zwijania w tym samym rogu, w którym lista ma ikonę rozwijania.
+  public static let fullFoot: CGFloat = windowRow + listPadBottom
   /// Karta najpilniejszego w liście: 4 pt nad nią i pod nią.
   public static let inlineCardGap: CGFloat = 4
   /// Karta R2 w treści: 4 pt nad nią, 10 pt pod nią.
@@ -502,6 +506,9 @@ public struct WidgetLinesBody: Equatable, Sendable {
   public var people: [EngineRow] = []
   public var peopleMore = 0
   public var more: WidgetMoreLine?
+  /// Ikona pełnego widoku w prawym dolnym rogu listy: w wierszu „Others”, a bez niego w swoim (`ownWindowRow`).
+  public var window = false
+  public var ownWindowRow: Bool { window && !(title == nil && more != nil) }
   /// Tryb `lines` przy rozwiniętej szufladzie „Others”: pozostali agenci pod wierszem „Others”, w kolejności demona.
   public var drawer: [WidgetLine] = []
   /// Wysokość szuflady (pod sufitem); `drawerScrolls` = nie mieści się cała i przewija się w środku.
@@ -781,7 +788,7 @@ public enum WidgetLines {
       // przewija, trzyma stosy.
       let more = all.universe.count > shown.count
       let fixed = peopleHeight + (r3.note != nil ? WidgetLineLayout.row : 0)
-        + (more ? WidgetLineLayout.othersRow : 0)
+        + (more ? WidgetLineLayout.othersRow : r3.window ? WidgetLineLayout.windowRow : 0)
       let flat = shown.map { var x = $0; x.stackRows = 0; return x }
       if WidgetLineLayout.listHeight(rows: flat.map(\.height), title: false) <= bodyMax - fixed {
         shown = fitStacks(shown, bodyMax: bodyMax - fixed, more: more)
@@ -824,6 +831,8 @@ public enum WidgetLines {
     var fixed = peopleHeight
     if b.looseNote != nil { fixed += WidgetLineLayout.row }
     if b.title == nil, b.more != nil { fixed += WidgetLineLayout.othersRow }
+    b.window = r3.window
+    if b.ownWindowRow { fixed += WidgetLineLayout.windowRow }
     let chrome = WidgetLineLayout.listPadTop + (b.title != nil ? WidgetLineLayout.titleBlock : 0) + WidgetLineLayout.listPadBottom
     // Szuflada dostaje najmniej jeden wiersz przed kartą, resztę miejsca pod sufitem po niej.
     let drawerFull = drawer.map(\.height).reduce(0, +)

@@ -191,7 +191,7 @@ function questions(input: Record<string, unknown>): DockQuestion[] {
   });
 }
 
-function makeRequest(input: HookInput): DockRequest {
+export function makeRequest(input: HookInput): DockRequest {
   const ti = input.tool_input;
   const type = input.tool_name === "AskUserQuestion" ? "question"
     : input.tool_name === "ExitPlanMode" ? "plan" : "permission";
@@ -423,7 +423,7 @@ export class ControlBridge {
     const denied = action === "deny" || action === "feedback";
     // „Keep planning” z notatką = deny z message: Claude dostaje notatkę i planuje dalej
     // (sonda S0 na Claude Code 2.1.303, wynik w raporcie kroku).
-    const reason = feedback || "Użytkownik odmówił na tablicy agentów.";
+    const reason = feedback || "The person said no in modularOS.";
     let updatedInput: Record<string, unknown> | undefined;
     if (action === "answer") {
       if (!object(raw.answers)) throw new BridgeError(400, "answers are required");

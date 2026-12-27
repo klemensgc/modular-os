@@ -56,6 +56,8 @@ public struct GlaukaHotkey: Equatable, Sendable, Identifiable {
   public static let toggleId: UInt32 = 2
   /// Esc na czas pytania o sekret na zrzucie (`GlaukaLoopKeyPolicy.escapeEverywhere`), bez modyfikatorów.
   public static let escapeId: UInt32 = 4
+  /// Esc na czas pełnego widoku przy wcięciu, gdy klawisze idą do innej aplikacji.
+  public static let fullViewEscapeId: UInt32 = 5
   public static let escape = GlaukaHotkey(keyCode: 53)
   public static let sameAsToggle = "Already used for Show and hide."
 

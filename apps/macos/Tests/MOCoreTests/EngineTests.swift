@@ -369,3 +369,56 @@ extension EngineCommandsTests {
     }
   }
 }
+
+/// Wspólny komputer (WP-OKNO-2 §5): własna nazwa i znak, nigdy sowa ani imię właściciela konta. Kształt z `team.json#app`.
+@Suite struct WspolnyKomputerTests {
+  static let request = "studio-box, a shared computer on Tom Baker's account, wants to write to you. Anyone who uses it could."
+  private let box: [String: Any] = ["slug": "studio-box", "name": "studio-box", "device": "studio-box"]
+
+  private func shared(_ patch: [String: Any] = [:]) throws -> EngineState {
+    try state(["team": [box.merging(["online": true, "mine": false, "computer": true]) { $1 }, person("Ann Lee").merging(["computer": false]) { $1 }],
+               "waiting": [], "sent": [], "back": [], "recent": [box.merging(["at": "2026-12-22T21:01:00.000Z", "online": true]) { $1 }]].merging(patch) { $1 })
+  }
+
+  @Test func znakINazwaWszedzie() throws {
+    let s = try shared(["waiting": [["id": "q1", "kind": "question", "from": box, "text": "Ready?", "state": "waiting"]]])
+    #expect(s.computers == ["studio-box"] && s.waiting[0].person.computer && s.recent?[0].person.computer == true)
+    let owl = try #require(EngineRows.owls(s, expanded: true, quietMs: nil, now: at)?.first)
+    #expect(owl.computer && owl.name == "studio-box · shared computer" && owl.spoken == "studio-box · shared computer, 1 question is waiting for you")
+    #expect(EngineRows.rows(s)[0].title == "studio-box asks" && EngineRows.rows(s)[0].who == "studio-box · shared computer")
+    let ann = try state(["recent": [person("Ann Lee").merging(["at": "2026-12-22T21:01:00.000Z"]) { $1 }]])
+    #expect(EngineRows.owls(ann, expanded: true, quietMs: nil, now: at)?.map(\.computer) == [false], "osoba zostaje sową")
+  }
+
+  /// Prośba o zgodę przychodzi, zanim komputer jest w `team`. To nie plik, a imię właściciela konta nie stoi przy wcięciu.
+  @Test func prosbaOZgode() throws {
+    let s = try shared(["team": [], "waiting": [["id": "4e5f60718293", "kind": "file", "from": box, "text": Self.request, "state": "waiting", "computer": true]]])
+    let r = try #require(EngineRows.rows(s).first), owl = try #require(EngineRows.owls(s, expanded: false, quietMs: nil, now: at)?.first)
+    #expect(s.waiting[0].kind == .computer && owl.computer && owl.files == 0)
+    #expect(r.title == "studio-box wants to write to you" && r.text == "Shared computer. Anyone who uses it could.")
+    #expect(r.slug == "studio-box" && r.incoming && r.keys.isEmpty)
+    #expect(![r.title, r.text, r.tip, r.who, owl.name, owl.spoken].contains { $0.contains("Tom") })
+  }
+
+  @Test func zaStarySilnikTamtejOsoby() throws {
+    let why = "Tom Reed needs modularOS 3.4.0 to get this. It goes out as soon as it is there."
+    let s = try state(["waiting": [], "back": [], "sent": [sent("a", "approved", ["hold": "old", "why": why]), sent("b", "undelivered", ["hold": "old"])]])
+    #expect(s.sent[0].hold == .old && s.sent[0].why == String(why.dropLast()))
+    #expect(EngineRows.rows(s).map(\.text) == ["not delivered, Tom needs a newer modularOS · Ready?", "waiting, Tom needs modularOS 3.4.0 · Ready?"])
+  }
+
+  /// Nowe pola silnika 3.4 niczego nie zmieniają tam, gdzie nie ma wspólnego komputera.
+  @Test func nowePolaBezZmianWeWcieciu() throws {
+    var o = try #require(try JSONSerialization.jsonObject(with: Data(engineExample.utf8)) as? [String: Any])
+    o["recent"] = [person("Tom Reed", "Tom's mini").merging(["at": "2026-12-22T21:01:00.000Z"]) { $1 }]
+    func look(_ o: [String: Any]) throws -> ([EngineRow], [MultiplayerBandAsk]?) {
+      guard case let .state(s)? = EngineState.decode(try JSONSerialization.data(withJSONObject: o)) else { throw CocoaError(.coderInvalidValue) }
+      return (EngineRows.rows(s), EngineRows.owls(s, expanded: true, quietMs: nil, now: at))
+    }
+    let old = try look(o)
+    o["team"] = [person("Ann Lee").merging(["online": true, "mine": false, "computer": false]) { $1 }]
+    o["sent"] = (o["sent"] as? [[String: Any]])?.map { $0.merging(["why": "Not delivered: something new."]) { $1 } }
+    let new = try look(o)
+    #expect(old.0 == new.0 && old.1 == new.1 && !old.0.isEmpty && old.1?.count == 2)
+  }
+}

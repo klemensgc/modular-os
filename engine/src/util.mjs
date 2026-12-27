@@ -9,9 +9,11 @@ import { GENERATED, P } from './paths.mjs';
 export function atomicWrite(file, data, mode = 0o600) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmp, data, { mode: 0o600 });
-  if (mode !== 0o600) fs.chmodSync(tmp, mode);
-  fs.renameSync(tmp, file);
+  try {
+    fs.writeFileSync(tmp, data, { mode: 0o600 });
+    if (mode !== 0o600) fs.chmodSync(tmp, mode);
+    fs.renameSync(tmp, file);
+  } catch (e) { fs.rmSync(tmp, { force: true }); throw e; } // a full disk, for instance
 }
 
 // Missing file -> fallback. A corrupt file throws: silently dropping e.g.
@@ -38,6 +40,12 @@ export const now = () => (testEnv('MODULAROS_TEST_NOW') ? new Date(testEnv('MODU
 export const launchd = (...a) => (process.env.MODULAROS_ENGINE_NO_LAUNCHD === '1' || testing() ? null
   : spawnSync('launchctl', a, { stdio: 'ignore' }).status);
 export const domain = () => `gui/${process.getuid()}`;
+// The same on Linux, where a test brings a systemctl of its own. The engine first: it takes questions and work.
+export const linux = process.platform === 'linux', UNITS = ['modularos-engine', 'modularos-window'];
+export function systemd(...a) {
+  const own = testEnv('MODULAROS_ENGINE_SYSTEMCTL');
+  return own || !(process.env.MODULAROS_ENGINE_NO_LAUNCHD === '1' || testing()) ? spawnSync(own ?? 'systemctl', ['--user', ...a], { stdio: 'ignore' }).status : null;
+}
 
 export function living(pid) { try { return Number.isInteger(pid) && process.kill(pid, 0); } catch { return false; } }
 // Lines "pid command" of the processes whose command holds this path.
@@ -61,6 +69,25 @@ export function orphaned() {
   };
   gone.owner = session; // the pid of the conversation
   return gone;
+}
+
+// One at a time: false when somebody else has the lock; one left by a killed process lasts ten seconds.
+export function locked(fn) {
+  if (Date.now() - fs.statSync(P.lock, { throwIfNoEntry: false })?.mtimeMs > 10e3) fs.rmSync(P.lock, { force: true });
+  try { fs.writeFileSync(P.lock, '', { flag: 'wx' }); } catch { return false; }
+  try { return fn(); } finally { fs.rmSync(P.lock, { force: true }); }
+}
+
+// Whether Claude Code or Codex runs this command: the nearest one of the processes above it that is an agent or the app.
+// Neither is there: the environment. Never that first: an agent may have opened the app, which then has inherited it.
+export function byAgent() {
+  const ps = testEnv('MODULAROS_ENGINE_PS') ?? spawnSync('/bin/ps', ['-axwwo', 'pid=,ppid=,command='], { encoding: 'utf8', maxBuffer: 1e8 }).stdout ?? '';
+  const all = new Map([...ps.matchAll(/^ *(\d+) +(\d+) +(.*)$/gm)].map(([, pid, up, cmd]) => [pid, { up, cmd: cmd.split(' -')[0] }]));
+  for (let p = all.get(String(process.ppid)); p; p = all.get(p.up)) {
+    if (/^\/.*\/moduleONE\.app\/Contents\/MacOS\/moduleONE$/.test(p.cmd)) return false;
+    if (/(^|\/)(claude|codex)( |$)|\/claude-code\//.test(p.cmd)) return true;
+  }
+  return Object.keys(process.env).some(k => /^(CLAUDECODE|CLAUDE_CODE_SESSION_ID|CODEX_SANDBOX|CODEX_THREAD_ID)$/.test(k));
 }
 
 // Output sink; tests replace io.write. Every command calls out() once (R7 marker first); say() adds a line later.
@@ -95,6 +122,8 @@ export const canonMemo = () => { const m = new Map(); return p => (m.has(p) ? m.
 export const cut = (s, n) => { const t = s.slice(0, n); return /[\uD800-\uDBFF]$/.test(t) ? t.slice(0, -1) : t; };
 // Text from another person cannot close or open a marker (<<<QUESTION ... QUESTION>>>).
 export const unmark = s => s.replace(/<<<|>>>/g, m => m.split('').join(' '));
+// The text inside such a file (listener.mjs frame).
+export const framed = file => readText(file).split('\n').slice(2, -2).join('\n');
 // One short line without control or direction characters.
 export const line = s => cut(String(s ?? '').replace(/[\p{Cc}\p{Zl}\p{Zp}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, ' ').replace(/ +/g, ' ').trim(), 200);
 // A name from another Mac: one line that cannot hold a marker.

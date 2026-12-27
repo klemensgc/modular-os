@@ -10,11 +10,23 @@ terminal session is killed — not just the shell. An interactive zsh runs each
 foreground job (e.g. `claude`) in its own process group, so signalling only the
 shell's pid or group leaves claude running forever with no tab attached.
 """
-import os, select, signal, struct, fcntl, termios, pty, subprocess, time
+import os, pwd, select, signal, struct, sys, fcntl, termios, pty, subprocess, time
 
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 ORPHAN_CHECK_S = 5.0
 GRACE_S = 2.0
+
+
+def _shell():
+    """macOS: always zsh. Elsewhere the account's own POSIX shell, else bash."""
+    if sys.platform == "darwin":
+        return "/bin/zsh"
+    try:
+        own = pwd.getpwuid(os.getuid()).pw_shell
+    except KeyError:
+        own = ""
+    known = os.path.basename(own) in ("bash", "zsh", "sh", "dash", "ksh")
+    return own if known and os.access(own, os.X_OK) else "/bin/bash"
 
 
 class _Stop(Exception):
@@ -130,10 +142,11 @@ def main():
         if slave > 2:
             os.close(slave)
         cmd = os.environ.get("MC_TERM_CMD")
+        shell = _shell()
         if cmd:
-            os.execvp("/bin/zsh", ["/bin/zsh", "-lc", "exec " + cmd])
+            os.execvp(shell, [shell, "-lc" if shell == "/bin/zsh" else "-ilc", "exec " + cmd])
         else:
-            os.execvp("/bin/zsh", ["/bin/zsh", "-i", "-l"])
+            os.execvp(shell, [shell, "-i", "-l"])
     os.close(slave)
     # Default SIGTERM would kill this helper instantly and skip teardown —
     # which is exactly how sessions leaked. Turn stop signals into an exception.

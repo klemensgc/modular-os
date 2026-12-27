@@ -4,7 +4,7 @@
  *
  *  Tryb uprawnień startu (2.11.0, WP-SUPERAGENT-CC §21): tryb wybiera wyłącznie usługa. Pole `permissionMode` w żądaniu
  *  nie ma żadnej dozwolonej wartości (każda wartość poza null = 400 `bad-request` z `field`). Start z „+” niesie
- *  `from: "plus"` (jedyna wartość) i dostaje tryb z `plusLaunchMode`: claude `auto` od `GUIDE_AUTO_MIN_CLAUDE` (starszy
+ *  `from: "plus"`, a z „+” w pełnym widoku na Macu `from: "full"` (innych wartości nie ma), i dostaje tryb z `plusLaunchMode`: claude `auto` od `GUIDE_AUTO_MIN_CLAUDE` (starszy
  *  albo nieznany Claude Code = bez flagi), codex preset piaskownicy (`CODEX_AUTO_FLAGS`). Start bez `from` (tablica,
  *  głos, budowniczy) jak dotąd bez flagi. Start z „+” i `modularos-app start`
  *  w folderze dawnego przewodnika (`~/modularOS-guide`) = 409 `superagent-folder`. Trybów,
@@ -56,10 +56,10 @@ export function parseSpawnRequest(o: Record<string, unknown>): SpawnParse {
   // Żaden tryb uprawnień z żądania (2.10.0, §7.3): klucz tylko pusty albo null.
   if (o.permissionMode !== undefined && o.permissionMode !== null) return bad("permissionMode");
   // 2.11.0: pochodzenie startu (tylko „+”); tryb wybiera z niego usługa.
-  if (o.from !== undefined && o.from !== null && o.from !== "plus") return bad("from");
+  if (o.from !== undefined && o.from !== null && o.from !== "plus" && o.from !== "full") return bad("from");
   if (o.confirm !== true) return { ok: false, status: 400, body: { error: "needs-confirm" } };
   return { ok: true, req: { project: o.project, prompt: prompt.value, provider, name: name.value, target, hostId: typeof o.hostId === "string" ? o.hostId : null,
-    ...(o.from === "plus" ? { from: "plus" as const } : {}) } };
+    ...(o.from === "plus" || o.from === "full" ? { from: o.from as "plus" | "full" } : {}) } };
 }
 
 /** Limit przesuwny w pamięci (K.5 pkt 2): `perMinute` w 60 s i `perHour` w 3600 s. */

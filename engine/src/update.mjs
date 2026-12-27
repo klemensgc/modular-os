@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { P, VERSION, LABEL } from './paths.mjs';
-import { readJson, writeJson, out, now, sha256, living, running, testing, testEnv, launchd, domain, building, batchOpen } from './util.mjs';
+import { readJson, writeJson, out, now, sha256, living, running, testing, testEnv, launchd, domain, linux, systemd, UNITS, building, batchOpen } from './util.mjs';
 
 export const KEY = 'O68m4PgoX/mcWVt/Nt7aGzXM0LfFy+er+hv5Ltxj658='; // the app's SUPublicEDKey: one key signs both
 const LATEST = 'https://github.com/klemensgc/modular-os/releases/latest/download/modularos-engine.json', MAX = 100e6;
@@ -16,7 +16,7 @@ const fail = (m, dead = false) => { throw Object.assign(new Error(m), { dead });
 const state = () => readJson(P.update, {});
 const note = s => writeJson(P.update, { ...(state().off && { off: true }), ...s });
 export const updateState = () => { const { version, state: s } = state(); return ['ready', 'failed'].includes(s) ? { version, state: s } : null; };
-const newer = (a, b) => { const [x, y] = [a, b].map(v => v.split('.').map(Number)), i = [0, 1, 2].find(n => (x[n] ?? 0) !== (y[n] ?? 0)); return i !== undefined && (x[i] ?? 0) > (y[i] ?? 0); };
+export const newer = (a, b) => { const [x, y] = [a, b].map(v => v.split('.').map(Number)), i = [0, 1, 2].find(n => (x[n] ?? 0) !== (y[n] ?? 0)); return i !== undefined && (x[i] ?? 0) > (y[i] ?? 0); };
 
 export function signed(data, sig, key = testEnv('MODULAROS_ENGINE_KEY') ?? KEY) {
   const der = Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(key, 'base64')]);
@@ -43,15 +43,15 @@ async function unpack(d, tgz) {
   fs.rmSync(file);
   // The signature covers the package only: an older signed one must not pass for new.
   if (readJson(path.join(next(), 'package.json'))?.version !== d.version) fail('the update holds another version than it says');
-  for (const n of ['node', 'Helper.app']) if (!fs.existsSync(path.join(next(), n)) && fs.existsSync(path.join(P.program, n))) spawnSync('/bin/cp', ['-cRp', path.join(P.program, n), next()]);
-  if (spawnSync(process.execPath, [path.join(next(), 'src', 'cli.mjs'), 'selftest'], { stdio: 'ignore', timeout: 30e3 }).status !== 0) fail('the new version does not start on this Mac', true);
+  for (const n of ['node', 'Helper.app']) if (!fs.existsSync(path.join(next(), n)) && fs.existsSync(path.join(P.program, n))) spawnSync('/bin/cp', [linux ? '-Rp' : '-cRp', path.join(P.program, n), next()]);
+  if (spawnSync(process.execPath, [path.join(next(), 'src', 'cli.mjs'), 'selftest'], { stdio: 'ignore', timeout: 30e3 }).status !== 0) fail('the new version does not start on this computer', true);
 }
 
 // Skills, blocks and the rules that ask, from the program now in place; then the background process.
 function restart() {
   const r = spawnSync(process.execPath, [path.join(P.program, 'src', 'install.mjs'), '--refresh'], { stdio: 'ignore', timeout: 60e3 });
   const test = testEnv('MODULAROS_ENGINE_RESTART');
-  if (test) spawnSync('/bin/sh', [test], { stdio: 'ignore' }); else launchd('kickstart', '-k', `${domain()}/${LABEL}`);
+  if (test) spawnSync('/bin/sh', [test], { stdio: 'ignore' }); else if (linux) systemd('restart', UNITS[0]); else launchd('kickstart', '-k', `${domain()}/${LABEL}`);
   return r.status === 0;
 }
 const up = version => { const l = readJson(P.listenerState, {}); return l.version === version && Date.now() - Date.parse(l.started) > 1500 && living(l.pid) ? Date.parse(l.started) : 0; };
@@ -91,7 +91,7 @@ async function run(auto) {
   const raw = await get(testEnv('MODULAROS_ENGINE_LATEST') ?? LATEST), d = raw && JSON.parse(raw);
   if (d?.v !== 1 || !/^\d+\.\d+\.\d+$/.test(d.version) || !newer(d.version, VERSION)) { note({}); return `modularOS ${VERSION} is the newest version.`; }
   if (auto && state().dead === d.version) return; // only by hand
-  if (d.minMacOS && newer(d.minMacOS, spawnSync('/usr/bin/sw_vers', ['-productVersion'], { encoding: 'utf8' }).stdout.trim())) return `modularOS ${d.version} needs macOS ${d.minMacOS}.`;
+  if (!linux && d.minMacOS && newer(d.minMacOS, spawnSync('/usr/bin/sw_vers', ['-productVersion'], { encoding: 'utf8' }).stdout.trim())) return `modularOS ${d.version} needs macOS ${d.minMacOS}.`;
   if (Date.now() - (fs.statSync(next(), { throwIfNoEntry: false })?.mtimeMs ?? 0) < 600e3) fail('an update is already running');
   const tgz = await get(d.url) ?? fail('the update is not there yet; try again later');
   fs.rmSync(next(), { recursive: true, force: true });

@@ -366,6 +366,11 @@ export function buildDockAgent(now: number, f: DockFacts): DockAgent {
   };
 }
 
+/** Zadanie z harmonogramu skończyło raportem. Otwarta sprawa w raporcie to nie rozmowa, która czeka na człowieka: wiersz jest
+ *  skończony, a zdanie o niej zostaje w opisie. Zgody, błędy i utknięcia zostają bez zmian. */
+export const asReport = (v: JudgeVerdict): JudgeVerdict =>
+  v.kind === "needs_input" || v.kind === "needs_decision" ? { ...v, kind: "done_claimed" } : v;
+
 /** Wiersz Codexa pochodzi z hooków, niezależnie od listy `claude agents`.
  *  Zapisany stan po restarcie nie jest dowodem trwającej pracy.
  *  `verdict`: werdykt Glauki dla bieżącego stanu pliku sesji (wołający sprawdza sygnaturę); daje temat i stan wiersza

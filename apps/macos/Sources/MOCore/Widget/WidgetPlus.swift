@@ -9,7 +9,12 @@
 //     Sukces zamyka pole; odmowa zostawia tekst w polu z jednym zdaniem;
 //   · cel = folder: silnik do wyboru i główny przycisk „Start” → `.spawn` od razu z dosłownym tekstem pola
 //     (`CommanderClient.spawnPrompt`), z `from:"plus"` — tryb startu wybiera usługa, nie aplikacja. Start WYŁĄCZNIE
-//     kliknięciem: Enter i spacja przy wybranym folderze niczego nie uruchamiają.
+//     kliknięciem: Enter i spacja przy wybranym folderze niczego nie uruchamiają;
+//   · cel = osoba (klik w jej sowę, WP-ROZMOWA): to samo pole pod rozmową z nią, bez pigułki celu. „Send” i Enter: pytanie
+//     idzie do superagenta z adresatem (`.askPerson`), a gdy osoba czeka na odpowiedź, wychodzi od razu
+//     (`.answerPerson`). „Draft it” prosi superagenta o szkic, który wraca do pustego pola. Po wysłaniu pole zostaje.
+//     Tekst do końca idzie tam, dokąd był pisany (`aim`): własne pytanie zostaje pytaniem, choć osoba w tym czasie o coś
+//     zapytała, a odpowiedź na pytanie już rozstrzygnięte nie idzie nigdzie. Obie rzeczy mówi zdanie pod polem.
 //
 // Twarda zasada: `.spawn` powstaje WYŁĄCZNIE w `start()` przy wybranym folderze, czyli z kliknięcia „Start”. `submit()`
 // (Enter), wybór celu, wysyłka do superagenta, zamknięcie i upływ czasu nigdy go nie dają. Drugi `start()` w trakcie
@@ -42,6 +47,38 @@ public struct WidgetPlusFolder: Equatable, Sendable {
   }
 }
 
+/// Osoba, z którą człowiek rozmawia w polu.
+public struct WidgetPlusPerson: Equatable, Sendable {
+  public var slug: String
+  /// Imię do podpowiedzi.
+  public var first: String
+  /// Pytania tej osoby bez odpowiedzi, od najstarszego.
+  public var open: [String]
+  /// Pytanie, na które idzie odpowiedź; nil = człowiek pyta.
+  public var asks: String? { open.first }
+  /// Początek tego pytania, gdy czeka ich kilka.
+  public var quote: String?
+  /// Szkic odpowiedzi od superagenta.
+  public var draft: String?
+  /// Superagent właśnie pisze szkic.
+  public var drafting = false
+  /// Dlaczego szkicu jeszcze nie ma.
+  public var note: String?
+  /// Wskazówki człowieka do tego szkicu: wracają do pola razem z powodem.
+  public var hint: String?
+
+  public init(slug: String, first: String, open: [String] = [], quote: String? = nil, draft: String? = nil, drafting: Bool = false, note: String? = nil, hint: String? = nil) {
+    self.slug = slug
+    self.first = first
+    self.open = open
+    self.quote = quote
+    self.draft = draft
+    self.drafting = drafting
+    self.note = note
+    self.hint = hint
+  }
+}
+
 /// Główny przycisk pola: „Send” (cel Superagent; w pustym polu „Open”) albo „Start” (folder).
 public enum WidgetPlusPrimary: Equatable, Sendable {
   case start, send, open
@@ -67,6 +104,12 @@ public enum WidgetPlusEffect: Equatable, Sendable {
   case askSuperagent(token: Int, text: String)
   /// Sama rozmowa superagenta; wynik wraca do `opened` z tym `token`.
   case openSuperagent(token: Int)
+  /// Pytanie do osoby: słowa do superagenta z adresatem; wynik wraca do `sent`.
+  case askPerson(token: Int, slug: String, text: String)
+  /// Odpowiedź człowieka na pytanie osoby, bez zmian; wynik wraca do `sent`.
+  case answerPerson(token: Int, question: String, text: String)
+  /// Prośba o szkic odpowiedzi (`text` = wskazówki, może być pusty); wynik wraca do `sent`.
+  case draftAnswer(token: Int, slug: String, question: String, text: String)
   /// Zdanie po zamknięciu pola (notka przy wcięciu).
   case say(String)
   /// `POST /api/spawn` z `confirm:true` i `from:"plus"` — wyłącznie z `start()` przy wybranym folderze.
@@ -87,6 +130,10 @@ public enum WidgetPlusCopy {
   public static let starting = "Starting…"
   public static let sending = "Sending…"
   public static let opening = "Opening…"
+  public static let draftIt = "Draft it"
+  public static let drafting = "Drafting…"
+  /// W polu stoi szkic superagenta, którego człowiek nie zmienił.
+  public static let theirDraft = "Superagent's draft"
   public static let chooseFolder = "Choose folder…"
   /// Cel to nowy agent, a folderu jeszcze nie ma: dlaczego „Start” jest nieaktywny i co można wybrać w pigułce celu.
   public static let noFolders = "Choose a folder for the new agent, or Superagent."
@@ -105,8 +152,11 @@ public enum WidgetPlusLayout {
   public static let glyph: CGFloat = 13
   /// Najdłuższa ścieżka pokazana zamiast nazwy projektu.
   public static let folderChars = 24
-  /// Pole: najwyżej 3 linie, potem przewijanie.
+  /// Pole: najwyżej 3 linie, w rozmowie z osobą 12 (szkic czyta się przed wysłaniem), potem przewijanie.
   public static let fieldLines = 3
+  public static let personLines = 12
+  /// „Send” i Enter milczą tyle po tym, jak w polu sam stanął tekst: drugi z dwóch szybkich kliknięć go nie wyśle.
+  public static let unseenMs = 1000
 }
 
 /// Wiersz przycisków pola „+”: pigułka folderu, narzędzie, „Cancel” i przyciski główne w szerokości pola.
@@ -182,6 +232,30 @@ public struct WidgetPlus: Equatable, Sendable {
   public private(set) var draft = ""
   /// Cel: superagent albo folder (`folder`).
   public private(set) var toSuperagent = true
+  /// Osoba, z którą jest ta rozmowa; nil = zwykłe „+”.
+  public private(set) var person: WidgetPlusPerson?
+  /// Tekst w drodze z rozmowy: pole pustoszeje od razu, po odmowie wraca.
+  private var posted = ""
+  /// Szkic i wskazówki, które już stały w polu przy tym pytaniu: te same nie wracają po wyczyszczeniu.
+  private var usedDraft: Unsent?, usedHint: Unsent?
+  /// Numer tekstu, który sam stanął w polu i którego człowiek nie miał jeszcze kiedy przeczytać (`WidgetPlusLayout.unseenMs`).
+  public private(set) var unseen: Int?
+  private var arrivals = 0
+  /// Pytanie, na które odpowiada tekst w polu (nil = własne pytanie): ustala je pierwsza litera i nic go potem nie zmienia.
+  private var aim: String?
+  /// Tamto pytanie rozstrzygnięto w międzyczasie: tekst nie ma dokąd pójść.
+  private var stranded: Bool { !draft.isEmpty && aim.map { person?.open.contains($0) != true } == true }
+  /// Pytanie osoby, na które pójdzie to, co stoi w polu; puste pole czeka na odpowiedź na najstarsze.
+  public var answers: String? { draft.isEmpty ? person?.asks : stranded ? nil : aim }
+  /// Co się zmieniło, odkąd człowiek zaczął pisać.
+  private var moved: String? {
+    guard let p = person, !draft.isEmpty else { return nil }
+    if stranded { return "That question is already settled. Clear this to write something new." }
+    return aim == nil && p.asks != nil ? "\(p.first) asked you something. This still goes out as your own question." : nil
+  }
+  private struct Unsent: Equatable { var text: String, aim: String? }
+  /// Niewysłany tekst każdej osoby: przypadkowe zamknięcie niczego nie kasuje.
+  private var unsent: [String: Unsent] = [:]
   /// Folder nowego agenta, gdy celem nie jest Superagent.
   public private(set) var folder: WidgetPlusFolder?
   public private(set) var provider: WidgetPlusProvider = .claude
@@ -206,7 +280,7 @@ public struct WidgetPlus: Equatable, Sendable {
   }
   /// Jedno zdanie pod polem: brak narzędzia, wynik ostatniej próby, a bez nich brak folderu dla nowego agenta.
   public var sentence: String? {
-    providerNotice ?? notice ?? (!toSuperagent && folder == nil ? WidgetPlusCopy.noFolders : nil)
+    providerNotice ?? notice ?? moved ?? person?.note ?? (!toSuperagent && folder == nil ? WidgetPlusCopy.noFolders : nil)
   }
   /// Nowy agent otworzy się w oknie Terminala (z migawki usługi; nil = nie wiadomo → bez zdania).
   public private(set) var opensTerminal = false
@@ -229,13 +303,21 @@ public struct WidgetPlus: Equatable, Sendable {
 
   private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-  /// Główny przycisk pola: przy celu Superagent „Send” (puste pole: „Open”), inaczej „Start”.
-  public var primary: WidgetPlusPrimary { toSuperagent ? (text.isEmpty ? .open : .send) : .start }
+  /// Główny przycisk pola: przy osobie „Send”, przy celu Superagent „Send” (puste pole: „Open”), inaczej „Start”.
+  public var primary: WidgetPlusPrimary { person != nil ? .send : toSuperagent ? (text.isEmpty ? .open : .send) : .start }
   /// Przycisk działa: „Open” zawsze, „Send” z tekstem, „Start” z tekstem, folderem i dostępnym silnikiem.
-  public var primaryEnabled: Bool { phase == .compose && (toSuperagent || (providerAvailable && folder != nil && !text.isEmpty)) }
+  public var primaryEnabled: Bool { phase == .compose && unseen == nil && (person == nil || !text.isEmpty) && !stranded && (toSuperagent || (providerAvailable && folder != nil && !text.isEmpty)) }
+
+  /// „Draft it” obok „Send”: osoba czeka na odpowiedź, a w polu nie stoi nic innego.
+  public var showsDraft: Bool { person?.asks != nil && answers == person?.asks }
+  /// W polu stoi szkic superagenta bez zmian.
+  public var holdsDraft: Bool { !draft.isEmpty && draft == usedDraft?.text }
 
   /// Podpowiedź w pustym polu.
-  public var placeholder: String { toSuperagent ? WidgetPlusCopy.placeholderSuperagent : WidgetPlusCopy.placeholder }
+  public var placeholder: String {
+    if let p = person { return "\(p.asks == nil ? "Ask" : "Answer") \(p.first)…" }
+    return toSuperagent ? WidgetPlusCopy.placeholderSuperagent : WidgetPlusCopy.placeholder
+  }
 
   /// Napis pigułki celu: „Superagent”, folder albo „Choose folder…”.
   public var targetLabel: String {
@@ -290,7 +372,8 @@ public struct WidgetPlus: Equatable, Sendable {
   /// Superagent albo projekt — ostatnio użyty folder, a bez niego domyślny (`defaultFolder`; bez folderów:
   /// „Choose folder…”) — z silnikiem `engine`, gdy jest na Macu. Pigułka celu dalej przełącza cel w tym otwarciu.
   public mutating func toggle(_ target: NotchLayout.Plus, engine: WidgetEngine = .claude) -> [WidgetPlusEffect] {
-    if open { return cancel() }
+    if open, person == nil || phase == .starting { return cancel() }
+    reset()
     chooseAvailableProvider()
     open = true
     phase = .compose
@@ -309,11 +392,68 @@ public struct WidgetPlus: Equatable, Sendable {
   /// Folder ostatnio wybrany albo użyty w „+” (cel otwarcia przy `plus = project`).
   private var lastFolderId: String?
 
+  /// Klik w osobę: rozmowa z nią w tym samym polu; drugi klik w tę samą ją zamyka. Tekst wpisany do kogoś innego nie
+  /// przechodzi na nową osobę.
+  public mutating func toggle(_ p: WidgetPlusPerson) -> [WidgetPlusEffect] {
+    guard phase == .compose else { return [] }
+    if open, person?.slug == p.slug { return cancel() }
+    reset()
+    open = true
+    person = p
+    (draft, aim) = unsent[p.slug].map { ($0.text, $0.aim) } ?? ("", nil)
+    takeDraft()
+    return [.log("plus.open person")]
+  }
+
+  /// Zdanie o czymś, co człowiek kliknął w rozmowie (nieudane otwarcie, ponowienie).
+  public mutating func note(_ sentence: String?) {
+    guard open, person != nil else { return }
+    notice = sentence
+  }
+
+  /// Świeży stan rozmowy z osobą: na co czeka i czy przyszedł szkic. Nietknięty szkic do innego pytania znika.
+  public mutating func update(person p: WidgetPlusPerson) {
+    guard open, phase == .compose, person?.slug == p.slug else { return }
+    // Zdanie sprzed zmiany nie zasłania tego, co się zmieniło.
+    if p.open != person?.open { notice = nil }
+    person = p
+    if holdsDraft, stranded { draft = "" }
+    takeDraft()
+  }
+
+  /// Szkic wchodzi do pustego pola albo na miejsce nietkniętych wskazówek: tego, co człowiek napisał, nie zastępuje.
+  private mutating func takeDraft() {
+    guard phase == .compose, let q = person?.asks else { return }
+    let d = person?.draft.map { Unsent(text: $0, aim: q) }, h = person?.hint.map { Unsent(text: $0, aim: q) }
+    if let d, d != usedDraft, draft.isEmpty || Unsent(text: draft, aim: aim) == usedHint {
+      usedDraft = d
+      arrive(d)
+    } else if let h, h != usedHint, draft.isEmpty {
+      usedHint = h
+      arrive(h)
+    }
+  }
+
+  private mutating func arrive(_ t: Unsent) {
+    (draft, aim) = (t.text, t.aim)
+    notice = nil
+    arrivals += 1
+    unseen = arrivals
+  }
+
+  /// Człowiek miał czas zobaczyć tekst `n`; nowszy czeka na swoją kolej.
+  public mutating func seen(_ n: Int) {
+    if unseen == n { unseen = nil }
+  }
+
   public mutating func type(_ text: String) {
     // Po Enterze pole oddaje ten sam tekst jeszcze raz: to nie jest dalsze pisanie, zdanie zostaje.
     guard open, phase == .compose, text != draft else { return }
+    if draft.isEmpty { aim = person?.asks }
     draft = text
     notice = nil
+    unseen = nil
+    takeDraft()
   }
 
   /// Wybór „Superagent” w menu celu. Niczego nie wysyła.
@@ -377,6 +517,11 @@ public struct WidgetPlus: Equatable, Sendable {
   /// rozmowę. Nigdy nie uruchamia agenta w folderze.
   public mutating func send() -> [WidgetPlusEffect] {
     guard open, phase == .compose, toSuperagent else { return [] }
+    if let p = person {
+      guard primaryEnabled else { return [] }
+      guard let q = answers else { return post { .askPerson(token: $0, slug: p.slug, text: $1) } }
+      return post(answer: true) { .answerPerson(token: $0, question: q, text: $1) }
+    }
     guard text.utf16.count <= SuperagentSay.maxText else {
       notice = SuperagentSay.tooLong
       return []
@@ -388,14 +533,46 @@ public struct WidgetPlus: Equatable, Sendable {
     return [.log("plus.send"), .askSuperagent(token: token, text: text)]
   }
 
+  /// „Draft it”: szkic pisze superagent; to, co stoi w polu, to wskazówki dla niego.
+  public mutating func askDraft() -> [WidgetPlusEffect] {
+    guard open, phase == .compose, let p = person, let q = p.asks, answers == q, !p.drafting else { return [] }
+    let out = post { .draftAnswer(token: $0, slug: p.slug, question: q, text: $1) }
+    person?.drafting = !out.isEmpty
+    usedHint = nil
+    return out
+  }
+
+  private mutating func post(answer: Bool = false, _ effect: (Int, String) -> WidgetPlusEffect) -> [WidgetPlusEffect] {
+    guard text.utf16.count <= (answer ? SuperagentSay.maxAnswer : SuperagentSay.maxText) else {
+      notice = answer ? SuperagentSay.answerTooLong : SuperagentSay.tooLong
+      return []
+    }
+    notice = nil
+    phase = .starting
+    token += 1
+    let out = effect(token, text)
+    posted = draft
+    draft = ""
+    return [.log("plus.person"), out]
+  }
+
   /// Wynik wysyłki do superagenta: przyjęta = pole się zamyka i zostaje notka; odmowa = tekst zostaje w polu z jednym
   /// zdaniem.
   public mutating func sent(token t: Int, _ r: SuperagentSay) -> [WidgetPlusEffect] {
     guard open, phase == .starting, t == token, toSuperagent else { return [] }
     if case let .refused(sentence) = r {
       phase = .compose
+      if person != nil {
+        person?.drafting = false
+        draft = posted
+      }
       notice = sentence
       return [.log("plus.sent refused")]
+    }
+    if person != nil {
+      // Rozmowa zostaje: następne słowo wysłane widać w dymku.
+      phase = .compose
+      return [.log("plus.sent")]
     }
     reset()
     return [.log("plus.sent"), .say(r.sentence ?? SuperagentSay.sent)]
@@ -453,18 +630,22 @@ public struct WidgetPlus: Equatable, Sendable {
     return [.log("plus.cancel")]
   }
 
-  /// Usługa przestała odpowiadać: całość znika bez uruchamiania.
+  /// Usługa przestała odpowiadać: całość znika bez uruchamiania. Rozmowa z osobą jej nie potrzebuje.
   public mutating func linkLost() -> [WidgetPlusEffect] {
-    guard open else { return [] }
+    guard open, person == nil else { return [] }
     reset()
     return []
   }
 
   private mutating func reset() {
+    if let p = person { unsent[p.slug] = draft.isEmpty || holdsDraft ? nil : Unsent(text: draft, aim: aim) }
     open = false
     phase = .compose
     draft = ""
     toSuperagent = true
+    person = nil
+    usedDraft = nil
+    unseen = nil
     notice = nil
     token += 1
   }

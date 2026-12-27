@@ -1,0 +1,13 @@
+[Unit]
+Description=modularOS: questions, files and work from laptops
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=@NODE@ %h/.local/share/modularos-engine/@ENGINE@
+Restart=on-failure
+RestartSec=5
+# Work of /delegate goes on while this restarts, and so does the update that restarts it.
+KillMode=process
+
+[Install]
+WantedBy=default.target

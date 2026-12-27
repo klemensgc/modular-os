@@ -8,14 +8,14 @@
 import Carbon
 import MOCore
 
-// Galeria 1A (projekt §3): jeden rejestrator na uchwyt — `id` 2 = pokaż/schowaj (⌥G), 3 = pisz, 4 = Esc. Look nie ma
+// Galeria 1A (projekt §3): jeden rejestrator na uchwyt — `id` 2 = pokaż/schowaj (⌥G), 3 = pisz, 4 = Esc, 5 = Esc pełnego widoku. Look nie ma
 // skrótu (WP-SUPERAGENT-CC §16.4: tylko klik).
 // Handler rozróżnia po `id`, nie tylko po podpisie, żeby jeden klawisz nie odpalał obu akcji.
 final class GlaukaHotkeyRegistrar {
   private var ref: EventHotKeyRef?
   private var handler: EventHandlerRef?
   private(set) var current: GlaukaHotkey?
-  /// Numer uchwytu tego rejestratora (`GlaukaHotkey.toggleId`, `writeId` albo `escapeId`).
+  /// Numer uchwytu tego rejestratora (`GlaukaHotkey.toggleId`, `writeId`, `escapeId` albo `fullViewEscapeId`).
   let id: UInt32
   var onPressed: (() -> Void)?
 

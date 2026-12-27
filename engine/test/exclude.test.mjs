@@ -7,6 +7,7 @@ import { io } from '../src/util.mjs';
 import { P } from '../src/paths.mjs';
 import { collect, denyRules } from '../src/collect.mjs';
 import { exclude } from '../src/exclude.mjs';
+import { dataOf } from './helpers/two-macs.mjs';
 
 const homes = [];
 after(() => { for (const d of homes) fs.rmSync(d, { recursive: true, force: true }); });
@@ -60,7 +61,7 @@ test('exclusion works retroactively', async () => {
   assert.match(text, /excluded: ~\/w\/Prywatne\nremoved from prompt store: 2/);
   assert.ok(fs.existsSync(P.baseIndex), 'base reindexed');
   assert.deepEqual(JSON.parse(fs.readFileSync(P.exclusions, 'utf8')), { paths: [`${h}/w/Prywatne`] });
-  assert.ok(P.exclusions.startsWith(`${h}/Library/Application Support/modularos-engine/`));
+  assert.ok(P.exclusions.startsWith(`${dataOf(h)}/`));
   const store = fs.readFileSync(P.promptsFile, 'utf8');
   assert.ok(store.includes('ZX-PORT') && !store.includes('ZX-PRIV'));
   assert.equal(fs.existsSync(P.batchState), false, 'open batch of excluded prompts is dropped');
@@ -71,7 +72,8 @@ test('exclusion works retroactively', async () => {
   assert.equal(s.other, 1);
   assert.deepEqual(s.permissions.allow, ['Bash(x)']);
   assert.ok(s.permissions.deny.includes(`Read(/${h}/w/Prywatne/**)`));
-  assert.ok(s.permissions.deny.includes(`Write(/${h}/modularos-superagent/base/**)`));
+  assert.ok(s.permissions.deny.includes(`Edit(/${h}/modularos-superagent/base/**)`));
+  assert.ok(!s.permissions.deny.some(r => r.startsWith('Write(')), 'Claude Code warns at every start that such a rule matches nothing');
   assert.ok(s.permissions.deny.includes('WebFetch') === false, 'the superagent may use the web');
   assert.deepEqual(leaks(h, ['ZX-PRIV']), []);
   await run(collect, []);

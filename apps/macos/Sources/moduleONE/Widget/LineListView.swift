@@ -91,6 +91,10 @@ struct WidgetLinesView: View {
       if let n = body_.looseNote { noteRow(n) }
       if body_.title == nil, let m = body_.more {
         OthersRow(more: m, actions: actions).customizeListRow("others", others: true)
+          .overlay(alignment: .trailing) { if body_.window { FullViewButton(action: actions.window) } }
+      }
+      if body_.ownWindowRow {
+        FullViewButton(action: actions.window).frame(maxWidth: .infinity, alignment: .trailing)
       }
       if !body_.drawer.isEmpty { drawer }
     }
@@ -244,6 +248,86 @@ struct OthersRow: View {
     .buttonStyle(.plain)
     .help(more.open ? "Hide other agents" : "Show other agents")
     .accessibilityLabel("\(more.others), \(more.open ? "hide" : "show")\(more.waiting ? ", someone is waiting" : "")")
+  }
+}
+
+/// Pełny widok: strzałki na zewnątrz w prawym dolnym rogu listy, kończą się tam, gdzie wiek agenta. W pełnym widoku w tym
+/// samym rogu strzałki do środka wracają do listy.
+struct FullViewButton: View {
+  static let title = "Full view", back = "Back to list"
+  /// Pełny widok jest otwarty.
+  var open = false
+  let action: () -> Void
+  @State private var hover = false
+  private var title: String { open ? Self.back : Self.title }
+
+  var body: some View {
+    Button(action: action) {
+      ExpandGlyph(inward: open).stroke(hover ? SurfaceUI.text : SurfaceUI.muted, style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+        .frame(width: 13, height: 13)
+        .frame(width: L.windowRow, height: L.windowRow)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .onHover { hover = $0 }
+    .help(title)
+    .accessibilityLabel(title)
+    .padding(.trailing, L.rowEdge - (L.windowRow - 13) / 2)
+  }
+}
+
+/// Zdanie aplikacji w wierszu pod pełnym widokiem: notka po kliknięciu albo karta, która czeka nad listą („Show”).
+struct FullViewNote: Equatable {
+  var text: String
+  var asks = false
+}
+
+struct FullViewNoteView: View {
+  static let button = "Show"
+  let note: FullViewNote
+  let show: () -> Void
+  @State private var hover = false
+
+  var body: some View {
+    HStack(spacing: 8) {
+      if note.asks { Circle().fill(SurfaceUI.waiting).frame(width: 6, height: 6) }
+      Text(note.text).font(WidgetUI.sans(12)).foregroundStyle(note.asks ? SurfaceUI.text : SurfaceUI.value)
+        .lineLimit(2).lineSpacing(-1).multilineTextAlignment(.leading).help(note.text)
+      if note.asks {
+        // Wysokość przycisków strony (26): większy nie mieści się między nią a brzegiem skorupy.
+        Button(action: show) {
+          Text(Self.button).font(WidgetUI.sans(13, .semibold)).foregroundStyle(SurfaceUI.text)
+            .padding(.horizontal, 12).frame(height: 26)
+            .overlay(RoundedRectangle(cornerRadius: 13, style: .circular).strokeBorder((hover ? ButtonTokens.borderHover : ButtonTokens.border).buttonColor, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { hover = $0 }.fixedSize()
+      }
+    }
+    .padding(.leading, L.rowEdge)
+  }
+}
+
+/// Dwie strzałki na zewnątrz albo do środka (pole 13).
+struct ExpandGlyph: Shape {
+  var inward = false
+
+  func path(in r: CGRect) -> Path {
+    let s = r.width / 13
+    func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX + x * s, y: r.minY + y * s) }
+    var p = Path()
+    if inward {
+      p.addLines([pt(7.75, 1.25), pt(7.75, 5.25), pt(11.75, 5.25)])
+      p.move(to: pt(7.75, 5.25)); p.addLine(to: pt(12, 1))
+      p.addLines([pt(5.25, 11.75), pt(5.25, 7.75), pt(1.25, 7.75)])
+      p.move(to: pt(5.25, 7.75)); p.addLine(to: pt(1, 12))
+      return p
+    }
+    p.addLines([pt(8, 1), pt(12, 1), pt(12, 5)])
+    p.move(to: pt(12, 1)); p.addLine(to: pt(7.75, 5.25))
+    p.addLines([pt(5, 12), pt(1, 12), pt(1, 8)])
+    p.move(to: pt(1, 12)); p.addLine(to: pt(5.25, 7.75))
+    return p
   }
 }
 

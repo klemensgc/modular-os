@@ -5,11 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { P, TOOL } from './paths.mjs';
-import { readJson, writeJson, out, now, isUnder, canon, expandHome, sha256, orphaned, alive, born, fail } from './util.mjs';
+import { readJson, writeJson, out, now, isUnder, canon, expandHome, sha256, orphaned, alive, born, fail, locked } from './util.mjs';
 import { readExclusions } from './collect.mjs';
-import { ID_RE, newId, readItem, writeItem, listItems, questions, unanswered, holder, selfInfo, digest } from './tailnet.mjs';
+import { ID_RE, newId, readItem, writeItem, listItems, questions, unanswered, holder, selfInfo, digest, isShared } from './tailnet.mjs';
 import { trusts } from './trust.mjs';
-import { heard } from './say.mjs';
+import { heard, toSend, sent, drafted } from './say.mjs';
 import { codexReviewer } from './permissions.mjs';
 import { recipient } from './people.mjs';
 import { keep } from './outbox.mjs';
@@ -68,7 +68,9 @@ function draft(kind, to, text, more = {}) {
 
 // Sent from the conversation. The person's word there is the approval: they typed the question, or
 // said yes to the client's own permission prompt for `answer send`, which shows the whole command.
-const SECRET = /-----BEGIN [A-Z ]*PRIVATE KEY|\b(?:sk-[\w-]{20,}|gh[pousr]_\w{30,}|github_pat_\w{30,}|xox[abprs]-[\w-]{10,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|eyJ[\w-]{15,}\.[\w-]{15,}\.[\w-]{10,})|(?:password|passwd|secret|api[_-]?key|has\u0142o)["']?\s*[:=]\s*["']?[^\s"']{8,}/i;
+export const SECRET = /-----BEGIN [A-Z ]*PRIVATE KEY|\b(?:sk-[\w-]{20,}|gh[pousr]_\w{30,}|github_pat_\w{30,}|xox[abprs]-[\w-]{10,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|eyJ[\w-]{15,}\.[\w-]{15,}\.[\w-]{10,})|(?:password|passwd|secret|api[_-]?key|has\u0142o)["']?\s*[:=]\s*["']?[^\s"']{8,}/i;
+// Text for a shared computer, and what stays of a conversation, goes without the lines that hold what looks like one.
+export const clean = s => s.replace(/-----BEGIN [A-Z ]*PRIVATE KEY[\s\S]*?(-----END [^\n]*|$)/g, '').split('\n').filter(l => !SECRET.test(l)).join('\n');
 function send(item) {
   writeItem({ ...item, state: 'approved', approvedAt: now().toISOString(), approvedDigest: digest(item) });
   return `sent ${item.id} to ${who(item.to)}`;
@@ -85,7 +87,7 @@ const keynote = f => { const st = /\.key$/i.test(f) && fs.statSync(f, { throwIfN
 // Never opened for a question, whoever asks: hidden folders, ~/Library, key and password files.
 export function sensitive(file) {
   const c = canon(file), home = canon(P.user), top = isUnder(c, home) ? c.slice(home.length + 1).split('/')[0] : '';
-  return (top.startsWith('.') || top === 'library' || secretFile(c)) ? 'keys, passwords and app data are never read or sent' : null;
+  return (top.startsWith('.') || top.toLowerCase() === 'library' || secretFile(c)) ? 'keys, passwords and app data are never read or sent' : null;
 }
 
 // Somebody else's question can talk an agent into sending things. A conversation that saw one sends nothing to
@@ -94,23 +96,28 @@ export function sensitive(file) {
 const session = () => process.env.CLAUDE_CODE_SESSION_ID ?? null;
 const hold = m => ({ ...m, heldBy: { ...m.heldBy, [session() ?? 'codex']: now().toISOString() } });
 const holds = m => m.heldBy?.[session() ?? 'codex'];
-export function held(to) {
+export function held(to, by) {
   const mine = selfInfo()?.login;
   if (to?.login === mine) return null;
   const answered = new Set(listItems().filter(i => i.kind === 'answer' && i.state !== 'withdrawn').map(i => i.re));
-  return questions().find(m => holds(m) && m.from.login !== mine && ((session() && m.state === 'opened' && !answered.has(m.id)) || now() - Date.parse(holds(m)) < 1800e3)) ?? null;
+  return questions().find(m => holds(m) && m.from.login !== mine && (!by || m.from.login === by) && ((session() && m.state === 'opened' && !answered.has(m.id)) || now() - Date.parse(holds(m)) < 1800e3)) ?? null;
 }
 
 export async function askCommand([sub, ...rest] = []) {
-  const usage = 'usage: ask send [--confirm] --to <person or device> --text <text> | ask wait <id> [--seconds n]';
+  const usage = 'usage: ask send [--confirm] --to <person or device> --text <text> | ask send --said <id> --text <text> | ask wait <id> [--seconds n]';
   if (sub === 'send') {
     const confirm = rest[0] === '--confirm'; // first, so that the permission rules match on it
-    const f = parse(confirm ? rest.slice(1) : rest, ['to', 'text'], usage);
-    if (!f.to || f._.length) fail(usage);
-    const text = checked(f.text, usage), to = await recipient(f.to), q = !confirm && held(to);
+    const f = parse(confirm ? rest.slice(1) : rest, ['to', 'said', 'text'], usage);
+    if (!f.to === !f.said || f._.length) fail(usage);
+    // said: the person wrote it in the app and pressed Send there, so whom it goes to is not this conversation's choice.
+    // When this conversation has seen a question from that very person, the question could have asked for more than the owner
+    // wrote: then exactly the owner's words go.
+    const said = f.said && toSend(f.said), exact = said && held(said.to, said.to.login), text = checked(exact ? said.ask : f.text, usage);
+    const to = said ? said.to : await recipient(f.to), q = !confirm && !said && held(to);
     if (q) fail(`this conversation has seen a question from ${who(q.from)}: use ask send --confirm --to ... --text ..., so that the person confirms it`);
-    const it = draft('question', to, text);
-    out(send(it));
+    const it = draft('question', to, text, { ...here(), said: f.said }), line = send(it);
+    if (said) sent(said);
+    out(line, ...(exact && text !== f.text ? [`in the person's own words, because this conversation has seen a question from ${name(it)}`] : []));
     return waitFor(it.id, 7 * 86400, 120);
   }
   if (sub !== 'wait') fail(usage);
@@ -130,9 +137,9 @@ async function waitFor(id, secs, notice = Infinity) {
     if (gone()) return;
     const it = readItem(id);
     if (it?.kind !== 'question') fail(`no question ${id}`);
-    if (it.told === false || it.heard === false) writeItem({ ...it, told: true, heard: true });
+    if (it.told === false || it.heard === false) writeItem(printed(it));
     if (FINAL.includes(it.state) || Date.now() >= end) return out(...waitLines(it));
-    if (['approved', 'delivered'].includes(it.state) && Date.now() - t0 >= notice * 1000) return out(`not opened yet: ${it.state === 'approved' ? `${reason(it)}.` : `the question is on ${name(it)}'s Mac`}`);
+    if (['approved', 'delivered'].includes(it.state) && Date.now() - t0 >= notice * 1000) return out(`not opened yet: ${it.state === 'approved' ? `${reason(it)}.` : `the question is on ${isShared(it.to.login) ? name(it) : `${name(it)}'s Mac`}`}`);
     await sleep(Math.min(500, end - Date.now()));
   } } finally { fs.rmSync(mark, { force: true }); }
 }
@@ -156,24 +163,21 @@ const LABEL = { offer: i => `waits for your word: ${i.note}`, received: i => i.p
   withdrawn: i => `withdrawn: ${String(i.note).split('\n')[0]}${i.kind === 'file' ? '' : ` The text is back in ${path.join(P.drafts, `returned-${i.id}.md`)}`}` };
 const OPEN = ['approved', 'undelivered'], MONTH = 30 * 86400e3;
 // Which conversation this is. The app jumps to it, and a question taken here stays with it until answered.
-const me = owner => ({ session: session(), client: process.env.CLAUDE_CODE_SESSION_ID || process.env.CLAUDECODE ? 'claude' : 'codex', owner });
+const here = () => ({ session: session(), client: process.env.CLAUDE_CODE_SESSION_ID || process.env.CLAUDECODE ? 'claude' : 'codex' });
+// It stands in this conversation now. shown: false until the listener told the one who answered.
+const printed = i => ({ ...i, told: true, heard: true, ...(i.state === 'answered' && { shown: false, ...(session() && here()) }) });
 function take(m, owner) {
   writeJson(metaFile(m.id), { ...hold(m), state: 'opened', statusPending: m.state !== 'opened' || m.statusPending, session: session(), owner, ownerBorn: owner > 1 ? born(owner) : undefined, openedAt: undefined });
   const reviewed = !session() && codexReviewer();
   out(`question ${m.id} from ${who(m.from)}${trusts(m.from) ? ', trusted' : ''}`, ...(reviewed ? ['Codex answers its permission prompts itself here: show the answer in the chat and send it only after the person says yes.'] : []), fs.readFileSync(path.join(qdir(m.id), 'question.md'), 'utf8').trim());
 }
-const offered = i => `file waiting ${i.id}: ${i.note} Accept: ${TOOL} file accept ${i.id}`;
+const offered = i => `file waiting ${i.id}: ${i.note} Accept: ${TOOL} file accept ${i.computer ? '--computer ' : ''}${i.id}`;
 const own = i => [`${i.kind} ${i.id} to ${who(i.to)}: ${LABEL[i.state]?.(i) ?? i.state}`, ...(i.text ? [i.text] : []), ...(i.kind === 'question' ? waitLines(i) : [])];
 
 // The next question for this conversation: one that waits, or one whose conversation is gone. Two waits may look
-// at the same moment, so only the one that makes the lock picks; a lock left by a killed one lasts ten seconds.
+// at the same moment, so only the one that makes the lock picks.
 const pick = () => unanswered().filter(m => m.state !== 'opened' || holder(m) === false).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt))[0];
-function next(owner) {
-  if (!pick()) return false;
-  if (Date.now() - fs.statSync(P.lock, { throwIfNoEntry: false })?.mtimeMs > 10e3) fs.rmSync(P.lock, { force: true });
-  try { fs.writeFileSync(P.lock, '', { flag: 'wx' }); } catch { return false; }
-  try { const m = pick(); if (m) take(m, owner); return !!m; } finally { fs.rmSync(P.lock, { force: true }); }
-}
+const next = owner => !!pick() && locked(() => { const m = pick(); if (m) take(m, owner); return !!m; });
 // An answer sent two minutes ago that has not arrived, unless a conversation heard of it already.
 const slow = () => { const told = readJson(P.slow, []); return listItems().find(i => i.kind === 'answer' && i.state === 'approved' && now() - Date.parse(i.approvedAt) >= 120e3 && !told.includes(i.id)); };
 const tell = i => writeJson(P.slow, [...readJson(P.slow, []).filter(id => readItem(id)?.state === 'approved'), i.id]);
@@ -182,17 +186,17 @@ const tell = i => writeJson(P.slow, [...readJson(P.slow, []).filter(id => readIt
 // wants to send, a file that arrived, an answer nobody waits for any more. This is how it lands in an
 // open conversation. The listener sees the pid in P.watch and shows no notification meanwhile.
 async function inboxWait() {
-  const gone = orphaned(), mine = me(gone.owner), fresh = state => listItems().find(i => i.state === state && (i.kind === 'question' ? i.told : i.seen) === false);
+  const gone = orphaned(), mine = { ...here(), owner: gone.owner, bg: readJson(P.superagent, {}).bg }, fresh = state => listItems().find(i => i.state === state && (i.kind === 'question' ? i.told : i.seen) === false);
   writeJson(P.watch, { pid: process.pid });
   writeJson(P.superagent, { ...mine, waitEndedAt: null });
   try {
     for (;;) {
       if (gone()) return;
-      const words = heard();
+      const words = heard(gone.owner);
       if (words) return out(...words);
       if (next(gone.owner)) return;
       const i = fresh('offer') ?? fresh('received') ?? fresh('answered') ?? fresh('closed');
-      if (i) { writeItem({ ...i, seen: true, told: true, heard: true }); return out(...(i.kind === 'offer' ? [offered(i)] : i.kind === 'received' ? [`file from ${who(i.from)}: ${i.path}`] : own(i))); }
+      if (i) { writeItem({ ...printed(i), seen: true }); return out(...(i.kind === 'offer' ? [offered(i)] : i.kind === 'received' ? [`file from ${who(i.from)}: ${i.path}`] : own(i))); }
       const a = slow();
       if (a) { tell(a); return out(`answer ${a.id} to ${who(a.to)}: ${LABEL.approved(a)}`); }
       await sleep(500);
@@ -222,6 +226,7 @@ export async function inboxCommand([sub, id] = []) {
   if (sub === 'drop') return drop(id);
   if (sub === 'take') {
     const it = ID_RE.test(String(id)) ? readItem(id) : null;
+    if (it?.heard === false) writeItem(printed(it));
     return it ? out(...(it.kind === 'offer' ? [offered(it)] : it.to ? own(it) : [`file from ${who(it.from)}: ${it.path}`])) : take(incoming(id), orphaned().owner);
   }
   const mine = orphaned().owner, waiting = unanswered().filter(m => fs.existsSync(path.join(qdir(m.id), 'question.md'))).sort((a, b) => a.id.localeCompare(b.id))
@@ -286,12 +291,20 @@ function needsYes(m, f, text) {
   return mine.filter(i => i.auto && i.to.login === m.from.login && now() - Date.parse(i.createdAt) < 86400e3).length >= 30 ? 'they got 30 answers without a yes today' : null;
 }
 
+// The person's own words from the app, with no model in between: the checks of `answer send`, and no files.
+export function answerFromApp(qid, words) {
+  const m = oneAnswer(incoming(qid)), it = draft('answer', m.from, checked(words), { re: qid, sources: m.read ?? [] });
+  send(it);
+  return it.id;
+}
+
 export async function answerCommand([sub, ...rest] = []) {
-  const usage = 'usage: answer send <question id> --text <text> [--attach <path>]... | answer auto <question id> --text <text>';
+  const usage = 'usage: answer send <question id> --text <text> [--attach <path>]... | answer auto <question id> --text <text> | answer draft <question id> --text <text>';
   const f = parse(rest, ['text', 'attach'], usage), auto = sub === 'auto';
-  if (!['send', 'auto'].includes(sub) || f._.length !== 1) fail(usage);
+  if (!['send', 'auto', 'draft'].includes(sub) || f._.length !== 1 || (sub === 'draft' && f.attach)) fail(usage);
   const qid = f._[0], m = oneAnswer(incoming(qid));
   const text = checked(f.text, usage), why = auto && needsYes(m, f, text);
+  if (sub === 'draft') { writeJson(metaFile(qid), { ...m, draft: text }); drafted(qid); return out(`the draft is in the app; ${m.from.name || m.from.device} gets nothing until the person sends it there`); }
   if (why) { process.exitCode = 3; return out(`Not sent. Use answer send: ${why}.`); }
   const attachments = (f.attach ?? []).map(a => {
     const p = abs(a), why = blocked(p, true) || sensitive(p);

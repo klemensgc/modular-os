@@ -14,16 +14,19 @@ while [ "$i" -lt "$n" ]; do
   a=$1; shift; i=$((i + 1))
   if [ "$a" = --from ]; then FROM=${1:?--from needs a directory}; shift; i=$((i + 1)); else set -- "$@" "$a"; fi
 done
-[ "$(uname -s)" = Darwin ] && [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 14 ] || die "modularOS needs macOS 14 or newer"
+if [ "$(uname -s)" = Linux ]; then
+  OS=linux; SHA=sha256sum; SUM_arm64=b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8; SUM_x64=dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937
+  [ -d /run/systemd/system ] && [ "$(id -u)" != 0 ] || die "modularOS on Linux needs systemd, and your own account: no sudo"
+else OS=darwin; SHA="shasum -a 256"; [ "$(uname -s)" = Darwin ] && [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 14 ] || die "modularOS needs macOS 14 or newer"; fi
 
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 NODE=$(command -v node || true)
 if [ -z "$NODE" ] || ! "$NODE" -e 'process.exit(+process.versions.node.split(".")[0] >= 22 ? 0 : 1)' 2>/dev/null; then
-  case $(uname -m) in arm64) ARCH=arm64; SUM=$SUM_arm64 ;; *) ARCH=x64; SUM=$SUM_x64 ;; esac
-  F=node-$NODE_V-darwin-$ARCH
+  case $(uname -m) in arm64|aarch64) ARCH=arm64; SUM=$SUM_arm64 ;; *) ARCH=x64; SUM=$SUM_x64 ;; esac
+  F=node-$NODE_V-$OS-$ARCH
   echo "Node 22+ not found; downloading $F from nodejs.org"
   curl -fsSL "https://nodejs.org/dist/$NODE_V/$F.tar.gz" -o "$TMP/node.tgz" || die "could not download Node"
-  [ "$(shasum -a 256 "$TMP/node.tgz" | cut -d' ' -f1)" = "$SUM" ] || die "Node checksum mismatch"
+  [ "$($SHA "$TMP/node.tgz" | cut -d' ' -f1)" = "$SUM" ] || die "Node checksum mismatch"
   tar -xzf "$TMP/node.tgz" -C "$TMP"
   NODE=$TMP/$F/bin/node
   export MODULAROS_ENGINE_FETCHED_NODE="$TMP/$F"
@@ -38,6 +41,6 @@ if [ -z "$FROM" ]; then
     "$TMP/engine.json" "$TMP/engine.tgz" "$KEY" || die "the download is damaged or not signed by modularOS; nothing was installed"
   FROM=$TMP/engine; mkdir "$FROM"; tar -xzf "$TMP/engine.tgz" -C "$FROM"
 fi
-# Piped from curl: the one question still reads the keyboard.
+# Piped from curl: the one question still reads the keyboard. The exit is on the same line, or sh on Ubuntu would read more commands from there.
 if [ ! -t 0 ] && (: </dev/tty) 2>/dev/null; then exec </dev/tty; fi
-"$NODE" "$FROM/src/install.mjs" "$@"
+"$NODE" "$FROM/src/install.mjs" "$@"; exit

@@ -92,7 +92,7 @@ extension WidgetController {
     case .green: return .done
     case .red: return .failed
     case .cu: return .working
-    case .dim: return .idle
+    case .dim, .blue: return .idle
     }
   }
 

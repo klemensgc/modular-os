@@ -346,8 +346,13 @@ export async function coreFromFixture(fx: DockFixture, over: Partial<DockCoreDep
     ...over,
   });
   if (opts.start !== false && !(await core.start())) throw new Error("DockCore nie wystartował");
-  const c = core as unknown as { seen: Map<string, number>; nudgeLog: Map<string, unknown>; archived: Map<string, string> };
-  c.seen = new Map(Object.entries(fx.seen));
+  const c = core as unknown as { tidyBook: { looks: Map<string, number> }; nudgeLog: Map<string, unknown>; archived: Map<string, string> };
+  // Dawny klej pamiętał obejrzenie po wierszu, księga pamięta po rozmowie, więc przeżywa restart usługi.
+  if (Object.keys(fx.seen).length) {
+    const old = legacyFromFixture({ ...fx, archived: {} });
+    for (const r of old.legacy.listDockAgents()) if (fx.seen[r.id]) c.tidyBook.looks.set(r.sessionId ?? r.id, fx.seen[r.id]);
+    old.registry.stop();
+  }
   c.nudgeLog = new Map(Object.entries(fx.nudgeLog));
   c.archived = new Map(Object.entries(fx.archived));
   return { core, judge, host, registry };

@@ -1,0 +1,79 @@
+{
+  "app": {
+    "network": "ok",
+    "team": [
+      {
+        "slug": "ann",
+        "name": "Ann Miller",
+        "device": "MacBook Pro",
+        "online": true,
+        "mine": false,
+        "computer": false,
+        "met": true
+      },
+      {
+        "slug": "studio-box",
+        "name": "studio-box",
+        "device": "studio-box",
+        "online": true,
+        "mine": false,
+        "computer": true,
+        "met": false
+      },
+      {
+        "slug": "macbook-air",
+        "name": "MacBook Air",
+        "device": "MacBook Air",
+        "online": false,
+        "mine": true,
+        "computer": false,
+        "met": false
+      }
+    ],
+    "waiting": [
+      {
+        "id": "0a1b2c3d4e5f",
+        "kind": "question",
+        "from": { "slug": "tom", "name": "Tom Baker", "device": "MacBook Air" },
+        "at": "2026-12-25T13:11:00.000Z",
+        "state": "waiting",
+        "text": "Can you check the last five orders?"
+      },
+      {
+        "id": "4e5f60718293",
+        "kind": "file",
+        "from": { "slug": "studio-box", "name": "studio-box", "device": "studio-box", "computer": true },
+        "at": "2026-12-25T13:07:00.000Z",
+        "state": "waiting",
+        "text": "studio-box, a shared computer on Tom Baker's account, wants to write to you. Anyone who uses it could.",
+        "computer": true
+      }
+    ],
+    "sent": [
+      {
+        "id": "5a6b7c8d9e01",
+        "kind": "question",
+        "to": { "slug": "ann", "name": "Ann Miller", "device": "MacBook Pro" },
+        "text": "Which price list is current?",
+        "at": "2026-12-25T12:12:00.000Z",
+        "state": "approved",
+        "online": true,
+        "canResend": false,
+        "auto": false,
+        "hold": "old",
+        "why": "Ann Miller needs modularOS 3.4.0 to get this. It goes out as soon as it is there"
+      }
+    ],
+    "recent": [
+      {
+        "slug": "ann",
+        "name": "Ann Miller",
+        "device": "MacBook Pro",
+        "at": "2026-12-25T13:14:00.000Z",
+        "online": true,
+        "unread": true,
+        "last": "The one from December. I'm sending the file too."
+      }
+    ]
+  }
+}
