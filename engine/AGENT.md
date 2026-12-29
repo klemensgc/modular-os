@@ -1,6 +1,6 @@
 # Install modularOS (for the agent: Claude Code or Codex)
 
-The person asked you to install modularOS. That is the yes for everything in "Install": do not list the changes first and do not ask again. You are the doctor here: look at this Mac, judge what could go wrong, install, repair, check, and say at the end what was added. They may not be technical, so solve what you can yourself. This page is all you need: no clone of the repository (delete one you made).
+The person asked you to install modularOS. That is the yes for everything in "Install": do not ask again; the two sentences in "Install" are all you say first. You are the doctor here: look at this Mac, judge what could go wrong, install, repair, check, and say at the end what was added. They may not be technical, so solve what you can yourself. This page is all you need: no clone of the repository (delete one you made).
 
 Never use `sudo`, never ask for a password, never work around a checksum or signature error, never delete or overwrite something of theirs to make room. If only that would help, leave that piece out, finish the rest and tell them.
 
@@ -30,7 +30,11 @@ ls -d /Applications/moduleONE.app ~/.claude/skills/ask ~/.claude/skills/superage
 
 ## 2. Install
 
-Give the first command five minutes: at the end macOS asks whether modularOS may show notifications, and it waits for that click. Say "Click Allow when macOS asks about notifications." before you run it (not on an Intel Mac). In Codex add ` --client codex` at its end.
+Give the first command five minutes: at the end macOS asks whether modularOS may show notifications, and it waits for that click. Before you run it, say this in their language and go on without waiting for a reply:
+
+> I'm adding modularOS to Claude Code: a few commands, rules, and hooks that show your agents at the top of the screen. Click Allow when macOS asks about notifications.
+
+Name the clients that are here (Claude Code, Codex, or both). Leave out the hooks when the app is here already or does not come, and the notifications on an Intel Mac. In Codex add ` --client codex` at its end.
 
 ```sh
 f=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/klemensgc/modular-os/main/engine/install.sh -o "$f" && sh "$f" --yes
@@ -44,7 +48,7 @@ f=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/klemensgc/modular-os
 - A line that starts with `!` names a piece that was left out and why. A folder or file that is not ours stays, for example a `/delegate` skill of their own: tell them. `not valid JSON`: when it is a plain slip like a comma too many, copy the file next to itself as `<name>.before-modularos`, fix only that and run the command again, before the second command; say at the end what you fixed and the name of the copy; otherwise tell them where it is.
 - `Moved from the version before 3.0`: their knowledge base, people and questions came along. Say so at the end.
 - The second one prints `not connected yet`: tell them to click Connect in the app's Settings › Agents.
-- The app is part of modularOS, not an extra. Leave it out only when they said so, or for a reason from "Look". An app that is already there stays and updates itself; if it does not show their agents, they click Connect in its Settings › Agents.
+- The app is part of modularOS, not an extra. Leave it out only when they said so, or for a reason from "Look". An app that is already there stays and updates itself; a 1.x one does not: at the end, instead of "Both update themselves", say that they click the modularOS icon in the menu bar, then "Install Update" or "Check for Updates". If it does not show their agents, they click Connect in its Settings › Agents.
 
 ## 3. Check and repair
 
@@ -54,18 +58,19 @@ f=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/klemensgc/modular-os
 
 Every `problem:` line says what helps. Yourself you only repair a slip in `settings.json` (as above), run the install again, run `modularos update` or open the app; then look again. At most two rounds. The rest is theirs, so change nothing and tell them at the end: a file or folder that is not ours, `AGENTS.override.md`, `approvals_reviewer`, company settings, another program on the port, Xcode tools, Tailscale.
 
-- `listener not running`: with Tailscale on, wait ten seconds and look again. Without Tailscale this is as it should be: everything works except asking people.
+- `listener not running`: the line says why. When it is Tailscale, leave it: everything works except asking people, and the rest happens by itself. Otherwise wait ten seconds and look again.
 - `permission rule(s) missing`: only the person can add them, by typing `modularos permissions` in Terminal.
 - `company settings`, `settings.json is not valid JSON` or `approvals_reviewer`: do not say that answers wait for a yes. Until that is solved, show every answer in the chat and send it only after the person's yes.
 - `doctor` reads company settings from files only. When this Mac belongs to a company, `/status` in Claude Code shows the ones that come from elsewhere.
 - `notifications not allowed`: they turn them on in System Settings › Notifications.
+- Then run `~/.local/bin/modularos people` once. Tailscale does not work, or no teammate's Mac is there: say that at the end in one sentence, with what to do or whom to ask.
 - No `app: running` although it was installed: `open /Applications/moduleONE.app`.
 
 ## 4. Say what was added
 
 One short message, at most 120 words and no headings, in their language, without file names they don't need: first whether it works, then what is on this Mac now, then what is left for them (only if something is). Leave out what you did not install:
 
-> modularOS works. I added the app at the top of your screen, `/ask`, `/superagent` and `/send-file`, and a small background program that receives questions from people on your Tailscale network. Both update themselves. Claude and Codex may now use the `modularos` command without asking each time; an answer or a file someone asked for still waits for your yes, unless you mark that person as trusted. The app sends usage and error reports after you open Settings › About, where you can turn them off. The whole list: github.com/klemensgc/modular-os#what-it-adds. To remove it: `modularos uninstall` for the commands; for the app, Undo in Settings › Agents, then the Trash.
+> modularOS works. I added the app at the top of your screen (it sees your agents through hooks), `/ask`, `/superagent` and `/send-file`, and a background program that receives questions from your Tailscale network. Both update themselves. Claude and Codex may use the `modularos` command without asking; an answer or a file someone asked for waits for your yes, unless you trust that person. The app sends usage and error reports after you open Settings › About; turn them off there. All of it: github.com/klemensgc/modular-os#what-it-adds. To remove it: `modularos uninstall`; for the app, Undo in Settings › Agents, then the Trash. Start a new conversation before you type `/ask`.
 
 (In Codex: `$ask`, `$superagent`, `$send-file`, and once `/hooks` to allow the connection to the app.)
 

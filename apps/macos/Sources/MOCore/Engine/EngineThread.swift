@@ -43,12 +43,16 @@ public struct EngineThread: Equatable, Sendable {
     self.items = items
   }
 
+  /// Pytanie z karty, z której człowiek tu wszedł: ono idzie pierwsze.
+  public var first: String?
+
   /// Pytania osoby bez odpowiedzi, od najstarszego.
   public var open: [Item] {
     let answered = Set(items.filter { $0.mine && $0.stage != .withdrawn }.compactMap(\.re))
-    return items.filter { i in
+    let all = items.filter { i in
       !i.mine && i.kind == .question && !answered.contains(i.id) && [.waiting, .later, .opened].contains(i.stage)
     }
+    return all.filter { $0.id == first } + all.filter { $0.id != first }
   }
 
   /// Do niego idzie to, co człowiek napisze.
@@ -272,7 +276,7 @@ public struct PersonThread: Equatable, Sendable {
     case .approved:
       switch i.hold {
       case nil: return "On its way"
-      case .offline: return "\(first) is offline. It goes out as soon as \(first) is back."
+      case .offline: return "\(there) is offline. It goes out as soon as it's back."
       case .silent: return "modularOS isn't answering on \(there). It goes out as soon as it does."
       case .accept: return "Waiting for \(first) to accept"
       case .busy: return "\(first) has too many open questions. It goes out later."

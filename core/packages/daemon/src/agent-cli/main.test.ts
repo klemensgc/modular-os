@@ -769,6 +769,26 @@ test("start (§21): pierwsza wiadomość ze stdin (nigdy argv), jedna linia star
   }
 });
 
+test("sessions: jeden wiersz na sesję, pusta lista = jedno zdanie; polecenie sprawdza odpowiedź usługi, odmowy z własnym zdaniem", async () => {
+  const id = (n: number) => `${String(n).repeat(8)}-1111-4222-8333-444444444444`;
+  const row = (n: number, over = {}) => ({ id: id(n), engine: "claude", project: "app", title: "Fix the totals", state: "free", ...over });
+  const list = async (sessions: unknown) => withService(() => ({ body: { sessions } }), ["sessions"]);
+  const r = await list([row(1), row(2, { engine: "codex", state: "working", project: "", title: "Zażółć\n\u001b[31mred\u202e  x" })]);
+  assert.deepEqual([r.code, r.out, r.err], [0, `${id(1)}  claude  free  app · Fix the totals\n${id(2)}  codex  working  Zażółć [31mred x\n`, ""]);
+  assert.deepEqual(agentCalls(r.seen).map((c) => [c.method, c.url]), [["GET", "/api/agent/sessions"]]);
+  assert.deepEqual([(await list([])).code, (await list([])).out], [0, "sessions: no open session can take a message\n"]);
+  // Pozycja spoza wzoru wypada, reszta zostaje; dodatkowe pola nie wychodzą.
+  const odd = await list([row(1, { id: "/Users/x" }), row(2, { engine: "gpt" }), row(3, { state: "x" }), null, row(4, { cwd: "/Users/x" })]);
+  assert.equal(odd.out, `${id(4)}  claude  free  app · Fix the totals\n`);
+  assert.equal((await list("x")).code, 1);
+  const extra = await withService(() => ({ body: { sessions: [] } }), ["sessions", "app"]);
+  assert.deepEqual([extra.code, agentCalls(extra.seen).length], [2, 0]);
+  const no = await withService(() => ({ status: 403, body: { ok: false, error: "superagent-only", sentence: "service text", next: "service step" } }), ["sessions"]);
+  assert.equal(no.code, 3);
+  assert.match(no.err, /only the Superagent can start an agent in another project or list the person's sessions\./);
+  assert.ok(!no.err.includes("service text"));
+});
+
 test("log: wpis zgłoszenia agenta pokazuje sam numer; wartość spoza wzoru nie wychodzi", async () => {
   const r = await withService(() => ({ body: { entries: [
     { at: "2026-11-30T12:00:00.000Z", agent: "claude", key: "about.report", value: "MO-ABC234", result: "applied" },

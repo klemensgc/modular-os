@@ -876,7 +876,7 @@ test("comparing the code at the inviting side counts only once on disk: 503 not-
   } finally { await apiN.close(); await apiS.close(); await r.close(); }
 });
 
-test("a removal whose inbox.json write failed still closes the pair's requests after a restart (pair-removed)", async () => {
+for (const state of ["allowed", "working"]) test(`a removal whose inbox.json write failed still closes the pair's requests after a restart (pair-removed), left ${state}`, async () => {
   const x = await people();
   const { r, n, s, apiN, apiS } = x;
   let back: MultiplayerCore | null = null;
@@ -895,6 +895,12 @@ test("a removal whose inbox.json write failed still closes the pair's requests a
     await apiN.close();
     n.flow.stop();
     await n.core.close();
+    // Whether the disk caught the request before or after the hand-off depends on the moment: both are tried.
+    const file = join(n.dir, "inbox.json"), saved = JSON.parse(readFileSync(file, "utf8"));
+    const row = (Array.isArray(saved.tasks) ? saved.tasks : Object.values(saved.tasks)).find((t: { id: string }) => t.id === inbound.id);
+    row.state = state;
+    if (state === "allowed") delete row.handedOffAt;
+    writeFileSync(file, JSON.stringify(saved));
     back = await restartCore(r, n);
     assert.deepEqual([back.store.getInbound(inbound.id)!.state, back.store.getInbound(inbound.id)!.reason], ["failed", "pair-removed"]);
   } finally { await back?.close(); await apiS.close(); await r.close(); }

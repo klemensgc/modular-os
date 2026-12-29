@@ -657,6 +657,7 @@ export async function runDaemon(paths: DockPaths, opts: RunDaemonOptions = {}): 
       inputBusy: (sid: string) => core?.input.sendingTo(sid) === true,
       // `modularos-app start`: only the engine's superagent conversation (the same spawn path as +).
       superagentSid: () => engineSuperagentSid(paths.home),
+      sessions: (sid) => core ? core.sessionsForAgent(sid) : Promise.resolve([]),
       startAgent: (r) => core ? core.startFromAgent(r) : Promise.resolve({ ok: false as const, error: "cannot-start" }),
       reports: {
       refresh: () => tel.refreshSnapshot(),

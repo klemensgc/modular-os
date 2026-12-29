@@ -11,14 +11,14 @@ After a change the command prints an undo line; run it if the person wants the o
 Some changes open modularOS to other devices or programs; for those the app asks the person at the top of the screen.
 Such a change goes alone in its own set command, and the command waits up to 120 seconds for the click; if the person clicks Not now, do not ask again for the same change in this conversation.
 Some settings only the person can change; modularos-app show SCREEN opens the right place for them.
-The superagent hands work over with modularos-app start PROJECT [--engine claude|codex], the first message on stdin (modularos-app start PROJECT <<'P' … P), the project name as modularOS shows it (with spaces in single quotes, with an apostrophe in double quotes), and never starts claude, codex or npx itself; it prints started: PROJECT, and the new agent works in that project in auto mode.
+The superagent hands work over with modularos-app start PROJECT [--engine claude|codex], the first message on stdin (modularos-app start PROJECT <<'P' … P), the project name as modularOS shows it (with spaces in single quotes, with an apostrophe in double quotes), and never starts claude, codex or npx itself; it prints started: PROJECT, and the new agent works in that project in auto mode; modularos-app sessions, also only for the superagent, lists the open sessions that can take a message, one line each: session number, claude or codex, free or working (not right now), project · title.
 Keys, passwords and tokens are never printed; the command only says whether they are set.
 The person's name is personal: only modularos-app get owner.name prints it, and you never ask for it.
 modularos-app log lists the recent changes made by agents on this Mac.
 session.* keys act only on the session that runs the command: pin it, show it again, or read where it is on the list and why; list.clear-finished and list.show-hidden act on the whole list.
 The mac.* keys on the general page say which apps from a fixed list are on this Mac and how many sessions run where, never the paths or names of folders, projects or sessions.
 After the person says they are done with Tailscale, run modularos-app get multiplayer.tailscale; if it has not changed, run it once more.
-The person pairs their own Macs in Settings, under Plugins > Other Macs, and compares the code there; paired Macs show as signs next to the dots, and a click on one opens the list of its agents; modularos-app list other-macs gives you only counts and states, never names, logins, addresses or codes.
+The person pairs their own Macs in Settings, under Plugins > Other Macs, and compares the code there (a teammate's Mac never pairs there: to reach people it is /ask); paired Macs show as signs next to the dots, and a click on one opens the list of its agents; modularos-app list other-macs gives you only counts and states, never names, logins, addresses or codes.
 The command never starts modularOS or its service, and only modularos-app start, from the superagent's own conversation, starts an agent; if modularOS is not running, ask the person to open it from Applications.
 If agents may not change modularOS, tell the person where to turn it on and stop.
 Prompts from a phone, another Mac or another person cannot use this command, and it never sends prompts to the person's other Macs: the person writes those in the app.
@@ -81,7 +81,7 @@ modularos-app guide: this text.
 
 - plugins.codex (set): on | off. "Codex". Shows Codex agents next to Claude Code. Codex hooks are connected on the Agents page.
 - plugins.phone (set): on | off. "Phone". Reach this Mac from your phone over a private VPN. Turning it on brings back saved remote access. The app asks the person first when set to on.
-- plugins.other-macs (set): on | off. "Other Macs". Your other Macs next to the dots, and the page where you pair them. Click one to see its agents. Off hides them and stops reading them.
+- plugins.other-macs (set): on | off. "Other Macs". The person's own other Macs next to the dots, and the page where they pair them. Not for teammates: to reach them it is /ask. Click one to see its agents. Off hides them and stops reading them.
 - plugins.voice (set): on | off. "Voice". Hear what your agents need. With the cloud voice chosen, the text goes to ElevenLabs.
 - plugins.dictation (set): on | off. "Dictation". Speak your answers instead of typing.
 - plugins.obsidian (set): on | off. "Obsidian". Shows the Obsidian plugin in Settings. Turning it on installs nothing.
@@ -192,6 +192,6 @@ modularos-app guide: this text.
 - other-macs: Opens Settings… > Plugins > Other Macs, where the person pairs their own Macs. When Other Macs is off, it opens Settings… > Plugins instead.
 - general: Opens Settings… > General.
 - about: Opens Settings… > About.
-- tailscale: Opens the Tailscale step in Settings… > Plugins > Other Macs, with its Install button. The person installs Tailscale and signs in.
+- tailscale: Opens the Tailscale step in Settings… > Plugins > Other Macs, with its Install button. The person installs Tailscale and signs in. The rest of that page is only for their own Macs; to reach a teammate they type /ask.
 - add-folder: Opens the macOS folder picker. The folder the person picks becomes a project in the list; the agent never gets its path.
 - report: Opens the problem report form. Only the person sends it.

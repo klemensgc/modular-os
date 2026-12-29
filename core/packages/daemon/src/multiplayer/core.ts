@@ -281,13 +281,13 @@ export class MultiplayerCore {
    *  ends `failed`, reason `unsealed`; an answer waiting for its hand-off stays a card. */
   private recover(): void {
     for (const t of this.store.listInbound()) {
-      if (t.state === "allowed") {
+      if (!INBOUND_TERMINAL.has(t.state) && !this.trust.byId(t.peerId)) {
+        this.closeInbound(t, "pair-removed");
+      } else if (t.state === "allowed") {
         // A prompt already handed to a session may be in its terminal: the sender reads "not confirmed", not a
         // restart that implies nothing happened.
         const reached = !!t.handedOffAt;
         this.store.updateInbound(t.id, { state: "failed", reason: reached ? "not-confirmed" : "recipient-restarted" }, { expectState: "allowed" });
-      } else if (!INBOUND_TERMINAL.has(t.state) && !this.trust.byId(t.peerId)) {
-        this.closeInbound(t, "pair-removed");
       }
       if (this.sealed && t.answer && !this.contentValid({ taskId: t.id, peerId: t.peerId, field: "answer", hash: sha256hex(t.answer.text) }, t.answerSeal)) this.unsealedIn.add(`a:${t.id}`);
       if (this.sealed && t.declineText && !this.contentValid({ taskId: t.id, peerId: t.peerId, field: "decline", hash: sha256hex(t.declineText) }, t.declineSeal)) this.unsealedIn.add(`d:${t.id}`);

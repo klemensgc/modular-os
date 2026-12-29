@@ -34,9 +34,10 @@ public struct TourContext: Equatable, Sendable {
     guard let state else { return }
     client = state.superagent.client == "codex" ? "codex" : "claude"
     switch state.network {
-    case "ok": network = .on
+    case "ok": network = state.alone ? .alone : .on
     case "no-tailscale": network = .missing
     case "signed-out": network = .signedOut
+    case "needs-approval": network = .needsApproval
     default: network = .unknown
     }
     notifies = ["banner", "alert"].contains(state.alertStyle)
@@ -101,8 +102,10 @@ public enum TourCopy {
       let now: String?
       switch c.network {
       case .on: now = "It is on here; a teammate needs it and modularOS too."
+      case .alone: now = "It is on here, but no teammate’s Mac is in your network yet."
       case .missing: now = "It is not on this Mac yet; a teammate needs it too."
       case .signedOut: now = "It is off on this Mac: turn it on in the Tailscale app to ask your team."
+      case .needsApproval: now = "This Mac is waiting for approval. Ask whoever runs your team’s Tailscale."
       case .unknown: now = nil
       }
       return TourCard(kind: .tailscale(c.network), title: "A private line between Macs",

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dataOf } from './helpers/two-macs.mjs';
 
@@ -175,6 +175,25 @@ test('identity from whois: tagged, shared and unknown senders get 403 with an em
   assert.deepEqual(await raw('POST', '/v1/question', body, { 'x-forwarded-for': '10.0.0.9' }), { status: 200, body: '{"ok":true}' });
   assert.equal(metaOf(HOME_A, id(90)).from.login, 'b@x');
   fs.rmSync(path.join(P.inbox, id(90)), { recursive: true });
+});
+
+// The reply of whois in its real shape (apitype.WhoIsResponse): there the mark stands in Hostinfo, and only for the one asked.
+test('a computer somebody shared this Mac with, from another network: hello, a question and a file are refused', async () => {
+  const bin = path.join(ROOT, 'ts-bin'), was = { PATH: process.env.PATH, fake: process.env.MODULAROS_ENGINE_FAKE_TAILSCALE, exists: fs.existsSync };
+  const eve = { Node: { ID: 5, StableID: 'nE', Name: 'mac-eve.other.ts.net.', Addresses: ['127.0.0.1/32'], Hostinfo: { OS: 'macOS', Hostname: 'mac-eve', ShareeNode: true } }, UserProfile: { LoginName: 'eve@other.com', DisplayName: 'Eve E' } };
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'tailscale'), `#!/bin/sh\n[ "$1" = whois ] && echo '${JSON.stringify(eve)}'\n`, { mode: 0o755 });
+  spawnSync(path.join(bin, 'tailscale'), ['whois']); // macOS checks a new program at its first start, on a busy Mac for longer than whois waits
+  process.env.PATH = `${bin}:/usr/bin:/bin`;
+  delete process.env.MODULAROS_ENGINE_FAKE_TAILSCALE;
+  fs.existsSync = p => !/tailscale$/i.test(p) && was.exists(p);
+  try {
+    assert.equal(tailnet.whois('127.0.0.1').login, 'eve@other.com', 'it is this reply');
+    assert.deepEqual(await raw('GET', '/v1/hello'), { status: 403, body: '' });
+    assert.deepEqual(await raw('POST', '/v1/question', JSON.stringify({ id: id(91), text: 'SECRET-Q hi' })), { status: 403, body: '' });
+    assert.deepEqual(await raw('POST', `/v1/file?name=x.txt&sum=${'0'.repeat(64)}`, 'x'), { status: 403, body: '' });
+  } finally { fs.existsSync = was.exists; process.env.PATH = was.PATH; process.env.MODULAROS_ENGINE_FAKE_TAILSCALE = was.fake; }
+  assert.ok(!fs.existsSync(path.join(P.inbox, id(91))) && !tailnet.listItems().some(i => i.from?.login === 'eve@other.com'), 'nothing stored');
 });
 
 test('/v1/work: only from a person\'s Mac and never from a web page; hello without a word about it for a Mac that is not allowed', async () => {

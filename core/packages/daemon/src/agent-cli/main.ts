@@ -1,7 +1,8 @@
 // Polecenie `modularos-app` (dist/modularos.cjs, bundel MODULAROS_BUILD z esbuild.config.mjs). Odczyt: `guide`, `status`,
 // `list [PAGE]`, `get KEY…`, `log`; zmiana: `set KEY=VALUE…`, `do ACTION`, `show SCREEN`; zgłoszenie do twórców:
 // `report [--kind KIND] [TEXT]` (tekst jako jeden argument albo na stdin; wyjście nigdy go nie powtarza); start agenta
-// w innym projekcie (tylko otwarta rozmowa superagenta): `start PROJECT [--engine claude|codex]` z pierwszą wiadomością na stdin. Rozmawia wyłącznie
+// w innym projekcie (tylko otwarta rozmowa superagenta): `start PROJECT [--engine claude|codex]` z pierwszą wiadomością na stdin,
+// a `sessions` (też tylko ona) wypisuje sesje, które mogą dostać tekst. Rozmawia wyłącznie
 // z trasami `/api/agent/*` usługi na 127.0.0.1; każdą zmianę wykonuje aplikacja. `guide` jest statyczne: bez
 // odczytu locka i bez połączenia. Złe użycie sprawdza `parseAgentChange` przed jakimkolwiek połączeniem.
 // Polecenie nie ufa usłudze: każdą wartość z odpowiedzi sprawdza i maskuje po swojej stronie według listy operacji
@@ -9,12 +10,12 @@
 // Polecenie samo niczego nie uruchamia: ani aplikacji, ani usługi, ani innych programów. Agenta w `start` uruchamia
 // usługa tą samą drogą co „+” (okno Claude Code przed poleceniem daje zgodę człowieka).
 import { findOp, MAX_PAIRS, needsAsk, OPS, parseAgentChange, parsePairs, valueAllowed } from "../agent-ops/ops";
-import { cleanChecked, listedOperations, renderApplied, renderGet, renderGuide, renderList, renderLog, renderStatus } from "../agent-ops/render";
+import { cleanChecked, listedOperations, renderApplied, renderGet, renderGuide, renderList, oneLine, renderLog, renderSessions, renderStatus } from "../agent-ops/render";
 import {
-  AGENT_EXIT, AGENT_REFUSALS, AGENT_ROUTES, exitForRefusal, knownCause, REPORT_CODE_PATTERN, REPORT_KINDS, REPORT_TEXT_MAX,
+  AGENT_EXIT, AGENT_REFUSALS, AGENT_ROUTES, AGENT_SESSION_STATES, AGENT_SESSIONS_MAX, exitForRefusal, knownCause, REPORT_CODE_PATTERN, REPORT_KINDS, REPORT_TEXT_MAX,
   START_ENGINES, START_PROJECT_MAX,
   type AgentChangePair, type AgentChangeResult, type AgentLogEntry, type AgentOp, type AgentOpsList, type AgentRefusal,
-  type AgentStateResponse,
+  type AgentSession, type AgentStateResponse,
 } from "../agent-ops/wire";
 // @ts-expect-error -- tekst przez loader `.md` (esbuild.config.mjs); tsc nie zna tego rozszerzenia.
 import FACTS from "../../../shared/agent/facts.md";
@@ -450,6 +451,25 @@ async function cmdStart(io: Io, args: string[]): Promise<number> {
   return AGENT_EXIT.done;
 }
 
+const SESSION_ID_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+/** Sesje z usługi po sprawdzeniu: numer, silnik i stan z zamkniętych wzorów, nazwy w jednym wierszu. */
+export function cleanSessions(raw: unknown): AgentSession[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, AGENT_SESSIONS_MAX).flatMap((s): AgentSession[] => {
+    if (!isObj(s) || typeof s.id !== "string" || !SESSION_ID_RE.test(s.id)) return [];
+    const engine = START_ENGINES.find((e) => e === s.engine), state = AGENT_SESSION_STATES.find((e) => e === s.state);
+    return engine && state ? [{ id: s.id, engine, state, project: oneLine(s.project), title: oneLine(s.title) || "New session" }] : [];
+  });
+}
+
+async function cmdSessions(io: Io, args: string[]): Promise<number> {
+  if (args.length) return stop(AGENT_EXIT.usage, M.usage());
+  const b = await call(io, "GET", AGENT_ROUTES.sessions, undefined, io.readTimeoutMs ?? READ_TIMEOUT_MS);
+  if (!Array.isArray(b.sessions)) return stop(AGENT_EXIT.other, M.unexpected());
+  io.out(renderSessions(cleanSessions(b.sessions)));
+  return AGENT_EXIT.done;
+}
+
 export async function run(argv: string[], io: Io): Promise<number> {
   const [cmd, ...args] = argv;
   try {
@@ -469,6 +489,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       case "show": return await cmdShow(io, args);
       case "report": return await cmdReport(io, args);
       case "start": return await cmdStart(io, args);
+      case "sessions": return await cmdSessions(io, args);
       case undefined: return stop(AGENT_EXIT.usage, M.usage());
       default: return stop(AGENT_EXIT.usage, M.unknownCommand(cmd));
     }

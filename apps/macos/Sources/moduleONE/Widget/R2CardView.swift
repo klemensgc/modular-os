@@ -6,6 +6,7 @@
 // z dodatkiem dyktowania. Pod kaflami pole własnej odpowiedzi „Type your own answer…” (decyzja 1, 2.13.0): pisanie
 // zaczyna wyłącznie klik w pole, Enter nic nie wysyła, tekst wysyła tylko klik „Next”/„Send” (`CardAnswerField`).
 // Wymiary z `R2CardLayout` (MOCore), wysokość liczy MOCore, widok rysuje w tych ramkach.
+// Pytanie od osoby (`person`) to ta sama karta z danymi osoby w miejscu agenta (WP-KARTA-PYTANIA).
 // Każda akcja idzie jedną drogą: `OpenLineView.perform`. Etykiety po angielsku.
 import MOCore
 import SwiftUI
@@ -40,6 +41,7 @@ struct R2CardView: View {
         switch open.content {
         case let .question(q): question(q)
         case let .permission(p): permission(p)
+        case let .person(f): person(f)
         // Pytanie aplikacji rysuje `AppAskCardView` (`OpenLineView`); tu nie trafia.
         case .appAsk: EmptyView()
         }
@@ -62,24 +64,44 @@ struct R2CardView: View {
 
   private var header: some View {
     HStack(spacing: 8) {
-      WidgetDotView(hue: open.line.hue, dimmed: open.line.dimDot).frame(width: 9)
-      Button { act(.terminal) } label: {
-        Text(verbatim: open.line.name).font(R2UI.text(14, .semibold)).foregroundStyle(WidgetUI.tx).lineLimit(1)
+      let name = Text(verbatim: open.line.name).font(R2UI.text(14, .semibold)).foregroundStyle(WidgetUI.tx).lineLimit(1)
+      if case let .person(f) = open.content {
+        // Osoba w miejscu agenta: jej sowa zamiast kropki, bez terminala.
+        Group {
+          if f.computer { Image(systemName: "desktopcomputer").font(.system(size: 14, weight: .medium)).foregroundStyle(SurfaceUI.text) }
+          else { PersonHead(head: MPHead(metal: f.metal, outline: false)) }
+        }
+        .frame(width: C.personOwl.width, height: C.personOwl.height)
+        .accessibilityHidden(true)
+        // Długie nazwisko się skraca, to, co osoba zrobiła, nigdy.
+        HStack(spacing: 3) {
+          name
+          Text(verbatim: f.says).font(R2UI.text(14, .semibold)).foregroundStyle(WidgetUI.tx).fixedSize()
+        }
+        .layoutPriority(1)
+        .help(f.headline)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(f.headline)
+      } else {
+        WidgetDotView(hue: open.line.hue, dimmed: open.line.dimDot).frame(width: 9)
+        Button { act(.terminal) } label: { name }
+          .buttonStyle(.plain)
+          .layoutPriority(1)
+          .help("Open terminal")
+          .accessibilityLabel(open.line.name)
       }
-      .buttonStyle(.plain)
-      .layoutPriority(1)
-      .help("Open terminal")
-      .accessibilityLabel(open.line.name)
       if open.line.pin == .on { PinMark(animate: animate) }
       Spacer(minLength: 6)
       // Pinezka w nagłówku karty: ta sama akcja co pinezka wiersza (przypnij / odepnij).
       if open.line.kind == .agent, !open.line.gone, let id = open.line.agentId {
         RowPinToggle(pin: open.line.pin, animate: animate) { actions.pin(id) }
+          .help(RowPinToggle.hint(open.line.pin))
       }
       if case let .question(q) = open.content, q.steps > 1, q.inTerminal || q.multiPart {
         Text(verbatim: "\(q.step + 1) of \(q.steps)").font(R2UI.counter()).foregroundStyle(WidgetUI.dim).fixedSize()
       } else if let c = row.corner {
-        Text(verbatim: c).font(R2UI.counter()).foregroundStyle(WidgetUI.dim).fixedSize()
+        // Ta sama podpowiedź co na minutach zwiniętego wiersza.
+        Text(verbatim: c).font(R2UI.counter()).foregroundStyle(WidgetUI.dim).fixedSize().help(open.line.face?.ageHelp ?? "")
       }
     }
     .padding(.horizontal, C.pad)
@@ -112,20 +134,7 @@ struct R2CardView: View {
   }
 
   @ViewBuilder private func question(_ q: WidgetAgentQuestion) -> some View {
-    Text(verbatim: q.text).font(R2UI.text(15, .medium)).foregroundStyle(WidgetUI.tx)
-      .lineLimit(g.questionLines).truncationMode(.tail)
-      .fixedSize(horizontal: false, vertical: true)
-      .frame(maxWidth: .infinity, alignment: .topLeading)
-      .frame(height: C.questionLine * CGFloat(g.questionLines), alignment: .topLeading)
-      .help(q.text)
-    if g.questionMore {
-      Button { actions.showMore(row.id) } label: {
-        Text("Show more").font(R2UI.text(13, .medium)).foregroundStyle(WidgetUI.tx2)
-          .frame(height: C.showMore).contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .help("Show the whole question")
-    }
+    questionText(q.text)
     if !q.options.isEmpty {
       Color.clear.frame(height: C.gap)
       if g.scrolls {
@@ -146,6 +155,24 @@ struct R2CardView: View {
     if g.footer {
       Color.clear.frame(height: C.gap)
       footer(q)
+    }
+  }
+
+  /// Pytanie z „Show more”, to samo w karcie agenta i osoby.
+  @ViewBuilder private func questionText(_ t: String) -> some View {
+    Text(verbatim: t).font(R2UI.text(15, .medium)).foregroundStyle(WidgetUI.tx)
+      .lineLimit(g.questionLines).truncationMode(.tail)
+      .fixedSize(horizontal: false, vertical: true)
+      .frame(maxWidth: .infinity, alignment: .topLeading)
+      .frame(height: C.questionLine * CGFloat(g.questionLines), alignment: .topLeading)
+      .help(t)
+    if g.questionMore {
+      Button { actions.showMore(row.id) } label: {
+        Text("Show more").font(R2UI.text(13, .medium)).foregroundStyle(WidgetUI.tx2)
+          .frame(height: C.showMore).contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .help("Show the whole question")
     }
   }
 
@@ -261,21 +288,21 @@ struct R2CardView: View {
       .frame(height: C.titleLine, alignment: .leading)
       .help(p.description ?? "")
     Color.clear.frame(height: C.gap)
+    block(cmd)
+    Color.clear.frame(height: C.gap)
+    decision(cmd)
+  }
+
+  /// Blok polecenia zgody albo propozycji dla osoby.
+  private func block(_ cmd: WidgetOpenCard.Command) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       if cmd.answerInCodex {
         // Zamiast polecenia zdanie (krój zwykły): Codex pokazuje całość u siebie.
         Text(verbatim: WidgetPermission.tooLongCodexText).font(R2UI.text(13)).foregroundStyle(WidgetUI.dim)
           .lineLimit(1).frame(height: C.commandLine, alignment: .leading)
       } else {
-        if cmd.scrolls {
-          // Długie polecenie przewija się w bloku; zanik na dole mówi, że jest dalszy ciąg.
-          ScrollView(.vertical) {
-            commandLines(cmd)
-            Color.clear.frame(height: MoreFade.height)
-          }
-          .scrollIndicators(.visible)
-          .frame(height: C.commandLine * CGFloat(g.commandLines))
-          .mask(MoreFade(on: true))
+        if cmd.lines.count > g.commandLines {
+          scrolling(C.commandLine * CGFloat(g.commandLines)) { commandLines(cmd) }
         } else {
           commandLines(cmd)
         }
@@ -286,8 +313,17 @@ struct R2CardView: View {
     .background(RoundedRectangle(cornerRadius: C.commandRadius, style: .continuous).fill(WidgetUI.command))
     .overlay(RoundedRectangle(cornerRadius: C.commandRadius, style: .continuous).strokeBorder(WidgetUI.cardLine, lineWidth: 1))
     .help(cmd.full)
-    Color.clear.frame(height: C.gap)
-    decision(cmd)
+  }
+
+  /// Dłuższa treść przewija się w swoim miejscu; zanik na dole mówi, że jest dalszy ciąg.
+  private func scrolling<T: View>(_ height: CGFloat, @ViewBuilder _ text: () -> T) -> some View {
+    ScrollView(.vertical) {
+      text()
+      Color.clear.frame(height: MoreFade.height)
+    }
+    .scrollIndicators(.visible)
+    .frame(height: height)
+    .mask(MoreFade(on: true))
   }
 
   private func commandLines(_ cmd: WidgetOpenCard.Command) -> some View {
@@ -335,6 +371,63 @@ struct R2CardView: View {
     }
     .disabled(busy)
     .frame(height: C.action)
+  }
+}
+
+// MARK: osoba
+
+private extension R2CardView {
+  /// Pytanie od osoby i propozycja superagenta: pytanie karty pytania, blok i przyciski karty zgody. Dochodzą tylko wiersze,
+  /// których tamte karty nie mają: dokąd idzie polecenie, jakie pliki i jedno zdanie.
+  @ViewBuilder func person(_ f: PersonCardFace) -> some View {
+    if g.questionLines > 0 {
+      if !g.questionMore, f.lines.question > g.questionLines {
+        // Pytanie od osoby bywa dłuższe niż cała karta: rozwinięte przewija się do końca.
+        scrolling(C.questionLine * CGFloat(g.questionLines)) {
+          Text(verbatim: f.question).font(R2UI.text(15, .medium)).foregroundStyle(WidgetUI.tx)
+            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+      } else {
+        questionText(f.question)
+      }
+      Color.clear.frame(height: C.gap)
+    }
+    if f.target != nil || open.command != nil || f.files != nil || f.line != nil {
+      VStack(alignment: .leading, spacing: C.personNear) {
+        if let t = f.target {
+          small(t, lines: 1, WidgetUI.tx2).truncationMode(.middle)
+        }
+        if let c = open.command { block(c).accessibilityElement(children: .ignore).accessibilityLabel(c.full) }
+        if let n = f.files {
+          if f.lines.files > C.personFiles(f) {
+            scrolling(C.askCardLine * CGFloat(C.personFiles(f))) { small(n, lines: nil, WidgetUI.tx2) }
+          } else {
+            small(n, lines: C.personFiles(f), WidgetUI.tx2)
+          }
+        }
+        if let l = f.line { small(l, lines: C.personLine(f), WidgetUI.tx2) }
+      }
+      Color.clear.frame(height: C.gap)
+    }
+    HStack(spacing: 8) {
+      ForEach(f.buttons, id: \.action) { b in
+        Button(b.title) { actions.personCard(f, b.action) }
+          .moButton(b.primary ? .primary : .secondary, size: .small, arrow: false)
+          .focusable(false)
+          .accessibilityLabel(b.title)
+      }
+      Spacer(minLength: 0)
+    }
+    .disabled(f.busy)
+    .frame(height: C.action)
+  }
+
+  @ViewBuilder func small(_ t: String, lines: Int?, _ color: Color) -> some View {
+    Text(verbatim: t).font(R2UI.text(13)).foregroundStyle(color).lineLimit(lines)
+      .fixedSize(horizontal: false, vertical: true)
+      .frame(maxWidth: .infinity, alignment: .topLeading)
+      .frame(height: lines.map { C.askCardLine * CGFloat($0) }, alignment: .topLeading)
+      .help(t)
   }
 }
 

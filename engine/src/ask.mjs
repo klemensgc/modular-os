@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { P, TOOL } from './paths.mjs';
-import { readJson, writeJson, out, now, isUnder, canon, expandHome, sha256, orphaned, alive, born, fail, locked } from './util.mjs';
+import { readJson, writeJson, out, now, isUnder, canon, expandHome, sha256, orphaned, alive, living, born, fail, locked } from './util.mjs';
 import { readExclusions } from './collect.mjs';
 import { ID_RE, newId, readItem, writeItem, listItems, questions, unanswered, holder, selfInfo, digest, isShared } from './tailnet.mjs';
 import { trusts } from './trust.mjs';
@@ -14,6 +14,7 @@ import { codexReviewer } from './permissions.mjs';
 import { recipient } from './people.mjs';
 import { keep } from './outbox.mjs';
 import { why as reason, lateNote, reachable } from './why.mjs';
+import { cards, carded, windowless, known, propose, pass } from './card.mjs';
 
 export const MAX_TEXT = 8000, MAX_READ = 200 * 1024, MAX_PACKED = 10_000_000;
 const FINAL = ['answered', 'closed', 'cancelled', 'withdrawn', 'undelivered'];
@@ -33,7 +34,7 @@ export function parse(args, known, usage) {
   return f;
 }
 
-function checked(text, usage) {
+export function checked(text, usage) {
   text = (text ?? fail(usage)).trim();
   if (!text) fail('the text is empty');
   if (text.length > MAX_TEXT) fail(`the text has ${text.length} characters; the limit is ${MAX_TEXT}: shorten it`);
@@ -167,16 +168,19 @@ const here = () => ({ session: session(), client: process.env.CLAUDE_CODE_SESSIO
 // It stands in this conversation now. shown: false until the listener told the one who answered.
 const printed = i => ({ ...i, told: true, heard: true, ...(i.state === 'answered' && { shown: false, ...(session() && here()) }) });
 function take(m, owner) {
-  writeJson(metaFile(m.id), { ...hold(m), state: 'opened', statusPending: m.state !== 'opened' || m.statusPending, session: session(), owner, ownerBorn: owner > 1 ? born(owner) : undefined, openedAt: undefined });
+  writeJson(metaFile(m.id), { ...hold(m), state: 'opened', statusPending: m.state !== 'opened' || m.statusPending, session: session(), owner, ownerBorn: owner > 1 ? born(owner) : undefined, openedAt: undefined, why: undefined });
   const reviewed = !session() && codexReviewer();
-  out(`question ${m.id} from ${who(m.from)}${trusts(m.from) ? ', trusted' : ''}`, ...(reviewed ? ['Codex answers its permission prompts itself here: show the answer in the chat and send it only after the person says yes.'] : []), fs.readFileSync(path.join(qdir(m.id), 'question.md'), 'utf8').trim());
+  out(`question ${m.id} from ${who(m.from)}${trusts(m.from) ? ', trusted' : ''}`, ...(reviewed ? ['Codex answers its permission prompts itself here: show the answer in the chat and send it only after the person says yes.'] : []), fs.readFileSync(path.join(qdir(m.id), 'question.md'), 'utf8').trim(),
+    ...(cards() && !trusts(m.from) ? [`Do not use answer send. Propose: ${TOOL} answer draft ${m.id} --text '<answer>'. It goes on a card at the top of the screen, where the person allows it.`] : []));
 }
+// number: what `answer pass` takes.
+const came = i => [`file from ${who(i.from)}: ${i.path}`, ...(cards() ? [`number: ${i.id}`] : [])];
 const offered = i => `file waiting ${i.id}: ${i.note} Accept: ${TOOL} file accept ${i.computer ? '--computer ' : ''}${i.id}`;
 const own = i => [`${i.kind} ${i.id} to ${who(i.to)}: ${LABEL[i.state]?.(i) ?? i.state}`, ...(i.text ? [i.text] : []), ...(i.kind === 'question' ? waitLines(i) : [])];
 
 // The next question for this conversation: one that waits, or one whose conversation is gone. Two waits may look
 // at the same moment, so only the one that makes the lock picks.
-const pick = () => unanswered().filter(m => m.state !== 'opened' || holder(m) === false).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt))[0];
+export const pick = (ok = () => true) => unanswered().filter(m => (m.state !== 'opened' || holder(m) === false) && !(m.card && carded()) && (!carded() || known(m.from)) && ok(m)).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt))[0];
 const next = owner => !!pick() && locked(() => { const m = pick(); if (m) take(m, owner); return !!m; });
 // An answer sent two minutes ago that has not arrived, unless a conversation heard of it already.
 const slow = () => { const told = readJson(P.slow, []); return listItems().find(i => i.kind === 'answer' && i.state === 'approved' && now() - Date.parse(i.approvedAt) >= 120e3 && !told.includes(i.id)); };
@@ -185,18 +189,31 @@ const tell = i => writeJson(P.slow, [...readJson(P.slow, []).filter(id => readIt
 // Blocks until something comes, then hands one thing to this session: a question, a file somebody new
 // wants to send, a file that arrived, an answer nobody waits for any more. This is how it lands in an
 // open conversation. The listener sees the pid in P.watch and shows no notification meanwhile.
-async function inboxWait() {
-  const gone = orphaned(), mine = { ...here(), owner: gone.owner, bg: readJson(P.superagent, {}).bg }, fresh = state => listItems().find(i => i.state === state && (i.kind === 'question' ? i.told : i.seen) === false);
+// One superagent on this Mac: the last /superagent (--start) gets everything, and the one before is told so and waits no more.
+const MOVED = 'Questions go to another conversation now, where the person typed /superagent later. Do not wait here again; /superagent in this conversation brings them back.';
+async function inboxWait(started) {
+  const gone = orphaned(), was = readJson(P.superagent, {}), me = session(), moved = (s = readJson(P.superagent, {})) => !!me && !!s.past?.includes(me) && living(s.owner);
+  // A command that ends does not wake Codex, so what it took would lie there.
+  // All the words from the app at once, and the next ones open a window again.
+  if (!me && cards()) {
+    const words = [];
+    for (let w; words.length < 200 && (w = heard(gone.owner));) words.push(...w);
+    if (was.client === 'codex') writeJson(P.superagent, { ...was, startedAt: undefined });
+    return words.length ? out(...words) : next(gone.owner) || out('Codex is not told when something comes, so do not wait for it. Questions stand on a card at the top of the screen.');
+  }
+  if (!started && moved(was)) return out(MOVED);
+  const past = [...(was.past ?? []), was.session].filter(s => s && !me?.startsWith(s)).slice(-20), mine = { ...here(), owner: gone.owner, bg: was.bg, past }, fresh = state => listItems().find(i => i.state === state && (i.kind === 'question' ? i.told : i.seen) === false);
   writeJson(P.watch, { pid: process.pid });
   writeJson(P.superagent, { ...mine, waitEndedAt: null });
   try {
     for (;;) {
       if (gone()) return;
+      if (moved()) return out(MOVED);
       const words = heard(gone.owner);
       if (words) return out(...words);
       if (next(gone.owner)) return;
       const i = fresh('offer') ?? fresh('received') ?? fresh('answered') ?? fresh('closed');
-      if (i) { writeItem({ ...printed(i), seen: true }); return out(...(i.kind === 'offer' ? [offered(i)] : i.kind === 'received' ? [`file from ${who(i.from)}: ${i.path}`] : own(i))); }
+      if (i) { writeItem({ ...(windowless(me) ? { ...i, told: true } : printed(i)), seen: true }); return out(...(i.kind === 'offer' ? [offered(i)] : i.kind === 'received' ? came(i) : own(i))); }
       const a = slow();
       if (a) { tell(a); return out(`answer ${a.id} to ${who(a.to)}: ${LABEL.approved(a)}`); }
       await sleep(500);
@@ -222,22 +239,23 @@ async function drop(id) {
 }
 
 export async function inboxCommand([sub, id] = []) {
-  if (sub === 'wait') return inboxWait();
+  if (sub === 'wait') return inboxWait(id === '--start');
   if (sub === 'drop') return drop(id);
   if (sub === 'take') {
     const it = ID_RE.test(String(id)) ? readItem(id) : null;
     if (it?.heard === false) writeItem(printed(it));
-    return it ? out(...(it.kind === 'offer' ? [offered(it)] : it.to ? own(it) : [`file from ${who(it.from)}: ${it.path}`])) : take(incoming(id), orphaned().owner);
+    return it ? out(...(it.kind === 'offer' ? [offered(it)] : it.to ? own(it) : came(it))) : take(incoming(id), orphaned().owner);
   }
   const mine = orphaned().owner, waiting = unanswered().filter(m => fs.existsSync(path.join(qdir(m.id), 'question.md'))).sort((a, b) => a.id.localeCompare(b.id))
-    .map(m => `question ${m.id} from ${who(m.from)}${m.firstContact ? ', first contact' : ''}, received ${m.receivedAt}, ${m.state}${m.state === 'opened' && m.owner !== mine && holder(m) ? ' in another conversation' : `: ${TOOL} inbox take ${m.id}`}`);
+    .map(m => `question ${m.id} from ${who(m.from)}${m.firstContact ? ', first contact' : ''}, received ${m.receivedAt}, ${m.state}${m.state === 'opened' && m.owner !== mine && holder(m) ? ' in another conversation' : cards() && !known(m.from) ? ': the person lets them in first, on the card'
+      : !carded() || !m.card ? `: ${TOOL} inbox take ${m.id}` : m.card.state === 'passed' ? ': another conversation works on it, leave it' : m.off ? `: the person put it aside, only if they ask: ${TOOL} inbox take ${m.id}` : ': its card is at the top of the screen, leave it'}`);
   // Own items: open ones always, the rest for 30 days, so nothing disappears without a trace.
   const items = listItems().filter(i => Object.hasOwn(LABEL, i.state) && (OPEN.includes(i.state) || now() - Date.parse(i.createdAt) < MONTH))
     .map(i => `${i.kind} ${i.id}${i.re ? ` re ${i.re}` : ''} ${i.from ? `from ${who(i.from)}` : `to ${who(i.to)}`}: ${LABEL[i.state](i)}`);
   out(...(waiting.length ? waiting : ['no questions waiting']), ...items);
 }
 
-function incoming(id) {
+export function incoming(id) {
   const m = ID_RE.test(String(id)) ? readJson(metaFile(id), null) : null;
   if (!m?.from?.login || !fs.existsSync(path.join(qdir(id), 'question.md'))) fail(`no incoming question ${id}`);
   if (['answered', 'declined'].includes(m.state)) fail(`question ${id} is already ${m.state}`);
@@ -292,21 +310,40 @@ function needsYes(m, f, text) {
 }
 
 // The person's own words from the app, with no model in between: the checks of `answer send`, and no files.
-export function answerFromApp(qid, words) {
-  const m = oneAnswer(incoming(qid)), it = draft('answer', m.from, checked(words), { re: qid, sources: m.read ?? [] });
+export function answerFromApp(qid, words, files = {}) {
+  const m = oneAnswer(incoming(qid)), it = draft('answer', m.from, checked(words), { re: qid, sources: m.read ?? [], ...files });
+  keep(it, it.attachments);
   send(it);
   return it.id;
 }
 
 export async function answerCommand([sub, ...rest] = []) {
-  const usage = 'usage: answer send <question id> --text <text> [--attach <path>]... | answer auto <question id> --text <text> | answer draft <question id> --text <text>';
-  const f = parse(rest, ['text', 'attach'], usage), auto = sub === 'auto';
-  if (!['send', 'auto', 'draft'].includes(sub) || f._.length !== 1 || (sub === 'draft' && f.attach)) fail(usage);
+  const usage = 'usage: answer send|draft <question id> --text <text> [--attach <path>]... | answer auto <question id> --text <text> | answer pass <question or file id> --to <session> --text <text>';
+  const f = parse(rest, ['text', 'attach', 'to'], usage), auto = sub === 'auto';
+  if (!['send', 'auto', 'draft', 'pass'].includes(sub) || f._.length !== 1 || !f.to !== (sub !== 'pass') || (sub === 'pass' && f.attach)) fail(usage);
+  if (sub === 'pass') return pass(f, usage);
   const qid = f._[0], m = oneAnswer(incoming(qid));
   const text = checked(f.text, usage), why = auto && needsYes(m, f, text);
-  if (sub === 'draft') { writeJson(metaFile(qid), { ...m, draft: text }); drafted(qid); return out(`the draft is in the app; ${m.from.name || m.from.device} gets nothing until the person sends it there`); }
   if (why) { process.exitCode = 3; return out(`Not sent. Use answer send: ${why}.`); }
-  const attachments = (f.attach ?? []).map(a => {
+  const files = attach(f.attach ?? [], qid);
+  if (sub === 'draft') {
+    writeJson(metaFile(qid), { ...m, draft: text });
+    propose(m, { kind: 'answer', text, files: files.attachments, sums: files.attachmentSums });
+    drafted(qid);
+    return out(`the draft is in the app; ${m.from.name || m.from.device} gets nothing until the person sends it there`);
+  }
+  const it = draft('answer', m.from, text, { re: qid, ...files, sources: m.read ?? [], ...(auto && { auto }) });
+  keep(it, files.attachments);
+  writeJson(metaFile(qid), hold(m));
+  send(it);
+  const s = await firstTry(() => readItem(it.id), i => i.state !== 'approved' || i.lastTry), to = `${it.id} to ${who(it.to)}${auto ? ' without review' : ''}`;
+  const open = s.state === 'approved', tried = open && !!(s.lastTry || s.hold);
+  if (tried) tell(s);
+  out(open ? `on its way ${to}: ${tried ? reason(s) : 'not there yet'}` : `${s.state} ${to}${s.note && `: ${s.note}`}`);
+}
+// The files that go with an answer, with the sha256 of each as it is now.
+export function attach(list, qid) {
+  const attachments = list.map(a => {
     const p = abs(a), why = blocked(p, true) || sensitive(p);
     if (why) fail(`attachment refused: ${why}: ${p}`);
     if (!fs.lstatSync(p, { throwIfNoEntry: false })?.isFile()) fail(`attachment is not a file (links are refused): ${p}`);
@@ -317,14 +354,6 @@ export async function answerCommand([sub, ...rest] = []) {
   if (bufs.some(x => !x)) fail('an attachment changed while it was read');
   const zip = attachments.length ? packFiles(attachments, bufs) : Buffer.alloc(0);
   if (!zip) fail('could not pack the attachments');
-  const packedBytes = zip.length;
-  if (packedBytes > MAX_PACKED) fail(`the attachments are over 10 MB packed: send them with ${TOOL} file send --re ${qid} <path>`);
-  const it = draft('answer', m.from, text, { re: qid, attachments, attachmentSums: bufs.map(b => sha256(b)), sources: m.read ?? [], packedBytes, ...(auto && { auto }) });
-  keep(it, attachments);
-  writeJson(metaFile(qid), hold(m));
-  send(it);
-  const s = await firstTry(() => readItem(it.id), i => i.state !== 'approved' || i.lastTry), to = `${it.id} to ${who(it.to)}${auto ? ' without review' : ''}`;
-  const open = s.state === 'approved', tried = open && !!(s.lastTry || s.hold);
-  if (tried) tell(s);
-  out(open ? `on its way ${to}: ${tried ? reason(s) : 'not there yet'}` : `${s.state} ${to}${s.note && `: ${s.note}`}`);
+  if (zip.length > MAX_PACKED) fail(`the attachments are over 10 MB packed: send them with ${TOOL} file send --re ${qid} <path>`);
+  return { attachments, attachmentSums: bufs.map(b => sha256(b)), packedBytes: zip.length };
 }

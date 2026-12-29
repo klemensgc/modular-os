@@ -5,7 +5,8 @@
 // uciętego przez usługę: bez `Allow`, „Open terminal” i `Deny`, a w miejscu polecenia „Command too long to show,
 // answer in Codex”. Treść i trasy klawiszy: `MOCore/Widget/WidgetOpenCard.swift`; geometria: `R2CardLayout`.
 // Pytanie aplikacji (`appAsk`, „modularOS asks”): `AppAskCardView` z tekstami z `AppAskFace`, bez linii klawiszy;
-// jedyna droga odpowiedzi to kliknięcie w przycisk albo „Not now” (`WidgetController.appAskTap`).
+// jedyna droga odpowiedzi to kliknięcie w przycisk albo „Not now” (`WidgetController.appAskTap`). Karta osoby
+// (`person`) to karta zgody z innymi danymi (`R2CardView`), też tylko kliknięciem.
 import AppKit
 import MOCore
 import SwiftUI
@@ -67,6 +68,7 @@ struct OpenLineView: View {
   static func perform(_ a: WidgetOpenCard.Action, open: WidgetOpenLine, picked: [Int], actions: WidgetActions) {
     // Pytanie aplikacji: żadna akcja klawisza ani linii klawiszy (odpowiedź tylko przyciskiem karty).
     if case .appAsk = open.content { return }
+    if case .person = open.content { return }
     let row = open.row
     switch (a, open.content) {
     case (.terminal, _): actions.focus(row.id)

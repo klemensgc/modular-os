@@ -120,9 +120,13 @@ final class EngineLink {
     reader.state.flatMap { EngineRows.owls($0, expanded: expanded, quietMs: quietMs, held: held, now: now()) }
   }
 
+  /// Pytanie z karty, z której człowiek wszedł do rozmowy: odpowiada na nie, choćby starsze jeszcze czekały.
+  var about: String? { didSet { for s in threads.keys { threads[s]!.first = about } } }
+
   /// nil = rozmowa zamknięta.
   func talk(_ slug: String?) {
     guard slug != talking else { return }
+    if slug == nil { about = nil }
     talking = slug
     readThread()
   }
@@ -138,7 +142,8 @@ final class EngineLink {
   /// Osoba dla pola pod rozmową; nil = silnik jej nie zna.
   func person(_ slug: String) -> WidgetPlusPerson? {
     guard let t = threads[slug] ?? unread(slug) else { return nil }
-    let open = threads[slug] == nil ? (reader.state?.waiting ?? []).filter { $0.person.slug == slug && $0.kind == .question }.map(\.id) : t.open.map(\.id)
+    var open = threads[slug] == nil ? (reader.state?.waiting ?? []).filter { $0.person.slug == slug && $0.kind == .question }.map(\.id) : t.open.map(\.id)
+    if let about, open.contains(about) { open = [about] + open.filter { $0 != about } }
     let wish = pending.last { $0.re != nil && $0.re == open.first }
     let note = wish.flatMap { $0.word ?? ($0.late(now: now()) ? PersonThread.lateDraft : nil) }
     return WidgetPlusPerson(slug: slug, first: t.person.first, open: open, quote: t.quote, draft: wish == nil ? t.asks?.draft : nil, drafting: wish != nil && note == nil, note: note, hint: note == nil ? nil : wish?.hint)
@@ -161,6 +166,7 @@ final class EngineLink {
       self.reading = false
       if var t {
         if self.reader.state?.computers.contains(slug) == true { t.person.computer = true }
+        t.first = self.about
         let before = self.threads[slug], waiting = self.pending
         self.threads[slug] = t
         self.pending.removeAll { $0.slug == slug && $0.settled(by: t) }
@@ -247,6 +253,30 @@ final class EngineLink {
     guard reader.callable(now: now()) else { return done(.refused(notCallable)) }
     guard text.utf16.count <= SuperagentSay.maxText else { return done(.refused(SuperagentSay.tooLong)) }
     commands.say(text, from: from, image: image, done: done)
+  }
+
+  // MARK: karty (WP-KARTA-PYTANIA)
+
+  static let cardsEvery: TimeInterval = 30
+  private var cardsSaid: Date?
+
+  /// Silnik nie wie jeszcze, że ta aplikacja pokazuje karty; starszego (bez pola) nie pytamy.
+  func sayCards() {
+    guard reader.state?.cards == false, reader.callable(now: now()), cardsSaid.map({ abs(now().timeIntervalSince($0)) >= Self.cardsEvery }) ?? true else { return }
+    cardsSaid = now()
+    commands.cards(ProcessInfo.processInfo.processIdentifier) { log("widget.cards \($0 == .ok ? "ok" : "failed")") }
+  }
+
+  /// Wcięcie wyłączone: kart nikt nie zobaczy, więc pytania idą znów powiadomieniem.
+  func noCards() {
+    cardsSaid = nil
+    guard reader.state?.cards == true, reader.callable(now: now()) else { return }
+    commands.cards(0) { log("widget.cards off \($0 == .ok ? "ok" : "failed")") }
+  }
+
+  func card(_ click: EngineCommands.CardClick, _ id: String, _ sum: String, done: @escaping (EngineCommands.Reply) -> Void) {
+    guard reader.callable(now: now()) else { return done(.refused(notCallable)) }
+    commands.card(click, id, sum, done: done)
   }
 
   // MARK: miejsce rozmowy (K0-132)

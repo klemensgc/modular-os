@@ -93,7 +93,7 @@ test('a conversation that holds a question sends nothing elsewhere without a yes
   assert.match(B.cli(['file', 'send', '--to', 'mac-c', f], claude('s2')).stderr, new RegExp(`use file send --re ${q} --to 'mac-c' <path>`));
   assert.match(await ask(claude('s2'), '--confirm'), /^sent \w{12} to Cy C/m);
   assert.match(B.cli(['ask', 'send', '--to', 'mac-c', '--confirm', '--text', 'x'], claude('s2')).stderr, /usage/, '--confirm has to come first');
-  assert.match(B.cli(['file', 'send', '--re', q, '--to', 'mac-c', f], claude('s2')).stdout, /^not sent yet: plan\.pdf: Cy C isn't on the network/m);
+  assert.match(B.cli(['file', 'send', '--re', q, '--to', 'mac-c', f], claude('s2')).stdout, /^not sent yet: plan\.pdf: Cy C's Mac \(mac-c\) isn't on the network/m);
   assert.match(await ask(claude('s3')), /^sent /m, 'another conversation');
   assert.match(await ask({}), /^sent /m, 'Codex, that took nothing');
   B.setTailnet({ ...net, self: { ...net.self, login: 'cy@x' } });
@@ -158,6 +158,26 @@ test('words from the app: to the open superagent, framed; one sentence back; oth
   assert.equal(say('again').error, 'rate-limited');
 });
 
+test('one account, two Macs that answer: the one with the first name of its person is linked, whatever their order', async () => {
+  const [b] = A.defaultTailnet.peers, state = path.join(A.mc, 'state', 'people.json'), node = path.join(A.mc, 'base', 'people'), was = fs.existsSync(state) && fs.readFileSync(state);
+  const pro = { ...b, id: 'nPRO', name: 'Łucja Ży', login: 'lucja@x', device: "lucja's MacBook Pro" }, air = { ...pro, id: 'nAIR', device: 'Air (Nina)' };
+  try {
+    for (const [peers, device] of [[[air, pro], pro.device], [[pro, air], pro.device], [[air, { ...pro, device: 'Studio' }], air.device]]) {
+      fs.rmSync(state, { force: true }); fs.rmSync(path.join(node, 'lucja-zy.md'), { force: true });
+      A.setTailnet({ ...A.defaultTailnet, peers });
+      const [p, ...more] = JSON.parse(A.cli(['start', '--json']).stdout.split('\n').slice(1).join('\n')).people;
+      assert.deepEqual([p, more], [{ slug: 'lucja-zy', name: 'Łucja Ży', device }, []]);
+      A.cli(['start', '--yes']);
+      assert.deepEqual([json(state)['lucja-zy'].device, json(state)['lucja-zy'].chosen], [device, undefined]);
+      assert.doesNotMatch(fs.readFileSync(path.join(node, 'lucja-zy.md'), 'utf8'), /MacBook|Nina|Studio/, 'which computer may change; the base does not say it');
+    }
+  } finally {
+    A.setTailnet();
+    fs.rmSync(path.join(node, 'lucja-zy.md'), { force: true }); fs.rmSync(path.join(A.mc, 'state', 'collect.json'), { force: true });
+    if (was) fs.writeFileSync(state, was); else fs.rmSync(state, { force: true });
+  }
+});
+
 test('the first conversation: one look, one yes', async () => {
   put(path.join(A.home, '.claude', 'history.jsonl'), ['a', 'b'].map((s, i) => JSON.stringify({ display: `prompt ${i}`, timestamp: Date.now() - i, project: `${A.home}/w/kiln`, sessionId: s })).join('\n') + '\n');
   const look = () => JSON.parse(A.cli(['start', '--json'], { MODULAROS_ENGINE_APP: '/nowhere' }).stdout.split('\n').slice(1).join('\n'));
@@ -173,6 +193,10 @@ test('the first conversation: one look, one yes', async () => {
   assert.match(A.cli(['base', 'show', 'people/ben-b.md']).stdout, /Ben B works with the person at this Mac/);
   assert.equal(look().alreadyStarted, true);
   A.setTailnet({ self: null, peers: [], network: 'no-tailscale' });
-  assert.deepEqual([look().network, look().people], ['no-tailscale', []]);
+  assert.deepEqual([look().network, look().people, look().alone], ['no-tailscale', [], undefined]);
+  assert.match(look().networkNote, /^Tailscale is not on this .*https:\/\/tailscale\.com\/download$/);
+  assert.match(A.cli(['start', '--yes']).stdout, /^connected: nobody yet\nTailscale is not on this /m);
+  A.setTailnet({ ...A.defaultTailnet, peers: [own] });
+  assert.deepEqual([look().network, look().alone, /^You see no teammate's Mac in Tailscale\. .* is mac-a, signed in as ann@x\. Ask/.test(look().networkNote)], ['ok', true, true]);
   A.setTailnet();
 });

@@ -260,7 +260,7 @@ struct FullViewPageTests {
     #expect(answer == .abort && Modals.skipped.count == was + 1 && Modals.skipped.last == .openPanel)
   }
 
-  /// Pełny widok otwiera tylko klik w ikonę: jedno wywołanie w całej aplikacji i żadnego osobnego okna.
+  /// Pełny widok otwiera tylko klik w ikonę i niesiony plik; żadnego osobnego okna.
   @Test func nieOtwieraSieSamo() throws {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/moduleONE").standardizedFileURL
     let files = try #require(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)).compactMap { $0 as? URL }
@@ -271,7 +271,7 @@ struct FullViewPageTests {
     }
     #expect(try lines("toggleFullView()") == ["WidgetController.swift:a.window = { [weak self] in self?.toggleFullView() }",
       "WidgetController.swift:private func toggleFullView() { machine.full ? closeFullView(toList: true) : openFullView() }"])
-    #expect(try lines("openFullView()").count == 2)
+    #expect(try lines("openFullView()").count == 3 && lines("openForFile()").count == 3)
     #expect(try lines("AgentsWindow").isEmpty)
   }
 }
@@ -681,5 +681,253 @@ struct FullViewNotchTests {
     let m = CustomizeNotchModel(store: NotchLayoutStore(storage: nil))
     #expect(r.c.enterCustomize(m) && !r.c.machine.full && r.page.view.isHidden && !r.c.store.full)
     r.c.exitCustomize()
+  }
+}
+
+/// Przeciąganie podane wprost, bez myszy: punkt okna i schowek o własnej nazwie.
+private final class FakeDrag: NSObject, NSDraggingInfo {
+  let window: NSWindow
+  let draggingPasteboard = NSPasteboard.withUniqueName()
+  var draggingLocation: NSPoint = .zero
+  init(_ w: NSWindow, _ what: [NSPasteboardWriting]) {
+    window = w
+    super.init()
+    draggingPasteboard.clearContents()
+    draggingPasteboard.writeObjects(what)
+  }
+  var draggingDestinationWindow: NSWindow? { window }
+  let draggingSourceOperationMask: NSDragOperation = [.copy, .generic]
+  var draggedImageLocation: NSPoint { draggingLocation }
+  var draggedImage: NSImage? { nil }
+  var draggingSource: Any? { nil }
+  let draggingSequenceNumber = 7
+  var draggingFormation: NSDraggingFormation = .default
+  var animatesToDestination = false
+  var numberOfValidItemsForDrop = 1
+  var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+  func slideDraggedImage(to p: NSPoint) {}
+  func resetSpringLoading() {}
+  func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions = [], for view: NSView?, classes: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
+                              using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+}
+
+private let dropPage = """
+  <body style="margin:0;background:#000"><div id="ann" style="position:absolute;left:20px;top:20px;width:300px;height:60px"></div><script>
+  window.said = []; const ann = document.querySelector('#ann');
+  document.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = ann.contains(e.target) ? 'copy' : 'none'; });
+  ann.addEventListener('dragenter', () => said.push('enter')); ann.addEventListener('dragleave', () => said.push('leave'));
+  document.addEventListener('drop', async (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; said.push('drop ' + e.dataTransfer.files.length + ' ' + f.name + ' ' + await f.text()); });
+  window.ready = 1;
+  </script>
+  """
+
+/// Plik niesiony na wcięcie (ROZSTRZYGNIECIA 49): prawdziwy panel, prawdziwy WebKit, cel wybiera AppKit.
+@MainActor
+@Suite("Pełny widok · niesiony plik", .serialized)
+struct FullViewFileTests {
+  @MainActor private final class Carry {
+    let r: FullViewNotchTests.Rig, drag: FakeDrag, file: URL
+    var files: FileDropView { r.panel.shell.files }
+    var full: Bool { r.c.machine.full }
+
+    init(_ r: FullViewNotchTests.Rig) throws {
+      self.r = r
+      r.c.tourUp = { false }
+      file = FileManager.default.temporaryDirectory.appendingPathComponent("mo-plan-\(UUID().uuidString).txt")
+      try Data("plan".utf8).write(to: file)
+      drag = FakeDrag(r.panel, [file as NSURL])
+      files.pressed = { false }
+    }
+    deinit { try? FileManager.default.removeItem(at: file) }
+
+    /// Środek pasa, czyli wcięcie.
+    var notch: CGPoint { CGPoint(x: r.shell.midX - r.panel.frame.minX, y: r.panel.frame.height - 10) }
+    var outside: CGPoint { CGPoint(x: r.panel.frame.width / 2, y: -300) }
+
+    /// AppKit szuka celu tak samo jak przy prawdziwym przeciąganiu.
+    func target(_ d: FakeDrag? = nil) -> AnyObject? {
+      let s = NSSelectorFromString("_findDragTargetFrom:")
+      return unsafeBitCast(r.panel.method(for: s), to: (@convention(c) (AnyObject, Selector, AnyObject) -> AnyObject?).self)(r.panel, s, d ?? drag)
+    }
+
+    func enter(_ p: CGPoint) { drag.draggingLocation = p; _ = files.draggingEntered(drag) }
+    func move(_ p: CGPoint) -> NSDragOperation { drag.draggingLocation = p; return files.draggingUpdated(drag) }
+    func leave() { drag.draggingLocation = outside; files.draggingExited(drag) }
+    func end(_ p: CGPoint) { drag.draggingLocation = p; files.draggingEnded(drag) }
+
+    /// Plik staje nad wcięciem i otwiera widok.
+    func open() async throws {
+      enter(notch)
+      try await wait("widok dla pliku") { self.full }
+    }
+    func load() async throws {
+      r.page.web.loadHTMLString(dropPage, baseURL: AppConfig.pageURL.appendingPathComponent("window"))
+      try await wait("strona wstała") { (try? await self.r.js("window.ready")) as? Int == 1 && self.r.page.view.ready }
+    }
+    func said() async -> [String] { (try? await r.js("said")) as? [String] ?? [] }
+  }
+
+  @Test func plikMaJedenCelATekstIdzieDoStrony() async throws {
+    let r = try FullViewNotchTests.Rig(), k = try Carry(r)
+    r.panel.show()
+    defer { r.done() }
+    let text = FakeDrag(r.panel, ["plan" as NSString]), link = FakeDrag(r.panel, [URL(string: "https://example.com")! as NSURL])
+    for d in [k.drag, text, link] { d.draggingLocation = k.notch }
+    #expect(k.target() === k.files, "w spoczynku plik ma cel")
+    #expect(k.target(text) == nil && k.target(link) == nil, "tekst i link niczego nie otwierają")
+    try await k.open()
+    try await k.load()
+    let on = r.inWindow(60, 40)
+    for d in [k.drag, text] { d.draggingLocation = on }
+    #expect(k.target() === k.files && k.target(text) === r.page.web)
+    #expect(r.panel.shell.hitTest(on)?.isDescendant(of: r.page.view) == true, "zwykła mysz omija cel pliku")
+    k.end(k.outside)
+  }
+
+  /// Panel urósł pod nieruchomą myszą: strona dostaje plik z samego powtórzenia, a upuszczenie dochodzi z bajtami.
+  @Test func plikBezRuchuDochodziNaStrone() async throws {
+    let r = try FullViewNotchTests.Rig(), k = try Carry(r)
+    r.panel.show()
+    defer { r.done() }
+    r.list()
+    let still = CGPoint(x: r.shell.midX - 160, y: r.shell.maxY - r.g.bandHeight - 30)   // na liście, pod pasem
+    k.enter(r.panel.convertPoint(fromScreen: still))
+    #expect(k.move(r.panel.convertPoint(fromScreen: still)) == [])
+    try await wait("widok") { k.full }
+    try await k.load()
+    _ = try await r.js("ann.style.cssText = 'position:absolute;inset:0 0 100px 0'; 1")
+    let p = r.panel.convertPoint(fromScreen: still)
+    try await wait("strona przyjmuje") { k.move(p) == .copy }
+    #expect(await k.said() == ["enter"] && r.page.view.carriesFile)
+    #expect(k.target() === k.files, "cel się nie zmienił, więc AppKit nie odrzuci upuszczenia")
+    #expect(k.files.prepareForDragOperation(k.drag) && k.files.performDragOperation(k.drag))
+    k.end(p)
+    try await wait("plik na stronie") { await k.said().last == "drop 1 \(k.file.lastPathComponent) plan" }
+    #expect(k.full && !r.page.view.carriesFile, "po upuszczeniu widok zostaje")
+  }
+
+  @Test func obokOsobyNicNiePrzyjmuje() async throws {
+    let r = try FullViewNotchTests.Rig(), k = try Carry(r)
+    r.panel.show()
+    defer { r.done() }
+    try await k.open()
+    try await k.load()
+    try await wait { k.move(r.inWindow(60, 40)) == .copy }
+    try await wait { k.move(r.inWindow(60, 300)) == [] }
+    try await wait { await k.said() == ["enter", "leave"] }
+    try await wait { k.move(r.inWindow(60, 40)) == .copy }
+    #expect(k.move(k.notch) == [], "pas niczego nie przyjmuje")
+    try await wait("strona wie, że plik zjechał") { await k.said() == ["enter", "leave", "enter", "leave"] }
+    k.leave()
+    k.end(k.notch)
+    #expect(k.full, "puszczony nad panelem obok osoby")
+  }
+
+  @Test func koniecPozaPanelemZamyka() async throws {
+    let r = try FullViewNotchTests.Rig(), k = try Carry(r)
+    try await k.open()
+    k.leave()
+    #expect(k.full, "samo wyjście jeszcze niczego nie kończy")
+    k.end(k.outside)
+    #expect(!k.full && r.c.viewState.presentation == .resting, "sesja nigdy nie weszła na stronę")
+
+    try await k.open()                                   // Escape nad panelem: przycisk dalej wciśnięty
+    k.files.pressed = { true }
+    k.end(k.notch)
+    #expect(!k.full)
+    k.files.pressed = { false }
+
+    try await k.open()                                   // puszczony przycisk przychodzi przed AppKit
+    k.leave()
+    r.c.pressedOutside(.leftMouseUp, at: CGPoint(x: 20, y: 20))
+    #expect(!k.full)
+    k.end(k.outside)
+
+    try await k.open()
+    r.c.pressedOutside(.leftMouseUp, at: CGPoint(x: r.shell.midX, y: r.shell.midY))
+    k.end(k.outside)                                     // spóźniony sygnał AppKit, mysz już gdzie indziej
+    #expect(k.full)
+  }
+
+  @Test func widokCzlowiekaZostaje() async throws {
+    let r = try FullViewNotchTests.Rig(), k = try Carry(r)
+    r.list()
+    r.acts.window()
+    #expect(k.full && r.c.takesEscape)
+    k.enter(k.notch)
+    #expect(!r.c.takesEscape, "Escape przerywa przeciąganie")
+    k.leave()
+    k.end(k.outside)
+    #expect(k.full && r.c.takesEscape)
+  }
+
+  @Test func przejazdNieOtwiera() async throws {
+    let r = try FullViewNotchTests.Rig(), k = try Carry(r)
+    k.enter(k.notch)
+    k.leave()
+    try await Task.sleep(for: .milliseconds(WidgetEntryGate.dwellMs + 80))
+    #expect(!k.full)
+    k.end(k.outside)
+  }
+
+  /// Rzecz zaczęta przez człowieka wygrywa; brak usługi też.
+  @Test func nieZamykaTegoCoCzlowiekZaczal() async throws {
+    let r = try FullViewNotchTests.Rig(), k = try Carry(r)
+    r.list()
+    func stays(_ what: Comment) async throws {
+      k.enter(k.notch)
+      try await Task.sleep(for: .milliseconds(WidgetEntryGate.dwellMs + 80))
+      #expect(!k.full, what)
+      k.leave()
+      k.end(k.outside)
+    }
+    r.c.appAskSchedule = { _ in }
+    r.c.appAsks.canShow = { true }
+    var got: [AppAskAnswer] = []
+    r.c.ask(AppAsk(id: "a1", from: AppOpsCaller(sid8: "sess0001", agent: .claude, folder: "site"), spec: AgentOperations.spec(.remoteAccess))) { got.append($0) }
+    try await stays("karta pytania aplikacji")
+    #expect(got.isEmpty && r.c.appAsks.queue.current != nil)
+    r.c.appAsks.drop(.noNotch)
+    r.c.setMode(.open("a0"))
+    try await stays("rozłożona karta")
+    r.c.setMode(.lines)
+    r.panel.gestureActive = true
+    try await stays("gest")
+    r.panel.gestureActive = false
+    r.c.tourUp = { true }
+    try await stays("oprowadzenie")
+    r.c.tourUp = { false }
+    r.c.linkChanged(.down(failures: 3))
+    try await stays("brak usługi")
+    r.c.linkChanged(.up)
+    r.c.received(FullViewNotchTests.Rig.snapshot(3))
+    try await k.open()
+    k.end(k.outside)
+  }
+
+  /// Bez hosta SwiftUI: jego pole walczyłoby o fokus z polami innych testów, a liczy się tylko stan.
+  @Test func pisanieZostaje() async throws {
+    let r = try FullViewNotchTests.Rig(), k = try Carry(r)
+    r.panel.shell.install(content: NSView())
+    r.list()
+    r.acts.renameBegin("a0")
+    k.enter(k.notch)
+    try await Task.sleep(for: .milliseconds(WidgetEntryGate.dwellMs + 80))
+    #expect(!k.full && r.c.interaction.rename.editing == "a0")
+    r.acts.renameCommit("a0")
+    k.leave()
+    try await k.open()
+    k.end(k.outside)
+  }
+
+  /// Czekający agent stoi kartą w samej liście, więc nie może zamknąć drogi plikowi; karta wraca po zamknięciu.
+  @Test func pytanieWLiscieNieBlokuje() async throws {
+    let r = try FullViewNotchTests.Rig(), k = try Carry(r)
+    r.list()
+    r.c.received(FullViewNotchTests.Rig.snapshot(3, asks: true))
+    r.c.setMode(.lines)
+    try await k.open()
+    k.end(k.outside)
+    #expect(!k.full && r.c.viewState.body?.lines?.open?.row.id == "a0")
   }
 }

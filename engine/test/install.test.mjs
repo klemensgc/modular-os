@@ -72,7 +72,7 @@ const count = (s, sub) => s.split(sub).length - 1;
 const ASK = ['Bash(*modularos*answer*send*--text*)', 'Bash(*modularos*file*send*--re *)', 'Bash(*modularos*file*accept*--computer*)', 'Bash(*modularos*ask*send*--confirm*)', 'Bash(*modularos*trust*add*--answers*)', 'Bash(*modularos*people*link*--confirm*)', 'Bash(*modularos*install*--yes*)', 'Bash(*modularos*uninstall*--yes*)',
   ...['allow *', 'use *', 'apply *'].map(c => `Bash(*modularos*delegate ${c})`), ...['net', 'secret', 'confirm'].map(o => `Bash(*modularos*delegate*--${o} *)`)];
 const DENY = ['Bash(modularos app say*)', 'Bash(*/modularos app say*)', 'Bash(modularos app answer*)', 'Bash(*/modularos app answer*)', 'Bash(modularos app thread*)', 'Bash(*/modularos app thread*)', 'Bash(modularos app build*)', 'Bash(*/modularos app build*)',
-  ...['file', 'forget', 'find', 'open --from'].flatMap(c => [`Bash(modularos app ${c}*)`, `Bash(*/modularos app ${c}*)`])];
+  ...['file', 'forget', 'find', 'open --from', 'allow', 'later', 'passed', 'cards'].flatMap(c => [`Bash(modularos app ${c}*)`, `Bash(*/modularos app ${c}*)`])];
 const ALLOW = ['Bash(modularos *)', 'Bash(~/.local/bin/modularos *)', 'Read(~/modularos-superagent/drafts/**)', 'Read(~/modularos-received/**)', 'Edit(~/modularos-superagent/drafts/**)'];
 const PERMISSIONS = { ask: ASK, deny: DENY, allow: ALLOW };
 
@@ -114,7 +114,7 @@ test('install on an empty HOME, then doctor and open', t => {
   assert.doesNotMatch(of('allow')[0], /"(un)?install"|permissions/);
   assert.deepEqual(of('prompt'), ['"answer", "send"', '"file", "send", "--re"', '"file", "accept", "--computer"', '"ask", "send", "--confirm"', '"trust", "add"', '"people", "link", "--confirm"', '"install"',
     '"delegate", ["allow", "use"]', '"delegate", "apply"', '"delegate", "send", ["--confirm", "--net", "--secret"]', '"delegate", "more"', '"uninstall"']);
-  assert.deepEqual(of('forbidden'), ['"app", "say"', '"app", "answer"', '"app", "thread"', '"app", "build"', '"app", "file"', '"app", "forget"', '"app", "find"', '"app", "open", "--from"']);
+  assert.deepEqual(of('forbidden'), ['"app", "say"', '"app", "answer"', '"app", "thread"', '"app", "build"', '"app", "file"', '"app", "forget"', '"app", "find"', '"app", "open", "--from"', '"app", "allow"', '"app", "later"', '"app", "passed"', '"app", "cards"']);
   assert.deepEqual(JSON.parse(s.read('.claude/settings.json')), { permissions: PERMISSIONS });
   assert.equal(s.read('modularos-superagent/CLAUDE.md'), 'Dummy instructions.\n');
   assert.equal(s.read('modularos-superagent/AGENTS.md'), 'Dummy instructions.\n');
@@ -435,6 +435,42 @@ test('doctor names the four states: listener, helper and notifications, override
   d = (await s.runAsync(['doctor'])).stdout;
   assert.match(d, /^ok: listener on 127\.0\.0\.1$/m);
   assert.match(d, /^ok: helper, notifications allowed$/m);
+});
+
+test('doctor: why nobody can reach this Mac, and that the rest happens by itself; the version of the app', { skip: process.platform === 'linux' }, async t => {
+  const s = setup(t), root = path.dirname(s.home), net = o => fs.writeFileSync(path.join(root, 'tailnet.json'), JSON.stringify(o));
+  s.env.MODULAROS_ENGINE_APP = path.join(root, 'moduleONE.app');
+  ok(s.run(['--yes', '--no-open']));
+  const V = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')).version, listener = () => /^problem: (listener not running: .*)$/m.exec(s.run(['doctor']).stdout)[1];
+  assert.equal(listener(), "listener not running: no answer on this computer's Tailscale address; wait ten seconds and look again, then run install again");
+  for (const [network, says] of [['no-tailscale', 'Tailscale is not on this Mac. You and your teammates need it, in the same network: https://tailscale.com/download'], ['signed-out', 'Tailscale is off or signed out on this Mac. Open Tailscale and turn it on.'],
+    ['needs-approval', "This Mac is waiting for approval in Tailscale. Ask whoever runs your team's Tailscale to approve you and this Mac."]]) {
+    net({ self: null, peers: [], network });
+    assert.equal(listener(), `listener not running: ${says} The rest happens by itself.`);
+  }
+  assert.ok(s.run(['doctor']).stdout.includes(`\nok: version ${V}\nnote: the app is not in Applications\n`));
+  fakeApp(root, '3.4.0');
+  assert.ok(s.run(['doctor']).stdout.includes(`\nok: version ${V}\nok: app 3.4.0\n`));
+});
+
+function fakeApp(dir, version) {
+  fs.mkdirSync(path.join(dir, 'moduleONE.app', 'Contents'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'moduleONE.app', 'Contents', 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>${version}</string></dict></plist>`);
+}
+test('app-install: an app that is there stays, and its version says how it gets the next one', { skip: process.platform === 'linux' }, t => {
+  const { home } = setup(t), app = path.join(home, 'moduleONE.app'), run = () => { const r = spawnSync('/bin/sh', [path.join(REPO, 'scripts', 'app-install.sh'), '--to', home], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: home } }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  for (const [v, says] of [['1.1.0-beta.7', 'This old one needs a click to update: the modularOS icon in the menu bar, then "Install Update" or "Check for Updates".'], ['3.4.0', 'It updates itself.'], ['10.0.0', 'It updates itself.']]) {
+    fakeApp(home, v);
+    const before = tree(app);
+    assert.equal(run(), `The modularOS app is already here: ${v}. ${says}`);
+    assert.deepEqual(tree(app), before);
+  }
+  // no version to read: nothing is promised about an update
+  const broken = "The modularOS app is already here, but its version can't be read. If it doesn't open, move it to the Trash and run this again.";
+  fakeApp(home, '');
+  assert.equal(run(), broken);
+  fs.rmSync(path.join(app, 'Contents', 'Info.plist'));
+  assert.equal(run(), broken);
 });
 
 test('app open: fixed first prompt with a checked id', t => {

@@ -31,6 +31,21 @@ const post = (at: number, toolName = "Bash", toolUseId: string | null = "tu1") =
 /** Sesja w trakcie tury od T0+10. */
 const working = () => run([start(), prompt(T0 + 10)]);
 
+// ───────── od kiedy czeka ─────────
+
+test("waitSince: chwila prośby; narzędzia pomocnika i powiadomienie o tym samym oknie jej nie przesuwają, nowa prośba tak", () => {
+  const shown = (at: number, toolName = "Bash") => ev({ kind: "permission.shown", at, toolName, toolUseId: null });
+  const s = run([ev({ kind: "subagent.start", at: T0 + 20, agentId: "a1" }), shown(T0 + 100),
+    ev({ kind: "notification", at: T0 + 106, type: "permission_prompt" }), ev({ kind: "tool.pre", at: T0 + 900, toolName: "Read" }), post(T0 + 950, "Read", "tu9")], working());
+  assert.deepEqual([rec(s).phase, rec(s).waitSince, rec(s).lastHookAt], ["waiting", T0 + 100, T0 + 950]);
+  assert.equal(rec(run([shown(T0 + 1000, "Edit")], s)).waitSince, T0 + 1000);
+  assert.equal(rec(run([post(T0 + 960, "Bash", "tu1"), ev({ kind: "notification", at: T0 + 2000, type: "agent_needs_input" })], s)).waitSince, T0 + 2000);
+  const card = run([requested(T0 + 100), ev({ kind: "tool.pre", at: T0 + 500, toolName: "Read" }), ev({ kind: "decision.passthrough", at: T0 + 700, requestId: "r1" })], working());
+  assert.deepEqual([rec(card).phase, rec(card).waitSince], ["waiting", T0 + 100], "okno przeszło do terminala, prośba ta sama");
+  assert.equal(rec(run([ev({ kind: "codex.permission", at: T0 + 300, toolName: "shell" })], working())).waitSince, T0 + 300);
+  assert.equal(rec(restoreFromStorage(snapshotForStorage(s), T0 + 3000)).waitSince, T0 + 100, "restart usługi nie liczy od nowa");
+});
+
 // ───────── session.start ─────────
 
 test("session.start startup: upsert, idle/hook/certain, metadane i terminal z eventu", () => {

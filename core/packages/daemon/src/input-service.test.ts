@@ -1007,8 +1007,16 @@ test("Codex: tylko bezczynna sesja w terminalu hosta i tylko kliknięcie Glauki;
   const bare = await ready();
   assert.equal((await bare.send({ target: X1, mode: "commander", caller: "commander" })).reason, "unsupported");
   bare.svc.close();
-  assert.equal((await h.send({ target: X1, mode: "commander", caller: "api" })).reason, "unsupported", "trasa HTTP");
-  assert.equal((await h.send({ target: X1, mode: "commander", caller: "remote" })).reason, "unsupported", "telefon");
+  // Trasa HTTP: tylko proces rozpoznany jako człowiek albo aplikacja. Agent, nieznany, zdalny i brak wiedzy = odmowa.
+  const human = { pid: 4321, kind: "human" as const };
+  for (const [who, peer] of [["nikt", null], ["agent", { pid: 7, kind: "agent", agent: "codex" }], ["nieznany", { pid: null, kind: "unknown", reason: "no-chain" }],
+    ["zdalny", { pid: null, kind: "human", remote: { device: "d1" } }]] as const) {
+    for (const mode of ["line", "commander"] as const) assert.equal((await h.send({ target: X1, mode, caller: "api", peer })).reason, "unsupported", who);
+  }
+  // Pozostali wołający odmawiają także z człowiekiem po drugiej stronie.
+  for (const caller of ["remote", "board"] as const) assert.equal((await h.send({ target: X1, mode: "commander", caller, peer: human })).reason, "unsupported", caller);
+  for (const caller of ["peer", "own", "peer-answer"] as const) assert.equal((await h.send({ target: X1, mode: "commander", caller, peer: human })).reason, "disabled", caller);
+  for (const caller of ["remote", "peer", "own", "nudge", "retry", "board"] as const) assert.equal(h.svc.status(X1, caller)!.reason, "unsupported", caller);
   assert.equal((await cmd({ target: `c:${X2}` })).reason, "unsupported-terminal", "Terminal.app");
   assert.equal(h.ta.reads + h.ta.sends.length, 0, "żaden osascript dla Codexa");
   c.state.turn = null;
@@ -1026,6 +1034,37 @@ test("Codex: tylko bezczynna sesja w terminalu hosta i tylko kliknięcie Glauki;
   assert.equal((await cmd({ target: X1 })).reason, "pending", "pytanie o zgodę z hooka");
   assert.equal(h.host.ops("type").length, 0, "nic nie wpisane");
   h.svc.close();
+});
+
+test("Codex przez trasę HTTP od człowieka: te same bramki co kliknięcie Glauki, plus limity trasy", async () => {
+  const { h, c, cmd } = await codexReady();
+  const human = { pid: 4321, kind: "human" as const };
+  const api = (target = X1) => h.send({ target, mode: "commander", text: "Do it.\n\nThen report.", caller: "api", peer: human });
+  const both = async (reason: string, target = X1) => {
+    assert.equal((await api(target)).reason, reason);
+    assert.equal((await cmd({ target })).reason, reason, `Glauka: ${reason}`);
+    assert.equal(h.svc.status(target)!.reason, reason, `lista: ${reason}`);
+  };
+  await both("unsupported-terminal", `c:${X2}`);
+  const idle = c.state.turn;
+  c.state.turn = null;
+  await both("not-ready");
+  c.state.turn = { open: true, startedAt: NOW - 3_000, endedAt: NOW - 20_000, mtimeMs: NOW - 3_000 };
+  await both("not-idle");
+  c.state.turn = { open: false, startedAt: NOW - 20_000, endedAt: NOW - 1_000, mtimeMs: NOW - 1_000 };
+  await both("unstable");
+  c.state.turn = idle;
+  c.state.pending = true;
+  await both("pending");
+  c.state.pending = false;
+  assert.equal(h.host.ops("type").length, 0, "nic nie wpisane");
+  assert.equal((await api()).outcome, "sent");
+  assert.deepEqual(h.host.ops("type").map((o) => [o.text, o.agent]), [["Do it.\n\nThen report.", "codex"]], "pole Codexa sprawdza host");
+  assert.equal((await api()).reason, "rate-limited", "limit trasy zostaje");
+  h.svc.close();
+  const app = await codexReady({ codex: { turn: () => ({ ...idle! }), inTerminal: () => false } });
+  assert.equal((await app.h.send({ target: X1, mode: "commander", caller: "api", peer: human })).reason, "unsupported", "pod-agent, aplikacja Codex");
+  app.h.svc.close();
 });
 
 test("Codex: tekst dochodzi raz (pole Codexa sprawdzone przez host), potwierdza go nowa tura w pliku; stara tura nie; brak tury = niepotwierdzone", async () => {

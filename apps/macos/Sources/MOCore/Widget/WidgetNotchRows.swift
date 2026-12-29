@@ -33,6 +33,15 @@ public enum WidgetRowAge {
     guard let now, let at = lastActive else { return nil }
     return text(ms: now - at)
   }
+
+  /// Podpowiedź na wieku: `waits` = agent stoi, bo czeka na odpowiedź albo zgodę człowieka.
+  public static func help(now: Double?, lastActive: Double?, waits: Bool) -> String? {
+    guard let now, let at = lastActive else { return nil }
+    let m = Int(max(0, now - at) / 60_000)
+    if m < 1 { return waits ? "Waiting for less than a minute" : "Active just now" }
+    let t = m < 60 ? "\(m) min" : "\(m / 60) h"
+    return waits ? "Waiting for \(t)" : "Last activity \(t) ago"
+  }
 }
 
 /// Cicha sesja: skończona albo bezczynna, nieprzypięta, nieśledzona wprost, bez czekającej decyzji, a od ostatniego
@@ -92,6 +101,8 @@ public struct WidgetRowFace: Equatable, Sendable {
   public var status: String?
   /// Wiek („<1m”, „12m”, „2h”).
   public var age: String?
+  /// Co wiek znaczy (`WidgetRowAge.help`).
+  public var ageHelp: String?
   /// Linia pytania czekającej sesji (12.5 pt, `tx2`).
   public var ask: String?
 
@@ -137,9 +148,18 @@ public struct WidgetRowFace: Equatable, Sendable {
       let s = r.state.waits && r.state != .failed ? (p.question && ask != nil ? nil : (ask ?? status)) : status
       f.status = s.flatMap { $0.isEmpty ? nil : $0 }
     }
-    if p.age { f.age = WidgetRowAge.text(now: now, lastActive: a.lastActive) }
+    if p.age {
+      f.age = WidgetRowAge.text(now: now, lastActive: a.lastActive)
+      f.ageHelp = WidgetRowAge.help(now: now, lastActive: a.lastActive, waits: asksPerson(a, r.state))
+    }
     if p.question { f.ask = ask }
     return f
+  }
+
+  /// Pytanie albo zgoda. Błąd, agent, który utknął, i rozmowa bez pierwszej wiadomości też stoją w „Needs you”, ale o nic
+  /// nie pytają.
+  static func asksPerson(_ a: WidgetAgent, _ state: WidgetRowState) -> Bool {
+    state == .question || state == .permission || (state == .waiting && !["start", "stuck"].contains(a.detailKind))
   }
 
   /// Treść linii pytania: pytanie (część na karcie), zgoda (jej zdanie), czekanie (zdanie wiersza); błąd nie ma.

@@ -55,6 +55,9 @@ export type InputReason = "disabled" | "unknown-target" | "no-session" | "unsupp
   | "not-idle" | "pending" | "unstable" | "stale-cli" | "rev-mismatch" | "not-ready" | "draft" | "screen-unknown"
   | "not-foreground" | "no-tab" | "changed" | "not-submitted" | "tcc" | "osascript" | "osascript-timeout" | `host-${HostRefusal}`
   | "agent-caller" | "peer-unknown" | "paste-only" | "error";
+/** Odmowy, których czekanie nie zmieni: do tej sesji ta droga nie wpisuje (inne znikają same: praca, szkic, limit). */
+export const INPUT_LASTING: ReadonlySet<InputReason> = new Set<InputReason>(["disabled", "unknown-target", "no-session", "unsupported",
+  "unsupported-terminal", "terminal-app-disabled"]);
 export type InputOutcome = "sent" | "refused" | "typed-not-submitted";
 
 export interface InputRequest {
@@ -169,7 +172,9 @@ export interface InputServiceDeps {
   terminalAppPhase2GapMs?: number;
   /** Codex sessions: the turn state read from the session file and an open approval question. Absent = Codex is never
    *  typed into (`unsupported`). */
-  codex?: { turn(sid: string): CodexTurnState | null; pendingAction?(sid: string): boolean } | null;
+  codex?: { turn(sid: string): CodexTurnState | null; pendingAction?(sid: string): boolean;
+    /** The session a person runs in a terminal (not a subagent, the Codex app or a session known only from its file). */
+    inTerminal?(sid: string): boolean } | null;
   /** Codex confirmation window, ms (default CODEX_CONFIRM_MS; tests shorten it). */
   codexConfirmMs?: number;
   /** Tury sesji dla polecenia `modularos` (znacznik obcej tury, licznik tur). Brak = wspólne `AGENT_TURNS` procesu. */
@@ -191,8 +196,11 @@ export const INPUT_CONFIRM_MS = 5_000;
 export const CODEX_CONFIRM_MS = 7_000;
 const CODEX_CONFIRM_POLL_MS = 500;
 /** Who may type into a Codex session: a prompt a person sent with a click (Glauka) and another person's answer pasted
- *  without Enter. The phone and the HTTP route stay refused (`unsupported`). */
+ *  without Enter. `POST /api/terminal/send` (`api`) only when the process that calls it is a person's or the app's
+ *  (`fromPerson`); the phone, other people, other Macs and automatic senders stay refused (`unsupported`). */
 export const CODEX_CALLERS: ReadonlySet<InputCaller> = new Set(["commander", "peer-answer"]);
+/** The local client is identified as a person's process or the app: not an agent, not unknown, not a remote device. */
+export const fromPerson = (peer: PeerInfo | null | undefined): boolean => peer?.kind === "human" && !peer.remote;
 /** prompt z hooka może mieć znacznik odrobinę sprzed sentAt (zegar receivedAt vs nasz). */
 const CONFIRM_SKEW_MS = 50;
 /** Migawka CLI musi wystartować co najmniej tyle po ostatnim zapisie transkryptu (bramka bez hooków). */
@@ -338,7 +346,7 @@ export class InputService {
     }
     if (!this.open || this.closed) return this.finish(r, rid, { outcome: "refused", reason: "disabled" }, res?.sid ?? null);
     if (!res) return this.finish(r, rid, { outcome: "refused", reason: "unknown-target" }, null);
-    const f = this.front(res, r.caller, r.text, r.mode);
+    const f = this.front(res, r.caller, r.text, r.mode, fromPerson(r.peer));
     if (f.reason) return this.finish(r, rid, { outcome: "refused", reason: f.reason, ...(f.target ? { target: f.target } : {}), ...(f.retryAfterMs !== undefined ? { retryAfterMs: f.retryAfterMs } : {}) }, f.sid, res.row);
     const sid = f.sid!;
     if (!this.acquire(f.keys)) return this.finish(r, rid, { outcome: "refused", reason: "busy", target: f.target! }, sid, res.row);
@@ -357,7 +365,8 @@ export class InputService {
   }
 
   /** GET /api/input/<id>: bramki 1–12 na sucho. Bez refreshProcs, osascript i lease. `caller` wybiera limity
-   *  (domyślnie `api` jak trasa; furtka telefonu pyta jako `remote`). */
+   *  (domyślnie `api` jak trasa; furtka telefonu pyta jako `remote`). Dla `api` odpowiedź jest taka, jaką dostałby
+   *  człowiek albo aplikacja; wysyłka i tak sprawdza, kto woła. */
   status(id: string, caller: InputCaller = "api"): InputStatus | null {
     const res = this.d.resolve(id);
     if (!res) return null;
@@ -368,7 +377,7 @@ export class InputService {
     let rev: string | null = null;
     if (!this.open || this.closed) reason = "disabled";
     else {
-      const f = this.front(res, caller, null, "line");
+      const f = this.front(res, caller, null, "line", true);
       target = f.target;
       if (f.reason) reason = f.reason;
       if (f.sid) {
@@ -417,7 +426,7 @@ export class InputService {
   // ── Bramki api ──────────────────────────────────────────────────────────────
 
   /** Bramki 2–8 (cel, Codex, kanał, tekst, flaga, mutex, limity). text=null = na sucho bez reguł tekstu. */
-  private front(res: ResolvedTarget, caller: InputCaller, text: string | null, mode: InputMode): Front {
+  private front(res: ResolvedTarget, caller: InputCaller, text: string | null, mode: InputMode, person: boolean): Front {
     const out: Front = { target: null, sid: res.sid, view: null, fact: res.fact, tty: null, keys: [] };
     if (!res.sid) return { ...out, reason: "no-session", target: res.fact ? this.hostTarget(res.fact) : null };
     const sid = res.sid;
@@ -427,7 +436,8 @@ export class InputService {
       const target = res.fact ? this.hostTarget(res.fact) : this.pidTarget(view.pid);
       // Codex: only the terminal of the host, whose screen is checked before typing and before Enter. Terminal.app and
       // other terminals would type blind (their screen rules know only the Claude Code editor).
-      if (!this.d.codex || !CODEX_CALLERS.has(caller)) return { ...out, reason: "unsupported", target };
+      const may = CODEX_CALLERS.has(caller) || (caller === "api" && person);
+      if (!this.d.codex || !may || this.d.codex.inTerminal?.(sid) === false) return { ...out, reason: "unsupported", target };
       if (target !== "obsidian" && target !== "app") return { ...out, reason: "unsupported-terminal", target };
     }
     out.target = res.fact ? this.hostTarget(res.fact) : this.pidTarget(view.pid);

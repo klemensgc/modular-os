@@ -435,6 +435,7 @@ test("wrote: każdy wiersz go ma; praca z laptopa stoi w chwili późniejszej wi
   s.engine.app({ works: [{ ...works[0], id: "aaaaaaaaaaa1", session: a, wrote: sent }, { ...works[0], id: "aaaaaaaaaaa2", session: b, wrote: sent }, { ...works[0], id: "aaaaaaaaaaa3", session: null, at: iso(NOW - 5000) }] });
   const r = await s.state();
   assert.deepEqual(r.works.map((w: any) => w.wrote), [iso(NOW - 60_000), sent, iso(NOW - 5000)]);
+  assert.deepEqual(r.works.map((w: any) => w.unwritten), [null, "started", "moved"]);
   assert.ok(r.sessions.length && r.sessions.every((x: any) => Date.parse(x.wrote) > 0 && Date.parse(x.wrote) <= Date.parse(x.at)));
 });
 
@@ -552,6 +553,10 @@ test("ludzie: jeden wiersz na osobę; co czeka, co w toku i skąd powód", async
   // Bez sieci widać przycisk Tailscale tylko na Macu, który go ma.
   assert.deepEqual(await list({ network: "signed-out" }), { network: "signed-out", tailscale: false, list: [] });
   assert.equal((await list({ network: "no-tailscale" })).network, "no-tailscale", "brak programu to co innego niż wyłączony");
+  assert.deepEqual(await list({ network: "needs-approval", alone: true }), { network: "needs-approval", tailscale: false, list: [] }, "`alone` liczy się tylko przy działającej sieci");
+  assert.deepEqual(await list({ network: "ok", alone: true }), { network: "ok", alone: true, tailscale: false, list: [] });
+  assert.ok(!("alone" in await list({ network: "ok" })), "silnik przed 3.5 nic o tym nie mówi");
+  assert.equal((await list({ network: "przyszly" })).network, "signed-out");
   const mac = await rig(t, { routes: { linux: false } });
   mac.engine.app({ network: "signed-out", team: [] });
   assert.equal((await mac.state()).people.tailscale, true);

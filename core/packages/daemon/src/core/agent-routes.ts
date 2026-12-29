@@ -26,7 +26,7 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { HOST_APP_REASONS, HOST_RPC_TIMEOUT_MS, type HostAppCaller, type HostCmdValue } from "@mc/shared";
 import { OPS, findOp, needsAsk, parseAgentChange } from "../agent-ops/ops";
-import { AGENT_REFUSALS, AGENT_REPORTS_PER_DAY, AGENT_REPORTS_PER_HOUR, AGENT_ROUTES, START_ENGINES, START_PROJECT_MAX, isLateKey, isSessionKey, knownCause, LATE_SCREENS, REPORT_CODE_PATTERN, REPORT_KINDS, REPORT_TEXT_MAX, stateProblems, TAILSCALE_APP_FRESH_MS, TAILSCALE_APP_WAIT_MS, type AgentEventCaller, type TailscaleChecked, type AgentChangePair, type AgentChangeResult, type AgentLogEntry, type AgentOp, type AgentOpsList, type AgentRefusal, type AgentStartRequest, type StartEngine } from "../agent-ops/wire";
+import { AGENT_REFUSALS, AGENT_REPORTS_PER_DAY, AGENT_REPORTS_PER_HOUR, AGENT_ROUTES, START_ENGINES, START_PROJECT_MAX, isLateKey, isSessionKey, knownCause, LATE_SCREENS, REPORT_CODE_PATTERN, REPORT_KINDS, REPORT_TEXT_MAX, AGENT_SESSIONS_MAX, stateProblems, TAILSCALE_APP_FRESH_MS, TAILSCALE_APP_WAIT_MS, type AgentEventCaller, type TailscaleChecked, type AgentChangePair, type AgentChangeResult, type AgentLogEntry, type AgentOp, type AgentOpsList, type AgentRefusal, type AgentSession, type AgentStartRequest, type StartEngine } from "../agent-ops/wire";
 import type { AgentReportClosed, AgentReportCommitted, AgentReportPrepared, AgentReportTicket } from "../telemetry/service";
 import { agentOpProps } from "../telemetry/agent-report";
 import { GUIDE_FOLDER } from "./guide-folder";
@@ -65,7 +65,7 @@ export const AGENT_REFUSAL_TEXT: Readonly<Record<AgentRefusal, { sentence: strin
   "reports-inactive": { sentence: "this build of modularOS sends nothing, so no report can be sent from it.", next: "tell the person; \"Report a problem…\" in this build only copies the text." },
   "reports-not-ready": { sentence: "modularOS is not ready to send reports yet; nothing was sent.", next: "try again in a moment." },
   "report-limit": { sentence: `agents already sent ${AGENT_REPORTS_PER_HOUR} reports this hour or ${AGENT_REPORTS_PER_DAY} today.`, next: "the person sends it with \"Report a problem…\" in modularOS." },
-  "superagent-only": { sentence: "only the Superagent can start an agent in another project.", next: "the person starts it with + in modularOS." },
+  "superagent-only": { sentence: "only the Superagent can start an agent in another project or list the person's sessions.", next: "the person asks the superagent for it (/superagent), or starts an agent with + in modularOS." },
   "unknown-project": { sentence: "there is no project like that in modularOS.", next: "ask the person for the project name exactly as modularOS shows it." },
   "ambiguous-project": { sentence: "more than one project has that name.", next: "ask the person which project they mean." },
   "project-off": { sentence: "modularOS does not start agents in that project.", next: "the person starts it there by hand." },
@@ -140,6 +140,8 @@ export interface AgentRoutesDeps extends GatherDeps {
    *  itself (`DockCore.startFromAgent`: the same spawn path, limit and auto mode as a start with +). Absent = `start`
    *  answers `cannot-start`. */
   superagentSid?: () => string | null | Promise<string | null>;
+  /** `modularos-app sessions`: sessions the terminal route can type into, without the caller (`DockCore.sessionsForAgent`). */
+  sessions?: (callerSid: string) => Promise<AgentSession[]>;
   startAgent?: (r: AgentStartRequest) => Promise<{ ok: true; label: string } | { ok: false; error: string; retryAfterMs?: number }>;
 }
 
@@ -204,9 +206,10 @@ function safeUndo(undo: unknown, key: string, list: AgentOpsList): string | unde
 export async function handleAgentRoute(req: IncomingMessage, res: ServerResponse, url: URL, d: AgentRoutesDeps): Promise<boolean> {
   if (!url.pathname.startsWith(AGENT_ROUTE_PREFIX)) return false;
   const list = d.list ?? OPS;
-  const route: AgentRoute | "report" | "start" | null =
+  const route: AgentRoute | "report" | "start" | "sessions" | null =
     url.pathname === AGENT_ROUTES.state && req.method === "GET" ? "state"
       : url.pathname === AGENT_ROUTES.log && req.method === "GET" ? "log"
+      : url.pathname === AGENT_ROUTES.sessions && req.method === "GET" ? "sessions"
         : url.pathname === AGENT_ROUTES.change && req.method === "POST" ? "change"
           : url.pathname === AGENT_ROUTES.show && req.method === "POST" ? "show"
             : url.pathname === AGENT_ROUTES.report && req.method === "POST" ? "report"
@@ -223,16 +226,16 @@ export async function handleAgentRoute(req: IncomingMessage, res: ServerResponse
   const raw = posted ? await readBody(req) : "";
   const peer = await peerP;
   if (req.socket.destroyed) return true;
-  // Zgłoszenie podlega przełącznikowi jak zmiana (R6). Start agenta (§21): bez przełącznika
+  // Zgłoszenie podlega przełącznikowi jak zmiana (R6). Start agenta (§21) i lista sesji: bez przełącznika
   // (zgodę daje okno Claude Code przed poleceniem), ale z R1–R5 jak każda trasa: obca tura = `foreign-turn`.
-  const facts = await gatherCallerFacts(route === "report" ? "change" : route === "start" ? "log" : route, peer, d);
+  const facts = await gatherCallerFacts(route === "report" ? "change" : route === "start" || route === "sessions" ? "log" : route, peer, d);
   if (facts.sid) { try { d.turns.noteUsed(facts.sid); } catch { /* licznik jest dodatkiem */ } }
   const folderRaw = (() => { try { return d.folderOf(facts.sid); } catch { return ""; } })();
   const ev: OpEvent = { caller: facts.agent === null ? "other" : folderRaw === GUIDE_FOLDER ? "guide" : facts.agent, sid: facts.agent !== null ? sessionOf(facts.sid) : null };
   const verdict = agentVerdict(facts, d.disabledRules);
   if (verdict) {
     d.log?.("agent.refused", {
-      route: route === "state" ? "state" : route === "log" ? "log" : route === "change" ? "change" : route === "show" ? "show" : route === "report" ? "report" : "start",
+      route: route === "state" ? "state" : route === "log" ? "log" : route === "change" ? "change" : route === "show" ? "show" : route === "report" ? "report" : route === "sessions" ? "sessions" : "start",
       error: verdict === "remote" ? "remote" : verdict === "unknown-caller" ? "unknown-caller" : verdict === "use-command" ? "use-command"
         : verdict === "service-spawned" ? "service-spawned" : verdict === "foreign-turn" ? "foreign-turn" : "switch-off",
     });
@@ -253,8 +256,8 @@ export async function handleAgentRoute(req: IncomingMessage, res: ServerResponse
   };
   // Cel kluczy `session.*`: wyłącznie sesja agenta rozpoznana przez werdykt. Człowiek w Terminalu sesji nie ma.
   const callerSid = facts.agent !== null ? sessionOf(facts.sid) : null;
-  // Zgłoszenie i start: wyłącznie sesja agenta na tym Macu (człowiek w Terminalu i proces bez sesji = odmowa).
-  if ((route === "report" || route === "start") && !callerSid) { refuse(res, "no-session"); return true; }
+  // Zgłoszenie, start i lista sesji: wyłącznie sesja agenta na tym Macu (człowiek w Terminalu i proces bez sesji = odmowa).
+  if ((route === "report" || route === "start" || route === "sessions") && !callerSid) { refuse(res, "no-session"); return true; }
   switch (route) {
     case "state": return stateRoute(res, url, d, list, from, callerSid);
     case "log": return logRoute(res, d, list);
@@ -262,21 +265,36 @@ export async function handleAgentRoute(req: IncomingMessage, res: ServerResponse
     case "show": return showRoute(res, body, d, list, from, ev);
     case "report": return serialReport(d, () => reportRoute(res, body, d, from, ev));
     case "start": return startRoute(res, body, d, callerSid!);
+    case "sessions": return sessionsRoute(res, d, callerSid!);
   }
 }
 
-/** §21 `modularos-app start`: wyłącznie otwarta rozmowa superagenta silnika (inna sesja = `superagent-only`), nigdy w obcej turze ani
- *  w trakcie wpisu z zewnątrz (`foreign-turn`, także gdy R5 jeszcze nie widzi znacznika). Odpowiedź: sama etykieta
- *  projektu z tablicy; ścieżka, prompt ani sesja nie wracają. */
-async function startRoute(res: ServerResponse, body: Record<string, unknown>, d: AgentRoutesDeps, callerSid: string): Promise<true> {
+/** Wyłącznie otwarta rozmowa superagenta silnika (inna sesja = `superagent-only`), nigdy w obcej turze ani w trakcie wpisu
+ *  z zewnątrz (`foreign-turn`, także gdy R5 jeszcze nie widzi znacznika). false = odmowa już wysłana. */
+async function fromSuperagent(res: ServerResponse, d: AgentRoutesDeps, callerSid: string, route: "start" | "sessions"): Promise<boolean> {
+  const no = (error: "superagent-only" | "foreign-turn") => {
+    d.log?.("agent.refused", { route: route === "start" ? "start" : "sessions", error: error === "foreign-turn" ? "foreign-turn" : "superagent-only" });
+    refuse(res, error);
+    return false;
+  };
   const superagent = await (async () => d.superagentSid?.() ?? null)().catch(() => null);
-  if (!superagent || superagent.toLowerCase() !== callerSid.toLowerCase()) {
-    d.log?.("agent.refused", { route: "start", error: "superagent-only" });
-    refuse(res, "superagent-only");
-    return true;
-  }
+  if (!superagent || superagent.toLowerCase() !== callerSid.toLowerCase()) return no("superagent-only");
   const outside = (() => { try { return d.turns.isForeign(callerSid) || d.inputBusy?.(callerSid) === true; } catch { return true; } })();
-  if (outside) { d.log?.("agent.refused", { route: "start", error: "foreign-turn" }); refuse(res, "foreign-turn"); return true; }
+  return outside ? no("foreign-turn") : true;
+}
+
+/** `modularos-app sessions`: wyłącznie pola z kontraktu; ścieżki i treść rozmów nie wracają. */
+async function sessionsRoute(res: ServerResponse, d: AgentRoutesDeps, callerSid: string): Promise<true> {
+  if (!await fromSuperagent(res, d, callerSid, "sessions")) return true;
+  let list: AgentSession[];
+  try { list = await (d.sessions?.(callerSid) ?? []); } catch { refuse(res, "no-app"); return true; }
+  send(res, 200, { sessions: list.slice(0, AGENT_SESSIONS_MAX).map(({ id, engine, project, title, state }) => ({ id, engine, project, title, state })) });
+  return true;
+}
+
+/** §21 `modularos-app start`. Odpowiedź: sama etykieta projektu z tablicy; ścieżka, prompt ani sesja nie wracają. */
+async function startRoute(res: ServerResponse, body: Record<string, unknown>, d: AgentRoutesDeps, callerSid: string): Promise<true> {
+  if (!await fromSuperagent(res, d, callerSid, "start")) return true;
   const keys = Object.keys(body);
   const engine = body.engine === undefined ? "claude" : body.engine;
   if (keys.some((k) => k !== "project" && k !== "engine" && k !== "prompt")

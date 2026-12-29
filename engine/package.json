@@ -1,6 +1,6 @@
 {
   "name": "modularos-engine",
-  "version": "3.4.0",
+  "version": "3.5.3",
   "description": "modularOS engine: questions, files and a knowledge base for Claude Code and Codex, over your own Tailscale network",
   "license": "MIT",
   "private": true,

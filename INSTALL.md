@@ -210,7 +210,8 @@ running and what it sees: [engine/README.md](engine/README.md#mailbox).
 - **The commands** look for a new release once a day and check its signature. By hand `modularos update`, off
   `modularos update off`.
 - **The app** from Releases or from the plugin updates itself. **Check for Updates…** in its menu checks at once;
-  **Install updates automatically** in **Settings › About** turns the install off.
+  **Install updates automatically** in **Settings › About** turns the install off. A 1.1 beta asks first: click its icon in
+  the menu bar, then **Install Update**.
 - **The app from source** checks `main` a minute after it starts and every 6 hours, builds in the background and shows
   **Restart to update** in the menu bar. **Settings › About › Go Back…** returns to the previous version. By hand:
   `bash ~/modularos/start.sh` again. `bash ~/modularos/start.sh channel` shows where updates come from.

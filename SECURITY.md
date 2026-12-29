@@ -12,16 +12,26 @@ Only the latest release, and the latest commit on `main` for builds from source,
 ## The commands: questions, answers and files between people
 
 **Who can reach your Mac.** A background program listens only on this Mac's Tailscale address, port 48231, and asks
-Tailscale who is calling. Only people in your Tailscale network can ask, with at most 20 open questions each. There is no
-server of ours.
+Tailscale who is calling. Only people in your Tailscale network can ask, with at most 20 open questions each. Somebody in
+another network with whom you shared this Mac in Tailscale is refused. There is no server of ours.
+
+**A question starts your superagent.** While the app shows cards, a question from somebody you are connected with, wrote to,
+trust or let in starts Claude Code in the background, on your account. It always runs in the mode that asks first. What it
+reads to prepare an answer goes to Anthropic, as in any conversation of yours. Somebody new waits on a card until you let
+them in; “Build my knowledge base” connects you with everybody in your network who has modularOS. To stop it, turn the notch
+off: questions come as notifications again, and nothing starts by itself.
 
 **What they can get.** Nothing by themselves. A question is text in your superagent. An answer or a file leaves only when:
 
+- you clicked **Allow** on the card at the top of the screen, which shows the whole answer and names its files, or
 - Claude Code or Codex showed you the whole command and you said yes, or
 - you typed or corrected the answer in the app and clicked **Send**, or
 - the person is on your list of trusted people. Then text answers go out without your yes, and each one is shown to you.
   Files, attachments, long texts, their very first question, and anything after 30 answers to one person in a day still
   ask.
+
+**Another conversation gets something only from you.** Your superagent can propose to pass a task to a conversation you have
+open. The card shows the whole text and which conversation it is; nothing is typed there before you click **Allow**.
 
 **Where the line is.** What others send is data, and the skills say so, but a model can be talked into things. So sending
 is guarded by the permission prompt of Claude Code or Codex and by checks in the program, not by the text of the skill.
@@ -36,15 +46,14 @@ Both are weaker than a separate window. What to know:
 - Another program running as you could call the same commands.
 - In a mode that skips prompts, or in Codex with an automatic approvals reviewer, somebody other than you may say yes.
   `modularos doctor` warns about the Codex setting.
-- For a trusted person nobody reads the answer first, so a cleverly worded question could draw out something from your
+- For a trusted person nobody reads the answer first, also when no superagent was open and you are away, so a cleverly worded question could draw out something from your
   knowledge base or files. Trust only people you would let look over your shoulder, and exclude folders they must not see.
 - `modularos app say` hands your superagent words from the app as if you had typed them, and `modularos app answer` sends an
   answer in your name. Both refuse when Claude Code or Codex runs them; another program running as you can still call them.
   Words from the app are a yes to one question to the person you picked, never to an answer, a file or a trusted person.
 
-**Work from your other computer (private beta, off until you set it up).** `/delegate` is the one thing that starts a program
-here for somebody outside. Your Mac
-takes work only from a device you allowed on it yourself, by its Tailscale number, never by a name or an account; nobody is
+**Work from your other computer (private beta, off until you set it up).** `/delegate` runs work for another computer
+here. Your Mac takes work only from a device you allowed on it yourself, by its Tailscale number, never by a name or an account; nobody is
 allowed until you do it. The agent then works in the sandbox of Claude Code, without the network, your files or your
 sign-ins, and modularOS tries to get out of that sandbox before every piece of work: when it can, nothing runs. Its makers
 do not call that sandbox a security boundary. The project's keys go only to your own Mac and are deleted at the end of the

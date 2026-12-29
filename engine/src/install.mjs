@@ -12,12 +12,13 @@ import { RULES, ALLOW, codexRules, codexAllowed, codexReviewer, missing, allow }
 import { migrating, migrate, migrated, oldDirs, hadPathBlock, OLD_MARK } from './migrate.mjs';
 import { writeDenyRules } from './collect.mjs';
 import { reindex } from './base.mjs';
-import { openSession, q } from './open.mjs';
+import { openSession, q, appPath } from './open.mjs';
+import { noPeople } from './why.mjs';
 import { recover } from './update.mjs';
 import { delegateUsed, leaveWork } from './delegate.mjs';
 import { dropWork, NOT } from './work.mjs';
 import { PROFILE, unmet } from './lock.mjs';
-import { selfInfo, port, httpJson, listItems } from './tailnet.mjs';
+import { status, selfInfo, port, httpJson, listItems } from './tailnet.mjs';
 import { unsent as unasked } from './say.mjs';
 import { leaveSuperagents } from './app.mjs';
 
@@ -338,10 +339,10 @@ export async function uninstall(args) {
 // GET /v1/hello on this Mac's Tailscale address, as a peer would ask.
 const hello = async (me = selfInfo()) => me?.ip && httpJson({ ip: me.ip, port: port() }, 'GET', '/v1/hello', null, 1500);
 async function listenerLine() {
-  const me = selfInfo(), r = await hello(me);
+  const st = status(), me = st.self, r = await hello(me);
   return r?.json?.program === (readJson(P.manifest, null)?.shared ? 'modularos-box' : WIRE) ? `ok: listener on ${me.ip}`
     : r && r.status !== 403 ? `problem: port ${port()} is taken by another program, so the listener cannot start; quit that program`
-    : `problem: listener not running: no answer on this computer's Tailscale address; connect Tailscale, then run install again`;
+    : `problem: listener not running: ${me ? "no answer on this computer's Tailscale address; wait ten seconds and look again, then run install again" : `${noPeople(st)} The rest happens by itself.`}`;
 }
 
 export async function doctor() {
@@ -386,6 +387,8 @@ export async function doctor() {
   if (codexReviewer()) lines.push('problem: Codex answers its own permission prompts (approvals_reviewer in ~/.codex/config.toml), so its yes to an answer is not yours; answer in Claude Code, or remove that line');
   const u = readJson(P.update, {});
   lines.push(back ? `repaired: ${back}` : u.state === 'failed' ? `problem: ${VERSION} works, but the update to ${u.version} failed: ${u.why}; ${TOOL} update tries again` : `ok: version ${VERSION}${u.off ? `, automatic updates off (${TOOL} update on)` : ''}`);
+  const app = !linux && spawnSync('/usr/bin/plutil', ['-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', path.join(appPath(), 'Contents/Info.plist')], { encoding: 'utf8' });
+  if (app) lines.push(app.status === 0 ? `ok: app ${app.stdout.trim()}` : 'note: the app is not in Applications');
   // The send log the person can read (plan 8): ids, recipients and sizes, never text.
   const sent = fs.existsSync(P.sentLog) ? fs.readFileSync(P.sentLog, 'utf8').trim().split('\n').filter(Boolean).slice(-5) : [];
   out(...lines, `sent log ${tildify(P.sentLog)}: ${sent.length ? 'last entries' : 'nothing sent yet'}`, ...sent.map(l => `  ${l}`));

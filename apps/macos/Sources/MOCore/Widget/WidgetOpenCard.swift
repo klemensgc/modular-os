@@ -29,6 +29,7 @@ public enum WidgetOpenCard {
     case .question: return "asks"
     case .permission: return "needs approval"
     case .appAsk: return AppAskFace.stateWord
+    case .person: return "asks"
     }
   }
 
@@ -225,8 +226,8 @@ public enum WidgetOpenCard {
       case let .failed(t)?: return GlaukaKeyLine([GlaukaSurface.Key("", t, tone: .failed), later], terminal)
       case nil: return GlaukaKeyLine([later], terminal)
       }
-    case .appAsk:
-      // Pytanie aplikacji nie ma klawiszy: tylko przycisk i „Not now” na karcie.
+    case .appAsk, .person:
+      // Pytanie aplikacji i karta osoby nie mają klawiszy: tylko przyciski i „Not now” na karcie.
       return GlaukaKeyLine([])
     }
   }
@@ -347,6 +348,7 @@ public enum WidgetOpenCard {
     // Pytanie aplikacji odpowiada się wyłącznie kliknięciem w przycisk karty: żaden klawisz (`↵`, spacja, cyfry, `⌘↵`,
     // `esc`) ani pozycja linii klawiszy nic nie robi, także przy otwartym polu „+”.
     if case .appAsk = open.content { return .none }
+    if case .person = open.content { return .none }
     if isRepeat { return .none }
     if key == "esc" { return .later }
     let busy: Bool
@@ -373,7 +375,7 @@ public enum WidgetOpenCard {
       case "⌘⌫": return .deny
       default: return .none
       }
-    case .appAsk:
+    case .appAsk, .person:
       return .none
     }
   }
@@ -398,6 +400,8 @@ public enum WidgetOpenCard {
               p.answerInCodex ? "codex" : "-"].joined(separator: sep)
     case let .appAsk(a):
       return ["a", open.row.id, a.id, open.ask?.contentKey ?? a.card].joined(separator: sep)
+    case let .person(f):
+      return ["h", open.row.id, f.sum, f.buttons.map(\.title).joined(separator: "|")].joined(separator: sep)
     }
   }
 
@@ -605,6 +609,8 @@ public enum R2CardLayout {
                             card: a.card, button: a.button, notNow: AgentCopy.notNow, folder: AppAskFace.folder(a.folder),
                             expires: "", expiresAmber: false, armed: false)
       return appAskGeometry(face, listWidth: listWidth)
+    case let .person(f):
+      return personGeometry(f, listWidth: listWidth, cellWidth: cellWidth, full: full, room: room)
     }
     g.body = natural
     g.card = header + natural + pad

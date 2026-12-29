@@ -93,6 +93,31 @@ public struct EngineState: Equatable, Sendable {
     public var unread: Bool
   }
 
+  /// Propozycja superagenta do kliknięcia na karcie (WP-KARTA-PYTANIA §2).
+  public struct Proposal: Equatable, Sendable, Identifiable {
+    public enum Kind: String, Sendable { case answer, pass, admit, stuck }
+    public enum State: String, Sendable { case ready, allowed }
+    public var id: String
+    public var kind: Kind
+    /// Skrót tego, co stoi na karcie; idzie z każdym kliknięciem.
+    public var sum: String
+    public var person: Person
+    public var at: Date?
+    /// Wielowierszowe, tak jak przyszły; na ekran wchodzą przez `PersonCardFace.visible`.
+    public var question = ""
+    public var text = ""
+    public var tail: String?
+    /// Rzecz jest plikiem, nie pytaniem.
+    public var file: String?
+    public var files: [String] = []
+    /// Numer sesji docelowej (`pass`).
+    public var to: String?
+    public var state = State.ready
+    public var why: String?
+    /// Ta sama treść = ten sam klucz.
+    public var key: String { "\(id) \(sum)" }
+  }
+
   public struct Update: Equatable, Sendable {
     public var version: String
     public var state: String
@@ -100,8 +125,10 @@ public struct EngineState: Equatable, Sendable {
 
   public var engine: String
   public var at: Date
-  /// `ok` · `no-tailscale` · `signed-out`; puste = silnik tego nie mówi.
+  /// `ok` · `no-tailscale` · `signed-out` · `needs-approval`; puste = silnik tego nie mówi.
   public var network: String
+  /// Tailscale działa, a w sieci nie ma Maca innego konta. Fałsz także wtedy, gdy silnik tego nie mówi.
+  public var alone = false
   /// `alert` · `banner` · `none`; nil = brak helpera albo zgody.
   public var alertStyle: String?
   public var superagent = Superagent()
@@ -110,6 +137,10 @@ public struct EngineState: Equatable, Sendable {
   public var back: [Back] = []
   /// Najnowsze najpierw; nil = starszy silnik bez rozmów z osobami.
   public var recent: [Recent]?
+  /// Silnik wie, że aplikacja umie pokazać karty; nil = starszy silnik, który o kartach nie wie.
+  public var cards: Bool?
+  /// Najstarsze najpierw; nil = pytania stoją jak dawniej wierszami.
+  public var proposals: [Proposal]?
   /// Identyfikatory („ann-lee”); dla człowieka `trustedNames`.
   public var trusted: [String] = []
   /// Identyfikatory wspólnych komputerów, które zna silnik.
@@ -143,6 +174,7 @@ public struct EngineState: Equatable, Sendable {
     if v > version { return .newer }
     guard v == version, let engine = line(o["engine"], 32), let at = date(o["at"]) else { return nil }
     var s = EngineState(engine: engine, at: at, network: line(o["network"], 32) ?? "")
+    s.alone = s.network == "ok" && o["alone"] as? Bool == true
     s.alertStyle = line(o["alertStyle"], 16)
     if let a = o["superagent"] as? [String: Any] {
       s.superagent = Superagent(open: a["open"] as? Bool ?? false, client: line(a["client"], 16), session: line(a["session"], 80),
@@ -163,6 +195,8 @@ public struct EngineState: Equatable, Sendable {
     s.recent = (o["recent"] as? [[String: Any]])?.compactMap { r in
       person(r).map { Recent(person: $0, at: date(r["at"]), online: r["online"] as? Bool ?? false, unread: r["unread"] as? Bool ?? false) }
     }
+    s.cards = o["cards"] as? Bool
+    s.proposals = (o["proposals"] as? [Any])?.compactMap { ($0 as? [String: Any]).flatMap { proposal($0, who: person) } }
     s.trusted = (o["trusted"] as? [Any] ?? []).compactMap { line($0, 80) }
     if let t = o["said"] as? [String: Any], let id = t["id"] as? String, let text = line(t["text"], textMax) {
       s.said = Said(id: id, text: text, at: date(t["at"]))
@@ -196,6 +230,25 @@ public struct EngineState: Equatable, Sendable {
       if stage == .withdrawn { i.note = sentence(o["note"]) }
       return i
     }
+  }
+
+  /// nil = wpis, którego karta nie pokazałaby w całości: bez osoby, treści albo celu nie ma na co się zgodzić.
+  private static func proposal(_ o: [String: Any], who person: ([String: Any]) -> Person?) -> Proposal? {
+    guard let id = o["id"] as? String, safeId(id), let sum = o["sum"] as? String, safeId(sum),
+          let kind = (o["kind"] as? String).flatMap(Proposal.Kind.init), let p = (o["from"] as? [String: Any]).flatMap(person) else { return nil }
+    var r = Proposal(id: id, kind: kind, sum: sum, person: p, at: date(o["at"]))
+    let block = { (k: String) in (o[k] as? String ?? "").replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines) }
+    r.question = block("question")
+    r.text = block("text")
+    r.tail = block("tail").isEmpty ? nil : block("tail")
+    r.file = line(o["file"], 200)
+    r.files = (o["files"] as? [Any] ?? []).compactMap { line($0, 200) }
+    r.to = (o["to"] as? String).flatMap { safeId($0) ? $0 : nil }
+    r.why = line(o["why"], textMax)
+    if let s = o["state"] as? String { guard let s = Proposal.State(rawValue: s) else { return nil }; r.state = s }
+    if kind == .answer || kind == .pass, r.text.isEmpty { return nil }
+    if kind == .pass, r.to == nil { return nil }
+    return r
   }
 
   static func person(_ o: [String: Any], _ computers: Set<String> = []) -> Person? {

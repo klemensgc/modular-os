@@ -176,7 +176,7 @@ test("superagent: nowa rozmowa, pliki do przeczytania, powiązane notatki i prze
   assert.ok(!(await page.text()).includes("An old cookie"));
   await page.click("Tom"); await page.sees("Tom builds the website."); await quiet();
   await page.click("how-we-write.md"); await page.sees("It isn't here any more.");
-  await page.click("~/modularos-superagent"); await until(() => s.did("POST /api/window/show").some((x) => x.what === "files"), "folder superagenta");
+  await page.click("~/modularos-superagent"); await until(() => s.did("POST /api/window/show").some((x) => x.what === "files"), "folder superagenta"); await quiet();
   await page.click("Daily summaries"); await sent(s, "daily");
   await until(() => page.eval(`document.querySelector("[role=switch]").getAttribute("aria-checked") === "false"`), "wyłączone");
   s.data = { ...s.data, base: { files: [], private: 0, daily: true } }; await page.click("Tell me about your work"); await sent(s, "superagent"); await quiet();
@@ -315,6 +315,8 @@ test("nikt nie ma zgody: własne komputery po nazwie z gotowym poleceniem; Tails
   await page.click("Why?"); await page.sees("MacBook Pro"); await page.sees(run);
   s.data = { ...s.data, delegate: { ready: false, why: "nobody", allow: [] } }; await page.sees("signed in as you");
   s.data = { ...s.data, delegate: { ready: false, why: "no-tailscale", allow: [] } }; await page.sees("Tailscale is off on this computer.");
+  // Tailscale działa i czeka na zgodę: silnik podaje ten sam powód, ale „off” byłoby nieprawdą obok zdania w People.
+  s.data = { ...s.data, people: { network: "needs-approval", tailscale: true, list: [] } }; await page.sees("Laptops can send work here once Tailscale is approved."); await page.sees("Tailscale is off", false);
   assert.ok(!(await page.text()).includes("Why?"));
 });
 

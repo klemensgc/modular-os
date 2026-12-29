@@ -1,7 +1,9 @@
 // Polecenia silnika, które wolno wołać aplikacji (WP-3.0 §2, WP-ONBOARDING-WCIECIE §4–§5, WP-ROZMOWA §3): `app resend`,
-// `app open`, `app say`, `app thread`, `app answer`, `app build`, `app where`. Bez powłoki, argumenty osobno, tekst
-// przez stdin. Odpowiedź to jedna linia JSON. `app answer` niesie wyłącznie tekst, który człowiek wysłał kliknięciem
-// (K0-141). Nie ma tu polecenia, które przyjmuje plik albo zmienia zaufanie, i nie wolno go dodać: te zgody padają tylko w rozmowie.
+// `app open`, `app say`, `app thread`, `app answer`, `app build`, `app where`, `app cards`, `app allow`, `app later`,
+// `app passed`. Bez powłoki, argumenty osobno, tekst przez stdin. Odpowiedź to jedna linia JSON. `app answer` niesie
+// wyłącznie tekst, który człowiek wysłał kliknięciem (K0-141), a `app allow` skrót karty, którą człowiek widział
+// (WP-KARTA-PYTANIA). Nie ma tu polecenia, które przyjmuje plik albo zmienia zaufanie, i nie wolno go dodać: te zgody
+// padają tylko w rozmowie.
 import Foundation
 
 public struct EngineCommands: Sendable {
@@ -67,6 +69,27 @@ public struct EngineCommands: Sendable {
   public func answer(_ id: String, _ text: String, done: @escaping (Reply) -> Void) {
     raw(["app", "answer", id], stdin: Data(text.utf8)) { done(Self.reply($0)) }
   }
+
+  /// Ta aplikacja pokazuje karty, dopóki żyje proces `pid`; 0 = już ich nie pokazuje.
+  public func cards(_ pid: Int32, done: @escaping (Reply) -> Void) { call(["app", "cards", String(pid)], done: done) }
+
+  /// Klik na karcie. `sum` = to, co na niej stało: gdy propozycja zdążyła się zmienić, silnik odmawia (`changed`).
+  public func card(_ click: CardClick, _ id: String, _ sum: String, done: @escaping (Reply) -> Void) {
+    guard EngineState.safeId(id), EngineState.safeId(sum) else { return done(.failed("unknown-id")) }
+    switch click {
+    case .allow: call(["app", "allow", id, sum], done: done)
+    case .later: call(["app", "later", id, sum], done: done)
+    case let .passed(end): call(["app", "passed", id, sum, end.rawValue], done: done)
+    }
+  }
+
+  public enum CardClick: Equatable, Sendable {
+    case allow, later
+    /// Polecenie weszło do sesji tego rodzaju albo tej sesji już nie ma.
+    case passed(PassEnd)
+  }
+
+  public enum PassEnd: String, Sendable { case claude, codex, gone }
 
   /// Baza wiedzy w tle: zgoda człowieka na czytanie dawnych promptów pada kliknięciem, które to woła. `stop` kończy po
   /// bieżącej części.

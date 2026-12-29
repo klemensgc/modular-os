@@ -126,7 +126,7 @@
       "state": "sending",
       "text": "Which price list is current?",
       "at": "2026-12-25T12:12:00.000Z",
-      "why": "Ann Miller isn't on the network. It goes out as soon as Ann Miller is back",
+      "why": "Ann Miller's Mac (MacBook Pro) isn't on the network. It goes out as soon as it is back",
       "again": false
     }
   },

@@ -143,6 +143,8 @@ struct TailscaleInstallRow: View {
 struct MultiplayerClassicView: View {
   let model: MultiplayerPaneModel
   var actions = MultiplayerSettingsActions()
+  /// Zdanie stanu mówi `$ask` zamiast `/ask`.
+  var codex = false
   @ObservedObject var box = EntranceBox.shared
   @ObservedObject var nearby = MultiplayerNearbyBox.shared
   typealias UI = SettingsClassicUI
@@ -173,7 +175,7 @@ struct MultiplayerClassicView: View {
     return nil
   }
 
-  private var page: MPClassicPage { MultiplayerSettingsClassic.page(model) }
+  private var page: MPClassicPage { MultiplayerSettingsClassic.page(model, codex: codex) }
   /// „Details” rozwinięte kliknięciem (domyślnie zwinięte; samo, gdy coś w nim czeka: pole adresu, parowanie kodem).
   @State private var detailsOpen = false
   /// „Show details” przy nieudanej naprawie wejścia.

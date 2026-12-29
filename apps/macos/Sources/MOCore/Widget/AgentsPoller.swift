@@ -186,7 +186,7 @@ public final class AgentsPoller {
   /// Wynik HTTP → migawka albo klasa porażki.
   public static func interpret(_ r: LocalHTTPResult) -> Response {
     switch r {
-    case .failed(let timeout):
+    case .failed(let timeout, _):
       return .failure(timeout ? .timeout : .unreachable)
     case .response(let status, let body):
       guard status == 200 else { return .failure(.status(status)) }

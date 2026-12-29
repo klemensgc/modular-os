@@ -129,6 +129,9 @@ public struct WidgetEntryGate: Equatable, Sendable {
     return true
   }
 
+  /// Plik niesiony myszą (`FileCarry`) zawsze czeka na zwolnienie albo postój: pełny widok zasłania dużo.
+  public mutating func enterCarrying() { hold = .transit }
+
   /// Kursor wyszedł albo panel się schował: nic nie czeka.
   public mutating func exit() { hold = .none }
 

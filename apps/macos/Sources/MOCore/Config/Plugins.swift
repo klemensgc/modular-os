@@ -160,7 +160,7 @@ public struct Plugins {
     case .codex: return PluginInfo(title: "Codex", help: "Show Codex agents next to Claude Code. Connect its hooks in Agents.")
     case .phone: return PluginInfo(title: "Phone", help: "Reach this Mac from your phone over a private VPN.")
     case .otherMacs:
-      return PluginInfo(title: "Other Macs", help: "Show your other Macs next to the dots; click one to see its agents.")
+      return PluginInfo(title: "Other Macs", help: "See the agents on your own other Macs, next to the dots.")
     case .voice: return PluginInfo(title: "Voice", help: "Hear what your agents need.", beta: true)
     case .dictation: return PluginInfo(title: "Dictation", help: "Speak your answers instead of typing.", beta: true)
     case .obsidian: return PluginInfo(title: "Obsidian", help: "Your notes next to your agents.")

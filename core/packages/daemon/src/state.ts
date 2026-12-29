@@ -88,6 +88,9 @@ export interface SessionRec {
    *  `<task-notification>`) nie poda innej liczby, w granicy `BACKGROUND_NOTE_MAX_MS`. Brak/0 = nic w tle. Nie trafia
    *  na dysk. */
   background?: number;
+  /** Od kiedy sesja czeka na człowieka: chwila prośby, którą widać w wierszu. Hooki pomocnika tej samej sesji podnoszą
+   *  `lastHookAt`, a tego nie ruszają. Znaczy coś tylko w fazie `waiting`/`blocked`. */
+  waitSince?: number;
 }
 
 export interface State {
@@ -392,7 +395,7 @@ function applyHook(prev: SessionRec | undefined, ev: HookEvent): Step {
 
     case "decision.requested":
       return set({
-        phase: "blocked", certainty: "certain", detail: ev.toolName,
+        phase: "blocked", certainty: "certain", detail: ev.toolName, waitSince: ev.at,
         pending: withItem(rec.pending, ev.requestId),
         ...(ev.agentId && !rec.subPending.some((s) => s.requestId === ev.requestId)
           ? { subPending: [...rec.subPending, { requestId: ev.requestId, agentId: ev.agentId }] } : {}),
@@ -445,13 +448,14 @@ function applyHook(prev: SessionRec | undefined, ev: HookEvent): Step {
 
     case "permission.shown":
       if (rec.pending.length) return set({});
-      return set({ phase: "waiting", certainty: "certain", detail: "dialog w terminalu",
+      return set({ phase: "waiting", certainty: "certain", detail: "dialog w terminalu", waitSince: ev.at,
         waitTool: { toolUseId: ev.toolUseId ?? null, toolName: ev.toolName } });
 
     case "notification":
       if (ev.type === "permission_prompt" || ev.type === "agent_needs_input") {
         if (rec.pending.length) return set({});
-        return set({ phase: "waiting", certainty: "certain",
+        // Powiadomienie o oknie, które już widać, przychodzi po chwili: czas zostaje od prośby.
+        return set({ phase: "waiting", certainty: "certain", waitSince: rec.phase === "waiting" && rec.phaseSrc !== "cli" ? rec.waitSince ?? ev.at : ev.at,
           detail: ev.type === "permission_prompt" ? "dialog w terminalu" : "czeka na odpowiedź" });
       }
       if (ev.type === "idle_prompt" && rec.phase === "working" && !rec.pending.length
@@ -513,7 +517,7 @@ function applyHook(prev: SessionRec | undefined, ev: HookEvent): Step {
         subagents: [], pending: [], subPending: [] }, rec.pending.length ? rec.pending : EMPTY);
 
     case "codex.permission":
-      return set({ phase: "waiting", certainty: "certain", detail: "dialog w terminalu (Codex)",
+      return set({ phase: "waiting", certainty: "certain", detail: "dialog w terminalu (Codex)", waitSince: ev.at,
         waitTool: ev.toolName || ev.toolUseId ? { toolUseId: ev.toolUseId ?? null, toolName: ev.toolName ?? null } : null });
   }
 }
@@ -743,6 +747,7 @@ function restoreRec(r: unknown, now: number): SessionRec | null {
     kind: str(o.kind),
     pid: null, // pid po restarcie demona mógł zostać użyty ponownie przez system
     cliDisagree: 0, inProc: false, procMissing: 0,
+    ...(num(o.waitSince) !== null ? { waitSince: num(o.waitSince)! } : {}),
     ...(PERMISSION_MODES.includes(o.permissionMode as PermissionMode) ? { permissionMode: o.permissionMode as PermissionMode } : {}),
   };
 }

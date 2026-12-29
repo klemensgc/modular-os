@@ -69,6 +69,9 @@ test("„Others” przypięte na dole, lista przewija się w środku i nie zabie
 test("nikogo: zaproszenie do schowka; Tailscale wyłączony, wylogowany albo go nie ma: jedna linia, która mówi to samo, co system", async () => {
   const s = await open([]);
   await page.eval(`Object.defineProperty(navigator, "clipboard", { value: { writeText: (t) => { window.copied = t; return Promise.resolve(); } } })`);
+  // Silnik widzi, że w sieci nie ma Maca nikogo innego.
+  s.data = { ...s.data, people: { ...s.data.people, alone: true } }; await page.sees("No teammate's Mac in your network yet. Copy an invite"); await page.sees("No people yet.", false);
+  s.data = { ...s.data, people: { ...s.data.people, alone: undefined } };
   await page.sees("No people yet."); await page.click("Copy an invite"); await page.sees("Copied");
   const invite = "Install https://github.com/klemensgc/modular-os and join my Tailscale network, so that we can ask each other through modularOS.";
   assert.equal(await page.eval("window.copied"), invite);
@@ -83,6 +86,11 @@ test("nikogo: zaproszenie do schowka; Tailscale wyłączony, wylogowany albo go 
   s.data = { ...s.data, people: { network: "no-tailscale", tailscale: true, list: [] } }; await page.sees("goes out", false); await page.sees("Tailscale is off. Open Tailscale");
   s.data = { ...s.data, people: { network: "no-tailscale", tailscale: false, list: [] } }; await page.sees("To ask teammates, you both need Tailscale. Get Tailscale");
   assert.equal(await page.eval(`document.querySelector(".ppl a").href`), "https://tailscale.com/download"); assert.ok(!(await page.text(".ppl")).includes("offline"));
+  // Tailscale działa, ale ktoś musi dopuścić ten komputer: przycisk by nie pomógł. Usługa mówi to samo na Linuksie.
+  const waits = (what: string) => `Tailscale is waiting for approval. Ask whoever runs your team's network to approve this ${what}.`;
+  s.data = { ...s.data, can: { ...s.data.can, takeOver: false }, people: { network: "needs-approval", tailscale: true, list: [] } }; await page.sees(waits("Mac")); await page.sees("Open Tailscale", false); await page.sees("Copy an invite", false);
+  s.data = { ...s.data, can: { ...s.data.can, takeOver: true } }; await page.sees(waits("computer")); await page.sees("goes out", false);
+  s.data = { ...s.data, people: { network: "needs-approval", tailscale: true, list: sample("more").offline.people.list } }; await page.sees(`${waits("computer")} What you send goes out after that.`);
   s.data = { ...s.data, people: null }; await page.sees("Tailscale", false); assert.equal(await page.eval(`document.querySelectorAll(".ppl").length`), 0);
 });
 

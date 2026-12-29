@@ -63,7 +63,12 @@ interface Cached { ino: number; size: number; mtime: number; head: Head | null; 
 const list = (dir: string): Promise<string[]> => readdir(dir).catch(() => []);
 /** Ostatnia wiadomość człowieka, a bez niej początek rozmowy. Póki duży zapis nie jest doczytany, nie wiadomo, kiedy człowiek
  *  pisał: wtedy ostatni ruch, żeby pracujący agent nie spadł na chwilę do dnia, w którym rozmowa się zaczęła. */
-export const wroteAt = (p: PastSession): number => p.said.reduce((max, m) => Math.max(max, m.at), 0) || (p.talk?.from ? p.at : p.start || p.at);
+export const wroteAt = (p: PastSession): number => lastSaid(p) || (began(p) ? p.start! : p.at);
+const lastSaid = (p: PastSession): number => p.said.reduce((max, m) => Math.max(max, m.at), 0);
+const began = (p: PastSession): boolean => !p.talk?.from && !!p.start;
+/** `unwritten` = człowiek tu nie pisał (albo tego nie wiadomo) i `wrote` to początek rozmowy albo jej ostatni ruch; null = to jego wiadomość. */
+export interface Wrote { wrote: string; unwritten: "started" | "moved" | null }
+const wrote = (p: PastSession | null, at: number): Wrote => ({ wrote: new Date(p ? wroteAt(p) : at).toISOString(), unwritten: p && lastSaid(p) ? null : p && began(p) ? "started" : "moved" });
 const records = (text: string): any[] => text.split("\n").flatMap((l) => { try { const o = JSON.parse(l); return o && typeof o === "object" ? [o] : []; } catch { return []; } });
 
 async function pooled<T>(items: T[], run: (x: T) => Promise<void>): Promise<void> {
@@ -394,7 +399,7 @@ export function composeSessions(i: ComposeInput): Record<string, unknown>[] {
       id, session: sid, project: own ? null : project?.label ?? (basename(cwd) || cwd), folder: tilde(own ?? project?.root ?? cwd),
       title: isFallbackDockName(name) ? null : plain(name, 120), client: a ? (a.provider === "codex" ? "codex" : "claude") : p!.client, superagent: !!own, state,
       line: state === "needs" ? null : state === "working" ? doing(said ?? "") : state === "over" ? p?.line ?? plain(a?.report?.now) : plain(said),
-      at: new Date(at).toISOString(), wrote: new Date(p ? wroteAt(p) : at).toISOString(), opens: way.opens, ask: a && state === "needs" ? askOf(a, p, way.opens) : null,
+      at: new Date(at).toISOString(), ...wrote(p, at), opens: way.opens, ask: a && state === "needs" ? askOf(a, p, way.opens) : null,
     } });
   };
   // Wiersz terminala (`p:`) przed wierszem samej sesji: to ta sama rozmowa.

@@ -10,6 +10,7 @@ import { atomicWrite, readJson, tildify, testEnv, testing } from './util.mjs';
 export const q = s => `'${String(s).replace(/'/g, `'\\''`)}'`;
 export const installedClient = () => readJson(P.manifest, null)?.client ?? null;
 
+export const appPath = () => testEnv('MODULAROS_ENGINE_APP') ?? '/Applications/moduleONE.app';
 export const claudeApp = () => fs.existsSync(testEnv('MODULAROS_ENGINE_CLAUDE_APP') ?? '/Applications/Claude.app');
 // Where it can open: not in Terminal when only the Claude app has Claude Code (build.mjs looks). And where the person
 // wants it to: null until they chose. A choice that is gone, or none: the Claude app when it is there.

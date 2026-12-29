@@ -1,6 +1,7 @@
 // The only module that calls tailscale (or reads MODULAROS_ENGINE_FAKE_TAILSCALE), plus the queue's
 // file layout, the helper launch and the HTTP client. Platform assumptions (unmeasured, FAKTY 5):
-// binary order, status/whois field names, "shared" = ShareeNode (status) or Sharer (whois).
+// binary order, status/whois field names, "shared" = ShareeNode (status; whois keeps it in Hostinfo),
+// Sharer (whois), AltSharerUserID or a DNSName outside MagicDNSSuffix (status).
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -17,7 +18,7 @@ function ts(args) {
     if (['ENOENT', 'EACCES'].includes(r.error?.code)) continue; // EACCES: a folder on PATH this account may not read
     try { return r.status === 0 ? JSON.parse(r.stdout) : null; } catch { return null; }
   }
-  return null;
+  return undefined; // no such program here
 }
 const fake = () => (testEnv('MODULAROS_ENGINE_FAKE_TAILSCALE') ? readJson(testEnv('MODULAROS_ENGINE_FAKE_TAILSCALE'), {}) : null);
 // Names come from the tailnet and end up in files and windows: one line, no markers, short.
@@ -25,8 +26,8 @@ const clean = s => tidy(s, 64);
 const v4 = ips => (ips ?? []).map(a => a.split('/')[0]).find(a => /^\d+\.\d+\.\d+\.\d+$/.test(a)) ?? null;
 const node = (n, u = {}) => ({
   id: String(n.StableID ?? n.ID ?? ''), ip: v4(n.TailscaleIPs ?? n.Addresses), login: clean(u.LoginName), name: clean(u.DisplayName),
-  device: clean(n.HostName ?? n.Hostinfo?.Hostname ?? n.ComputedName), tags: n.Tags ?? [], shared: !!(n.ShareeNode || n.Sharer),
-  online: !!n.Online, os: clean(n.OS ?? n.Hostinfo?.OS), port: PORT, host: clean((n.DNSName ?? n.Name)?.split('.')[0]),
+  device: clean(n.HostName ?? n.Hostinfo?.Hostname ?? n.ComputedName), tags: n.Tags ?? [], shared: !!(n.ShareeNode || n.Hostinfo?.ShareeNode || n.Sharer),
+  online: !!n.Online, seen: n.LastSeen, os: clean(n.OS ?? n.Hostinfo?.OS), port: PORT, host: clean((n.DNSName ?? n.Name)?.split('.')[0]),
 });
 const withDefaults = n => itself({ port: PORT, tags: [], shared: false, online: true, ...n, login: clean(n.login), name: clean(n.name), device: clean(n.device) });
 // Another system on somebody's account (a server, the mailbox, a shared computer) is never that person: here every
@@ -39,17 +40,22 @@ export const account = n => n.owner ?? n.login;
 
 export function status() {
   const f = fake();
-  if (f) return { network: f.network ?? (f.self ? 'ok' : 'no-tailscale'), self: f.self ? withDefaults(f.self) : null, peers: (f.peers ?? []).map(withDefaults) };
+  if (f) return { tailnet: f.tailnet, network: f.network ?? (f.self ? 'ok' : 'no-tailscale'), self: f.self ? withDefaults(f.self) : null, peers: (f.peers ?? []).map(withDefaults) };
   const s = ts(['status', '--json']);
   // Off or signed out it may still list this Mac, with no peers: then nobody has left the network.
-  if (!s?.Self || (s.BackendState && s.BackendState !== 'Running')) return { network: s ? 'signed-out' : 'no-tailscale', self: null, peers: [] };
-  const n = x => itself(node(x, s.User?.[x.UserID]));
-  return { network: 'ok', self: { ...n(s.Self), online: s.Self.Online !== false }, peers: Object.values(s.Peer ?? {}).map(n) };
+  if (!s?.Self || (s.BackendState && s.BackendState !== 'Running')) return { network: s === undefined ? 'no-tailscale' : s?.BackendState === 'NeedsMachineAuth' ? 'needs-approval' : 'signed-out', self: null, peers: [] };
+  // Shared in from another network: its name there ends like that network, or somebody else than its owner shared it.
+  const end = `.${s.MagicDNSSuffix ?? ''}`.toLowerCase(), foreign = x => !!x.AltSharerUserID || (end !== '.' && !!x.DNSName && !x.DNSName.toLowerCase().replace(/\.$/, '').endsWith(end));
+  const n = x => { const it = itself(node(x, s.User?.[x.UserID])); return { ...it, shared: it.shared || foreign(x) }; };
+  return { network: 'ok', tailnet: clean(s.CurrentTailnet?.Name), self: { ...n(s.Self), online: s.Self.Online !== false }, peers: Object.values(s.Peer ?? {}).map(n) };
 }
 
 // A node we deal with: a person's device in this tailnet, not tagged, not shared in.
 export const trusted = n => !!n && !n.tags?.length && !n.shared;
 export const isMac = n => !n.os || /mac/i.test(n.os);
+// The Macs of other people, and whether there is not one: true or nothing, for app.json and start --json.
+export const theirMacs = st => st.peers.filter(p => trusted(p) && isMac(p) && p.login !== st.self?.login);
+export const alone = st => (st.network === 'ok' && st.self && !theirMacs(st).length) || undefined;
 export const selfInfo = () => status().self;
 export const peers = () => status().peers.filter(trusted);
 // whois blocks while tailscale runs: one call per address per 10 s, whatever the sender sends.
@@ -93,10 +99,14 @@ export function unanswered() {
 const births = new Map();
 export function holder(m) {
   if (!(m.owner > 1)) return (m.openedAt ? now() - Date.parse(m.openedAt) < 600e3 : m.heldBy) ? null : false;
-  if (!living(m.owner)) return false;
-  if (!(performance.now() - births.get(m.owner)?.[0] < 60e3)) births.set(m.owner, [performance.now(), born(m.owner)]); // not two looks a second
-  const [, was] = births.get(m.owner);
-  return !m.ownerBorn || !was || was === m.ownerBorn;
+  return same(m.owner, m.ownerBorn);
+}
+// Still that process, and not another one that got its number after a restart.
+export function same(pid, start) {
+  if (!living(pid)) return false;
+  if (!(performance.now() - births.get(pid)?.[0] < 60e3)) births.set(pid, [performance.now(), born(pid)]); // not two looks a second
+  const [, was] = births.get(pid);
+  return !start || !was || was === start;
 }
 export const GESTURES = ['send', 'reply', 'open', 'later', 'accept'];
 export function gestureFile(kind, id) {

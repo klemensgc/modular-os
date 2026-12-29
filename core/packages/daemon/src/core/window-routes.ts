@@ -13,12 +13,12 @@ import { LINUX, openFiles } from "../platform";
 import { openTerminal, type TerminalAppLike } from "../terminal-app";
 import { claudeThreads } from "./agent-jump";
 import type { DockAgent } from "./dock-server";
-import { EngineApp, engineRun, type EngineReply } from "./engine-superagent";
+import { EngineApp, engineRun, type EngineReply, type EngineWork } from "./engine-superagent";
 import { SpawnRateLimiter } from "./spawn";
 import { stripHiddenChars } from "./hidden-chars";
 import { localDay } from "./work-archive";
 import { findTalks, talksFor } from "./window-find";
-import { composeSessions, plain, SessionHistory, wroteAt, type PastSession, type WindowRow, type WindowWay } from "./window-sessions";
+import { composeSessions, plain, SessionHistory, wroteAt, type PastSession, type WindowRow, type WindowWay, type Wrote } from "./window-sessions";
 import type { WindowIn } from "./window-guard";
 import type { WindowSettings } from "./window-settings";
 
@@ -208,8 +208,8 @@ export class WindowRoutes implements WindowApi, WindowFacts {
       can: this.can(kind), engine: s.engine, settings,
       // Przeglądarka tylko czyta: nie otwiera rozmów i nie widzi ludzi.
       sessions: kind === "browser" ? sessions.map((r) => ({ ...r, opens: null })) : sessions,
-      people: kind === "browser" || !s.people ? null : { network: s.people.network, tailscale: !this.linux && s.people.network !== "ok" && this.apps.tailscale, list: s.people.list },
-      works: s.works.map((w) => ({ ...w, wrote: this.workWrote(w.wrote, w.session), busy: w.state === "working" && (w.held !== "ready" || working.has(w.session)) })),
+      people: kind === "browser" || !s.people ? null : { ...s.people, tailscale: !this.linux && s.people.network !== "ok" && this.apps.tailscale },
+      works: s.works.map((w) => ({ ...w, ...this.workWrote(w), busy: w.state === "working" && (w.held !== "ready" || working.has(w.session)) })),
       delegate: s.delegate,
       superagent: { home: "~/modularos-superagent", client: s.client ?? this.o.clients()[0] ?? "claude", running: sessions.some((r) => r.superagent && r.state !== "over") },
       base: s.base,
@@ -217,9 +217,10 @@ export class WindowRoutes implements WindowApi, WindowFacts {
   }
 
   /** Praca stoi w chwili przysłania albo późniejszej wiadomości człowieka, który ją przejął. */
-  private workWrote(wrote: string, sid: string | null): string {
-    const p = sid ? this.history.get(sid) : null, at = p?.said.length ? wroteAt(p) : 0;
-    return at > Date.parse(wrote) ? new Date(at).toISOString() : wrote;
+  private workWrote(w: EngineWork): Wrote {
+    const p = w.session ? this.history.get(w.session) : null, at = p?.said.length ? wroteAt(p) : 0;
+    // Stara praca nie ma czasu przysłania i dostaje w jego miejsce `at`.
+    return at > Date.parse(w.wrote) ? { wrote: new Date(at).toISOString(), unwritten: null } : { wrote: w.wrote, unwritten: w.wrote === w.at ? "moved" : "started" };
   }
 
   async note(path: string | null): Promise<WindowReply> {

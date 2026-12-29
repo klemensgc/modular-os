@@ -77,7 +77,7 @@ private func asks(_ id: String, _ slug: String, kind: String = "question") -> [S
     }
     #expect(try line("delivered") == "On Alex's Mac")
     #expect(try line("approved") == "On its way")
-    #expect(try line("approved", ["hold": "offline"]) == "Alex is offline. It goes out as soon as Alex is back.")
+    #expect(try line("approved", ["hold": "offline"]) == "Alex's Mac is offline. It goes out as soon as it's back.")
     #expect(try line("approved", ["hold": "self"]) == "You're offline. It goes out as soon as you're back.")
     // Plik: miejsce krótko pod nazwą, a zdanie o drodze pod dymkiem, gdzie się zawija.
     let there = PersonThread(try thread([item("f1", "file", mine: true, "a.pdf", "delivered")]), now: now).bubbles[0]

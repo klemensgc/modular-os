@@ -50,9 +50,11 @@ import { AgentProbeReader, type SessionLife } from "./core/agent-probe";
 import { SubagentReader } from "./core/subagents";
 import { WorkflowReader } from "./core/workflows";
 import {
-  asReport, buildDockAgent, buildCodexDockAgent, cardTabName, dedupeClaudeAgents, finalizeDockAgents, isCliPlaceholder, isFallbackDockName, workflowHolds,
-  STALE_MS, type DockTerminalFacts,
+  asReport, buildDockAgent, buildCodexDockAgent, cardTabName, dedupeClaudeAgents, finalizeDockAgents, isCliPlaceholder, isFallbackDockName, sessionTitle,
+  withoutPaths, workflowHolds, STALE_MS, type DockTerminalFacts,
 } from "./core/dock-model";
+import { oneLine } from "./agent-ops/render";
+import { AGENT_SESSIONS_MAX, type AgentSession } from "./agent-ops/wire";
 import { ClaudeConnectionMonitor } from "./core/connection";
 import { tableDescendant } from "./core/terminal-input";
 import { Commander, type CommanderAction, type CommanderOptions } from "./core/commander";
@@ -77,7 +79,7 @@ import type { CliSessionInfo, SessionRec } from "./state";
 import { OwnerIdleSampler, readHidIdleMs } from "./owner-idle";
 import { MacBannerNotifier, NoticeController, type Notifier } from "./notify";
 import { errorClass, type LogFields } from "./logger";
-import { CODEX_CONFIRM_MS, InputAudit, InputService, type InputCaller, type InputReason, type InputResult, type InputStatus, type ResolvedTarget, type SessionView } from "./input-service";
+import { CODEX_CONFIRM_MS, INPUT_LASTING, InputAudit, InputService, type InputCaller, type InputReason, type InputResult, type InputStatus, type ResolvedTarget, type SessionView } from "./input-service";
 import { ATTACH_ID_RE, attachRun, codexResumeRun, openTerminal, resumeRun, spawnRun, TerminalApp, type TerminalAppLike } from "./terminal-app";
 import { autopilotDirFor } from "./core/glauka-files";
 import { SUPERAGENT_FOLDERS } from "./core/guide-folder";
@@ -580,6 +582,11 @@ export class DockCore implements DockServerHooks {
       ...(deps.codexDir ? { codex: {
         turn: (sid: string) => this.codexSessions?.turnState(sid) ?? null,
         pendingAction: (sid: string) => !!this.codexSessions?.pendingAction(sid, this.now()),
+        // The same rows for which Glauka's Send can light up (`canPrompt` in collect).
+        inTerminal: (sid: string) => {
+          const rec = this.sessions?.state.sessions[sid], source = this.codexSessions?.source(sid);
+          return !!rec && !rec.codexObserved && source !== "subagent" && !(isCodexDesktop(rec) && source !== "cli");
+        },
       } } : {}),
       ...(deps.codexConfirmMs !== undefined ? { codexConfirmMs: deps.codexConfirmMs } : {}),
     });
@@ -1370,14 +1377,19 @@ export class DockCore implements DockServerHooks {
     const r = await this.input.send({ target: row.id, text: prompt, mode: "commander", caller: "commander", peer });
     if (r.outcome === "typed-not-submitted") return { ok: false, message: "typed-not-submitted", say: `The prompt is in ${n}'s prompt, but Enter was not pressed. Check it there.` };
     if (r.outcome === "refused") return { ok: false, message: r.reason ?? "refused", say: codexRefusalText(n, r.reason) };
+    if (await this.codexTurnStarted(sid, r.requestId, end)) return { ok: true, message: "Codex started a turn." };
+    return { ok: false, message: "unconfirmed", say: `Typed into ${n} and pressed Enter, but its session file shows no new turn. Check ${n} before you send again.` };
+  }
+
+  /** Codex: waits (until `end`) for the new turn in the session file that proves this send. false = none seen. */
+  private async codexTurnStarted(sid: string, requestId: string, end: number): Promise<boolean> {
     for (;;) {
       const last = this.input.lastSendOf(sid);
-      if (!last || last.requestId !== r.requestId) break;
-      if (last.confirmed === true) return { ok: true, message: "Codex started a turn." };
-      if (!last.awaiting || Date.now() > end) break;
+      if (!last || last.requestId !== requestId) return false;
+      if (last.confirmed === true) return true;
+      if (!last.awaiting || Date.now() > end) return false;
       await new Promise((res) => { const t = setTimeout(res, Math.max(10, Math.min(200, end - Date.now()))); t.unref?.(); });
     }
-    return { ok: false, message: "unconfirmed", say: `Typed into ${n} and pressed Enter, but its session file shows no new turn. Check ${n} before you send again.` };
   }
 
   /** Only explicit network failures at an empty Claude prompt are eligible.
@@ -1945,9 +1957,15 @@ export class DockCore implements DockServerHooks {
     return rivals ? null : { fact, pid: proc.pid };
   }
 
-  /** POST /api/terminal/send (DockServerHooks). */
-  terminalSend(body: { id: string; text: string; mode: "line" | "commander"; rev?: string }, peer: PeerInfo | null): Promise<InputResult> {
-    return this.input.send({ target: body.id, text: body.text, mode: body.mode, ...(body.rev !== undefined ? { rev: body.rev } : {}), caller: "api", peer });
+  /** POST /api/terminal/send (DockServerHooks). Codex: jak szkic z sowy, `sent` dopiero po nowej turze w pliku sesji.
+   *  Bez niej tekst mógł wejść, więc `refused` z `uncertain` (jak limit czasu Terminal.app): nie wysyłać drugi raz. */
+  async terminalSend(body: { id: string; text: string; mode: "line" | "commander"; rev?: string }, peer: PeerInfo | null): Promise<InputResult> {
+    const end = Date.now() + (this.deps.codexSendBudgetMs ?? CODEX_SEND_BUDGET_MS);
+    const sid = this.resolveInputTarget(body.id)?.sid ?? null;
+    const codex = !!sid && this.sessions?.state.sessions[sid]?.agent === "codex";
+    const r = await this.input.send({ target: body.id, text: body.text, mode: body.mode, ...(body.rev !== undefined ? { rev: body.rev } : {}), caller: "api", peer });
+    if (!codex || r.outcome !== "sent" || await this.codexTurnStarted(sid, r.requestId, end)) return r;
+    return { ...r, outcome: "refused", reason: "not-submitted", uncertain: true };
   }
 
   /** WP-REMOTE: API dla furtki telefonu; null, gdy serwer tablicy nie działa (furtka odpowiada wtedy 503). */
@@ -3254,6 +3272,31 @@ export class DockCore implements DockServerHooks {
       if (inside(path, g) || inside(path, real) || inside(target, g) || inside(target, real)) return true;
     }
     return false;
+  }
+
+  /** `modularos-app sessions` (WP-KARTA-PYTANIA §5): sesje, do których `terminalSend` umie wpisać tekst. O tym, czy się da,
+   *  decyduje wyłącznie `InputService.status` dla tego samego numeru i tego samego wołającego (`api`), co przy wysyłce.
+   *  Bez Terminal.app: przyjmuje jeden wiersz do 200 znaków, a polecenie z karty ma ich więcej i ma dopisek po pustym wierszu.
+   *  Bez wołającej rozmowy superagenta, jego folderów, sesji w tle (nie mają pola, w które da się pisać) i zakończonych
+   *  (po /clear proces żyje dalej z dawnym numerem w poleceniu, więc sam żywy proces nie wystarcza). */
+  async sessionsForAgent(callerSid: string): Promise<AgentSession[]> {
+    const rows = this.listAgents().filter((a) => a.sessionId && !a.closed && a.kind !== "background")
+      .sort((a, b) => (b.lastActive ?? 0) - (a.lastActive ?? 0));
+    const seen = new Set([callerSid.toLowerCase()]);
+    const out: AgentSession[] = [];
+    for (const a of rows) {
+      const id = a.sessionId!.toLowerCase();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const st = this.sessions?.state.sessions[id]?.phase === "ended" ? null : this.input.status(id, "api");
+      if (!st || st.target === "terminal-app" || (st.reason !== null && INPUT_LASTING.has(st.reason))) continue;
+      if (a.cwd && await this.isSuperagentFolder(a.cwd)) continue;
+      const { title, project } = sessionTitle(a.name, a.cwd);
+      out.push({ id, engine: a.provider === "codex" ? "codex" : "claude", project: oneLine(withoutPaths(a.project?.label ?? project ?? "")),
+        title: oneLine(withoutPaths(title)), state: st.ready ? "free" : "working" });
+      if (out.length >= AGENT_SESSIONS_MAX) break;
+    }
+    return out;
   }
 
   /** `modularos start` (2.11.0, WP-SUPERAGENT-CC §21): agent w innym projekcie na prośbę superagenta. Wołający

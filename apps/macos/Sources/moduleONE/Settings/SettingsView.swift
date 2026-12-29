@@ -384,7 +384,7 @@ struct SettingsClassicView: View {
         if state.peopleRetired {
           Text(verbatim: MultiplayerSettingsClassic.Copy.peopleRetired).font(UI.body()).foregroundStyle(UI.muted).padding(.top, 6)
         }
-        MultiplayerClassicView(model: m, actions: actions.multiplayer).padding(.top, 6)
+        MultiplayerClassicView(model: m, actions: actions.multiplayer, codex: state.setup.codex).padding(.top, 6)
       }
     case .models:
       VStack(alignment: .leading, spacing: SurfaceTokens.keyLineTop) {

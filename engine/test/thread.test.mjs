@@ -69,7 +69,7 @@ test('a thread: both sides of the exchange, the draft, the answer as typed in th
   let [w] = talk(B, 'ann-a');
   assert.deepEqual({ ...w, at: 0 }, { id: q, kind: 'question', mine: false, at: 0, text: 'Older build with\nthe driver?', state: 'waiting' });
   B.cli(['inbox', 'take', q], claude('b1'));
-  assert.match(B.cli(['answer', 'draft', q, '--text', 'Take 0.2.0.', '--attach', '/x']).stderr, /usage/);
+  assert.match(B.cli(['answer', 'draft', q, '--text', 'Take 0.2.0.', '--attach', '/x']).stderr, /attachment is not a file/);
   assert.match(B.cli(['answer', 'draft', q, '--text', 'Take 0.2.0.'], claude('b1')).stdout, /Ann A gets nothing until the person sends it/);
   [w] = talk(B, 'ann-a');
   assert.deepEqual([w.state, w.draft, talk(B, 'ann-a').length], ['opened', 'Take 0.2.0.', 1]);
@@ -132,7 +132,7 @@ test('a question from the app: one superagent in the background, the words wait 
   const say = text => { const p = spawn(tool(A), ['app', 'say', '--from', 'person', '--to', 'ben-b'], { env: A.env, stdio: ['pipe', 'pipe', 'inherit'] }); let o = ''; p.stdout.on('data', d => { o += d; }); p.stdin.end(text); return new Promise(r => p.on('close', () => r(JSON.parse(o)))); };
   const both = await Promise.all([say('Tea or coffee?'), say('And milk?')]);
   assert.deepEqual(both.map(r => r.to).sort(), ['background', 'running']);
-  assert.deepEqual(calls(), ['auth status', '--bg --name Superagent /superagent app'], 'one superagent, and no text on the command line');
+  assert.deepEqual(calls(), ['auth status', '--bg --permission-mode default --name Superagent /superagent app'], 'one superagent, and no text on the command line');
   assert.equal(fs.readFileSync(path.join(A.home, 'cwd'), 'utf8').trim(), A.mc);
   assert.ok(!fs.existsSync(path.join(A.home, windows)), 'no window');
   await until(() => app(A).superagent.open && app(A).superagent.session === '0123abcd', 'open at once, and the app can open it before its first wait');
@@ -320,6 +320,27 @@ test('whom the app names: the Mac that is there, and never two people under one 
     await until(() => app(A).recent[0]?.device === 'mac-b2' && app(A).recent[0].online, 'the same in app.json');
     const draft = run(A, ['say', '--from', 'person', '--to', 'ben-b', '--re', q]);
     assert.deepEqual([draft.ok, said(run(A, ['say', '--from', 'person', '--to', 'ben-b'], 'Which Mac?').id)], [true, 'nB2']);
+
+    // The person says which Mac is his: from now on that one, also while it is off. An answer still goes to the Mac that asked.
+    put(path.join(A.mc, 'base/people/ben-b.md'), '---\ntype: person\n---\n');
+    assert.match(A.cli(['people', 'link', '--confirm', 'ben-b', 'mac-b']).stdout, /^linked: ben-b -> Ben B \(ben@x, mac-b\)$/m);
+    const { device, online } = run(A, ['thread', 'ben-b']).person;
+    assert.deepEqual([device, online], ['mac-b', false]);
+    await until(() => app(A).team.find(t => t.slug === 'ben-b')?.device === 'mac-b', 'the same in app.json');
+    const sure = run(A, ['file', '--to', 'ben-b', put(path.join(A.home, 'w', 'sure.txt'), 'x')]);
+    assert.equal(item(A, sure.id).to.node, 'nB');
+    assert.equal(said(run(A, ['say', '--from', 'person', '--to', 'ben-b'], 'Which one now?').id), 'nB');
+    assert.equal(said(run(A, ['say', '--from', 'person', '--to', 'ben-b', '--re', q]).id), 'nB2');
+    fs.rmSync(path.join(A.queue, `${sure.id}.json`));
+    // That Mac is gone from the network (set up again, it has another number): the one he wrote from, not nowhere at all.
+    A.setTailnet({ ...d, peers: [{ ...ben, id: 'nB2', device: 'mac-b2' }], whois: { '127.0.0.1': 'nB2' } });
+    assert.deepEqual([run(A, ['thread', 'ben-b']).person.device, run(A, ['thread', 'ben-b']).person.online], ['mac-b2', true]);
+    const again = run(A, ['file', '--to', 'ben-b', put(path.join(A.home, 'w', 'again.txt'), 'x')]);
+    assert.equal(item(A, again.id).to.node, 'nB2');
+    assert.match(A.cli(['ask', 'send', '--to', 'ben-b', '--text', 'x']).stderr, /Ben B's device \(mac-b\) is not in your tailnet any more\. .*people link --confirm ben-b '<device>'/);
+    A.setTailnet({ self: null, peers: [], network: 'signed-out' });
+    assert.equal(run(A, ['thread', 'ben-b']).person.device, 'mac-b', 'nobody is seen: his choice still counts');
+    fs.rmSync(path.join(A.queue, `${again.id}.json`), { force: true }); fs.rmSync(path.join(A.mc, 'base/people/ben-b.md'));
 
     // linked under another name than his own: one thread, whichever Mac he writes from
     put(path.join(A.mc, 'state', 'people.json'), JSON.stringify({ benny: { node: 'nB', login: 'ben@x', name: 'Ben B', device: 'mac-b' } }));

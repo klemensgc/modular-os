@@ -27,6 +27,9 @@ struct SetupState: Equatable {
   var oldNotes = false
   /// Wtyczka Obsidiana połączona z usługą.
   var obsidian = false
+
+  /// Superagent działa w Codexie: polecenia zaczynają się od `$`.
+  var codex: Bool { if case let .running(e) = engine { return e.superagent.client == "codex" }; return false }
 }
 
 struct SetupActions {
@@ -285,7 +288,7 @@ extension SettingsRows {
       it.value = done > 0 ? "paused, \(done) of \(total)" : "paused"
       it.run = SettingsAct("continue", a.buildBase)
     case let .needs(n, saved):
-      it.help = [AboutHelpLine(TourCopy.sentence(n, codex: e.superagent.client == "codex", saved: saved, onlyClaudeApp: e.superagent.onlyClaudeApp), .amber)]
+      it.help = [AboutHelpLine(TourCopy.sentence(n, codex: m.codex, saved: saved, onlyClaudeApp: e.superagent.onlyClaudeApp), .amber)]
       let b = TourCopy.button(n)
       switch b.action {
       case .build: it.run = SettingsAct(b.title, a.buildBase)

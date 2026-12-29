@@ -102,10 +102,12 @@ private func state(_ patch: [String: Any] = [:]) throws -> EngineState {
     #expect(TourContext(engineAbsent: true, state: nil, notchOn: true).base == .noEngine)
     let mute = TourContext(engineAbsent: false, state: nil, notchOn: true)
     #expect(mute.base == .legacy && mute.network == .unknown && !mute.notifies)
-    for (raw, want) in [("ok", TourNetwork.on), ("no-tailscale", .missing), ("signed-out", .signedOut), ("przyszly", .unknown)] {
+    for (raw, want) in [("ok", TourNetwork.on), ("no-tailscale", .missing), ("signed-out", .signedOut), ("needs-approval", .needsApproval), ("przyszly", .unknown)] {
       #expect(TourContext(engineAbsent: false, state: try state(["network": raw]), notchOn: true).network == want)
     }
     #expect(TourContext(engineAbsent: false, state: try state(["network": NSNull()]), notchOn: true).network == .unknown, "brak to nie „działa”")
+    #expect(TourContext(engineAbsent: false, state: try state(["network": "ok", "alone": true]), notchOn: true).network == .alone)
+    #expect(TourContext(engineAbsent: false, state: try state(["network": "signed-out", "alone": true]), notchOn: true).network == .signedOut)
     #expect(TourContext(engineAbsent: false, state: try state(["alertStyle": NSNull()]), notchOn: false).owl == .superagentOnly)
     #expect(TourContext(engineAbsent: false, state: try state(), notchOn: false).owl == .notification)
   }
@@ -125,7 +127,7 @@ private func state(_ patch: [String: Any] = [:]) throws -> EngineState {
         (c.notchOn, c.notifies, c.onlyClaudeApp) = (on, notifies, app && client == "claude")
         out += [TourCopy.card(.dots, c), TourCopy.card(.skills, c), TourCopy.card(.owl, c), TourCopy.card(.base, c)]
       } } }
-      for n in [TourNetwork.on, .missing, .signedOut, .unknown] { c.network = n; out.append(TourCopy.card(.tailscale, c)) }
+      for n in [TourNetwork.on, .alone, .missing, .signedOut, .needsApproval, .unknown] { c.network = n; out.append(TourCopy.card(.tailscale, c)) }
       for app in Set([false, client == "claude"]) { for b in bases { c.onlyClaudeApp = app; c.base = b; c.engineAbsent = b == .noEngine; out += [TourCopy.card(.base, c), TourCopy.card(.dots, c)] } }
     }
     return out
@@ -135,7 +137,8 @@ private func state(_ patch: [String: Any] = [:]) throws -> EngineState {
     for card in Self.all {
       #expect(card.title.split(separator: " ").count <= 6, "\(card.title)")
       let sentences = card.text.replacingOccurrences(of: "a ?.", with: "a question.").split(whereSeparator: { ".?!".contains($0) }).count
-      #expect((1...2).contains(sentences), "\(card.text)")
+      // Zgoda w Tailscale nie zależy od tego Maca, więc poza stanem trzeba powiedzieć, kogo poprosić.
+      #expect((1...(card.kind == .tailscale(.needsApproval) ? 3 : 2)).contains(sentences), "\(card.text)")
       #expect(!card.buttons.isEmpty && card.buttons.count <= 3)
       #expect(!card.text.contains("—") && !(card.note ?? "").contains("\n"))
       if card.client == "codex", card.kind != .base(.noEngine) {
@@ -167,6 +170,10 @@ private func state(_ patch: [String: Any] = [:]) throws -> EngineState {
     #expect(!TourCopy.card(.tailscale, c).text.contains("here") && TourCopy.card(.tailscale, c).buttons.count == 1)
     c.network = .on
     #expect(TourCopy.card(.tailscale, c).text.hasSuffix("It is on here; a teammate needs it and modularOS too."))
+    c.network = .alone
+    #expect(TourCopy.card(.tailscale, c).text.hasSuffix("It is on here, but no teammate’s Mac is in your network yet."))
+    c.network = .needsApproval
+    #expect(TourCopy.card(.tailscale, c).text.hasSuffix("This Mac is waiting for approval. Ask whoever runs your team’s Tailscale.") && TourCopy.card(.tailscale, c).buttons.map(\.action) == [.next])
     c.network = .missing
     #expect(TourCopy.card(.tailscale, c).buttons.map(\.action) == [.next, .getTailscale])
   }

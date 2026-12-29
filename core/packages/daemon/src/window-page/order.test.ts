@@ -7,9 +7,9 @@ const NOW = Date.parse("2026-12-25T13:20:01.000Z"), MIN = 60_000, HOUR = 60 * MI
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
 let n = 0;
 const talk = (folder: string, state: Session["state"], ms: number, more: Partial<Session> = {}): Session => ({ id: `c:${++n}`, session: `${n}`, project: folder, folder: `~/work/${folder}`, title: `${folder} ${n}`,
-  client: "claude", superagent: false, state, line: null, at: ago(ms), wrote: ago(ms), opens: "terminal", ask: state === "needs" ? { kind: "open", text: "?" } : null, ...more });
+  client: "claude", superagent: false, state, line: null, at: ago(ms), wrote: ago(ms), unwritten: null, opens: "terminal", ask: state === "needs" ? { kind: "open", text: "?" } : null, ...more });
 const owl = (state: Session["state"], ms: number) => talk("owl", state, ms, { superagent: true, project: null, folder: "~/modularos-superagent" });
-const work = (state: Work["state"], ms: number, more: Partial<Work> = {}): Work => ({ ...sample("works").working, id: `w${++n}`, state, at: ago(ms), wrote: ago(ms), ...more });
+const work = (state: Work["state"], ms: number, more: Partial<Work> = {}): Work => ({ ...sample("works").working, id: `w${++n}`, state, at: ago(ms), wrote: ago(ms), unwritten: null, ...more });
 const none = (): Choice => ({ pick: new Map(), all: new Set() });
 const SET: Settings = sample("settings").default;
 /** Foldery jak w pierwszym etapie: kolejność ruchu, 30 dni. */
@@ -37,6 +37,20 @@ test("kolejność i godzina to ostatnia wiadomość człowieka; praca agenta nic
   // „Any activity”: liczy się ruch agenta, także w godzinie i w podziale na dni.
   const old = said("old", at(1, 9), "done", at(0, 15)), any = days([old, b], { newest: "moved" })[0]!;
   assert.deepEqual([any.rows.map(title), any.rows.map((r) => r.time)], [["old", "b"], ["1h", "4h"]]);
+});
+
+test("podpowiedź czasu mówi o tym samym czasie, który widać: czekanie, wiadomość człowieka, ruch agenta albo początek", () => {
+  const abouts = (s: Session[], set: Partial<Settings> = {}, w: Work[] = []) => Object.fromEntries(days(s, { back: 30, ...fold({ yesterday: false, earlier: false }), ...set }, w).flatMap((g) => g.rows.map((r) => [title(r), r.about])));
+  const s = [said("a", at(0, 14, 20), "working", at(0, 15)), said("asks", at(3, 9), "needs", at(0, 14, 55)), said("old", at(1, 16, 40)), said("new", at(0, 14, 20), "done", at(0, 15), { unwritten: "started" }), said("unknown", at(0, 15), "done", at(0, 15), { unwritten: "moved" })];
+  assert.deepEqual(abouts(s), { a: "You last wrote at 14:20", asks: "Waiting since 14:55", old: "You last wrote on 24 Dec, 16:40", new: "Started at 14:20", unknown: "Last activity at 15:00" });
+  assert.deepEqual(abouts([{ ...s[1]!, at: new Date(at(2, 9)).toISOString() }]), { asks: "Waiting since 23 Dec, 09:00" });
+  // „Newest” na górze: czekający stoi w czasie wiadomości człowieka, więc i zdanie jest o niej.
+  assert.equal(abouts(s, { first: "newest" }).asks, "You last wrote on 22 Dec, 09:00");
+  assert.deepEqual(abouts(s, { newest: "moved" }), { a: "Last activity at 15:00", asks: "Waiting since 14:55", old: "Last activity on 24 Dec, 16:40", new: "Last activity at 15:00", unknown: "Last activity at 15:00" });
+  assert.equal(abouts([], {}, [work("working", 0, { title: "w", wrote: new Date(at(0, 11)).toISOString(), at: new Date(T).toISOString(), unwritten: "started" })]).w, "Started at 11:00");
+  // Zwinięty folder pokazuje czas swojego najnowszego wiersza.
+  const shut = order([said("x", at(1, 9))], [], { ...SET, by: "folder" }, none(), QUIET_AFTER_MS, T).find((g) => !g.owl)!;
+  assert.deepEqual([shut.open, shut.time, shut.about], [false, "1d", "You last wrote on 24 Dec, 09:00"]);
 });
 
 test("ten sam czas: zawsze ta sama kolejność, niezależnie od tego, jak przyszły", () => {

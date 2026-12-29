@@ -1,7 +1,7 @@
 #!/bin/sh
 # `modularos app-install`: the modularOS app from the latest release into Applications, after its checksum,
 # Developer ID and notarisation were checked. Connects Claude Code and Codex to it and opens it. An app that
-# is already there is never replaced: it updates itself.
+# is already there is never replaced: it updates itself, one from before 2.0 after a click.
 # For tests: --dmg <file> (with <file>.sha256 next to it) --to <folder>; then nothing is connected or opened.
 set -eu
 RELEASES=https://github.com/klemensgc/modular-os/releases
@@ -16,7 +16,15 @@ while [ $# -gt 0 ]; do
   esac
 done
 APP=$TO/moduleONE.app
-if [ -e "$APP" ]; then echo "The modularOS app is already in $TO. It updates itself (menu bar icon, Check for updates)."; exit 0; fi
+if [ -e "$APP" ]; then
+  HAS=$(plutil -extract CFBundleShortVersionString raw -o - "$APP/Contents/Info.plist" 2>/dev/null) || HAS=""
+  case $HAS in
+    "") echo "The modularOS app is already here, but its version can't be read. If it doesn't open, move it to the Trash and run this again." ;;
+    1.*) echo "The modularOS app is already here: $HAS. This old one needs a click to update: the modularOS icon in the menu bar, then \"Install Update\" or \"Check for Updates\"." ;;
+    *) echo "The modularOS app is already here: $HAS. It updates itself." ;;
+  esac
+  exit 0
+fi
 
 [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] || die "the app needs a Mac with Apple Silicon; everything else works without it"
 

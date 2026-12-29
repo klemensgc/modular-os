@@ -459,6 +459,8 @@ public struct WidgetOpenLine: Equatable, Sendable {
     case permission(WidgetPermission)
     /// Pytanie aplikacji: kartę dokłada aplikacja lokalnie (`AppAskDesk`), nie lista `asks` usługi. Bez klawiszy.
     case appAsk(AppAsk)
+    /// Pytanie albo plik od osoby (WP-KARTA-PYTANIA): kartę dokłada aplikacja ze stanu silnika. Bez klawiszy.
+    case person(PersonCardFace)
   }
 
   public var line: WidgetLine
@@ -551,6 +553,8 @@ public struct WidgetLinesBody: Equatable, Sendable {
   public var keys: Bool = false
   /// Tryb `lines`: wiersz, który stoi w liście jako karta (najpilniejszy z pytaniem albo zgodą); jego karta w `open`.
   public var inlineCardId: String?
+  /// Tryb `lines`: karta osoby nad całą listą; jest w `open`, a karty agenta wtedy nie ma.
+  public var personOnTop = false
   /// Legendy klawiszy włączone w ustawieniach (domyślnie nie): bez nich karta nie ma linii klawiszy, skróty działają.
   public var hints: Bool = false
   /// Dodatek dyktowania włączony: mikrofon w karcie pytania.
@@ -711,6 +715,8 @@ public enum WidgetLines {
       case let .end(endId, rowId):
         if let e = m.workflowEnds?.first(where: { $0.id == endId }) { b.auto = endLine(e, row: m.rows[e.rowId]) }
         else { b.auto = all.byId[rowId] ?? WidgetLine.note(finishedText) }
+      // Rozłożoną kartę wstawia `withPersonCard`; bez niej (właśnie zniknęła) nie ma czego pokazać.
+      case .person: b.auto = WidgetLine.note(finishedText)
       case let .back(awayId):
         b.auto = backLine(m.away?.id == awayId ? m.away : nil, awayId: awayId)
       case let .note(text, agentId):

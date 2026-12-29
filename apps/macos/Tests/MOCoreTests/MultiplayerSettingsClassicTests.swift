@@ -55,6 +55,15 @@ private func peerLink(_ id: String, _ name: String, _ state: String, login: Stri
     #expect(conn.contains(.kv(key: "code", value: "cedar · violin · 27", strong: true)))
   }
 
+  /// Strona jest o własnych Makach; kto szuka na niej kolegi, dowiaduje się, którędy.
+  @Test func stanMowiCzyjeMakiIKtoredyDoLudzi() {
+    let calm = on([peer(mini, "mini", "active", login: "owner@example.test", same: true)])
+    #expect(MultiplayerSettingsClassic.page(calm.m).group(.status)?.intro == ["On. For your own Macs only. To reach a teammate, type /ask."])
+    #expect(MultiplayerSettingsClassic.page(calm.m, codex: true).group(.status)?.intro == ["On. For your own Macs only. To reach a teammate, type $ask."])
+    #expect(MultiplayerSettingsClassic.statusSentence("experimental · off") == "Off, nothing listens. For your own Macs only. To reach a teammate, type /ask.")
+    #expect(Plugins.info(.otherMacs).help == "See the agents on your own other Macs, next to the dots.")
+  }
+
   /// Każda para stoi dokładnie w jednej części strony.
   @Test func kazdaParaWJednejCzesci() {
     let states = ["invited-in", "invited-out", "unconfirmed", "key-changed", "paused", "active"]

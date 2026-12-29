@@ -335,6 +335,8 @@ final class FullViewHost: NSView {
   /// Pierwsza strona (albo zdanie o braku usługi) jest narysowana.
   var ready = false { didSet { if ready != oldValue { settle() } } }
   private(set) var revealed = false
+  /// Plik niesiony nad stroną (`FileDropView`): sztuczny ruch myszy z `point` wszedłby jej w przeciąganie.
+  var carriesFile = false
   private var still = false
   private var tracking: NSTrackingArea?
 
@@ -391,6 +393,9 @@ final class FullViewHost: NSView {
   }
 
   private func settle() {
+    // `title` na stronie ma działać także, gdy pracuje inna aplikacja (domyślnie nie działa). Tylko tu: przy liście, która
+    // odświeża się co chwilę, systemowe okienko potrafi zostać na ekranie, więc wiersz objaśnia się sam (`RowHint`).
+    window?.allowsToolTipsWhenApplicationIsInactive = revealed
     let to: CGFloat = revealed && ready ? 1 : 0
     guard !still else {
       layer?.removeAllAnimations()
@@ -423,7 +428,7 @@ final class FullViewHost: NSView {
   override func mouseExited(with event: NSEvent) { point(event) }
 
   private func point(_ event: NSEvent) {
-    guard revealed, ready, let w = window, !w.isKeyWindow, let e = Self.hover(event) else { return }
+    guard revealed, ready, !carriesFile, let w = window, !w.isKeyWindow, let e = Self.hover(event) else { return }
     web.mouseDragged(with: e)
   }
 

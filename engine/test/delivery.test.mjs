@@ -139,7 +139,7 @@ test('why a question has not arrived: away, no modularOS there, this Mac off the
   const q = await ask(A, 'ZQ-ONE where?');
   await hold(A, q, 'offline');
   const says = re => { for (const o of [A.cli(['ask', 'wait', q, '--seconds', '0']).stdout, A.cli(['inbox']).stdout]) assert.match(o, re); };
-  says(/(still waiting|in transit): Ben B isn't on the network\. It goes out as soon as Ben B is back/);
+  says(/(still waiting|in transit): Ben B's Mac \(mac-b\) isn't on the network\. It goes out as soon as it is back/);
   peer(A, { online: true });
   await hold(A, q, 'silent');
   says(/(still waiting|in transit): Ben B's Mac is on the network, but modularOS doesn't answer there\./);
@@ -149,7 +149,8 @@ test('why a question has not arrived: away, no modularOS there, this Mac off the
   A.setTailnet({ self: null, peers: [], network: 'signed-out' });
   await hold(A, q, 'self');
   says(/(still waiting|in transit): this Mac isn't on the network\./);
-  assert.match(A.cli(['ask', 'send', '--to', 'mac-b', '--text', 'x']).stderr, /this Mac isn't on the network/);
+  assert.match(A.cli(['ask', 'send', '--to', 'mac-b', '--text', 'x']).stderr, /Tailscale is off or signed out on this Mac\. Open Tailscale and turn it on\./);
+  assert.match(A.cli(['file', 'send', '--to', 'mac-b', f]).stderr, /Tailscale is off or signed out on this Mac\./);
   A.setTailnet();
   await hold(A, q, 'silent');
   A.setTailnet({ ...A.defaultTailnet, self: { ...A.defaultTailnet.self, online: false } }); // Tailscale runs, the internet is gone
@@ -176,7 +177,7 @@ test('after a day: the sentence for the real reason; "is back" only for somebody
   peer(A, { online: false });
   const away = await ask(A, 'Away?');
   await hold(A, away, 'offline');
-  assert.equal(await dayLater(A, away), "Not delivered: Ben B's Mac (mac-b) could not be reached for 3 days. You will hear when Ben B is back.");
+  assert.equal(await dayLater(A, away), "Not delivered: Ben B's Mac (mac-b) could not be reached for 3 days. You will hear when it is back.");
   A.cli(['app', 'resend', q]); // so that only one item waits for Ben to come back
   await until(() => item(A, q).state === 'approved', 'sent again');
   peer(A, { online: true });
@@ -402,7 +403,7 @@ test('closed while the asker is away: said so, and it goes out when they are bac
   const q = await arrived('Away?');
   await A.stopListener();
   peer(B, { online: false });
-  assert.match(B.cli(['inbox', 'drop', q]).stdout, new RegExp(`^closed ${q}; Ann A was not told yet: Ann A isn't on the network\\. It goes out as soon as Ann A is back\\.$`, 'm'));
+  assert.match(B.cli(['inbox', 'drop', q]).stdout, new RegExp(`^closed ${q}; Ann A was not told yet: Ann A's Mac \\(mac-a\\) isn't on the network\\. It goes out as soon as it is back\\.$`, 'm'));
   assert.equal(B.cli(['inbox']).stdout.includes(q), false, 'closed here at once');
   peer(B, { online: true });
   await A.startListener();

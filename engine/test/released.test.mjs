@@ -51,7 +51,8 @@ function older(x, number, name, says = `${name} has an older modularOS; update i
   assert.match(delegate(['use', number, '--name', 'there']).stdout, new RegExp(`^${says}$`, 'm'));
   const r = delegate(['send', '--file', 'a.txt', '-'], 'Goal: count the letters.\n');
   assert.equal(r.status, 1, r.stdout);
-  assert.match(r.stderr, new RegExp(`${says} Nothing was sent\\.`));
+  assert.match(r.stderr, new RegExp(says.split(' Run there')[0]));
+  assert.match(r.stderr, /Nothing was sent\./);
 }
 
 after(() => fs.rmSync(ROOT, { recursive: true, force: true }));
@@ -63,7 +64,8 @@ for (const v of versions) {
     try {
       assert.equal(json(path.join(M.B.home, '.local/share/modularos-engine/package.json')).version, v);
       for (const i of [M.A, M.B]) put(path.join(i.data, 'accepted.json'), '["ann@x","ben@x"]');
-      older(M.A, 'nB', 'mac-b');
+      // From 3.4.0 it knows such work, and takes none before its person allows that.
+      older(M.A, 'nB', 'mac-b', v.localeCompare('3.4.0', 'en', { numeric: true }) < 0 ? undefined : "mac-b doesn't take work from this Mac\\. Run there once: modularos delegate allow nA");
       assert.equal(fs.existsSync(path.join(M.B.home, 'modularos-work')), false);
       for (const [x, y] of [[M.A, M.B], [M.B, M.A]]) {
         assert.match(x.cli(['people']).stdout, new RegExp(`${device(y)}$`, 'm'));

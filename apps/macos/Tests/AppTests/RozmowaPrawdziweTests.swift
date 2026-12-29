@@ -81,7 +81,7 @@ import Testing
     let s = try Sample("offline"), b = s.bubbles()
     #expect(!s.thread.online && s.state.recent?.first?.online == false)
     #expect(b[0].text == "Lost?" && b[0].line == "Not delivered" && b[0].action == .resend(b[0].id))
-    #expect(b.last?.line == "Ben is offline. It goes out as soon as Ben is back.")
+    #expect(b.last?.line == "Ben's Mac is offline. It goes out as soon as it's back.")
     #expect(EngineRows.rows(s.state).map(\.item).contains(b[0].id) && !EngineRows.rows(s.state).map(\.item).contains(b.last!.id), "na liście tylko to, co nie doszło")
   }
 

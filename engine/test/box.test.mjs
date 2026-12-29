@@ -31,7 +31,7 @@ const boxes = {};
 async function boxOn(who = ['nA', 'nB'], dir = DIR) {
   for (const id of who) {
     const ts = path.join(ROOT, `tailscale-${id}`);
-    fs.writeFileSync(ts, `#!/bin/sh\n[ "$1" = ip ] && echo 127.0.0.1 && exit; [ -e '${ROOT}/no-whois' ] && exit 1; echo '${id === 'nobody' ? '{"Node":{"StableID":"nT","Tags":["tag:x"]}}' : `{"Node":{"StableID":"${id}"}}`}'\n`, { mode: 0o755 });
+    fs.writeFileSync(ts, `#!/bin/sh\n[ "$1" = ip ] && echo 127.0.0.1 && exit; [ -e '${ROOT}/no-whois' ] && exit 1; echo '${id === 'nobody' ? '{"Node":{"StableID":"nT","Tags":["tag:x"]}}' : id === 'nE' ? '{"Node":{"StableID":"nE","Hostinfo":{"ShareeNode":true}}}' : `{"Node":{"StableID":"${id}"}}`}'\n`, { mode: 0o755 });
     // On a busy Mac `tailscale ip` may take longer than the box waits: it ends then, and whoever started it tries again.
     for (let n = 3, up = false; !up; n--) {
       const p = boxes[id] = spawn(process.execPath, [BOX], { env: { PATH: '/usr/bin:/bin', HOME: ROOT, BOX_DIR: dir, BOX_PORT: String(PORTS[id] ?? 48966), BOX_TAILSCALE: ts }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -347,8 +347,12 @@ test('the box trusts nobody: names, sizes, other people\'s letters, too many, a 
   assert.equal(await post(a, 'letter', { to: 'nY', name, head }), 507);
   assert.equal(await post(b, 'letter', { to: 'nY', name, head }), 200);
   assert.equal((await call(a, 'GET', '/v1/letters', null, { origin: 'http://x' }))[0], 403, 'a web page opened on that Mac');
-  await boxOn(['nobody']);
-  assert.equal((await call(48966, 'GET', '/v1/hello'))[0], 403);
+  for (const id of ['nobody', 'nE']) { // a tagged one, and one shared in from another network
+    await boxOn([id]);
+    assert.equal((await call(48966, 'GET', '/v1/hello'))[0], 403, id);
+    const p = boxes[id]; delete boxes[id];
+    await new Promise(r => { p.on('exit', r); p.kill(); });
+  }
 });
 
 test('a Mac with an older version gets no letter, and is asked straight as before', async () => {

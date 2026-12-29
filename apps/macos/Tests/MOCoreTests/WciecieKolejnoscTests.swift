@@ -354,6 +354,20 @@ struct WciecieKolejnoscTests {
     #expect(b.lines.compactMap { $0.face?.age } == ["1m", "3m", "6m", "12m", "18m", "24m"])
   }
 
+  /// Podpowiedź na wieku: czeka tylko ten, kto o coś pyta; błąd, zacięcie i pusta rozmowa mówią o ostatnim ruchu.
+  @Test func coZnaczyWiek() {
+    func help(_ kind: String?, group: String = "needs", ago: Double = 5) -> String? {
+      let a = WidgetAgent(id: "a", name: "A", group: group, detailKind: kind, lastActive: now - ago * min)
+      return WidgetRowFace.make(a, row: WidgetList.row(a, pin: WidgetPin(), now: now, send: nil, other: false), status: "", now: now, parts: .default).ageHelp
+    }
+    for kind in ["answer", "confirm", "decide", "asked"] { #expect(help(kind) == "Waiting for 5 min", "\(kind)") }
+    for kind in ["error", "stuck", "start"] { #expect(help(kind) == "Last activity 5 min ago", "\(kind)") }
+    for group in ["working", "done", "idle"] { #expect(help(nil, group: group) == "Last activity 5 min ago", "\(group)") }
+    #expect(help(nil, group: "working", ago: 0.5) == "Active just now" && help("asked", ago: 0.5) == "Waiting for less than a minute")
+    #expect(help(nil, group: "done", ago: 128) == "Last activity 2 h ago" && help("asked", ago: 60) == "Waiting for 1 h")
+    #expect(WidgetRowAge.help(now: nil, lastActive: 1, waits: false) == nil)
+  }
+
   @Test func czesciWiersza() {
     let row = NotchLayout.Row.default
     #expect(WidgetRowFaceLayout.columns(row) == [6, 12, nil, nil, 28])

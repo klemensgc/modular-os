@@ -2,6 +2,49 @@
 
 One entry per public release. Fixes that came from a pull request link to it.
 
+## 3.5.3
+
+### New
+
+- **Your superagent takes the first step.** A teammate asks you something, and Claude Code starts looking by itself,
+  without a window. Then a card opens at the top of your screen with the question and the answer it proposes. “Allow” sends
+  exactly that; you can also edit it first. Nothing goes to them before your click, except text answers to people you marked
+  as trusted: those now go out also when no superagent was open. It works on your own Claude account and uses some of your
+  limit. With the notch turned off, questions come as notifications again and nothing starts by itself. With Codex alone the
+  card shows the question, and you answer it there or open a conversation.
+- **It can hand work to an agent you already have open** in the terminals of the Obsidian plugin (not yet in Terminal, iTerm
+  or the Claude app). The card shows the whole message and which conversation gets it. What comes of it returns to you as a
+  card, too.
+- **Somebody you are not connected with asks for the first time?** You decide on a card whether your superagent may look into
+  their questions. “Build my knowledge base” connects you with everybody in your network who has modularOS.
+- **Drop a file on a person to send it.** Drag a file onto somebody under People in the full view and let go. The row says
+  who gets it before you do, and then what happened to the file. “Stop” takes it back while it is still being sent. Several
+  files go one after another; zip a folder first. On a Mac, hold the file over the notch and the full view opens by itself.
+- **You see nobody? modularOS says why.** Tailscale is not on this Mac, is off, waits for approval, or no teammate's Mac is
+  in your network: `/ask`, `/send-file`, `modularos doctor`, the tour and People tell these apart and say what helps.
+- **You can ask somebody who is away.** `/ask` and `/send-file` now know the people whose Mac doesn't answer at the moment
+  too. Your question waits for them up to 3 days.
+- **Point at the minutes or the pin** in the list and it says what they mean.
+
+### Changed
+
+- **One superagent on each Mac.** The conversation where you typed `/superagent` last gets the questions; the one before is
+  told so. Codex no longer waits in the background, because it doesn't notice when something comes.
+- **The Mac you choose for a person stays.** Somebody uses two? Tell your agent which one is theirs. From then on
+  everything you send them goes there, and waits when that Mac is off. `/ask` and `/send-file` say which Mac it went to.
+- When you first connect with somebody who has several Macs, modularOS takes the one with their name.
+- A file to somebody who asked you something today: your agent asks for your yes at once, without a failed try before it.
+- “Other Macs” says that it is for your own Macs only.
+- Before it installs anything, your agent says what it adds, hooks included. It still doesn't wait for an answer.
+- `modularos doctor` shows the version of the app too. If your app is an old 1.x, the installer says which click updates it.
+
+### Fixed
+
+- A question could get stuck in a conversation that never came back to it. After five minutes without an answer a card says so.
+- Somebody in another network with whom you shared your Mac in Tailscale could send you questions. They are refused now.
+- A closed Tailscale was taken for a missing one.
+- Hints in the full view show up also while you work in another app.
+
 ## 3.4.0
 
 ### New

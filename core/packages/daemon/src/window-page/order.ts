@@ -1,10 +1,11 @@
 /** Kolejność, sekcje i zwijanie okna (WP-OKNO-2.md, punkty 1.2, 2.1, 3 i 4.2). Jedyne miejsce, które decyduje, co widać
  *  i w jakiej kolejności: rysowanie bierze gotowy wynik i nie porównuje czasu ani stanu. */
 
-/** Rozmowa na liście (WP-OKNO.md, punkt 3.2). `wrote` = ostatnia wiadomość człowieka, `at` = ostatni ruch agenta. */
+/** Rozmowa na liście (WP-OKNO.md, punkt 3.2). `wrote` = ostatnia wiadomość człowieka, a gdy jej nie ma, to, co mówi `unwritten`;
+ *  `at` = ostatni ruch agenta. */
 export interface Session {
   id: string; session: string; project: string | null; folder: string; title: string | null; client: "claude" | "codex"; superagent: boolean;
-  state: "needs" | "failed" | "working" | "done" | "idle" | "over"; line: string | null; at: string; wrote: string;
+  state: "needs" | "failed" | "working" | "done" | "idle" | "over"; line: string | null; at: string; wrote: string; unwritten: "started" | "moved" | null;
   opens: "terminal" | "claude-app" | "chatgpt-app" | "new-terminal" | null; ask: Ask | null;
 }
 export type Ask =
@@ -17,7 +18,7 @@ export interface AskPart { text: string; multi: boolean; options: { label: strin
 export interface Work {
   id: string; session: string | null; title: string | null; from: string | null;
   state: "checking" | "needs" | "starting" | "working" | "waiting" | "done" | "failed" | "stopped"; reason: string | null; until: string | null;
-  held: null | "asked" | "ready"; open: boolean; busy: boolean; at: string; wrote: string; said: string | null; sent: boolean;
+  held: null | "asked" | "ready"; open: boolean; busy: boolean; at: string; wrote: string; unwritten: "started" | "moved" | null; said: string | null; sent: boolean;
 }
 
 export type Fold = "today" | "yesterday" | "earlier" | "people";
@@ -27,8 +28,8 @@ export interface Settings {
   logo: boolean; project: boolean; time: boolean; people: boolean; fold: Record<Fold, boolean | null>;
 }
 
-/** `at` = czas, który ustawia kolejność; `moved` = ostatni ruch; `time` = to, co stoi po prawej. */
-export type Row = { id: string; at: number; moved: number; time: string } & ({ session: Session; work?: undefined } | { work: Work; session?: undefined });
+/** `at` = czas, który ustawia kolejność; `moved` = ostatni ruch; `time` = to, co stoi po prawej, a `about` = co ten czas znaczy. */
+export type Row = { id: string; at: number; moved: number; time: string; about: string } & ({ session: Session; work?: undefined } | { work: Work; session?: undefined });
 export interface Group {
   key: string; name: string; path: string; owl: boolean; rows: Row[]; hidden: number; open: boolean;
   /** Sekcja dnia albo „Needs you”; bez tego folder. */
@@ -37,8 +38,8 @@ export interface Group {
   must: boolean;
   /** Ile zwiniętych właśnie pracuje. */
   working: number;
-  /** Wiek zwiniętego folderu. */
-  time: string;
+  /** Wiek zwiniętego folderu i co on znaczy. */
+  time: string; about: string;
   /** Zmienia się, gdy w folderze wydarzyło się coś nowego. Sam postęp pracującego agenta nim nie jest. */
   sign: string;
 }
@@ -66,6 +67,12 @@ function when(at: number, now: number): string {
   return day === "today" ? age(now - at) : day === "yesterday" ? clock(at) : at >= midnight(now, 6) ? d.toLocaleDateString("en-GB", { weekday: "short" }) : `${d.getDate()} ${d.toLocaleDateString("en-US", { month: "short" })}`;
 }
 
+/** Całe zdanie o czasie z `when` albo `age`: godzina, a w innym dniu dzień i godzina. */
+function about(what: "Waiting since" | "You last wrote" | "Last activity" | "Started", at: number, now: number): string {
+  const d = new Date(at), today = dayOf(at, now) === "today", word = what === "Waiting since" ? "" : today ? "at " : "on ";
+  return `${what} ${word}${today ? "" : `${d.getDate()} ${d.toLocaleDateString("en-US", { month: "short" })}, `}${clock(at)}`;
+}
+
 /** Od najnowszego. Przy „Any activity” kto pracuje i ruszył się w ostatniej minucie, liczy się jako „teraz”, więc dwaj pracujący
  *  agenci nie zamieniają się miejscami co odświeżenie. Samo mijanie minut niczego nie przestawia. */
 function newest(now: number) {
@@ -82,7 +89,11 @@ function sorted(rows: Row[], set: Settings, now: number): Row[] {
 
 function all(sessions: Session[], works: Work[], set: Settings, now: number): Row[] {
   // Kto czeka i stoi na górze, ma czas od kiedy czeka: ostatnia wiadomość człowieka bywa sprzed wielu godzin pracy agenta.
-  const row = (x: Session | Work, how: (at: number, now: number) => string) => { const at = Date.parse(set.newest === "wrote" && !(set.first === "needs" && x.state === "needs") ? x.wrote : x.at); return { id: x.id, at, moved: Date.parse(x.at), time: how(at, now) }; };
+  const row = (x: Session | Work, how: (at: number, now: number) => string) => {
+    const ahead = set.first === "needs" && x.state === "needs", wrote = set.newest === "wrote" && !ahead, at = Date.parse(wrote ? x.wrote : x.at);
+    const what = ahead ? "Waiting since" : !wrote || x.unwritten === "moved" ? "Last activity" : x.unwritten === "started" ? "Started" : "You last wrote";
+    return { id: x.id, at, moved: Date.parse(x.at), time: how(at, now), about: about(what, at, now) };
+  };
   const how = set.by === "folder" ? (at: number) => age(now - at) : when;
   return [...sessions.map((s): Row => ({ ...row(s, how), session: s })), ...works.map((w): Row => ({ ...row(w, how), work: w }))];
 }
@@ -99,7 +110,7 @@ const DAYS = { today: "Today", yesterday: "Yesterday", earlier: "Earlier" };
 /** „Needs you”, a potem dni. Człowiek nie wybierał: „Today” rozwinięte, reszta zwinięta; gdy dziś nic nie ma, rozwinięta
  *  jest najnowsza sekcja. Kto czeka, jest widoczny także w zwiniętej. */
 function days(rows: Row[], set: Settings, now: number): Group[] {
-  const group = (key: string, name: string, more: Partial<Group>): Group => ({ key, name, path: "", owl: false, rows: [], hidden: 0, open: true, day: true, must: false, working: 0, time: "", sign: "", ...more });
+  const group = (key: string, name: string, more: Partial<Group>): Group => ({ key, name, path: "", owl: false, rows: [], hidden: 0, open: true, day: true, must: false, working: 0, time: "", about: "", sign: "", ...more });
   const needs = set.first === "needs" ? rows.filter(waits) : [], quiet = !rows.some((r) => dayOf(r.at, now) === "today");
   const parts = (["today", "yesterday", "earlier"] as const).map((key) => ({ key, rows: rows.filter((r) => !needs.includes(r) && dayOf(r.at, now) === key) })).filter((p) => p.rows.length);
   return [...(needs.length ? [group("needs", "Needs you", { rows: needs, must: true })] : []), ...parts.map((p, i) => {
@@ -127,7 +138,7 @@ function folders(rows: Row[], set: Settings, choice: Choice, quietAfterMs: numbe
     // Cichy folder otwarty ręcznie pokazuje pięć najnowszych; superagent najwyżej trzy rozmowy. Kto czeka, jest widoczny zawsze.
     const first = active && quietAfterMs !== null ? rows.filter((r) => live(r) || recent(r)) : rows.filter((r, i) => i < 5 || busy(r));
     const short = new Set(owl ? first.slice(0, 3) : first), shown = choice.all.has(key) ? byWait : byWait.filter((r) => short.has(r) || waits(r));
-    const top = rows[0], group: Group = { key, name, path, owl, rows: open ? shown : [], hidden: open ? byWait.length - shown.length : 0, open, day: false, must, working: 0, time: top ? age(now - top.at) : "", sign };
+    const top = rows[0], group: Group = { key, name, path, owl, rows: open ? shown : [], hidden: open ? byWait.length - shown.length : 0, open, day: false, must, working: 0, time: top ? age(now - top.at) : "", about: top?.about ?? "", sign };
     return { group, top, wait: rows.some(ahead) };
   });
   // Foldery już idą od najnowszego wiersza, bo tak przyszły wiersze: na przód wychodzą tylko te, w których ktoś czeka.
@@ -152,13 +163,13 @@ export interface Person { who: string; name: string; device: string; online: boo
 const RANK: Record<Last["state"], number> = { new: 1, lost: 2, accept: 3, sending: 3, sent: 3, shown: 3, done: 9 };
 const rank = (p: Person) => (p.needs.length ? 0 : Math.min(p.last ? RANK[p.last.state] : 9, p.mine ? 4 : !p.online ? 7 : p.met ? 5 : 6));
 /** Czeka na Ciebie → nowa odpowiedź → niedostarczone → w toku → Twój Mac → dostępni, z którymi już coś było → dostępni →
- *  niedostępni. Niedostępni bez spraw w toku stoją pod „Others”, chyba że jest ich najwyżej dwoje. */
-export function crowd(list: Person[], everyone: boolean): { shown: Person[]; hidden: number } {
+ *  niedostępni. Niedostępni bez spraw w toku stoją pod „Others”, chyba że jest ich najwyżej dwoje. `stays` = ma swój wiersz mimo to. */
+export function crowd(list: Person[], everyone: boolean, stays: (p: Person) => boolean = () => false): { shown: Person[]; hidden: number } {
   // Kto dłużej czeka, stoi wyżej: nowe pytanie nikogo nie spycha.
   const time = (p: Person) => (p.needs.length ? Date.parse(p.needs[0]!.at) : rank(p) < 4 ? -Date.parse(p.last!.at) : 0);
   const all = [...list].sort((a, b) => rank(a) - rank(b) || time(a) - time(b) || a.name.localeCompare(b.name) || (a.who < b.who ? -1 : 1));
-  const away = all.filter((p) => rank(p) === 7).length, hidden = away > 2 ? away : 0;
-  return { shown: hidden && !everyone ? all.filter((p) => rank(p) < 7) : all, hidden };
+  const off = (p: Person) => rank(p) === 7 && !stays(p), away = all.filter(off).length, hidden = away > 2 ? away : 0;
+  return { shown: hidden && !everyone ? all.filter((p) => !off(p)) : all, hidden };
 }
 
 const plain = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/ł/g, "l");

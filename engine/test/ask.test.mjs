@@ -258,7 +258,7 @@ test('ask send: not opened within two minutes is said once; ask wait goes on', a
   await p;
   assert.match(output, /^not opened yet: the question is on Ben B's Mac$/m);
   // still here: the reason of the last try, never a guess that Ben is away
-  for (const [hold, says] of [['offline', "Ben B isn't on the network. It goes out as soon as Ben B is back."], ['silent', "Ben B's Mac is on the network, but modularOS doesn't answer there. It goes out as soon as it does."],
+  for (const [hold, says] of [['offline', "Ben B's Mac (mac-b) isn't on the network. It goes out as soon as it is back."], ['silent', "Ben B's Mac is on the network, but modularOS doesn't answer there. It goes out as soon as it does."],
     ['busy', 'Ben B has too many open questions from you. It goes out as soon as Ben B closes some.'], ['self', "this Mac isn't on the network. It goes out as soon as it is."], [undefined, "it has not got through to Ben B's Mac yet. It goes out as soon as it can."]]) {
     Date.now = real; output = '';
     const n = tailnet.listItems().length, w = askCommand(['send', '--to', 'ben-b', '--text', 'SECRET-Q']);

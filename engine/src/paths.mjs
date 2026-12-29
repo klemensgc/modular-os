@@ -90,6 +90,7 @@ export const P = {
   get slow() { return join(data(), 'slow.json'); }, // ids of answers whose delay a conversation heard of
   get lock() { return join(data(), 'take.lock'); }, // held while an inbox wait picks a question
   get watch() { return join(data(), 'watch.json'); }, // the running inbox wait: {pid}
+  get cards() { return join(data(), 'cards.json'); }, // the running app that shows cards: {pid}
   get received() { return join(H(), 'modularos-received'); }, // files from other people; uninstall leaves them
   get accepted() { return join(data(), 'accepted.json'); }, // logins whose files the person accepted
   // /delegate. The laptop: its targets, and a folder for each piece of work. The target: who may send, and its last trial

@@ -13,7 +13,7 @@ export const RULES = {
   ask: ['answer*send*--text*', 'file*send*--re *', 'file*accept*--computer*', 'ask*send*--confirm*', 'trust*add*--answers*', 'people*link*--confirm*', 'install*--yes*', 'uninstall*--yes*',
     'delegate allow *', 'delegate use *', 'delegate apply *', 'delegate*--net *', 'delegate*--secret *', 'delegate*--confirm *'].map(r => `Bash(*${TOOL}*${r})`),
   // Only the app speaks and clicks for the person, and shows them a thread; an agent never does.
-  deny: ['say', 'answer', 'thread', 'build', 'file', 'forget', 'find', 'open --from'].flatMap(c => [`Bash(${TOOL} app ${c}*)`, `Bash(*/${TOOL} app ${c}*)`]),
+  deny: ['say', 'answer', 'thread', 'build', 'file', 'forget', 'find', 'open --from', 'allow', 'later', 'passed', 'cards'].flatMap(c => [`Bash(${TOOL} app ${c}*)`, `Bash(*/${TOOL} app ${c}*)`]),
 };
 export const ALLOW = [`Bash(${TOOL} *)`, `Bash(~/.local/bin/${TOOL} *)`, `Read(${HOME}/drafts/**)`, 'Read(~/modularos-received/**)', `Edit(${HOME}/drafts/**)`];
 // Codex: install, uninstall and permissions are not here.
@@ -32,7 +32,7 @@ export const codexRules = (allow = CMDS) => (allow.length ? rule(JSON.stringify(
   + rule(words('app answer'), 'forbidden', 'Only you answer in the modularOS app')
   + rule(words('app thread'), 'forbidden', 'Only the modularOS app shows a thread; use inbox take')
   + rule(words('app build'), 'forbidden', 'Only your click in the modularOS app starts this')
-  + ['file', 'forget', 'find', 'open --from'].map(c => rule(words(`app ${c}`), 'forbidden', 'Only you do this in the modularOS app')).join('');
+  + ['file', 'forget', 'find', 'open --from', 'allow', 'later', 'passed', 'cards'].map(c => rule(words(`app ${c}`), 'forbidden', 'Only you do this in the modularOS app')).join('');
 export const codexAllowed = () => { try { return JSON.parse(/, (\[[^\]]*\])\], decision="allow"/.exec(read(P.codexRules))[1]); } catch { return []; } };
 
 // Codex can let a model answer its permission prompts. Then the prompt is not the person's yes.

@@ -115,7 +115,8 @@ struct WciecieBetaTests {
     #expect(WidgetFollowCopy.follow == "Pin" && WidgetFollowCopy.unfollow == "Unpin" && WidgetFollowCopy.following == "Pinned")
     let words = [WidgetFollowCopy.follow, WidgetFollowCopy.unfollow, WidgetFollowCopy.following, WidgetFollowCopy.limitText,
                  WidgetFollowCopy.failedText, WidgetFollowCopy.via("Docs"), WidgetFollowCopy.count(0), WidgetFollowCopy.count(3)]
-    #expect(words.allSatisfy { !$0.lowercased().contains("follow") })
+    #expect(WidgetFollowCopy.followHelp == "Pin: stays on your list and can alert you")
+    #expect((words + [WidgetFollowCopy.followHelp]).allSatisfy { !$0.lowercased().contains("follow") })
     #expect(WidgetViewState.pinnedWords("Following: Deck — working") == "Pinned: Deck — working")
     #expect(WidgetViewState.pinnedWords("Deck · phase 2 of 4") == "Deck · phase 2 of 4")
   }

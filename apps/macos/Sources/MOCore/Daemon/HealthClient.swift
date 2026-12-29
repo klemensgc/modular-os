@@ -88,7 +88,8 @@ public protocol HealthClient {
 
 public enum LocalHTTPResult: Equatable, Sendable {
   case response(status: Int, body: Data)
-  case failed(timeout: Bool)
+  /// `refused` = usługa odmówiła połączenia, więc żądania na pewno nie przyjęła.
+  case failed(timeout: Bool, refused: Bool = false)
 }
 
 /// Klient HTTP do demona na 127.0.0.1 (`URLSession` efemeryczna, bez proxy, bez pamięci podręcznej i ciasteczek).
@@ -128,7 +129,7 @@ public final class LocalHTTP: @unchecked Sendable {
     req.httpBody = body
     let task = session.dataTask(with: req) { data, response, error in
       if let e = error as? URLError {
-        completion(.failed(timeout: e.code == .timedOut))
+        completion(.failed(timeout: e.code == .timedOut, refused: e.code == .cannotConnectToHost))
         return
       }
       guard error == nil, let http = response as? HTTPURLResponse else { completion(.failed(timeout: false)); return }
@@ -158,7 +159,7 @@ public final class URLSessionHealthClient: HealthClient {
 
   static func result(_ r: LocalHTTPResult) -> HealthResult {
     switch r {
-    case let .failed(timeout): return .failed(timeout ? .timeout : .unreachable)
+    case let .failed(timeout, _): return .failed(timeout ? .timeout : .unreachable)
     case let .response(status, body):
       guard status == 200 else { return .failed(.badStatus) }
       guard body.count <= LocalHTTP.maxBody, let info = HealthInfo.decode(body) else { return .failed(.badBody) }

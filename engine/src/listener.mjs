@@ -2,7 +2,7 @@
 // The one background process (LaunchAgent ai.modularos.engine). Listens on this Mac's Tailscale address
 // only, turns the helper's gesture files into state changes, runs the send-time gate (R9) before
 // every attempt and delivers. Logs ids, sizes, times and states, never text (R12). An incoming
-// question starts nothing but the helper (R1).
+// question starts nothing but the helper (R1), and the superagent when the person's app shows its card (K0-161).
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -16,7 +16,8 @@ import { MAX_TEXT, MAX_PACKED, SENDING, qdir, metaFile, who, blocked, packFiles,
 import { receiveFile, offerComputer, accept, push, refusal } from './files.mjs';
 import { copyOf, forget } from './outbox.mjs';
 import { hello, letIn } from './people.mjs';
-import { publish, unheard, wasAway } from './app.mjs';
+import { publish, unheard, wasAway, attend } from './app.mjs';
+import { cards, windowless } from './card.mjs';
 import { lately } from './lately.mjs';
 import { build, haltBuild, lookForClient } from './build.mjs';
 import { holdOf, lateNote } from './why.mjs';
@@ -82,8 +83,10 @@ function settle(it, state, note) {
   // A wait begun before 3.0.2 goes on after the update and does not know "closed": it would take it and say nothing.
   const deaf = awaited && state === 'closed' && !readJson(mark, {}).closed;
   writeItem({ ...it, state, endedAt: now().toISOString(), told: awaited, heard: false, note });
-  if (deaf || (!awaited && !alive(P.watch))) runHelper('info', it.id);
+  if (deaf || (!awaited && !watched())) runHelper('info', it.id);
 }
+// A conversation waits where the person sees what it prints.
+const watched = () => alive(P.watch) && !windowless(readJson(P.superagent, {}).session);
 
 function receive(j, node) {
   // meta.json is written last: with it the question is complete (a resend after a lost reply gets 200),
@@ -97,19 +100,23 @@ function receive(j, node) {
   atomicWrite(path.join(qdir(j.id), 'question.md'), frame('QUESTION', from, j.text.trim()));
   writeJson(metaFile(j.id), { id: j.id, from, receivedAt: now().toISOString(), firstContact, state: 'waiting', read: [] });
   log('question-in', j.id, j.text.length);
-  // The conversation where /superagent runs takes it from its inbox wait; without one, a notification.
-  if (alive(P.watch)) routed.set(j.id, performance.now()); else runHelper('notify', j.id);
+  // The conversation where /superagent runs takes it from its inbox wait. Without one: a superagent of its own and a card
+  // (app.mjs attend), or, with no app that shows cards, a notification.
+  if (alive(P.watch) || cards()) routed.set(j.id, performance.now()); else runHelper('notify', j.id);
   return 200;
 }
-const routed = new Map(); // left to an open session; not taken within 10 seconds: a notification after all
+// Left to an open session or to a card. Not taken within 10 seconds, or the app is closed since then: a notification after all.
+const routed = new Map();
 function unclaimed() {
   for (const [id, t] of routed) {
-    if (readMeta(id)?.state !== 'waiting') routed.delete(id);
-    else if (performance.now() - t > 10e3) { routed.delete(id); runHelper('notify', id); }
+    const m = readMeta(id);
+    if (m?.state !== 'waiting' && (m?.state !== 'opened' || !(cards() || m.card || windowless(m.session)))) routed.delete(id);
+    else if (cards()) routed.set(id, performance.now());
+    else if (performance.now() - t > 10e3) { routed.delete(id); if (!m.off && unanswered().some(x => x.id === id)) runHelper('notify', id); }
   }
 }
 
-const filed = { log, notify: id => { if (!alive(P.watch) || readItem(id).state === 'offer') runHelper('info', id); } };
+const filed = { log, notify: id => { if (!watched() || readItem(id).state === 'offer') runHelper('info', id); } };
 
 // Also of scripts/box.mjs --work, for the questions and files of people.
 export async function handle(req, res) {
@@ -407,7 +414,7 @@ function daily(log) {
   if (readJson(P.collectState, null)?.initialised) {
     try { collect(); log('collected'); } catch { log('collect-failed'); }
   }
-  for (const m of unanswered()) if (m.state !== 'opened' || !holder(m)) runHelper('notify', m.id); // opened: its conversation is gone
+  if (!cards()) for (const m of unanswered()) if (m.state !== 'opened' || !holder(m) || windowless(m.session)) runHelper('notify', m.id); // opened: its conversation is gone, or has no window
   autoUpdate();
   for (const it of listItems()) if (it.state === 'undelivered' && now() - Date.parse(it.approvedAt) > 30 * DAY) end(it, 'withdrawn', `Not delivered to ${it.to.name} in 30 days.`, true);
   return lately(log);
@@ -415,7 +422,7 @@ function daily(log) {
 
 const each = (log, fns) => { for (const [name, fn] of Object.entries(fns)) try { fn()?.catch?.(() => log('error', name)); } catch { log('error', name); } };
 // What a computer does without the network, at every tick.
-export const localStep = log => each(log, { daily: () => daily(log), build: () => build(log), unheard, work: () => workStep(log) });
+export const localStep = log => each(log, { daily: () => daily(log), build: () => build(log), unheard, attend, work: () => workStep(log) });
 
 // Whoever is slow holds up the ticks for three seconds, not longer: it goes on beside them.
 const going = new Map(), brief = p => Promise.race([p, new Promise(r => setTimeout(r, 3000).unref())]);

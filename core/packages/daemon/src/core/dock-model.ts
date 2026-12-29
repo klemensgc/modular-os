@@ -12,7 +12,7 @@ import { backgroundRunning, type SessionRec } from "../state";
 
 /** To, co rdzeń wie o sesji z hooków agenta (magazyn stanu, state.ts). */
 export type DockSessionFacts = Pick<SessionRec, "phase" | "phaseSrc" | "certainty" | "lastHookAt" | "lastStop" | "waitTool" | "endedAt">
-  & Partial<Pick<SessionRec, "background" | "turnStartedAt">>;
+  & Partial<Pick<SessionRec, "background" | "turnStartedAt" | "waitSince">>;
 
 /** Dopisek skończonego wiersza, gdy polecenie w tle z ostatniego Stop jeszcze biegnie (bez treści polecenia). */
 export const BACKGROUND_NOTE = "Background command running";
@@ -150,6 +150,12 @@ export function stripLeadingPaths(s: string | null | undefined): string {
   return m ? s.slice(m[0].length).trim() : s;
 }
 
+const INNER_PATH_RE = new RegExp(`(^|[\\s("'=:,;])${PATH_TOKEN}`, "g");
+/** A title for someone who must not see folders (`modularos-app sessions`): every path in it becomes "…". */
+export function withoutPaths(s: string): string {
+  return s.replace(INNER_PATH_RE, "$1…");
+}
+
 /** The name a plugin card shows, as the row name of that card in the widget: the terminal's name, also when the user
  *  did not lock it. Empty when it names nothing — empty, a shell's "zsh N", the CLI placeholder, a short id, the agent's
  *  bare binary name or a path — and then the row keeps its own name. */
@@ -176,11 +182,12 @@ const REASON_CERTAINTY: Record<string, DockCertainty> = {
 };
 
 /** Last real move of the conversation, 0 = nothing known about its turns. The transcript's own records plus the hook facts:
- *  the turn's start and Stop, and the last hook while the agent works or asks. A hook alone does not count otherwise:
+ *  the turn's start and Stop, the last hook while the agent works and, while it asks, the moment it asked (its helpers' hooks
+ *  come in the same session). A hook alone does not count otherwise:
  *  reopening a session (SessionStart) is not a turn. */
 function lastMoveOf(tr: TranscriptInfo | null, rec: DockSessionFacts | null | undefined): number {
-  const asking = rec?.phaseSrc === "hook" && (rec.phase === "working" || rec.phase === "waiting" || rec.phase === "blocked");
-  return Math.max(tr?.lastMoveAt ?? 0, rec?.turnStartedAt ?? 0, rec?.lastStop?.at ?? 0, asking ? rec?.lastHookAt ?? 0 : 0);
+  const at = rec?.phaseSrc !== "hook" ? null : rec.phase === "working" ? rec.lastHookAt : rec.phase === "waiting" || rec.phase === "blocked" ? rec.waitSince ?? rec.lastHookAt : null;
+  return Math.max(tr?.lastMoveAt ?? 0, rec?.turnStartedAt ?? 0, rec?.lastStop?.at ?? 0, at ?? 0);
 }
 
 export function buildDockAgent(now: number, f: DockFacts): DockAgent {
@@ -304,7 +311,7 @@ export function buildDockAgent(now: number, f: DockFacts): DockAgent {
 
   const helping = !!f.helpers || workflows.some((r) => r.state === "running");
   const busy = group === "working" || helping || (!!f.session && backgroundRunning(f.session, now));
-  if (signs && busy) lastActive = Math.max(lastActive ?? 0, signs);
+  if (signs && busy && group !== "needs") lastActive = Math.max(lastActive ?? 0, signs);
   // "Already looked at" compares with the conversation's own move, so a running helper does not make a seen row unseen again.
   const ownMove = lastActive;
   // A helper or a workflow is at work: the row is active now, though its own transcript stands still and the helper may sit in

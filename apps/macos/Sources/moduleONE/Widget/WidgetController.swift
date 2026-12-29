@@ -75,6 +75,20 @@ final class WidgetController {
   private(set) var lastFocusRequest: String?
   /// Ludzie ze stanu silnika (wiersze nad agentami i głowa przy wcięciu); testy podstawiają własne łącze.
   lazy var engine: EngineLink = .shared
+  /// Karty osób (WP-KARTA-PYTANIA): propozycje superagenta do kliknięcia.
+  private(set) lazy var personCards: PersonCards = {
+    let c = PersonCards()
+    c.engine = { [weak self] in self?.engine ?? .shared }
+    c.agents = { [weak self] in self?.link == .up ? self?.everyAgent : nil }
+    c.onChange = { [weak self] in
+      self?.syncPersonCards()
+      self?.refresh()
+    }
+    c.onSay = { [weak self] text, session in self?.showNote(text, agentId: session.flatMap { self?.agent(session: $0)?.id }) }
+    return c
+  }()
+  /// Wszystkie sesje z nazwami człowieka, także Codexa przy wyłączonym dodatku: polecenie może iść i tam.
+  private var everyAgent: [WidgetAgent]?
   /// Wiersze ludzi z chwili rozwinięcia: lista nie rusza się pod kursorem.
   private var heldPeople: Set<String>?
   /// Kolejność sów z tego rozwinięcia: sowa nie ucieka spod kursora.
@@ -242,6 +256,10 @@ final class WidgetController {
   private(set) var takesEscape = false
   private var outsideClick = OutsideClick()
   private var outsideMonitors: [Any] = []
+  private var fileCarry = FileCarry()
+  private var fileStands: DispatchWorkItem?
+  /// Karta oprowadzenia stoi pod wcięciem (testy podmieniają).
+  var tourUp: () -> Bool = { TourController.shared.card != nil }
   private var outsideApp: NSObjectProtocol?
   /// Poprzednia ramka była pełnym widokiem (ruch z niego też szanuje „Reduce motion”).
   private var framedFull = false
@@ -367,6 +385,7 @@ final class WidgetController {
   func stop() {
     guard started else { return }
     started = false
+    personCards.engine().noCards()
     if customize != nil { onCustomizeLost?() }
     exitCustomize()
     usageCheck?.cancel()
@@ -623,6 +642,7 @@ final class WidgetController {
     a.personRow = { [weak self] r in
       if let slug = r.slug { self?.talk(slug) } else { self?.openPerson(item: r.item, from: .card) }
     }
+    a.personCard = { [weak self] f, action in self?.personCardTapped(f, action) }
     a.setup = { [weak self] s in self?.openSetup(s) }
     a.setupClose = { [weak self] s in self?.closeSetup(s) }
     a.sendAgain = { [weak self] r in self?.engine.resend(r.resend) { self?.showNote($0) } }
@@ -797,6 +817,68 @@ final class WidgetController {
     // Nad pełnym widokiem rozmowa otwiera się w nim; strona, która jej nie zna, oddaje ją liście.
     pageKeyboard.press(now: WidgetController.nowMs())
     page.ask("person", slug) { [weak self] ok in if !ok, let self, self.plus.state.person?.slug != slug { self.plus.toggle(p) } }
+  }
+
+  // MARK: karta osoby
+
+  /// Po każdej zmianie u silnika i na liście sesji: droga poleceń, karta, której już nie ma, i nowa, która sama się rozkłada.
+  private func syncPersonCards() {
+    personCards.update(canShow: geometry != nil)
+    if case let .open(id) = interaction.mode, id.hasPrefix(PersonCardFace.rowPrefix), !personCards.alive(id) {
+      if autoOpenId == id {
+        finishAutoOpen(ignored: false, now: WidgetController.nowMs())
+      } else {
+        interaction.mode = .lines
+        machine.handle(.open(false), now: WidgetController.nowMs())
+      }
+      afterMachine(changed: true)
+    }
+    offerPersonCard()
+  }
+
+  /// Karta rozkłada się tylko ze spoczynku: nic, co stoi przy wcięciu, nie jest podmieniane, a ona poczeka na swoją kolej.
+  private func offerPersonCard() {
+    guard let id = personCards.fresh, geometry != nil, model.isMine, link == .up, customize == nil, !glaukaCardUp, autoGap == nil,
+          machine.presentation == .resting, autoLines.current == nil, autoLines.pending.isEmpty, model.away?.state != .away else { return }
+    offerLine(.person(rowId: id))
+  }
+
+  /// Karta osoby na tej liście; `alone` = stoi sama pod pasem. Pod otwartym polem „+” i w rozmowie jej nie ma.
+  private func personCard(r3: WidgetR3Context, holds: Bool) -> (line: WidgetOpenLine, alone: Bool)? {
+    guard model.isMine, machine.presentation == .expanded, !machine.full else {
+      personCards.slot.reset()
+      return nil
+    }
+    var id: String?, alone = false
+    switch interaction.mode {
+    case let .open(i):
+      alone = i.hasPrefix(PersonCardFace.rowPrefix)
+      id = alone ? i : nil
+      personCards.slot.alone(id)
+    case .lines where !plus.state.open && glaukaHeard == nil:
+      let agent = WidgetLines.urgentCard(model: model, interaction: interaction, follow: viewState.follow ?? r3.follow, r3: r3) != nil
+      let all = personCards.all, rows = all.map { PersonCardFace.rowId($0.id) }
+      // Polecenie po „Allow” czeka tylko na wolną sesję, więc nie zasłania agenta, który czeka na człowieka.
+      let first = agent ? all.first { $0.state == .ready }.map { PersonCardFace.rowId($0.id) } : rows.first
+      id = personCards.slot.pick(first: first, alive: Set(rows), agentCard: agent, holds: holds)
+    default: return nil
+    }
+    guard let id, let f = personCards.face(id, listWidth: r3.listWidth) else { return nil }
+    if !appAskUp { personCards.showed(id) }
+    return (WidgetLines.personCard(f, r3: r3, alone: alone), alone)
+  }
+
+  func personCardTapped(_ f: PersonCardFace, _ action: PersonCardAction) {
+    guard armed(f.rowId, action: "person") else { return }
+    adoptAutoOpen(f.rowId)
+    switch action {
+    case .allow: personCards.click(f, allow: true)
+    case .later: personCards.click(f, allow: false)
+    case .edit, .answer:
+      engine.about = f.id
+      talk(f.slug)
+    case .open: openPerson(item: f.id, from: .card)
+    }
   }
 
   /// Rozmowa z osobą na ekranie; karta pytania aplikacji ma pierwszeństwo.
@@ -1002,6 +1084,7 @@ final class WidgetController {
   /// Zmiana stanu silnika (ludzie przy wcięciu).
   func peopleChanged() {
     readPerson()
+    syncPersonCards()
     // Sesja superagenta ma własną kropkę, więc jego wiersz znika razem ze słowem silnika, nie dopiero z migawką usługi.
     if dotSession != engine.dotSession { reapplyNames() }
     refresh()
@@ -1053,6 +1136,12 @@ final class WidgetController {
     let budget = SurfaceTokens.macWingBudget(screenWidth: geometry?.screen.frame.width ?? 0)
     // Pełny widok nad listą „Keep open”: pas zostaje, jaki był.
     let reason = machine.full && machine.isPinned ? .pinned : machine.reason
+    // Karta osoby stoi nad listą, która dostaje resztę miejsca; karta agenta czeka wtedy jako zwykły wiersz.
+    let person = personCard(r3: r3, holds: holds)
+    if let person, !person.alone {
+      r3.ceiling -= person.line.height
+      r3.inlineCards = false
+    }
     var s = WidgetViewState.make(model: model, reason: reason, flow: flow, link: link, turns: turns,
                                  pulse: pulse, boardAvailable: boardAvailable,
                                  notice: model.isMine ? nil : note?.text, interaction: interaction, r3: r3)
@@ -1069,6 +1158,7 @@ final class WidgetController {
       refresh(animated: animated)
       return
     }
+    s = s.withPersonCard(person?.line, alone: person?.alone == true, keepOpen: keepOpen)
     if holds { interaction.freeze.hold(s.body?.lines) }
     s = s.withAppAsk(appAskBody(r3: r3))
     // W pełnym widoku listy nie ma: żadna karta nie przyjmuje klawiszy i nie trzyma pytania dla wcięcia.
@@ -1326,7 +1416,9 @@ final class WidgetController {
 
   /// Następna z kolejki; bez agentów, którym człowiek odpowiedział, zanim przyszła na nich pora.
   private func resumeLine(now: Int) -> WidgetAutoKind? {
-    autoLines.drop { id in !["needs", "done"].contains(model.rows[id]?.group ?? "") }
+    autoLines.drop { id in
+      id.hasPrefix(PersonCardFace.rowPrefix) ? !personCards.alive(id) : !["needs", "done"].contains(model.rows[id]?.group ?? "")
+    }
     return autoLines.resume(now: now)
   }
 
@@ -1506,6 +1598,7 @@ final class WidgetController {
   private static func lineClass(_ k: WidgetAutoKind) -> String {
     switch k {
     case .alarm: return "alarm"
+    case .person: return "person"
     case .end: return "end"
     case .back: return "back"
     case .note: return "note"
@@ -1674,6 +1767,7 @@ final class WidgetController {
       closedSessions.subtract(s0.agents.filter { listed.contains($0.id) }.compactMap(\.sessionId))
     }
     unhiddenSnapshot = s0
+    everyAgent = Plugins.codexOn() ? s0.agents : named(s).agents
     hiddenRows = hiddenAgents.value.rowIds(in: s0)
     syncMutes()
     let s = s0.withHidden(hiddenRows)
@@ -1748,6 +1842,7 @@ final class WidgetController {
     }
     autoConfirmEnds(raw)
     observeAway(raw.away)
+    syncPersonCards()
     refresh()
     if changed { onUpdate?() }
   }
@@ -1779,6 +1874,7 @@ final class WidgetController {
       // Bez usługi nie ma z czego przeliczać: zmiana ustawień wcięcia nie może przywrócić dawnej listy.
       namelessSnapshot = nil
       unhiddenSnapshot = nil
+      everyAgent = nil
       rawModel = .empty
       resetInteraction()
       resetR3()
@@ -1839,7 +1935,9 @@ final class WidgetController {
     }
     // Rozłożona linia, której agent przestał czekać, wraca do listy.
     // ta sama karta co akcja linii — pytanie sędziego bez opcji też trzyma linię otwartą.
-    if case let .open(id) = interaction.mode, !WidgetList.opensLine(m.rows[id]), interaction.sends[id] == nil {
+    // Kartę osoby zdejmuje `syncPersonCards`.
+    if case let .open(id) = interaction.mode, !id.hasPrefix(PersonCardFace.rowPrefix), !WidgetList.opensLine(m.rows[id]),
+       interaction.sends[id] == nil {
       if autoOpenId == id {
         // Rozłożona samoczynnie, a agent dostał odpowiedź gdzie indziej: chowa się jej własną drogą.
         finishAutoOpen(ignored: false, now: WidgetController.nowMs())
@@ -1994,6 +2092,7 @@ final class WidgetController {
       interaction.wingHover = wing
       refresh()
     }
+    HoverSpot.pointer = machine.presentation == .expanded && !machine.full ? p : nil
     guard machine.presentation == .expanded, !machine.full, let p else {
       if interaction.hoverRow != nil, p == nil {
         interaction.hoverRow = nil
@@ -2933,7 +3032,7 @@ final class WidgetController {
 
   // MARK: pełny widok (ROZSTRZYGNIECIA 46)
 
-  /// Ikona dwóch strzałek: jedyna droga do pełnego widoku i z powrotem do listy.
+  /// Ikona dwóch strzałek: do pełnego widoku i z powrotem do listy. Druga droga to niesiony plik (`fileMoved`).
   private func toggleFullView() { machine.full ? closeFullView(toList: true) : openFullView() }
 
   /// Skorupa rośnie z listy, a strona wchodzi w nią, gdy ruch już stoi. Klawiatura zostaje tam, gdzie była.
@@ -3015,6 +3114,54 @@ final class WidgetController {
   private func wirePage(_ p: NotchPanel) {
     p.onPagePress = { [weak self] in self?.pageKeyboard.press(now: WidgetController.nowMs()) }
     p.onPageResign = { [weak self] in self?.dropPageKeyboard() }
+    p.shell.files.onFile = { [weak self] e in self?.fileMoved(e) }
+  }
+
+  // MARK: plik niesiony na wcięcie (ROZSTRZYGNIECIA 49)
+
+  private func fileMoved(_ e: FileDropView.Event) {
+    switch e {
+    case let .over(p): if fileCarry.over(p, now: WidgetController.nowMs()) { openForFile() }
+    case .left: fileCarry.left()
+    // Upuszczenie jest zgodą na klawiaturę tak samo jak wybór w „File…”: strona może wejść w pole pod plikiem.
+    case .dropped: pageKeyboard.press(now: WidgetController.nowMs())
+    case let .ended(stays): return fileEnded(stays: stays)
+    }
+    syncEscape()
+    armFileStands()
+  }
+
+  private func armFileStands() {
+    fileStands?.cancel()
+    fileStands = nil
+    guard let at = fileCarry.standsAt else { return }
+    let item = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      if self.fileCarry.stood(now: WidgetController.nowMs()) { self.openForFile() } else { self.armFileStands() }
+    }
+    fileStands = item
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(max(1, at - WidgetController.nowMs())), execute: item)
+  }
+
+  /// Bez usługi strona nie ma komu oddać pliku, a rzeczy zaczętej przez człowieka (pisanie, rozłożona karta, gest,
+  /// dopasowanie, oprowadzenie) plik nie zamyka. Karta czekająca w samej liście nie przeszkadza: wraca po zamknięciu.
+  private var opensForFile: Bool {
+    if case .open = interaction.mode { return false }
+    return model.isMine && link == .up && !appAskUp && !plus.state.open && interaction.answerField.editing == nil
+      && interaction.rename.editing == nil && drag == nil && panel?.gestureActive != true && glaukaHeard == nil && !tourUp()
+  }
+
+  private func openForFile() {
+    guard !machine.full, opensForFile else { return }
+    openFullView()
+    if machine.full { fileCarry.openedView() }
+  }
+
+  /// Koniec mówi AppKit (`draggingEnded`), a przy otwartym widoku także puszczony przycisk; liczy się pierwszy.
+  private func fileEnded(stays: Bool) {
+    if fileCarry.ended(stays: stays) { closeFullView(toList: false) }
+    syncEscape()
+    armFileStands()
   }
 
   private func pageSaid(_ m: FullViewPage.Message) {
@@ -3033,9 +3180,9 @@ final class WidgetController {
   }
 
   /// Escape z całego systemu, dopóki pełny widok stoi, a klawisze idą gdzie indziej. Gdy człowiek pisze na stronie albo
-  /// wybiera plik, klawisz należy do nich.
+  /// wybiera plik, klawisz należy do nich; przy niesionym pliku przerywa przeciąganie.
   private func syncEscape() {
-    let takes = machine.full && !fullCloses && !pageKeyboard.holds && fullPage?.asks != true
+    let takes = machine.full && !fullCloses && !pageKeyboard.holds && fullPage?.asks != true && !fileCarry.active
     guard takes != takesEscape else { return }
     takesEscape = takes
     guard !TestRun.isActive else { return }
@@ -3054,7 +3201,7 @@ final class WidgetController {
   private var fullNote: FullViewNote? {
     guard machine.full else { return nil }
     if let note { return FullViewNote(text: note.text) }
-    guard let e = appAsks.queue.current else { return nil }
+    guard let e = appAsks.queue.current else { return personCards.headline.map { FullViewNote(text: $0, asks: true) } }
     return FullViewNote(text: AppAskFace.make(e, row: nil, nowMs: appAsks.now(), armed: false).sentence, asks: true)
   }
 
@@ -3103,7 +3250,9 @@ final class WidgetController {
     case .leftMouseDown:
       outsideClick.down(p, inShell: inShell)
       if !inShell { dropPageKeyboard() }
-    case .leftMouseUp: if outsideClick.up(p) { closeFullView(toList: false) }
+    case .leftMouseUp:
+      let click = outsideClick.up(p)
+      if fileCarry.active { fileEnded(stays: inShell) } else if click { closeFullView(toList: false) }
     case .rightMouseDown: if !inShell { closeFullView(toList: false) }
     default: break
     }
@@ -3483,7 +3632,7 @@ final class WidgetController {
     let busy = !appAsks.queue.isEmpty || customize != nil || plus.state.open || glaukaHeard != nil || glaukaCardUp
       || machine.lineActive
       || machine.presentation != .resting || autoLines.current != nil || !autoLines.pending.isEmpty
-      || UsageOffer.agentWaits(Array(model.rows.values))
+      || UsageOffer.agentWaits(Array(model.rows.values)) || personCards.asks
     return UsageOfferInputs(sound: sound, banners: banners, present: model.away?.state != .away, busy: busy,
                             returnLineUp: back)
   }
@@ -3507,7 +3656,7 @@ final class WidgetController {
   /// Karta propozycji stoi, a agent zaczął czekać na człowieka (karta Allow, pytanie, błąd): karta schodzi od razu,
   /// bez kliknięcia; sprawdzenie wraca przy następnej linii powrotu.
   func usageYield() {
-    guard appAsks.queue.current?.ask.id == UsageOffer.askId, UsageOffer.agentWaits(Array(model.rows.values)) else { return }
+    guard appAsks.queue.current?.ask.id == UsageOffer.askId, UsageOffer.agentWaits(Array(model.rows.values)) || personCards.asks else { return }
     log("widget.usage yield")
     appAsks.withdraw(UsageOffer.askId)
   }

@@ -1,7 +1,7 @@
 // Wydruki polecenia `modularos-app` jako czyste funkcje: instrukcja dla agenta (`guide`, ten sam tekst co
 // apps/macos/Resources/agent/AGENTS.md, bez linii wersji i budowy) oraz `status`, `list`, `get`, `log` i linie po
 // zmianie (`applied:`, `undo:`). Wartość `secret` nigdy nie wychodzi; wartość `personal` wychodzi tylko przez `get`.
-import { shownWhenText, TAILSCALE_CHECKED, type AgentCause, type AgentChangePair, type AgentLogEntry, type AgentOp, type AgentOpsList, type AgentPage, type AgentStateResponse, type TailscaleChecked } from "./wire";
+import { shownWhenText, TAILSCALE_CHECKED, type AgentCause, type AgentChangePair, type AgentLogEntry, type AgentOp, type AgentOpsList, type AgentPage, type AgentSession, type AgentStateResponse, type TailscaleChecked } from "./wire";
 
 /** Wartość do wydruku poza `get`: `secret` i `personal` jako `set` / `not set`. */
 export function shownValue(op: AgentOp | undefined, raw: string | undefined, explicitGet = false): string {
@@ -146,6 +146,21 @@ export function cleanChecked(raw: unknown, keys: string[]): Record<string, Tails
     if (typeof v === "string" && (TAILSCALE_CHECKED as readonly string[]).includes(v)) out[k] = v as TailscaleChecked;
   }
   return out;
+}
+
+/** Najdłuższy tytuł i projekt sesji w `modularos-app sessions`, w znakach. */
+export const SESSION_TITLE_MAX = 80;
+/** Nazwa w jednym wierszu: białe znaki i sterujące jako spacja, niewidoczne wycięte, za długa skrócona. */
+export function oneLine(s: unknown, max = SESSION_TITLE_MAX): string {
+  if (typeof s !== "string") return "";
+  const chars = Array.from(s.replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, " ").replace(/\p{Cf}/gu, "").replace(/ {2,}/g, " ").trim());
+  return chars.length > max ? `${chars.slice(0, max - 1).join("").trimEnd()}…` : chars.join("");
+}
+
+/** `modularos-app sessions`: `<id>  claude  free  projekt · tytuł`, jeden wiersz na sesję. */
+export function renderSessions(sessions: AgentSession[]): string {
+  if (!sessions.length) return "sessions: no open session can take a message\n";
+  return sessions.map((s) => `${s.id}  ${s.engine}  ${s.state}  ${[s.project, s.title].filter(Boolean).join(" · ")}`).join("\n") + "\n";
 }
 
 /** `modularos-app log`: czas, wołający, klucz i wartość (`personal` i `secret` jako `set`). */

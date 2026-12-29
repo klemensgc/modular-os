@@ -83,6 +83,7 @@ struct WidgetLinesView: View {
 
   private var lines: some View {
     VStack(spacing: 0) {
+      if body_.personOnTop, let o = body_.open { OpenLineView(open: o, inList: true, animate: animate, actions: actions) }
       ForEach(body_.people) { r in
         EngineRowView(row: r, more: r.id == body_.people.last?.id ? body_.peopleMore : 0, actions: actions)
       }
@@ -453,6 +454,8 @@ struct LineRowView: View {
   var scrolled = false
   var window: CGRect?
   @State private var flash = false
+  /// Część pod kursorem, którą wiersz objaśnia zdaniem (`RowHint`).
+  @State private var over: RowPart?
   /// Tryb dopasowania (sesje przykładowe): bez ołówka — przykładowej nazwy nie ma czego zapisać.
   @Environment(\.customizeMark) private var customizeContext
 
@@ -462,11 +465,13 @@ struct LineRowView: View {
       head
         .frame(height: headHeight, alignment: .top)
       if let o = line.origin { LineOriginRow(origin: o) { actions.trail(o.taskId) } }
-      if line.stackRows > 0 { stack }
+      if line.stackRows > 0 { stack.help(help) }
     }
     .padding(.horizontal, L.rowEdge)
     .frame(maxWidth: .infinity, alignment: .leading)
     .frame(height: line.height, alignment: .top)
+    // Podpowiedź wiersza stoi pod treścią: na całym wierszu zasłoniłaby podpowiedzi czasu, pinezki, ołówka i logo, a pod tłem zniknęłaby.
+    .background(Color.clear.contentShape(Rectangle()).help(help))
     // Wiersz pochodzenia ma własne podświetlenie i własny klik: wiersz agenta świeci i liczy kursor tylko nad sobą.
     .background(
       RoundedRectangle(cornerRadius: L.rowHighlightRadius, style: .continuous)
@@ -486,17 +491,26 @@ struct LineRowView: View {
       blink()
       actions.lineTap(line)
     }
-    .help(help)
     .background(GeometryReader { g in
       Color.clear.preference(key: WidgetRowFramesKey.self, value: reported(rowFrame(g.frame(in: .named(WidgetView.space)))))
     })
     .accessibilityElement(children: .contain)
     .accessibilityLabel("\(line.name), \(line.sentence)")
+    .accessibilityHint(help)
     .accessibilityAddTraits(.isButton)
     .onAppear { if line.blink { blink() } }
   }
 
   private var headHeight: CGFloat { line.headHeight }
+
+  private func point(_ part: RowPart, _ on: Bool) {
+    if on { over = part } else if over == part { over = nil }
+  }
+
+  /// W trybie dopasowania i przy zmianie nazwy milczy.
+  private func hint(_ f: WidgetRowFace) -> String? {
+    customizeContext.active || line.rename != nil ? nil : over?.hint(f, line.pin)
+  }
 
   /// Część wiersza pod wierszem agenta, której nie obejmuje jego podświetlenie (wiersz pochodzenia i przebiegi pod nim).
   private var originRoom: CGFloat { line.origin != nil ? line.height - headHeight : 0 }
@@ -615,13 +629,17 @@ struct LineRowView: View {
       HStack(spacing: F.gap) {
         LineDot(hue: line.hue, dimmed: line.dimDot)
           .frame(width: F.dot)
+          .help(help)
           .customizeMark(.dot, hoverSize: CGSize(width: 16, height: 28))
         if f.logo { EngineLogo(engine: f.engine).customizeMark(.logo) }
         if let t = line.rename, let id = line.agentId {
           RowNameField(text: t, id: id, actions: actions)
         } else {
-          faceText(f)
-          Spacer(minLength: 0)
+          HStack(spacing: F.gap) {
+            faceText(f).help(help)
+            Spacer(minLength: 0)
+          }
+          .overlay(alignment: .trailing) { if hovered, let t = hint(f) { RowHint(text: t, animate: animate).id(over) } }
         }
         if showsRename, let id = line.agentId {
           RowRenameButton { actions.renameBegin(id) }
@@ -629,21 +647,27 @@ struct LineRowView: View {
         }
         if showsPin, let id = line.agentId {
           RowPinToggle(pin: line.pin, animate: animate) { actions.pin(id) }
+            .background(HoverSpot { point(.pin, $0) })
             .transition(.opacity)
         }
         if let a = f.age {
           Text(verbatim: a).font(WidgetUI.mono(F.ageSize)).foregroundStyle(SurfaceUI.muted)
             .lineLimit(1).fixedSize()
             .frame(minWidth: F.age, alignment: .trailing)
+            .frame(height: L.listRow)
+            .contentShape(Rectangle())
+            .background(HoverSpot { point(.age, $0) })
             .customizeMark(.age)
         }
       }
       .animation(animate ? WidgetMotion.sine(0.18) : nil, value: showsPin)
       .animation(animate ? WidgetMotion.sine(0.18) : nil, value: line.rename != nil)
+      .onChange(of: hovered) { _, on in if !on { over = nil } }
       .frame(height: f.ask != nil ? F.askHead : L.listRow)
       if let q = f.ask {
         Text(verbatim: q).font(R2UI.text(F.askSize)).foregroundStyle(WidgetUI.tx2)
           .lineLimit(1).truncationMode(.tail)
+          .help(help)
           .customizeMark(.ask)
           .padding(.leading, F.askLead(withLogo: f.logo))
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -696,19 +720,20 @@ struct LineRowView: View {
         if !line.name.isEmpty {
           Text(verbatim: line.name).font(R2UI.text(13, .semibold)).foregroundStyle(SurfaceUI.text).lineLimit(1)
         }
-        counts
+        counts.help(help)
       } else if line.listRow && !line.tall {
-        listFlow
+        listFlow.help(help)
       } else {
-        flow
+        flow.help(help)
       }
       Spacer(minLength: 0)
       // Pod kursorem pinezka przed licznikiem; zdanie ustępuje (ucina się wielokropkiem), licznik stoi.
       if showsPin, let id = line.agentId {
         RowPinToggle(pin: line.pin, animate: animate) { actions.pin(id) }
+          .help(RowPinToggle.hint(line.pin))
           .transition(.opacity)
       }
-      corner
+      corner.help(help)
         .frame(minWidth: L.cornerSlot, alignment: .trailing)
         .frame(height: line.tall ? SurfaceTokens.bodyLeading : nil, alignment: .trailing)
     }
@@ -927,6 +952,80 @@ struct PinMark: View {
   }
 }
 
+enum RowPart: Hashable {
+  case pin, age
+
+  func hint(_ f: WidgetRowFace, _ pin: WidgetLinePin) -> String? { self == .pin ? RowPinToggle.hint(pin) : f.ageHelp }
+}
+
+/// Co znaczy liczba albo pinezka pod kursorem: zdanie w samym wierszu, na końcu nazwy, po chwili postoju. Nie `.help`:
+/// lista odświeża się co chwilę, a wtedy okienko systemowe raz się nie pokazuje, a raz zostaje na ekranie i blokuje następne.
+struct RowHint: View {
+  let text: String
+  var animate = true
+  static let wait: Duration = .milliseconds(350)
+  @State private var shown = false
+
+  var body: some View {
+    Text(verbatim: text).font(R2UI.text(12)).foregroundStyle(WidgetUI.tx2).lineLimit(1).fixedSize()
+      .padding(.leading, 28)
+      .frame(height: L.listRow - 4)
+      .background(ZStack { Color.black; SurfaceUI.highlight }.mask(HStack(spacing: 0) {
+        LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 24)
+        Color.black
+      }))
+      .opacity(shown ? 1 : 0)
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
+      .task {
+        try? await Task.sleep(for: RowHint.wait)
+        guard !Task.isCancelled else { return }
+        withAnimation(animate ? WidgetMotion.sine(0.12) : nil) { shown = true }
+      }
+  }
+}
+
+/// Obszar wiersza, który wie o kursorze z tego samego źródła co podświetlenie wiersza (`WidgetController.pointerMoved`).
+/// Nie `onHover` ani własny obszar śledzenia: gdy pracuje inna aplikacja albo stoi Mission Control, system nie dowozi im
+/// zjazdu, a czasem i wjazdu (próby na żywo, 28.12.2026). Myszy nie przyjmuje.
+struct HoverSpot: NSViewRepresentable {
+  let on: (Bool) -> Void
+
+  /// Kursor w układzie ekranu; nil = poza listą.
+  static var pointer: CGPoint? { didSet { if pointer != oldValue { for s in spots.allObjects { s.check() } } } }
+  private static let spots = NSHashTable<Spot>.weakObjects()
+
+  final class Spot: NSView {
+    var on: ((Bool) -> Void)?
+    private(set) var inside = false
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      HoverSpot.spots.add(self)
+      later()
+    }
+
+    /// Pinezka staje w wierszu dopiero pod kursorem, który mógł się już zatrzymać.
+    override func layout() {
+      super.layout()
+      later()
+    }
+
+    private func later() { DispatchQueue.main.async { [weak self] in self?.check() } }
+
+    func check() {
+      let now = window.flatMap { w in HoverSpot.pointer.map { bounds.contains(convert(w.convertPoint(fromScreen: $0), from: nil)) } } ?? false
+      guard now != inside else { return }
+      inside = now
+      on?(now)
+    }
+  }
+
+  func makeNSView(context: Context) -> Spot { let v = Spot(); v.on = on; return v }
+  func updateNSView(_ v: Spot, context: Context) { v.on = on }
+}
+
 /// Pinezka-przycisk (pod kursorem w wierszu i w nagłówku karty): obrys = nieprzypięty (klik przypina), pełna
 /// pomarańczowa = przypięty (klik odpina), przygaszona pełna = śledzony przez grupę (klik przypina wprost).
 struct RowPinToggle: View {
@@ -947,15 +1046,16 @@ struct RowPinToggle: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .help(help)
-    .accessibilityLabel(help)
+    .accessibilityLabel(RowPinToggle.words(pin))
   }
 
   private var filled: Bool { pin != .off }
   private var via: Bool { if case .via = pin { return true }; return false }
 
-  /// Słowa podpowiedzi z Follow (w wierszu żadnego słowa, tylko pinezka).
-  private var help: String {
+  static func hint(_ pin: WidgetLinePin) -> String { pin == .off ? WidgetFollowCopy.followHelp : words(pin) }
+
+  /// Słowa z Follow dla czytnika ekranu (w wierszu żadnego słowa, tylko pinezka).
+  private static func words(_ pin: WidgetLinePin) -> String {
     switch pin {
     case .on: return WidgetFollowCopy.unfollow
     case let .via(g): return WidgetFollowCopy.via(g)

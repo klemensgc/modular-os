@@ -52,7 +52,8 @@
 //
 // Pełny widok (ROZSTRZYGNIECIA 46): strona (`FullViewHost`) stoi nad hostem SwiftUI, w prostokącie skorupy docelowej pod
 // pasem. Mysz wciśnięta na stronie należy do strony aż do puszczenia, a klawisze, gdy strona ma fokus, idą do niej bez
-// żadnego połykania.
+// żadnego połykania. Niesiony plik bierze `FileDropView` nad stroną; panel przestaje przepuszczać mysz także w trakcie
+// przeciągania z innej aplikacji, bo monitory słuchają `leftMouseDragged`.
 import AppKit
 import MOCore
 
@@ -407,11 +408,13 @@ final class NotchShellView: NSView {
   private(set) var content: NSView?
   /// Strona pełnego widoku nad treścią i jej prostokąt (układ widoku); schowana trzyma ostatni rozmiar.
   private(set) var page: NSView?
+  /// Cel dla niesionego pliku, zawsze na wierzchu.
+  let files = FileDropView()
 
   func install(page v: NSView) {
     page?.removeFromSuperview()
     v.autoresizingMask = []
-    addSubview(v, positioned: .above, relativeTo: content)
+    addSubview(v, positioned: .below, relativeTo: files)
     page = v
   }
 
@@ -462,6 +465,11 @@ final class NotchShellView: NSView {
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
+    files.frame = bounds
+    files.autoresizingMask = [.width, .height]
+    files.inPanel = { [weak self] p in self.map { $0.mouseArea(contains: $0.convert(p, from: nil)) } ?? false }
+    files.pageAt = { [weak self] p in self?.pageTakes(p) == true ? self?.page as? FullViewHost : nil }
+    addSubview(files)
   }
 
   /// Wkłada treść (host SwiftUI): szerokość widoku, wysokość `contentHeight` przypięta do górnej krawędzi (bez
@@ -469,7 +477,7 @@ final class NotchShellView: NSView {
   func install(content v: NSView) {
     content?.removeFromSuperview()
     v.autoresizingMask = []
-    addSubview(v, positioned: .below, relativeTo: page)
+    addSubview(v, positioned: .below, relativeTo: page ?? files)
     content = v
     placeContent()
     needsDisplay = true

@@ -53,6 +53,8 @@ export interface EnginePerson {
   needs: { id: string; kind: "question" | "file" | "computer"; text: string; at: string }[];
   last: { id: string; kind: string; mine: boolean; state: "new" | "lost" | "accept" | "sending" | "sent" | "shown" | "done"; text: string; at: string; why: string | null; again: boolean } | null;
 }
+/** `needs-approval` = Tailscale czeka, aż ktoś dopuści ten komputer. Silnik przed 3.5 go nie zna. */
+export type EngineNetwork = "ok" | "no-tailscale" | "signed-out" | "needs-approval";
 export interface EngineState {
   /** Fałsz = silnik milczy; reszta to ostatni znany stan. */
   engine: { ok: boolean; version: string | null; at: string | null };
@@ -61,11 +63,12 @@ export interface EngineState {
   delegate: { ready: boolean; why: string | null; allow: { name: string; run: string }[] } | null;
   client: "claude" | "codex" | null;
   base: { files: { path: string; title: string; at: string }[]; private: number; daily: boolean } | null;
-  /** null = silnik jeszcze nic o ludziach nie powiedział. */
-  people: { network: "ok" | "no-tailscale" | "signed-out"; list: EnginePerson[] } | null;
+  /** null = silnik jeszcze nic o ludziach nie powiedział. `alone` tylko przy `ok`: w sieci nie ma Maca innego konta. */
+  people: { network: EngineNetwork; alone?: true; list: EnginePerson[] } | null;
 }
 export type EngineReply = { ok: true } & Obj | { ok: false; error: string; note?: string };
 
+const NETWORKS: EngineNetwork[] = ["ok", "no-tailscale", "needs-approval"];
 function parseState(o: Obj): Omit<EngineState, "engine"> {
   const works = (Array.isArray(o.works) ? o.works : []).flatMap((raw): EngineWork[] => {
     const w = obj(raw), id = text(w?.id), state = text(w?.state), at = text(w?.at);
@@ -82,7 +85,7 @@ function parseState(o: Obj): Omit<EngineState, "engine"> {
     allow: (Array.isArray(d.allow) ? d.allow : []).flatMap((x: unknown) => { const a = obj(x), name = text(a?.name), run = text(a?.run); return name && run ? [{ name, run }] : []; }) } : null,
     client: client === "claude" || client === "codex" ? client : null,
     base: files ? { files, private: Number(b!.private) || 0, daily: b!.daily === true } : null,
-    people: { network: o.network === "ok" || o.network === "no-tailscale" ? o.network : "signed-out", list: peopleOf(o) } };
+    people: { network: NETWORKS.find((n) => n === o.network) ?? "signed-out", ...(o.network === "ok" && o.alone === true ? { alone: true as const } : {}), list: peopleOf(o) } };
 }
 
 const all = (v: unknown): Obj[] => (Array.isArray(v) ? v.flatMap((x) => { const y = obj(x); return y ? [y] : []; }) : []);

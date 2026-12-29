@@ -49,6 +49,7 @@ public enum WidgetAutoOpen {
   /// `sending` = trwa wysyłanie jakiejś odpowiedzi (nie przejmujemy widoku).
   public static func form(_ k: WidgetAutoKind, agent: WidgetAgent?, mine: Bool, linkUp: Bool, sending: Bool,
                           memory: WidgetAutoOpenMemory) -> WidgetAutoForm {
+    if case let .person(id) = k { return .open(agentId: id) }
     guard case let .alarm(id) = k, mine, linkUp, let a = agent, a.id == id, opensOnItsOwn(a) else { return .line }
     if memory.suppressed(id, key: questionKey(a)) { return .none }
     return sending ? .line : .open(agentId: id)

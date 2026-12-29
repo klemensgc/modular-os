@@ -28,7 +28,7 @@ function caller(req) {
   const ip = String(req.socket.remoteAddress).replace(/^::ffff:/, ''), known = seen.get(ip);
   if (known && Date.now() - known.at < (known.id ? 60e3 : 5e3)) return known;
   let id = null, device = '';
-  try { const n = JSON.parse(ts('whois', '--json', ip)).Node; if (!n.Tags?.length && !n.Sharer && NODE.test(n.StableID)) { id = n.StableID; device = String(n.Hostinfo?.Hostname ?? n.ComputedName ?? '').slice(0, 64); } } catch {}
+  try { const n = JSON.parse(ts('whois', '--json', ip)).Node; if (!n.Tags?.length && !n.Sharer && !n.Hostinfo?.ShareeNode && NODE.test(n.StableID)) { id = n.StableID; device = String(n.Hostinfo?.Hostname ?? n.ComputedName ?? '').slice(0, 64); } } catch {}
   if (seen.size > 1000) seen.clear();
   const node = { id, device, at: Date.now() };
   seen.set(ip, node);

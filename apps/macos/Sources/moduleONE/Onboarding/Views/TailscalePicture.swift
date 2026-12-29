@@ -1,5 +1,6 @@
 // Karta 3 (WP-ONBOARDING-WCIECIE §3): dwa Maki i prywatna linia między nimi. Pytanie płynie w prawo, odpowiedź wraca
-// w lewo, raz. Bez Tailscale albo przy wyłączonym linia jest przerywana i nic nią nie płynie.
+// w lewo, raz. Dopóki nie ma z kim rozmawiać (bez Tailscale, wyłączony, czeka na zgodę, nikogo w sieci), linia
+// jest przerywana i nic nią nie płynie.
 import MOCore
 import SwiftUI
 

@@ -61,9 +61,13 @@ export function sha1Hex(text: string): string {
   return createHash("sha1").update(text, "utf8").digest("hex");
 }
 
+/** FP_LENGTH znaków. Liczba wpisana wprost: skrócona nazwa stałej razem z zerem przed nią wyglądała w gotowej wtyczce
+ *  dla kontroli wydania (H7) jak kwota. */
+const short = (hash: string): string => hash.slice(0, 12);
+
 /** Wersja szablonu: `sha1(template).slice(0, 12)` (§5.1); `approve` porównuje ją z `expect` (R25). */
 export function templateRev(template: string): string {
-  return sha1Hex(template).slice(0, FP_LENGTH);
+  return short(sha1Hex(template));
 }
 
 /** Przycięcie do `max` znaków (punktów kodowych — nigdy nie rozcina pary surogatów); dłuższy
@@ -172,7 +176,7 @@ export function normalize(text: string): string {
 /** Odcisk polecenia (i tytułu, §4.6 pkt 7a): `sha1(normalize(text) + "\0" + projectId)`,
  *  pierwsze 12 znaków hex (§3.3). */
 export function fingerprint(text: string, projectId: string): string {
-  return sha1Hex(normalize(text) + "\u0000" + projectId).slice(0, FP_LENGTH);
+  return short(sha1Hex(normalize(text) + "\u0000" + projectId));
 }
 
 // ── Sekrety (§3.2 pkt 9, R6, K0-25) ─────────────────────────────────────────────────────────

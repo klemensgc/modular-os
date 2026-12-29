@@ -1,5 +1,5 @@
 {
-  "row": { "wrote": "2026-12-25T13:10:00.000Z" },
+  "row": { "wrote": "2026-12-25T13:10:00.000Z", "unwritten": null },
   "window": {
     "settings": {
       "agents": "both",
@@ -135,5 +135,5 @@
       ]
     }
   },
-  "work": { "wrote": "2026-12-25T12:58:00.000Z" }
+  "work": { "wrote": "2026-12-25T12:58:00.000Z", "unwritten": null }
 }

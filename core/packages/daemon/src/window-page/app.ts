@@ -1,7 +1,7 @@
 /** Skrypt strony okna, w przeglądarce (WP-OKNO.md i WP-OKNO-2.md): pyta usługę, rysuje, wysyła czynności. */
 import { draw, h } from "./dom";
 import { order, QUIET_AFTER_MS, type Choice, type Person, type Settings, type Work } from "./order";
-import { asked, INVITE, SETTLED, settled, type Item, type Talk } from "./people";
+import { asked, INVITE, SETTLED, settled, takes, type Item, type Talk } from "./people";
 import { view, type Data, type Does, type Doing, type Draft, type Note, type Plus, type State } from "./view";
 
 type Reply = { ok: boolean; status: number; error?: string; [field: string]: any };
@@ -23,7 +23,7 @@ const field = (id: string) => document.getElementById(id) as HTMLTextAreaElement
 const quietAfter = () => { const ms = (window as any).__moList?.quietAfterMs; return ms === null || ms > 0 ? ms as number | null : QUIET_AFTER_MS; };
 const choice: Choice = { pick: new Map(), all: new Set() };
 const st: State = { data: null, set: null as unknown as Settings, list: [], lost: false, files: false, file: null, notes: new Map(), said: new Map(), busy: new Set(), drafts: new Map(), doing: new Map(),
-  report: null, asking: null, why: false, copied: null, q: "", hits: null, answer: null, owl: false, plus: null, cz: false, talk: null, others: false };
+  report: null, asking: null, why: false, copied: null, q: "", hits: null, answer: null, owl: false, plus: null, cz: false, talk: null, others: false, going: new Map(), lately: new Map(), drag: null, unfold: false };
 /** Pytania, na które odpowiedź już poszła, i kiedy: wiersz zwija się od razu, zanim usługa odda następny stan. */
 const answered = new Map<string, number>();
 const viewerId = `window-${Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, "0")).join("")}`;
@@ -47,7 +47,7 @@ function later(): void {
   clearTimeout(back);
   back = window.setTimeout(() => {
     // Kursor w drodze do przycisku: lista nie ucieka mu spod ręki.
-    if (pointer && Date.now() - pointer.at < 700) { back = window.setTimeout(later, 700); return; }
+    if (pointer && (st.drag || Date.now() - pointer.at < 700)) { back = window.setTimeout(later, 700); return; }
     release(); guard = Date.now() + 600;
   }, 2500);
 }
@@ -73,6 +73,7 @@ let returned = false;
 /** `steady` = nowy stan z usługi, nie czynność człowieka: część z ludźmi trzyma wtedy wysokość, żeby nie zasłonić przycisku. */
 function render(steady = false): void {
   const d = st.data;
+  if (!st.drag && !st.going.size && !st.lately.size && !Array.from(st.said.keys()).some((k) => k.startsWith("p:"))) st.unfold = false;
   if (d?.in) {
     st.set = { ...d.settings, ...held, fold: { ...d.settings.fold, ...held.fold } };
     st.list = order((d.sessions ?? []).map((s) => (s.ask && "request" in s.ask && Date.now() - (answered.get(s.ask.request) ?? 0) < 10_000 ? { ...s, ask: null, state: "working" as const } : s)), d.works ?? [], st.set, choice, quietAfter(), Date.parse(d.at));
@@ -80,21 +81,23 @@ function render(steady = false): void {
   for (const a of gliding) a.finish();
   gliding = [];
   const here = document.hasFocus(), focused = chain(document.activeElement), before = under(), box = one(".scroll"), chat = one(".chat"), low = !chat || chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40;
-  const aimed = before && (here || Date.now() - pointer!.at < 5000) ? chain(before) : [];
+  const aimed = before && (here || st.drag || Date.now() - pointer!.at < 5000) ? chain(before) : [];
   const edge = () => { const r = box?.getBoundingClientRect(); return r && box!.scrollTop > 0 ? chain(document.elementsFromPoint(r.x + r.width / 2, r.y + 24).find((el) => !el.closest(".up")) ?? null) : []; };
+  // Osoby, która właśnie dostaje plik, nie trzeba trzymać pod kursorem: gest jest skończony, a wiersz idzie na swoje miejsce.
+  const got = aimed[0]?.closest(".man")?.getAttribute("data-k")?.slice(2) ?? "", free = !st.drag && (st.going.has(got) || st.lately.has(got));
   const keep = aimed.length ? aimed : here && focused.length ? focused : edge(), tops = keep.map((el) => el.getBoundingClientRect().top);
   const ppl = one(".ppl"), tall = ppl?.offsetHeight, was = calm.matches || returned || asleep() ? null : new Map(some(".row, .man, .name").map((el) => [place(el), el.getBoundingClientRect().top]));
   draw(app, h("div", {}, view(st, does)).kids);
 
   const now = one(".ppl");
   if (now) now.style.height = "";
-  if (now && now === ppl && steady && (aimed.length || focused.length) && now.offsetHeight !== tall) { now.style.height = `${tall}px`; later(); }
+  if (now && now === ppl && steady && !free && (aimed.length || focused.length) && now.offsetHeight !== tall) { now.style.height = `${tall}px`; later(); }
   const i = keep.findIndex((el) => el.isConnected), pane = i < 0 ? undefined : panes().find((p) => p.col.contains(keep[i]!));
   const move = pane ? Math.round(keep[i]!.getBoundingClientRect().top - tops[i]!) : 0;
   if (pane && move) {
     // Gdy nie ma dokąd przewinąć, brakujące miejsce dochodzi nad albo pod listą i znika, gdy kursor odejdzie.
-    const want = pane.box.scrollTop - (spare.get(pane.col)?.top ?? 0) + move, top = Math.max(0, -want), at = Math.max(0, want);
-    room(pane.col, top, Math.max(0, at + pane.box.clientHeight - top - pane.col.offsetHeight));
+    const want = pane.box.scrollTop - (spare.get(pane.col)?.top ?? 0) + move, top = free ? 0 : Math.max(0, -want), at = Math.max(0, want);
+    room(pane.col, top, free ? 0 : Math.max(0, at + pane.box.clientHeight - top - pane.col.offsetHeight));
     pane.box.scrollTop = at;
     const { bottom } = spare.get(pane.col)!;
     if (top || bottom) later();
@@ -141,6 +144,7 @@ app.addEventListener("click", (e) => { if (Date.now() < guard) { e.stopPropagati
 document.addEventListener("pointermove", (e) => {
   if (e.pointerType !== "mouse") return;
   if (!pointer || pointer.x !== e.clientX || pointer.y !== e.clientY) guard = 0;
+  putDown(); // mysz rusza się po stronie, więc nikt już niczego nie niesie
   pointer = { x: e.clientX, y: e.clientY, at: Date.now() };
 });
 document.documentElement.addEventListener("pointerleave", () => { pointer = null; release(); light(null); });
@@ -160,8 +164,67 @@ const typing = (sure = false) => void (notch && setTimeout(() => {
   wrote = now;
 }));
 for (const kind of ["focusin", "focusout", "click"]) document.addEventListener(kind, () => typing(kind === "click"));
-// Plik upuszczony na okno nie zastępuje strony.
-for (const kind of ["dragover", "drop"]) document.addEventListener(kind, (e) => e.preventDefault());
+
+// ── Plik niesiony nad stroną (ROZSTRZYGNIECIA 49). Rozmowa z osobą bierze go w całości, na liście bierze go jeden wiersz.
+
+let entered: EventTarget | null = null, spring = 0, lull = 0, wasOpen = false, brink = 0;
+/** Tylko pliki: niesiony tekst i link nic tu nie robią. */
+const carries = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
+/** Do kogo poszedłby plik upuszczony w tym miejscu. */
+function aim(el: Element | null): string | null {
+  const who = el?.closest(".man")?.getAttribute("data-k")?.slice(2), p = st.talk ? st.talk.person : st.data?.people?.list.find((x) => x.who === who);
+  return p && takes(st, p) ? p.who : null;
+}
+/** Usługa zamilkła albo wróciła, a plik wisi dalej w tym samym miejscu. */
+function reaim(): void { if (st.drag) st.drag.over &&= aim(under()); render(true); }
+function carry(e: DragEvent): void {
+  pointer = { x: e.clientX, y: e.clientY, at: Date.now() };
+  // Przeglądarka na Linuksie milczy, gdy ręka stoi, więc cisza dopiero po chwili znaczy koniec.
+  clearTimeout(lull); lull = window.setTimeout(() => putDown(), 10_000);
+  if (!st.drag) {
+    wasOpen = st.unfold; st.drag = { over: null, others: false }; st.unfold = true;
+    document.body.toggleAttribute("data-drag", true);
+    return render(); // „People” mogło się właśnie rozwinąć: osobę wskazuje dopiero następny ruch
+  }
+  // Przy brzegu ludzi (i na nagłówku) lista po chwili jedzie sama: w trakcie niesienia nie ma czym jej przewinąć, a WebKit tego nie robi.
+  const el = under(), box = one(".ls"), r = box?.getBoundingClientRect(), others = one(".ls + .hd"), end = !!others?.contains(el);
+  const way = !r ? 0 : e.clientY > r.bottom - 24 ? 1 : el?.closest(".ppl") && e.clientY < r.top + 24 ? -1 : 0;
+  if (!way) brink = 0; else if (!brink) brink = Date.now(); else if (Date.now() - brink > 300) box!.scrollBy(0, way * 10);
+  const over = aim(under());
+  if (!end) { clearTimeout(spring); spring = 0; }
+  else if (!spring) spring = window.setTimeout(() => { if (st.drag) { st.drag.others = true; render(); } }, 300);
+  if (over !== st.drag.over) { st.drag.over = over; render(); }
+}
+/** Koniec niesienia. `take` = upuszczono na osobę; bez tego wszystko wraca tak, jak było. */
+function putDown(take?: () => void): void {
+  clearTimeout(lull); clearTimeout(spring); spring = brink = 0;
+  if (!st.drag) return;
+  st.drag = null; if (take) take(); else st.unfold = wasOpen;
+  document.body.toggleAttribute("data-drag", false);
+  render(); void poll();
+}
+document.addEventListener("dragenter", (e) => { e.preventDefault(); entered = e.target; });
+// Wejście na następny element przychodzi przed zejściem z poprzedniego, więc zejście z ostatniego to wyjście poza okno albo Escape.
+document.addEventListener("dragleave", (e) => { if (e.target === entered) putDown(); });
+// Plik upuszczony obok osoby nic nie robi i nie zastępuje strony.
+document.addEventListener("dragover", (e) => {
+  e.preventDefault();
+  if (carries(e)) carry(e);
+  if (e.dataTransfer) e.dataTransfer.dropEffect = carries(e) && st.drag?.over ? "copy" : "none";
+});
+document.addEventListener("drop", (e) => {
+  e.preventDefault();
+  // Liczy się osoba, którą było widać jako wybraną, i tylko, gdy plik puszczono właśnie na niej.
+  const who = st.drag?.over, there = !!who && carries(e) && aim(document.elementFromPoint(e.clientX, e.clientY)) === who;
+  putDown(there ? () => {
+    const files = Array.from(e.dataTransfer!.files), folder = Array.from(e.dataTransfer!.items).map((i) => i.webkitGetAsEntry?.()).find((x) => x?.isDirectory);
+    if (folder || !files.length) say(`p:${who}`, folder ? `Zip “${folder.name}” first, then drop it again.` : "Save it as a file first, then drop it again.");
+    else if (st.talk) does.attach(files); else void deliver(who, files);
+  } : undefined);
+  // Pod imieniem doszło zdanie: przy brzegu listy też ma być je widać.
+  if (there) reveal(who);
+});
+const reveal = (who: string) => some(".man").find((el) => el.getAttribute("data-k") === `p:${who}`)?.scrollIntoView({ block: "nearest" });
 
 const timers = new Map<string, number>();
 /** `stays` = zdanie zostaje, dopóki człowiek nie spróbuje jeszcze raz. */
@@ -170,6 +233,13 @@ function say(key: string, text: string | null, stays = false): void {
   if (!text) { st.said.delete(key); return; }
   st.said.set(key, text); live.textContent = text;
   if (!stays) timers.set(key, window.setTimeout(() => { st.said.delete(key); render(); }, 8000));
+}
+/** Osoba, do której właśnie poszedł plik: przez chwilę widać, co się z nim stało, nawet gdy „People” jest zwinięte. */
+function stay(who: string, what = st.lately.get(who)): void {
+  clearTimeout(timers.get(`lately ${who}`));
+  if (!what) return;
+  st.lately.set(who, what);
+  timers.set(`lately ${who}`, window.setTimeout(() => { st.lately.delete(who); render(); }, 8000));
 }
 
 // ── Usługa
@@ -190,7 +260,7 @@ const ERRORS: Record<string, string> = {
   silent: "modularOS isn't answering.", "window-token": HERE, origin: HERE, "agent-caller": HERE, "peer-unknown": HERE, over: "It has just finished.", "rate-limit": "Try again in a minute.",
   "no-terminal": TERMINAL, "no-host": TERMINAL, "host-error": TERMINAL, engine: "The part that keeps your work isn't answering.", gone: GONE, unknown: GONE, "unknown-project": GONE,
   "too-long": "That's too long. Keep it under 4000 characters.", "no-room": "There isn't enough free space on this computer.", "provider-unavailable": "That agent isn't installed on this computer.",
-  "no-client": "Install Claude Code or Codex to ask your superagent.",
+  "no-client": "Install Claude Code or Codex to ask your superagent.", moved: "The file changed or moved. Drop it again.",
 };
 /** Szukanie superagenta mówi swoimi słowami; reszta jak wszędzie. */
 const ASKING: Record<string, string> = { "old-client": "Update Claude Code or Codex to ask your superagent.", "sign-in": "Your superagent isn't signed in.", limit: "Your limit is used up.",
@@ -216,7 +286,7 @@ const session = (name: string, value?: string | null) => {
 /** Co człowiek ma zaczęte; strona ładuje się od nowa i oddaje to w `recall`. */
 function keepAll(): void {
   if (st.talk) keep(st.talk);
-  session("mo-kept", JSON.stringify({ who: st.talk?.person.who, words: Array.from(words), plus: st.plus && { target: st.plus.target, client: st.plus.client, text: field("task")?.value }, q: st.q, owl: st.owl, wrote }));
+  session("mo-kept", JSON.stringify({ said: Array.from(st.said).filter(([k]) => k.startsWith("p:")), who: st.talk?.person.who, words: Array.from(words), plus: st.plus && { target: st.plus.target, client: st.plus.client, text: field("task")?.value }, q: st.q, owl: st.owl, wrote }));
 }
 let leaving = false;
 // Między prośbą o nowy kod a nową stroną mija chwila i człowiek dalej pisze.
@@ -235,11 +305,14 @@ function recall(): void {
   const kept = session("mo-kept");
   if (!kept) return;
   session("mo-kept", null);
-  const { who, words: all, plus, q, owl, wrote: was } = JSON.parse(kept), find = field("find");
+  const { who, words: all, plus, q, owl, wrote: was, said = [] } = JSON.parse(kept), find = field("find");
   for (const [key, w] of all) words.set(key, w);
   if (find && (q || owl)) { find.value = q; st.owl = owl; typed(q); find.focus(); }
   if (plus) { does.plus({ target: plus.target, client: plus.client }); field("task")!.value = plus.text ?? ""; }
   if (who) does.person(who);
+  // Plik, który nie poszedł, bo usługa ruszała od nowa: zdanie o nim zostaje.
+  for (const [key, text] of said) say(key, text, true);
+  if (said.length) render();
   // Panel nie zabiera klawiatury sam z siebie: wraca tylko do pola, w którym człowiek właśnie pisał.
   if (notch && !(was && document.hasFocus())) (document.activeElement as HTMLElement | null)?.blur();
 }
@@ -254,8 +327,8 @@ async function poll(): Promise<void> {
   const began = ++asks, r = await call(document.hidden ? "/api/window?monitor=1" : "/api/window");
   polling = false;
   const out = r.ok && !r.in && !!session("mo-in"); // miała ciasteczko, a usługa go nie zna: ruszyła od nowa
-  if (out && renew()) return;
-  if (r.ok && !out) { misses = 0; session("mo-in", r.in ? "1" : null); receive(r as unknown as Data, began); if (r.can.act) recall(); } else if (++misses >= 2 && !st.lost) { st.lost = true; render(true); }
+  if (out && !st.drag && !st.going.size && renew()) return;
+  if (r.ok && !out) { misses = 0; session("mo-in", r.in ? "1" : null); receive(r as unknown as Data, began); if (r.can.act) recall(); } else if (++misses >= 2 && !st.lost) { st.lost = true; reaim(); }
   if (again) { again = false; return poll(); }
   if (asleep() && st.data) return;
   const taking = st.doing.size || st.data?.works?.some((w) => w.held === "asked");
@@ -263,8 +336,16 @@ async function poll(): Promise<void> {
 }
 
 function receive(next: Data, began: number): void {
+  // Pod niesionym plikiem lista stoi; od razu widać tylko, czy ma kto go wziąć.
+  if (st.drag && st.data?.in && next.in) {
+    const same = !st.lost && st.data.engine.ok === next.engine.ok;
+    st.lost = false; st.data = { ...st.data, engine: next.engine };
+    return same ? undefined : reaim();
+  }
   // Pytanie o stan wyszło, zanim zapisały się ustawienia: ich w tej odpowiedzi jeszcze nie ma.
   if (began < saved && st.data?.in && next.in) next.settings = st.data.settings;
+  // Chwila po wysłaniu liczy się od dojścia pliku, nie od przyjęcia go tutaj.
+  for (const p of next.people?.list ?? []) if (p.last?.kind === "file" && p.last.state === "sending" && !p.last.why) stay(p.who);
   const now = JSON.stringify({ ...next, at: next.at.slice(0, 16), engine: next.engine.ok, quiet: quietAfter() }), t = st.talk;
   if (t) {
     const person = next.people?.list.find((p) => p.who === t.person.who), news = JSON.stringify(person) !== JSON.stringify(t.person);
@@ -352,8 +433,59 @@ function keep(t: Talk): void {
 }
 /** Rozmowa z tą osobą, jeśli jest teraz otwarta: od czasu wysłania człowiek mógł z niej wyjść i do niej wrócić. */
 const talking = (who: string) => (st.talk?.person.who === who ? st.talk : null);
-/** Pliki w drodze, każdy przy swojej osobie. */
-const sending = new Map<string, { file: File; stopped: boolean }>();
+/** Pole wraca po pliku razem z zaczętymi słowami. */
+function refill(t: Talk): void {
+  const box = field("words");
+  if (box && !box.value) box.value = take(slot(t.person.who, t.to));
+  if (!asleep()) box?.focus();
+}
+/** Stan policzony już po tej chwili. */
+async function fresh(): Promise<void> {
+  while (polling || st.drag) await new Promise((r) => setTimeout(r, 50));
+  await poll();
+}
+const ALREADY = "Already sent.";
+/** Zdanie o plikach z kolejki, które nie poszły. */
+const unsent = (names: string[], why: string) => (why === ALREADY ? `${names.join(", ")} was already sent.` : `${names.join(", ")} ${names.length > 1 ? "weren't" : "wasn't"} sent${why.startsWith("Not sent: ") ? why.slice(8) : `. ${why}`}`);
+/** Jedyna droga pliku do osoby: z „Send” i z upuszczenia. Pliki do jednej osoby idą po kolei; następne dołączają na koniec. */
+async function deliver(who: string, files: File[]): Promise<void> {
+  const key = `p:${who}`, queue = st.going.get(who), g = queue ?? { files: [], stopped: false, cut: new AbortController() }, told = new Map<string, string[]>();
+  g.files.push(...files);
+  if (!queue) { st.going.set(who, g); st.lately.delete(who); say(key, null); }
+  render();
+  if (queue) return;
+  for (let all = 0, went = 0, lost = false; g.files.length;) {
+    const file = g.files[0]!, cut = g.cut = new AbortController();
+    // Pliku zmienionego albo przeniesionego po upuszczeniu WebKit nie wysyła i nie mówi o tym: żądanie czekałoby bez końca.
+    const there = await file.slice(0, 1).arrayBuffer().then(() => true, () => false);
+    const r: Reply = there && !g.stopped ? await call(`/api/window/file?who=${encodeURIComponent(who)}&name=${encodeURIComponent(file.name)}`, file, cut, 0) : { ok: false, status: 0, error: "moved" };
+    // „Sending…” ustępuje od razu temu, co o pliku mówi lista.
+    if (r.ok && g.files.length === 1) await fresh();
+    all++; if (r.ok) went++;
+    const many = all + g.files.length > 2, text = g.stopped ? (r.ok ? ALREADY : null) : r.ok ? null : trouble(r) ?? "That didn't work. Try again.";
+    // Cofnięty plik mógł już pójść: co się stało, mówi odpowiedź. Niewysłany zostaje w otwartej rozmowie, jeśli jest jeszcze co wysłać.
+    if (!r.ok && !g.stopped) { lost = true; if (there) talking(who)?.files.push(file); }
+    g.files.shift();
+    if (g.stopped) all = went = 0; // co przyszło po „Stop”, liczy się od nowa
+    g.stopped = false;
+    if (!g.files.length) st.going.delete(who);
+    if (!g.files.length && went) {
+      // Tylko to, co wiadomo: silnik przyjął plik. Czy doszedł, mówi lista.
+      const sum = all === 1 ? `${file.name} is on its way` : `${went < all ? `${went} of ` : ""}${all} files ${went === 1 ? "is on its" : "are on their"} way`;
+      stay(who, { name: file.name, many: all > 1, text: sum }); live.textContent = sum;
+    }
+    if (text) {
+      told.set(text, [...(told.get(text) ?? []), file.name]);
+      say(key, many ? Array.from(told, ([why, names]) => unsent(names, why)).join("\n") : text, lost);
+    }
+    render(true);
+  }
+  // Wiersz mógł zmienić miejsce; pod kursorem człowieka lista stoi.
+  if (!under()?.closest(".ppl")) reveal(who);
+  void poll();
+  const t = talking(who);
+  if (t) { refill(t); await hear(); }
+}
 /** Odczyt rozmowy; usługa oznacza ją przy tym jako przeczytaną. */
 async function hear(): Promise<void> {
   const t = st.talk;
@@ -513,7 +645,7 @@ const does: Does = {
   },
   folder() { does.plus({ menu: null }); location.assign("/window/folder"); },
   customize(open) { st.cz = open; light(null); render(); if (!open) document.getElementById("cz")?.focus(); },
-  set(change) { held = { ...held, ...change, fold: { ...held.fold, ...change.fold } }; save(change); },
+  set(change) { if (change.fold?.people !== undefined) st.unfold = false; held = { ...held, ...change, fold: { ...held.fold, ...change.fold } }; save(change); },
   reset() { save({ reset: true }); },
 
   person(who, re) {
@@ -521,7 +653,7 @@ const does: Does = {
     if (st.talk) keep(st.talk);
     if (!was) listTop = one(".scroll")?.scrollTop ?? 0;
     const begun = p && (re ? words.get(slot(p.who, re)) : Array.from(words.values()).filter((w) => w.who === p.who).pop());
-    st.talk = p ? { person: p, items: null, to: re ?? begun?.to ?? null, file: sending.get(p.who)?.file ?? null, draft: null } : null;
+    st.talk = p ? { person: p, items: null, to: re ?? begun?.to ?? null, files: [], draft: null } : null;
     if (was) say(`p:${was}`, null);
     render();
     if (p) { const next = field("words"); if (next) { next.value = begun ? take(slot(p.who, begun.to)) : ""; next.focus(); } return void hear(); }
@@ -539,16 +671,8 @@ const does: Does = {
   send() {
     const t = st.talk, box = field("words"), text = box?.value.trim() ?? "";
     if (!t || st.busy.has(mark(t))) return;
-    const { file, person: { who } } = t, to = asked(t);
-    if (file) {
-      const mine = { file, stopped: false };
-      sending.set(who, mine);
-      // Cofnięty plik mógł już pójść: co się stało, mówi odpowiedź.
-      return void give(t, call(`/api/window/file?who=${encodeURIComponent(who)}&name=${encodeURIComponent(file.name)}`, file, undefined, 0).then((r) => { sending.delete(who); return mine.stopped ? { ...r, ok: true, went: r.ok } : r; }), (r) => {
-        if (talking(who)?.file === file) does.attach(null);
-        if (r.went) say(mark(t), "Already sent.");
-      });
-    }
+    const { who } = t.person, to = asked(t);
+    if (t.files.length) return void deliver(who, t.files.splice(0));
     if (!text) return;
     if (settled(t)) { say(mark(t), `Not sent. ${SETTLED}`); return render(); }
     void give(t, call("/api/window/people", to ? { do: "answer", id: to.id, text } : { do: "ask", who, text }), () => {
@@ -568,14 +692,21 @@ const does: Does = {
     void act(mark(t), "/api/window/people", { do: "draft", who: t.person.who, id: to.id, text: hint.trim() }).then(() => { if (st.said.has(mark(t))) stop(); });
     setTimeout(stop, 120_000); // superagent nie napisał: można poprosić jeszcze raz
   },
-  attach(file) {
-    const t = st.talk!, { who } = t.person;
-    const going = sending.get(who);
-    if (!file && going?.file === t.file) { going!.stopped = true; void call("/api/window/people", { do: "stop", who }); return; }
-    if (file) keep(t);
-    t.file = file; say(mark(t), null); render();
-    const box = field("words");
-    if (box) { box.value = take(slot(who, t.to)); box.focus(); }
+  attach(files) {
+    const t = st.talk!;
+    if (files) keep(t);
+    t.files = files ? [...t.files, ...files] : [];
+    say(mark(t), null); render();
+    if (!files) refill(t);
+  },
+  stop(who) {
+    const g = st.going.get(who);
+    if (!g || g.stopped) return;
+    g.stopped = true; g.files.length = 1; // reszta kolejki już nie wychodzi
+    render();
+    // Odpowiedź o pliku przychodzi zaraz po „Stop”; gdy jej nie ma, żądanie kończy strona, więc następne pliki mają wolną drogę.
+    const { cut } = g;
+    void call("/api/window/people", { do: "stop", who }, undefined, 10_000).then(() => setTimeout(() => cut.abort(), 3000));
   },
   show: (id) => void act(mark(st.talk!), "/api/window/show", { who: st.talk!.person.who, id }),
   origin: (id) => void act(mark(st.talk!), "/api/focus", { id: st.data!.sessions?.find((s) => s.session === id)?.id ?? `c:${id}`, resume: true }, (r) => { if (r.result !== "elsewhere") opens(); }),
@@ -596,6 +727,7 @@ document.addEventListener("click", (e) => { if (st.plus?.menu && !(e.target as E
 // ── Start
 
 document.addEventListener("visibilitychange", () => {
+  if (document.hidden) putDown();
   if (notch && document.hidden) { pointer = null; release(); light(null); (document.activeElement as HTMLElement | null)?.blur(); return; }
   if (notch) { returned = true; if (!st.hits?.ready) void find(); }
   void poll();

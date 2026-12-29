@@ -171,3 +171,29 @@ test("Codex: odpowiedź przy braku nowej tury przychodzi przed limitem aplikacji
   assert.equal(r.ok, false);
   assert.match(r.say ?? "", /shows no new turn/);
 });
+
+test("Codex przez POST /api/terminal/send i `modularos-app sessions`: na liście, `sent` dopiero po nowej turze; agent i nieznany wołający odmówieni", async (t) => {
+  const s = await rig(t);
+  await until(() => s.row()?.canPrompt === true);
+  const listed = async () => (await s.core.sessionsForAgent(SID2)).map((x) => [x.id, x.engine, x.state]);
+  assert.deepEqual(await listed(), [[SID, "codex", "free"]]);
+  const body = { id: SID, text: "Run the tests.\n\nThen report.", mode: "commander" as const };
+  for (const peer of [null, { pid: 7, kind: "agent" as const, agent: "claude" as const }, { pid: null, kind: "unknown" as const }]) {
+    assert.deepEqual([(await s.core.terminalSend(body, peer)).outcome, (await s.core.terminalSend(body, peer)).reason], ["refused", "unsupported"]);
+  }
+  assert.equal(s.host.ops("type").length, 0);
+  const submit = s.host.submit.bind(s.host);
+  s.host.submit = async (termId, token) => { const r = await submit(termId, token); if (r.ok) s.startTurn(NOW + 500); return r; };
+  const r = await s.core.terminalSend(body, { pid: 4321, kind: "human", supervisor: true });
+  assert.equal(r.outcome, "sent", JSON.stringify(r));
+  assert.deepEqual(s.host.ops("type").map((o) => [o.termId, o.text, o.agent]), [[TERM, body.text, "codex"]]);
+  assert.deepEqual(await listed(), [[SID, "codex", "working"]]);
+});
+
+test("Codex przez POST /api/terminal/send bez nowej tury: `refused` z `uncertain`, tekst poszedł raz", async (t) => {
+  const s = await rig(t, { codexConfirmMs: 300 });
+  await until(() => s.row()?.canPrompt === true);
+  const r = await s.core.terminalSend({ id: SID, text: "Run the tests.", mode: "commander" }, { pid: 4321, kind: "human" });
+  assert.deepEqual([r.outcome, r.reason, r.uncertain], ["refused", "not-submitted", true]);
+  assert.deepEqual([s.host.ops("type").length, s.host.ops("submit").length], [1, 1]);
+});

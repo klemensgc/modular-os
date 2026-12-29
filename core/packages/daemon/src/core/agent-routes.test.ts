@@ -78,7 +78,7 @@ async function serve(t: { after(fn: () => void): void }, o: { app?: FakeApp | nu
   codex?: { hooks: HookPids; thread: string; hiddenShell?: boolean };
   appFn?: () => AppHost | null; doWaitMs?: number; folder?: string; tailscaleWaitMs?: number; now?: () => number;
   inputBusy?: (sid: string) => boolean;
-  superagentSid?: () => string | null; startAgent?: AgentRoutesDeps["startAgent"] } = {}): Promise<Srv> {
+  superagentSid?: () => string | null; startAgent?: AgentRoutesDeps["startAgent"]; sessions?: AgentRoutesDeps["sessions"] } = {}): Promise<Srv> {
   const table = new ProcTable({ run: async () => PS });
   await table.refresh();
   const turns = new AgentTurns();
@@ -119,6 +119,7 @@ async function serve(t: { after(fn: () => void): void }, o: { app?: FakeApp | nu
       ...(o.inputBusy ? { inputBusy: o.inputBusy } : {}),
       ...(o.superagentSid ? { superagentSid: o.superagentSid } : {}),
       ...(o.startAgent ? { startAgent: o.startAgent } : {}),
+      ...(o.sessions ? { sessions: o.sessions } : {}),
     },
   });
   t.after(() => server.close());
@@ -220,6 +221,52 @@ test("WP-SUPERAGENT-CC §21 /api/agent/start: tylko otwarta rozmowa superagenta 
   }
   answer = { ok: false, error: "/Users/x/secret" };
   await refused("cannot-start");
+  assert.equal(s.app.calls.length, 0, "żadna ramka do aplikacji");
+});
+
+test("/api/agent/sessions: te same odmowy co start, bez odczytu sesji przy odmowie; tylko pola z kontraktu, najwyżej 30", async (t) => {
+  const one = { id: "11111111-1111-4111-8111-111111111111", engine: "claude" as const, project: "app", title: "Fix the totals", state: "free" as const };
+  let day: string | null = SID, busy = false, asked: string[] = [], fail = false;
+  let list: (typeof one)[] = [{ ...one, cwd: "/Users/x/secret", lastAssistant: "PRIVATE" } as typeof one];
+  const s = await serve(t, { superagentSid: () => day, inputBusy: () => busy, sessions: async (sid) => { asked.push(sid); if (fail) throw new Error("/Users/x"); return list; } });
+  const fresh = () => { const at = Date.now() + 600_000; s.turns.vouch(SID, at); s.turns.onPrompt(SID, at); };
+  const get = () => s.get("/api/agent/sessions");
+  fresh();
+  s.on.switch = false; // lista niczego nie zmienia: przełącznik jej nie dotyczy, jak startu
+  const ok = await get();
+  assert.deepEqual([ok.status, ok.body], [200, { sessions: [one] }]);
+  assert.deepEqual(asked, [SID], "rdzeń wie, kto pyta, i pomija tę rozmowę");
+  s.on.switch = true;
+  list = Array.from({ length: 40 }, () => one);
+  assert.equal((await get()).body.sessions.length, 30);
+  list = [];
+  assert.deepEqual((await get()).body, { sessions: [] });
+  asked = [];
+  const refused = async (error: string) => {
+    const r = await get();
+    assert.deepEqual(r.body, { ok: false, error, ...AGENT_REFUSAL_TEXT[error as keyof typeof AGENT_REFUSAL_TEXT] }, error);
+  };
+  s.turns.markInput(SID);
+  await refused("foreign-turn");
+  fresh();
+  busy = true;
+  await refused("foreign-turn");
+  busy = false;
+  day = "11111111-1111-4111-8111-111111111111";
+  await refused("superagent-only");
+  day = null;
+  await refused("superagent-only");
+  day = SID;
+  for (const [client, error] of [["remote", "remote"], ["lsof-fails", "unknown-caller"], [203, "use-command"], [912, "service-spawned"], [110, "no-session"]] as const) {
+    s.on.client = client;
+    await refused(error);
+  }
+  s.on.client = 202;
+  assert.deepEqual(asked, [], "odmowa nie czyta sesji");
+  fail = true;
+  await refused("no-app");
+  assert.equal((await s.post("/api/agent/sessions", {})).status, 404, "tylko GET");
+  assert.equal((await s.get("/api/agent/sessions", {})).status, 403, "bez nagłówka");
   assert.equal(s.app.calls.length, 0, "żadna ramka do aplikacji");
 });
 

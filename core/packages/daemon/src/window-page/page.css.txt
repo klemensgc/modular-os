@@ -132,6 +132,20 @@ mark { background: none; color: var(--tx); font-weight: 600; }
 .man { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; column-gap: 11px; align-items: center; width: 100%; min-height: 40px; padding: 6px 18px; cursor: pointer; }
 .man:hover { background: #161513; }
 .man > .owl, .pc { margin: auto; }
+/* Osoba, do której poszedłby niesiony plik. Zdanie zasłania to, co pod imieniem; gdy nic tam nie ma, imię i zdanie mieszczą się w wysokości wiersza. */
+.man.over { background: #24221f; }
+.man.over :is(.under, .note) { visibility: hidden; grid-row: 2; }
+.man.over .under + .note { grid-row: 3; }
+.drop { grid-area: 2 / 2 / 3 / 4; align-self: start; color: var(--tx); font-size: 14.5px; line-height: 21px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.man:has(> .drop:last-child) { padding-block: 1px; }
+.man:has(> .drop:last-child) > :is(.nm, .net, .drop) { line-height: 19px; }
+.man:has(> .drop:last-child) > :is(.owl, .pc) { grid-row: 1 / 3; }
+/* Podczas niesienia przeglądarka zostawia najechanie na ostatnim miejscu myszy. */
+[data-drag] :is(.row, .man, .askrow):not(.over):hover { background: none; }
+.man .go { display: flex; gap: 10px; }
+.go span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.go .link, .go .and { flex: none; color: inherit; }
+.go .and { margin-left: -6px; }
 .pc { color: var(--tx2); }
 .man .nm { justify-self: start; max-width: 100%; }
 .man.off .nm { color: var(--dim); font-weight: 500; }
@@ -148,7 +162,7 @@ mark { background: none; color: var(--tx); font-weight: 600; }
 .man .under .lost { color: var(--red); }
 .man .under .new { color: var(--tx2); }
 .new .dot { display: inline-block; margin: 0 7px 2px 0; }
-.note { color: var(--tx2); font-size: 14.5px; line-height: 21px; overflow-wrap: anywhere; }
+.note { white-space: pre-line; color: var(--tx2); font-size: 14.5px; line-height: 21px; overflow-wrap: anywhere; }
 p.line { padding: 0 18px 12px; color: var(--dim); font-size: 14.5px; line-height: 21px; }
 p.line.only { padding-top: 13px; overflow-wrap: anywhere; }
 
@@ -176,6 +190,8 @@ p.line.only { padding-top: 13px; overflow-wrap: anywhere; }
 .file b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file span { flex: none; color: var(--dim); }
 .file .icon { margin-left: auto; }
+.file + .file { margin-top: 6px; }
+.say.over :is(.box, .file) { background: #24221f; }
 
 /* „Customize full view” */
 .cz { flex: 0 0 420px; overflow: auto; scrollbar-width: none; background: var(--ppl); padding: 0 14px 14px; }
@@ -272,6 +288,8 @@ button.fi:hover { background: var(--hov); }
   .col { padding-bottom: 24px; }
   /* Ludzie: krótszy zanik, i tylko tam, gdzie jest co przewinąć (`fades`), więc „Others” stoi zaraz pod ostatnim wierszem. */
   .ls { -webkit-mask-image: linear-gradient(#000 calc(100% - var(--below, 0px)), transparent); mask-image: linear-gradient(#000 calc(100% - var(--below, 0px)), transparent); }
+  /* Pod niesionym plikiem także ostatni widoczny wiersz mówi wyraźnie, do kogo. */
+  & [data-drag] .ls { -webkit-mask-image: none; mask-image: none; }
   .ls:has(+ .hd) .lin { padding-bottom: 0; }
   /* Przy „Customize full view” zostają całe wiersze ludzi (`fades`), a „Others” pod nimi. */
   .win:has(+ .cz) .ppl { max-height: none; }
@@ -328,6 +346,9 @@ button.fi:hover { background: var(--hov); }
   .hd { height: 34px; gap: 6px; padding: 0 14px; font-size: 13px; }
   .man { grid-template-columns: 20px minmax(0, 1fr) auto; column-gap: 8px; min-height: 34px; padding: 5px 6px; }
   .man > .owl { zoom: .8; }
+  .drop { font-size: 12.5px; line-height: 17px; }
+  .man:has(> .drop:last-child) { padding-block: 1px; }
+  .man:has(> .drop:last-child) > :is(.nm, .net, .drop) { line-height: 16px; }
   .pc svg { width: 16px; height: 16px; }
   .net { font-size: 13px; }
   .note { font-size: 12.5px; line-height: 17px; }

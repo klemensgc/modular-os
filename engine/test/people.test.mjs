@@ -32,7 +32,8 @@ fs.writeFileSync(TS, JSON.stringify({
 
 const util = await import('../src/util.mjs');
 const tailnet = await import('../src/tailnet.mjs');
-const { peopleCommand, linkedPeople, hello } = await import('../src/people.mjs');
+const { peopleCommand, linkedPeople, hello, recipient } = await import('../src/people.mjs');
+const HERE = `this ${process.platform === 'linux' ? 'computer' : 'Mac'}`;
 let output = '';
 util.io.write = s => { output += s; };
 const run = async args => { output = ''; await peopleCommand(args); return output; };
@@ -83,14 +84,117 @@ test('httpJson: json reply, 404, and null on timeout or refused connection', asy
   assert.equal(await hello({ ip: '127.0.0.1', port: OTHER_PORT }), false);
 });
 
-test('people lists only untagged, unshared devices that answer hello within 1.5 s', async () => {
+test('people lists the untagged, unshared devices that answer hello within 1.5 s, and names who does not answer', async () => {
   const t0 = Date.now();
   const o = await run([]);
   assert.ok(Date.now() - t0 < 3000);
   const lines = o.trim().split('\n');
   assert.equal(lines[0], '[[modularos-generated]]');
-  assert.deepEqual(lines.slice(1), ['Ben B | nB@x | mac-b']);
-  for (const n of ['Cid', 'Dee', 'Eve', 'Gus', 'Hal']) assert.ok(!o.includes(n));
+  assert.deepEqual(lines.slice(1), ['Ben B | nB@x | mac-b', 'No answer from modularOS now, but a question waits for them up to 3 days: Eve E (mac-e), Gus G (mac-g), Hal H (mac-h, offline)']);
+  for (const n of ['Cid', 'Dee']) assert.ok(!o.includes(n));
+});
+
+// Another tailnet for one test. question: somebody's question that came into the inbox, hours ago.
+async function on(change, fn) {
+  const old = fs.readFileSync(TS, 'utf8');
+  fs.writeFileSync(TS, JSON.stringify({ ...JSON.parse(old), ...change }));
+  try { return await fn(); } finally { fs.writeFileSync(TS, old); }
+}
+const question = (id, login, hours) => {
+  fs.mkdirSync(path.join(MC, 'inbox', id), { recursive: true });
+  fs.writeFileSync(path.join(MC, 'inbox', id, 'meta.json'), JSON.stringify({ id, state: 'answered', from: { node: 'nZ', name: 'Z', login, device: 'mac-z' }, receivedAt: new Date(Date.now() - hours * 3600e3).toISOString() }));
+};
+const down = (id, name, device, more = {}) => peer(id, name, device, DEAD_PORT, { online: false, ...more });
+
+test('people: without a network, without anybody in it, and waiting for approval, it says what helps', async () => {
+  const off = { self: null, peers: [] };
+  assert.equal(await on(off, () => run([])), '[[modularos-generated]]\nTailscale is not on this Mac. You and your teammates need it, in the same network: https://tailscale.com/download\n'.replace('this Mac', HERE));
+  assert.match(await on({ ...off, network: 'signed-out' }, () => run([])), new RegExp(`^Tailscale is off or signed out on ${HERE}\\. Open Tailscale and turn it on\\.$`, 'm'));
+  const wait = `${HERE.replace('t', 'T')} is waiting for approval in Tailscale. Ask whoever runs your team's Tailscale to approve you and ${HERE}.`;
+  assert.ok((await on({ ...off, network: 'needs-approval' }, () => run([]))).includes(wait));
+  // ask and file send say the same: they take their people from the same place
+  await on({ ...off, network: 'needs-approval' }, () => assert.rejects(recipient('ben'), { message: wait }));
+  // her own other Mac, a phone, a tagged and a shared one are nobody to ask
+  const nobody = `You see no teammate's Mac in Tailscale. ${HERE.replace('t', 'T')} is mac-a, signed in as a@x, network team.example. Ask whoever runs your team's Tailscale if this is the right network and if you are approved.`;
+  const mine = { tailnet: 'team.example', peers: [peer('nM', 'Ann A', 'mac-mini', OK_PORT, { login: 'a@x' }), peer('nI', 'Ben B', 'phone', OK_PORT, { os: 'iOS' }), peer('nC', 'Cid C', 'srv-c', OK_PORT, { tags: ['tag:server'] }), peer('nD', 'Dee D', 'mac-d', OK_PORT, { shared: true })] };
+  assert.equal(await on(mine, () => run([])), `[[modularos-generated]]\nAnn A | a@x | mac-mini\n${nobody}\n`);
+  await on(mine, () => assert.rejects(recipient('ben'), { message: `no device ben in your tailnet. ${nobody}` }));
+  assert.match(await on({ peers: [] }, () => run([])), /signed in as a@x\. Ask whoever/, 'no name of the network known: none said');
+});
+
+test('people: who does not answer stands there once, by the Mac seen last, and at most five of them', async () => {
+  const peers = [peer('nB', 'Ben B', 'mac-b', OK_PORT), down('nB2', 'Ben B', 'mac-b2', { login: 'nB@x' }),
+    down('nC1', 'Cid C', 'mac-old', { login: 'cid@x', seen: '2026-01-01T00:00:00Z' }), down('nC2', 'Cid C', 'mac-new', { login: 'cid@x', seen: '2026-12-01T00:00:00Z' }), down('nC3', 'Cid C', 'phone', { login: 'cid@x', os: 'iOS', online: true }),
+    down('nM', 'Ann A', 'mac-mini', { login: 'a@x' }), ...['D', 'E', 'F', 'G', 'H', 'I'].map(n => down(`n${n}`, `${n}`, `mac-${n}`))];
+  assert.deepEqual((await on({ peers }, () => run([]))).trim().split('\n').slice(1), ['Ben B | nB@x | mac-b',
+    'No answer from modularOS now, but a question waits for them up to 3 days: Cid C (mac-new, offline), D (mac-D, offline), E (mac-E, offline), F (mac-F, offline), G (mac-G, offline) and 2 more']);
+});
+
+test('people: the linked Mac stands there also when it does not answer; who asked in the last day has the form for files', async () => {
+  fs.mkdirSync(path.join(MC, 'state'), { recursive: true });
+  fs.writeFileSync(path.join(MC, 'state', 'people.json'), JSON.stringify({ 'ben-b': { node: 'nPRO', login: 'ben@x', name: 'Ben B', device: 'Pro (Ben)' } }));
+  const peers = [down('nPRO', 'Ben B', 'Pro (Ben)', { login: 'ben@x' }), peer('nAIR', 'Ben B', 'Air (Nina)', OK_PORT, { login: 'ben@x' }), down('nC', 'Cid C', 'mac-c', { login: 'cid@x' }), down('nD', 'Dee D', 'mac-d', { login: 'dee@x' }), peer('nM', 'Ann A', 'mac-mini', OK_PORT, { login: 'a@x' })];
+  const look = async () => (await on({ peers }, () => run([]))).trim().split('\n').slice(1), own = 'Ann A | a@x | mac-mini', wait = 'not answering now, waits up to 3 days';
+  assert.deepEqual(await look(), [`Ben B | ben@x | Pro (Ben) | linked: ben-b | ${wait}`, 'Ben B | ben@x | Air (Nina)', own, 'No answer from modularOS now, but a question waits for them up to 3 days: Cid C (mac-c, offline), Dee D (mac-d, offline)']);
+  question('b0b0b0b0b0b0', 'ben@x', 2); question('c0c0c0c0c0c0', 'cid@x', 23); question('d0d0d0d0d0d0', 'dee@x', 25); question('a0a0a0a0a0a0', 'a@x', 1);
+  assert.deepEqual(await look(), [`Ben B | ben@x | Pro (Ben) | linked: ben-b | ${wait} | asked today, files: --re b0b0b0b0b0b0`, 'Ben B | ben@x | Air (Nina) | asked today, files: --re b0b0b0b0b0b0', own,
+    `Cid C | cid@x | mac-c | ${wait} | asked today, files: --re c0c0c0c0c0c0`, 'No answer from modularOS now, but a question waits for them up to 3 days: Dee D (mac-d, offline)']);
+});
+
+test('--to: the Mac the person chose, by name and login too; only the exact name of a computer means another one', async () => {
+  const f = path.join(MC, 'state', 'people.json'), link = more => fs.writeFileSync(f, JSON.stringify({ 'ben-b': { node: 'nPRO', login: 'ben@x', name: 'Ben B', device: 'mac-pro', ...more } }));
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  const pro = down('nPRO', 'Ben B', 'mac-pro', { login: 'ben@x' }), air = peer('nAIR', 'Ben B', 'mac-air', OK_PORT, { login: 'ben@x' });
+  const to = (peers, ...who) => on({ peers }, async () => { const l = []; for (const w of who) l.push(await recipient(w).then(r => r.node, e => e.message)); return l; });
+  link({ chosen: true });
+  assert.deepEqual(await to([pro, air], 'ben-b', 'Ben B', 'BEN@x', 'mac-pro', 'mac-air'), ['nPRO', 'nPRO', 'nPRO', 'nPRO', 'nAIR']);
+  assert.deepEqual(await to([{ ...pro, online: true, port: OK_PORT }, air], 'ben b'), ['nPRO'], 'both answer');
+  const eve = peer('nE', 'Ben B', 'mac-e', OK_PORT, { login: 'eve@y' });
+  assert.deepEqual(await to([pro, air, eve], 'Ben B', 'ben@x'), ['2 devices match Ben B: name the device', 'nPRO'], 'two people of one name');
+  assert.deepEqual(await to([air], 'Ben B', 'ben-b'), ['nAIR', "Ben B's device (mac-pro) is not in your tailnet any more. Find the one they use now in modularos people, then: modularos people link --confirm ben-b '<device>'"]);
+  link();
+  assert.deepEqual(await to([pro, air], 'ben-b', 'Ben B'), ['nPRO', 'nAIR'], 'a link that start made by itself decides nothing here');
+});
+
+// What Tailscale itself prints (ipnstate.Status, apitype.WhoIsResponse), from a stand-in on PATH, whatever this Mac has.
+async function real(replies, fn) {
+  const bin = path.join(ROOT, 'bin'), was = { PATH: process.env.PATH, fake: process.env.MODULAROS_ENGINE_FAKE_TAILSCALE, exists: fs.existsSync };
+  fs.mkdirSync(bin, { recursive: true });
+  fs.rmSync(path.join(bin, 'tailscale'), { force: true });
+  if (replies) fs.writeFileSync(path.join(bin, 'tailscale'), `#!/bin/sh\ncase "$1" in\n${Object.entries(replies).map(([k, v]) => `${k}) echo '${JSON.stringify(v)}' ;;`).join('\n')}\n*) exit 1 ;;\nesac\n`, { mode: 0o755 });
+  process.env.PATH = `${bin}:/usr/bin:/bin`;
+  delete process.env.MODULAROS_ENGINE_FAKE_TAILSCALE;
+  fs.existsSync = p => !/tailscale$/i.test(p) && was.exists(p);
+  try { return await fn(); } finally { fs.existsSync = was.exists; process.env.PATH = was.PATH; process.env.MODULAROS_ENGINE_FAKE_TAILSCALE = was.fake; }
+}
+
+test('status: the five states of the network, as Tailscale prints them', async () => {
+  const Self = { ID: 'nA', HostName: 'mac-a', OS: 'macOS', UserID: 1, TailscaleIPs: ['100.64.0.1'], Online: true }, state = s => real(s && { status: s }, () => tailnet.status().network);
+  assert.equal(await state(null), 'no-tailscale', 'no such program');
+  assert.equal(await real({}, () => tailnet.status().network), 'signed-out', 'the app is closed: the command is there and fails');
+  for (const [s, is] of [['Stopped', 'signed-out'], ['NeedsLogin', 'signed-out'], ['NeedsMachineAuth', 'needs-approval'], ['Running', 'ok']]) assert.equal(await state({ BackendState: s, Self }), is, s);
+  assert.equal(await state({ BackendState: 'NeedsMachineAuth' }), 'needs-approval');
+  const User = { 1: { LoginName: 'a@x', DisplayName: 'Ann A' }, 2: { LoginName: 'ben@x', DisplayName: 'Ben B' } }, CurrentTailnet = { Name: 'team.example' };
+  const ben = { ID: 'nB', HostName: 'mac-b', OS: 'macOS', UserID: 2, TailscaleIPs: ['100.64.0.2'], Online: false, LastSeen: '2026-12-01T00:00:00Z' };
+  const alone = Peer => real({ status: { BackendState: 'Running', Self, User, CurrentTailnet, Peer } }, () => { const s = tailnet.status(); return [tailnet.alone(s), s.tailnet]; });
+  assert.deepEqual(await alone(undefined), [true, 'team.example']);
+  assert.deepEqual(await alone({ k: { ...ben, ShareeNode: true } }), [true, 'team.example']);
+  assert.deepEqual(await alone({ k: { ...ben, OS: 'iOS' } }), [true, 'team.example']);
+  assert.deepEqual(await alone({ k: ben }), [undefined, 'team.example'], 'also while it is off');
+  // A computer somebody in another network shared with this one: it refuses what comes from here, so it is nobody to ask.
+  const at = (DNSName, more, net = { MagicDNSSuffix: 'aaa.ts.net' }) => real({ status: { BackendState: 'Running', Self, User, CurrentTailnet, ...net, Peer: { k: { ...ben, DNSName, ...more } } } }, () => tailnet.alone(tailnet.status()));
+  assert.equal(await at('mac-b.other.ts.net.'), true);
+  assert.equal(await at('mac-b.aaa.ts.net.', { AltSharerUserID: 7 }), true);
+  assert.equal(await at('mac-b.AAA.ts.net.', { AltSharerUserID: 0 }), undefined, 'of this network');
+  assert.deepEqual([await at('', {}), await at('mac-b.other.ts.net.', {}, {})], [undefined, undefined], 'one of the names is not known: not shared');
+});
+
+test('whois: a computer shared in from another network is not one of ours', async () => {
+  const w = (Addresses, Hostinfo, more) => ({ Node: { ID: 5, StableID: 'nE', Name: 'mac-eve.other.ts.net.', Addresses, Hostinfo: { OS: 'macOS', Hostname: 'mac-eve', ...Hostinfo }, ...more }, UserProfile: { LoginName: 'eve@other.com', DisplayName: 'Eve E' } });
+  for (const [ip, info, more, ours] of [['100.64.0.9', { ShareeNode: true }, {}, false], ['100.64.0.10', {}, { ShareeNode: true }, false], ['100.64.0.11', {}, { Sharer: 7 }, false], ['100.64.0.12', {}, {}, true]]) {
+    const n = await real({ whois: w([`${ip}/32`], info, more) }, () => tailnet.whois(ip));
+    assert.deepEqual([n.login, tailnet.trusted(n)], ['eve@other.com', ours], ip);
+  }
 });
 
 test('people link: needs a person node and exactly one trusted device', async () => {
@@ -105,7 +209,7 @@ test('people link: needs a person node and exactly one trusted device', async ()
   await assert.rejects(run(['nope']), /usage/);
   assert.deepEqual(linkedPeople(), {});
   assert.match(await run(['link', 'ben-b', 'MAC-B']), /linked: ben-b -> Ben B \(nB@x, mac-b\)/);
-  assert.deepEqual(linkedPeople(), { 'ben-b': { node: 'nB', login: 'nB@x', name: 'Ben B', device: 'mac-b' } });
+  assert.deepEqual(linkedPeople(), { 'ben-b': { node: 'nB', login: 'nB@x', name: 'Ben B', device: 'mac-b', chosen: true } }, 'the person chose it');
   assert.match(await run(['link', 'cid-c', 'mac-h']), /linked: cid-c/, 'offline devices can be linked');
   assert.match(await run([]), /^Ben B \| nB@x \| mac-b \| linked: ben-b$/m);
   // a link that is there, or any while somebody's question is open, changes only with the form the clients ask about
@@ -118,6 +222,10 @@ test('people link: needs a person node and exactly one trusted device', async ()
   fs.writeFileSync(path.join(q, 'meta.json'), JSON.stringify({ id: 'abcdefabcdef', state: 'opened', from: { name: 'Ben B', login: 'nB@x' }, heldBy: { codex: new Date().toISOString() } }));
   await assert.rejects(run(['link', 'gus-g', 'mac-g']), /has seen a question from Ben B: use people link --confirm/);
   assert.match(await run(['link', '--confirm', 'gus-g', 'mac-g']), /linked: gus-g/);
+  // a computer is called what its owner likes; the command to run stays one command
+  fs.writeFileSync(path.join(MC, 'base', 'people', 'eve-e.md'), 'x');
+  const name = "Eve's Mac; touch PWNED #";
+  await on({ peers: [peer('nE', 'Eve E', name, OK_PORT)] }, () => assert.rejects(run(['link', 'eve-e', name]), e => e.message.includes("--confirm eve-e 'Eve'\\''s Mac; touch PWNED #', so that")));
 });
 
 test('people link: a name somebody else already goes by is not given away without a word', async () => {

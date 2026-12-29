@@ -4,9 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { P, VERSION } from './paths.mjs';
 import { readJson, writeJson, atomicWrite, now, line, io, alive, living, building, batchOpen, locked, byAgent, framed } from './util.mjs';
-import { ID_RE, readItem, listItems, questions, unanswered, digest, gestureFile, isShared } from './tailnet.mjs';
+import { ID_RE, readItem, listItems, questions, unanswered, digest, gestureFile, isShared, alone } from './tailnet.mjs';
 import { linkedPeople } from './people.mjs';
-import { answerFromApp, parse, qdir } from './ask.mjs';
+import { answerFromApp, parse, qdir, metaFile, pick } from './ask.mjs';
+import { cards, showCards, proposals, click } from './card.mjs';
 import { naming, resendable, bySlug, team, recent, personOf, thread } from './thread.mjs';
 import { fileFromApp, unaccept } from './files.mjs';
 import { whyNot } from './why.mjs';
@@ -28,7 +29,7 @@ export const wasAway = i => i.state === 'undelivered' && ['offline', 'silent'].i
 // has just started one, and until its first wait nothing else tells of it.
 function superagent(open = questions()) {
   const s = readJson(P.superagent, null);
-  const on = alive(P.watch) || age(s?.startedAt) < 120e3 || (!!s && living(s.owner) && (age(s.waitEndedAt) < HOUR / 6 || open.some(m => m.state === 'opened' && m.owner === s.owner)));
+  const on = alive(P.watch) || age(s?.startedAt) < 120e3 || (!!s && living(s.owner) && (age(s.waitEndedAt) < HOUR / 6 || open.some(m => m.state === 'opened' && m.owner === s.owner && !m.card)));
   return { open: on, client: s?.client ?? installedClient(), session: on ? s?.session ?? null : null, where: chosen(), apps: here() };
 }
 
@@ -44,7 +45,7 @@ function appState(st, back) {
   const sent = items.filter(i => i.to && ['question', 'answer', 'file'].includes(i.kind) && shown(i)).slice(-50);
   const lost = sent.filter(i => wasAway(i) && back.has(i.to.node));
   return {
-    v: 1, engine: VERSION, at: now().toISOString(), network: st.network,
+    v: 1, engine: VERSION, at: now().toISOString(), network: st.network, alone: alone(st),
     alertStyle: fs.existsSync(P.helperApp) ? readJson(P.helperState, {}).alertStyle ?? null : null,
     superagent: superagent(waiting),
     waiting: [...waiting.map(question), ...items.filter(i => i.state === 'offer').map(offer)].filter(w => age(w.at) < 7 * DAY).sort((a, b) => a.at.localeCompare(b.at)).slice(-20),
@@ -52,12 +53,12 @@ function appState(st, back) {
       online: !!st.peers.find(p => p.id === i.to.node)?.online, canResend: resendable(i), auto: !!i.auto, ...(['answered', 'closed'].includes(i.state) && { told: i.heard ?? i.told !== false }),
       ...(['approved', 'undelivered'].includes(i.state) && i.hold && { hold: i.hold }), ...(i.state === 'withdrawn' && i.note && { note: line(i.note) }), why: whyNot(i) })),
     back: [...new Set(lost.map(i => i.to.node))].map(n => { const mine = lost.filter(i => i.to.node === n), { slug, name } = person(mine[0].to); return { slug, name, ids: mine.map(i => i.id) }; }),
-    team: team(st, person, all), recent: recent(st.peers, person, all), trusted: Object.keys(readJson(P.trust, {})),
+    cards: cards(), ...(cards() && { proposals: proposals(person) }), team: team(st, person, all), recent: recent(st.peers, person, all), trusted: Object.keys(readJson(P.trust, {})),
     said: lastSaid(), people: Object.keys(names).length, base: { nodes: nodeFiles().filter(f => !f.startsWith('private/')).length, build: buildState(), ...shelves(), daily: dailyOn() }, works: works(), delegate: delegateState(st), update: updateState(),
   };
 }
 
-const USAGE = 'usage: app resend <id>... | app open [<id>] | app thread <person> [--read] | app say --from <owl|menu|look|voice> [--image <png>] | app say --from person --to <person> [--re <question id>] | app answer <question id> | app where <terminal|claude> | app build [--stop] | app open --from window [<id>] | app file --to <person> <path> | app forget <shared computer> | app find | app work <take|run|finish|send> <id> | app daily <on|off> | app began | app note <path>';
+const USAGE = 'usage: app resend <id>... | app open [<id>] | app thread <person> [--read] | app say --from <owl|menu|look|voice> [--image <png>] | app say --from person --to <person> [--re <question id>] | app answer <question id> | app cards <pid> | app allow|later <id> <sum> | app passed <id> <sum> <claude|codex|gone> | app where <terminal|claude> | app build [--stop] | app open --from window [<id>] | app file --to <person> <path> | app forget <shared computer> | app find | app work <take|run|finish|send> <id> | app daily <on|off> | app began | app note <path>';
 const anyClient = () => [P.claudeDir, P.codexDir].some(d => fs.existsSync(d));
 export const unheard = () => sweep(superagent().open);
 
@@ -70,15 +71,17 @@ export function publish(st, back) {
   last = text; written = performance.now();
 }
 
-// No superagent is open: one starts in the background, without a window. Gives the sentence why it cannot, or nothing.
+// No superagent is open: one starts in the background, without a window. Gives why it cannot, or nothing: for a card, and
+// for a window that opens instead. It always asks before it does anything that
+// is not allowed, also when the person has that switched off: other people's questions come to it too.
 async function background(client) {
-  if (client !== 'claude') return "Codex can't work without a window, so one opened.";
+  if (client !== 'claude') return ["Codex can't look into it by itself.", "Codex can't work without a window, so one opened."];
   const env = await environment(), claude = (...a) => run('claude', a, env, '', 20e3), { code } = await claude('auth', 'status');
-  if (code === 'ENOENT') return "Terminal doesn't know Claude Code, so a window opened.";
-  if (code !== 0) return "Claude Code isn't signed in. Sign in where the window opened.";
-  const r = await claude('--bg', '--name', 'Superagent', '/superagent app'), s = readJson(P.superagent, {});
-  if (r.code !== 0) return /not trusted/i.test(r.err + r.out) ? "Claude Code asks once if you trust your superagent's folder. Say yes in the window that opened."
-    : "This Claude Code can't work in the background, so a window opened. Update it.";
+  if (code === 'ENOENT') return ["Terminal doesn't know Claude Code.", "Terminal doesn't know Claude Code, so a window opened."];
+  if (code !== 0) return ["Claude Code isn't signed in.", "Claude Code isn't signed in. Sign in where the window opened."];
+  const r = await claude('--bg', '--permission-mode', 'default', '--name', 'Superagent', '/superagent app'), s = readJson(P.superagent, {});
+  if (r.code !== 0) return /not trusted/i.test(r.err + r.out) ? ["Claude Code asks once if you trust your superagent's folder.", "Claude Code asks once if you trust your superagent's folder. Say yes in the window that opened."]
+    : ["This Claude Code can't work in the background. Update it.", "This Claude Code can't work in the background, so a window opened. Update it."];
   // How its number begins; the whole one comes with its first inbox wait. The app can open it at once. bg: uninstall stops them.
   const id = /backgrounded\W+([0-9a-f]{8})\b/.exec(r.out)?.[1];
   if (id) writeJson(P.superagent, { ...s, session: s.session ?? id, bg: [...(s.bg ?? []), id].slice(-9) });
@@ -101,13 +104,24 @@ async function startFor(client, request) {
   return program ? { to: 'start', run: { cwd: P.home, args: [program, ...commandFor(client, request)], env: {} } } : null;
 }
 // The words lie in P.say already. Two quick clicks start one: the second finds the mark of the first. start: for Linux.
-async function wake(client, start) {
-  if (!locked(() => !superagent().open && (writeJson(P.superagent, { client, session: null, bg: readJson(P.superagent, {}).bg, startedAt: now().toISOString() }), true))) return { to: 'running' };
-  const why = await background(client);
+async function wake(client, start, quiet) {
+  const { bg, past } = readJson(P.superagent, {});
+  if (!locked(() => !superagent().open && (writeJson(P.superagent, { client, session: null, bg, past, startedAt: now().toISOString() }), true))) return { to: 'running' };
+  const [short, why] = await background(client) ?? [];
   if (!why) return { to: 'background' };
+  if (quiet) { writeJson(P.superagent, { client, session: null, bg, past }); return { why: short }; }
   if (start) return start;
   openSession(client, 'app');
   return { to: 'new', why };
+}
+// Somebody asked, and no superagent is there: one starts by itself. For each question three times at most, ten minutes apart.
+export async function attend() {
+  const m = cards() && !superagent().open && pick(q => age(q.receivedAt) < 7 * DAY && !(q.woke?.length > 2 || age(q.woke?.at(-1)) < HOUR / 6));
+  if (!m) return;
+  const note = more => writeJson(metaFile(m.id), { ...readJson(metaFile(m.id)), ...more });
+  note({ woke: [...(m.woke ?? []), now().toISOString()] });
+  const { why } = await wake(fs.existsSync(path.join(P.claudeSkills, 'superagent')) ? 'claude' : 'codex', null, true);
+  if (why) note({ why });
 }
 
 // What the superagent is asked for with a number: undefined when there is nothing under it.
@@ -138,8 +152,10 @@ export async function appCommand([sub, ...args] = []) {
     return reply({ ok: true });
   }
   // The buttons of the modularOS window: a person's, never an agent's.
-  const key = [sub, ...args.slice(0, sub === 'open' ? 2 : 1)].join(' '), button = ['work', 'note', 'file', 'forget', 'find'].includes(sub) || ['daily on', 'daily off', 'began', 'open --from window'].includes(key);
+  const key = [sub, ...args.slice(0, sub === 'open' ? 2 : 1)].join(' '), button = ['work', 'note', 'file', 'forget', 'find', 'cards', 'allow', 'later', 'passed'].includes(sub) || ['daily on', 'daily off', 'began', 'open --from window'].includes(key);
   if (button && byAgent()) return no('not-the-app');
+  if (sub === 'cards') return showCards(args[0]) ? reply({ ok: true }) : no('unknown-id');
+  if (['allow', 'later', 'passed'].includes(sub)) try { return reply(click(sub, ...args)); } catch (e) { return reply({ ok: false, error: 'not-sent', note: e.message }); }
   if (sub === 'file' || sub === 'forget') {
     process.once('SIGTERM', () => process.exit(143)); // the person took it back: either nothing is queued, or the reply says that it is
     const f = sub === 'file' ? parse(args, ['to'], USAGE) : { to: args[0], _: args }, to = f.to && f._.length === 1 && personOf(f.to);

@@ -48,10 +48,12 @@ function exchange() {
 
 export const bySlug = person => Map.groupBy(exchange(), e => person(e.who).slug);
 // The device of a person the app names, and whether it is there: the linked one, else (none, or it is off) the one there was
-// something with last, else one of those that said they have modularOS.
+// something with last, else one of those that said they have modularOS. A Mac the person chose stays, also while it is off.
+// One that is gone from the network (set up again, a Mac has another number) is taken only when there is no other.
 function deviceOf(slug, all, person, peers = status().peers) {
-  const linked = Object.hasOwn(linkedPeople(), slug) ? linkedPeople()[slug] : null, on = n => !!peers.find(p => p.id === n?.node)?.online;
-  const theirs = known().filter(n => person(n).slug === slug), who = on(linked) ? linked : all?.at(-1).who ?? linked ?? theirs.find(on) ?? theirs[0];
+  const linked = Object.hasOwn(linkedPeople(), slug) ? linkedPeople()[slug] : null, on = n => !!peers.find(p => p.id === n?.node)?.online, here = n => !peers.length || peers.some(p => p.id === n.node);
+  const theirs = known().filter(n => person(n).slug === slug), any = [...(all ?? []).map(e => e.who).reverse(), linked, theirs.find(on), ...theirs].filter(Boolean);
+  const who = linked && ((linked.chosen && here(linked)) || on(linked)) ? linked : any.find(here) ?? any[0];
   return who && { who, online: on(who) };
 }
 // Nothing goes to a shared computer that the person did not accept, or took it back.

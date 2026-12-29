@@ -59,7 +59,7 @@ test("lista: Claude i Codex, każda rozmowa raz, najnowsze najpierw; bez pomocni
   const got = compose(await d.history().list());
   assert.deepEqual(got.map((r) => r.session), [id(17), id(1), id(7), id(18)]);
   assert.deepEqual(got[0], { id: `c:${id(17)}`, session: id(17), project: "hooks", folder: "~/daemon/hooks", title: "Monday totals", client: "codex", superagent: false,
-    state: "over", line: "Two old formulas counted Monday twice.", at: iso(NOW - 60_000), wrote: iso(NOW - 120_000), opens: "new-terminal", ask: null });
+    state: "over", line: "Two old formulas counted Monday twice.", at: iso(NOW - 60_000), wrote: iso(NOW - 120_000), unwritten: "started", opens: "new-terminal", ask: null });
   assert.equal(got[1]!.title, "Safari login fix");
   assert.equal(got[1]!.line, "The website now clears the old cookie.");
   assert.deepEqual([got[2]!.superagent, got[2]!.project, got[2]!.folder], [true, null, "~/modularos-superagent"]);

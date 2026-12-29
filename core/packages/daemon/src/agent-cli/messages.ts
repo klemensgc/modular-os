@@ -199,7 +199,7 @@ const REFUSALS: Record<AgentRefusal, Say> = {
     next: "do not send it now; the person can send it themselves with \"Report a problem…\" in modularOS.",
   },
   // WP-SUPERAGENT-CC §21: `modularos-app start`.
-  "superagent-only": { sentence: "only the Superagent can start an agent in another project.", next: "tell the person to start it with + at the top of the screen." },
+  "superagent-only": { sentence: "only the Superagent can start an agent in another project or list the person's sessions.", next: "tell the person to ask the superagent for it (/superagent), or to start an agent with + at the top of the screen." },
   "unknown-project": { sentence: "modularOS has no project with that name.", next: "ask the person for the project name exactly as modularOS shows it." },
   "ambiguous-project": { sentence: "more than one project has that name, so nothing was started.", next: "ask the person which project they mean." },
   "project-off": { sentence: "modularOS does not start agents in that project.", next: "tell the person to start it there by hand." },

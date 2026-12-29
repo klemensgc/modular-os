@@ -143,11 +143,12 @@ public enum MultiplayerSettingsClassic {
     public static let peopleRetired = "Questions between people now go through your superagent."
   }
 
-  /// Zdanie stanu części Status.
-  public static func statusSentence(_ state: String, lines: [MPLine] = []) -> String {
+  /// Zdanie stanu części Status. Strona jest tylko o własnych Makach, więc mówi też, którędy do ludzi (`codex`: `$ask`).
+  public static func statusSentence(_ state: String, lines: [MPLine] = [], codex: Bool = false) -> String {
+    let own = "For your own Macs only. To reach a teammate, type \(codex ? "$" : "/")ask."
     switch state {
-    case "on · listening": return "On. Your paired Macs reach this one over Tailscale."
-    case "experimental · off": return "Off. Nothing listens and nothing is sent until you turn it on. It works over Tailscale."
+    case "on · listening": return "On. \(own)"
+    case "experimental · off": return "Off, nothing listens. \(own)"
     case "on · starting": return "On and starting. One moment."
     case "on · no address": return "Tailscale is off or signed out on this Mac."
     case "off · service too old": return "Update modularOS on this Mac first."
@@ -254,18 +255,18 @@ public enum MultiplayerSettingsClassic {
     return out
   }
 
-  public static func page(_ m: MultiplayerPaneModel) -> MPClassicPage {
+  public static func page(_ m: MultiplayerPaneModel, codex: Bool = false) -> MPClassicPage {
     let sentence = m.sentence.map { MPSide(text: $0.text, tone: $0.tone) }
     let keys = buttons(m.keys)
     guard let lists = m.classic else {
       let turn = keys.first { $0.action == .turnOn || $0.action == .turnOff }
-      let g = MPClassicGroup(part: .status, title: Copy.status, intro: [statusSentence(m.state, lines: m.lines)],
+      let g = MPClassicGroup(part: .status, title: Copy.status, intro: [statusSentence(m.state, lines: m.lines, codex: codex)],
                              lines: m.lines.filter { if case .command = $0 { return true } else { return false } },
                              sentence: sentence, keys: keys)
       return MPClassicPage(state: m.state, groups: [g], switchOn: turn.map { $0.action == .turnOff }, lists: nil)
     }
     let turnOff = MPKey(.space, "space", "turn off", .turnOff)
-    var groups = [MPClassicGroup(part: .status, title: Copy.status, intro: [statusSentence(m.state)], keys: [turnOff])]
+    var groups = [MPClassicGroup(part: .status, title: Copy.status, intro: [statusSentence(m.state, codex: codex)], keys: [turnOff])]
     if !lists.waiting.isEmpty { groups.append(MPClassicGroup(part: .waiting, title: Copy.waiting)) }
     groups += [MPClassicGroup(part: .connected, title: Copy.yourMacs), MPClassicGroup(part: .invite, title: Copy.pair)]
     groups.append(MPClassicGroup(part: .connection, title: Copy.connection, lines: m.lines.filter(isDetail),

@@ -4,7 +4,8 @@ import Foundation
 
 public enum TourCardKind: Equatable, Sendable { case dots(on: Bool), skills, tailscale(TourNetwork), owl(TourOwl), base(TourBase), whereToOpen }
 /// Tailscale na tym Macu; `unknown` = silnik nie działa albo nic nie mówi.
-public enum TourNetwork: Equatable, Sendable { case on, missing, signedOut, unknown }
+/// `alone` = działa, ale w sieci nie ma Maca nikogo innego.
+public enum TourNetwork: Equatable, Sendable { case on, alone, missing, signedOut, needsApproval, unknown }
 /// Skąd człowiek dowie się o pytaniu: głowa przy wcięciu, powiadomienie macOS albo sama rozmowa superagenta.
 public enum TourOwl: Equatable, Sendable { case notch, notification, superagentOnly }
 /// Baza wiedzy. `legacy` = silnik bez budowy w tle (albo chwilowo milczy): bazę buduje pierwsza rozmowa.

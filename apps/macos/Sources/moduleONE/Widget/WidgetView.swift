@@ -48,6 +48,8 @@ struct WidgetActions {
   var showFile: (_ path: String) -> Void = { _ in }
   /// Klik w wiersz osoby nad agentami: rozmowa z nią.
   var personRow: (_ row: EngineRow) -> Void = { _ in }
+  /// Przycisk na karcie osoby.
+  var personCard: (_ face: PersonCardFace, _ action: PersonCardAction) -> Void = { _, _ in }
   /// „Send again” w wierszu osoby, która wróciła.
   var sendAgain: (_ row: EngineRow) -> Void = { _ in }
   /// Krzyżyk w wierszu osoby.

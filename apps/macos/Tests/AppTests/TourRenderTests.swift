@@ -59,6 +59,8 @@ struct TourRenderTests {
       ("3-tailscale", TourCopy.card(.tailscale, context())),
       ("3-tailscale-brak", TourCopy.card(.tailscale, context { $0.network = .missing })),
       ("3-tailscale-wylaczony", TourCopy.card(.tailscale, context { $0.network = .signedOut })),
+      ("3-tailscale-czeka-na-zgode", TourCopy.card(.tailscale, context { $0.network = .needsApproval })),
+      ("3-tailscale-nikogo", TourCopy.card(.tailscale, context { $0.network = .alone })),
       ("3-tailscale-nie-wiadomo", TourCopy.card(.tailscale, context { $0.network = .unknown })),
       ("4-sowa", TourCopy.card(.owl, context())),
       ("4-sowa-powiadomienie", TourCopy.card(.owl, context { $0.notchOn = false; $0.notifies = true })),

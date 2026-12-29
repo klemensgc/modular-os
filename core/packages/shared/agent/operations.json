@@ -144,7 +144,7 @@
     },
     {
       "id": "tailscale",
-      "what": "Opens the Tailscale step in Settings… > Plugins > Other Macs, with its Install button. The person installs Tailscale and signs in."
+      "what": "Opens the Tailscale step in Settings… > Plugins > Other Macs, with its Install button. The person installs Tailscale and signs in. The rest of that page is only for their own Macs; to reach a teammate they type /ask."
     },
     {
       "id": "add-folder",
@@ -838,7 +838,7 @@
       ],
       "page": "plugins",
       "label": "Other Macs",
-      "what": "Your other Macs next to the dots, and the page where you pair them. Click one to see its agents. Off hides them and stops reading them.",
+      "what": "The person's own other Macs next to the dots, and the page where they pair them. Not for teammates: to reach them it is /ask. Click one to see its agents. Off hides them and stops reading them.",
       "class": "local",
       "value": "plain",
       "rows": [

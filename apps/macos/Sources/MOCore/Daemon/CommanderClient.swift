@@ -147,7 +147,7 @@ public struct CommanderClient: Sendable {
   /// Wynik HTTP → odpowiedź albo błąd (bez ponawiania).
   static func interpret(_ r: LocalHTTPResult) -> Result<SpawnReply, CommanderFailure> {
     switch r {
-    case let .failed(timeout):
+    case let .failed(timeout, _):
       return .failure(timeout ? .timeout : .unreachable)
     case let .response(status, body):
       let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]

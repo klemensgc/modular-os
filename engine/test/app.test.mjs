@@ -38,15 +38,22 @@ test('app.json: the shape both sides agreed on; written again when nothing chang
   await until(() => app(A)?.network === 'ok', 'app.json');
   await until(() => app(A).team[0], 'the team');
   assert.deepEqual({ ...app(A), at: 0 }, { v: 1, engine: V, at: 0, network: 'ok', alertStyle: null, superagent: { open: false, client: 'codex', session: null, where: null, apps: ['terminal'] },
-    waiting: [], sent: [], back: [], team: [{ slug: 'ben-b', name: 'Ben B', device: 'mac-b', online: true, mine: false, computer: false, met: false }], recent: [], trusted: [], said: null, people: 0, base: { nodes: 0, build: { state: 'idle' }, files: [], private: 0, daily: true }, works: [], delegate: { ready: false, ...(unmet().length ? { why: unmet()[0] } : { why: 'nobody', allow: [] }) }, update: null });
+    waiting: [], sent: [], back: [], cards: false, team: [{ slug: 'ben-b', name: 'Ben B', device: 'mac-b', online: true, mine: false, computer: false, met: false }], recent: [], trusted: [], said: null, people: 0, base: { nodes: 0, build: { state: 'idle' }, files: [], private: 0, daily: true }, works: [], delegate: { ready: false, ...(unmet().length ? { why: unmet()[0] } : { why: 'nobody', allow: [] }) }, update: null });
   assert.equal(fs.statSync(path.join(A.data, 'app.json')).mode & 0o777, 0o600);
   const { at } = app(A);
   await sleep(500);
   assert.equal(app(A).at, at);
   A.setTailnet({ self: null, peers: [], network: 'signed-out' });
   await until(() => app(A).network === 'signed-out', 'signed out');
+  A.setTailnet({ self: null, peers: [], network: 'needs-approval' });
+  await until(() => app(A).network === 'needs-approval', 'waits for approval');
+  assert.ok(!('alone' in app(A)), 'only when the network works');
+  A.setTailnet({ ...A.defaultTailnet, peers: [] });
+  await until(() => app(A).network === 'ok' && app(A).alone === true, 'nobody there: a field of its own, never a new word for the network');
+  A.setTailnet({ ...A.defaultTailnet, peers: [{ ...A.defaultTailnet.peers[0], online: false }] });
+  await until(() => !('alone' in app(A)), 'a Mac that is off is somebody');
   A.setTailnet();
-  await until(() => app(A).network === 'ok', 'back online');
+  await until(() => app(A).network === 'ok' && app(A).team[0]?.online, 'back online');
 });
 
 test('undelivered after a day; "is back" only when the other Mac answers; Send again; the late answer finds its way', async () => {
@@ -55,7 +62,7 @@ test('undelivered after a day; "is back" only when the other Mac answers; Send a
   const q = await ask(A, 'Did the \u202estaging\ndeploy finish?', old(73)), f = path.join(A.home, 'w', 'plan.pdf');
   fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'PLAN');
   const r = A.cli(['file', 'send', '--to', 'mac-b', f], old(73));
-  assert.match(r.stdout, /^not sent yet: plan\.pdf: Ben B isn't on the network/m, r.stderr);
+  assert.match(r.stdout, /^not sent yet: plan\.pdf: Ben B's Mac \(mac-b\) isn't on the network/m, r.stderr);
   await until(() => app(A).sent.filter(x => x.state === 'undelivered').length === 2, 'undelivered');
   const [s, file] = app(A).sent;
   assert.deepEqual({ ...s, at: 0 }, { id: q, kind: 'question', to: { slug: 'ben-b', name: 'Ben B', device: 'mac-b' }, text: 'Did the staging deploy finish?', at: 0, state: 'undelivered', online: false, canResend: true, auto: false, hold: 'offline', why: "Not delivered: it did not get through to Ben B's Mac in 3 days." });

@@ -15,8 +15,9 @@ account.
 2. **Look around.** In Terminal: `modularos doctor`.
    You should see: plain sentences, and what to do if something is wrong.
 3. **Ask.** With a teammate who also has modularOS: `/ask Ann which day is the demo?`
-   You should see: the question goes out at once. On Ann's Mac it lands in her superagent; Claude Code or Codex shows
-   the whole answer and asks her. After her yes the answer is in your conversation.
+   You should see: the question goes out at once. On Ann's Mac a card opens at the top of the screen with
+   the question and the proposed answer (the first time it asks whether she lets you in). After **Allow** the answer is in
+   your conversation.
 4. **Away.** Ask while Ann's Mac sleeps, then wake it.
    You should see: the question goes out by itself within about two minutes.
 5. **A file.** `/send-file Ann` with any file.
@@ -43,7 +44,8 @@ account.
     You should see: one dot each. Point at them for the list. **Allow** and **Deny** at the notch work. A click on an
     agent opens its terminal.
 11. **People.** Let Ann ask something while your superagent is closed.
-    You should see: an owl with `?` at the notch until you answer; a click opens your thread with her. Type an answer and
+    You should see: your superagent starts by itself, and within a few minutes a card shows its answer with **Allow**,
+    **Edit** and **Not now**. The owl with `?` stays at the notch until you answer; a click opens your thread with her. Type an answer and
     click **Send**: it goes out as you wrote it, and the line under it says when her conversation showed it. If Ann was away for more than 3 days, her row says “Send again”.
     - **Draft it** next to **Send**: your superagent writes an answer into the field. Nothing goes out until you send it.
     - **Ask from there.** Quit your superagent, point at the notch, click Ann's owl and send a question. You should see:
@@ -61,7 +63,7 @@ account.
     again.”
 14. **Your other Mac.** On both, open **Settings › Plugins › Other Macs**, turn the page's switch on and click “Look for
     my Macs”.
-    You should see: the same code on both. After pairing: “On. Your paired Macs reach this one over Tailscale.” It can send
+    You should see: the same code on both. After pairing: “For your own Macs only.” under the switch. It can send
     prompts here only after you turn on “Let this Mac send prompts here”.
 15. **Reports.** Open **Settings › About** and turn usage and error reports off and on.
     You should see: nothing is sent before the notice “Usage and error reports” was on your screen. A build from a fork says

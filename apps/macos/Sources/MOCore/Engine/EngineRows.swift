@@ -39,6 +39,8 @@ public enum EngineRows {
     guard s.recent == nil else {
       s.recent = nil
       s.sent.removeAll { $0.stage != .undelivered && $0.stage != .withdrawn }
+      // Pytanie ma kartę (`PersonCardFace`), nie wiersz; plik i komputer dalej czekają tutaj.
+      if s.proposals != nil { s.waiting.removeAll { $0.kind == .question } }
       let slugs = Dictionary((s.waiting + s.sent).map { ($0.id, $0.person.slug) }, uniquingKeysWith: { a, _ in a })
         .merging(s.back.map { ($0.ids[0], $0.person.slug) }, uniquingKeysWith: { a, _ in a })
       return rows(s, sending: sending).map { r in

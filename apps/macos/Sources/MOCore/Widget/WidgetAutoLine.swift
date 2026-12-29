@@ -32,6 +32,8 @@ public enum WidgetLineTiming {
 public enum WidgetAutoKind: Equatable, Sendable {
   /// Alarm „czeka”, „błąd” albo „skończył”: zwykła linia agenta.
   case alarm(agentId: String)
+  /// Karta osoby (`PersonCardFace.rowId`): zawsze od razu rozłożona.
+  case person(rowId: String)
   /// Koniec ważnego workflowu.
   case end(endId: String, rowId: String)
   /// Powrót po nieobecności.
@@ -42,7 +44,7 @@ public enum WidgetAutoKind: Equatable, Sendable {
   /// Priorytet (mniej = ważniejszy).
   public var priority: Int {
     switch self {
-    case .alarm: return 2
+    case .alarm, .person: return 2
     case .end: return 3
     case .back: return 4
     case .note: return 5
@@ -141,7 +143,12 @@ public struct WidgetAutoLines: Equatable, Sendable {
 
   /// Odłożone linie agentów, którzy w międzyczasie dostali odpowiedź i ruszyli dalej, już o niczym nie mówią.
   public mutating func drop(over isOver: (String) -> Bool) {
-    pending.removeAll { k in if case let .alarm(id) = k { return isOver(id) }; return false }
+    pending.removeAll { k in
+      switch k {
+      case let .alarm(id), let .person(id): return isOver(id)
+      default: return false
+      }
+    }
   }
 
   /// Skorupa wróciła do spoczynku: następna z kolejki (zdarzenia odłożone, gdy skorupa była rozwinięta bez listy

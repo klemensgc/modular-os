@@ -187,3 +187,52 @@ struct FullViewInputTests {
     #expect(!r9, "okienko systemu nad panelem")
   }
 }
+
+@Suite("Pełny widok · plik niesiony nad wcięciem")
+struct FileCarryTests {
+  /// Ruch wzdłuż górnej krawędzi co 16 ms z daną prędkością (pt/s); true = widok się otworzył.
+  private func pass(_ c: inout FileCarry, speed: CGFloat, for ms: Int = 160) -> Bool {
+    stride(from: 0, through: ms, by: 16).contains { t in
+      if let at = c.standsAt, at <= t { return c.stood(now: t) }
+      return c.over(CGPoint(x: 600 + speed * CGFloat(t) / 1000, y: 970), now: t)
+    }
+  }
+
+  @Test func przejazdNieOtwieraAZwolnienieTak() {
+    var c = FileCarry()
+    let fast = pass(&c, speed: 900)
+    #expect(!fast && c.active)
+    c.left()
+    #expect(c.standsAt == nil && c.active, "plik wyjechał, ale przeciąganie trwa")
+    var slow = FileCarry()
+    let opens = pass(&slow, speed: 200)
+    #expect(opens)
+  }
+
+  @Test func postojOtwieraRaz() {
+    var c = FileCarry()
+    let p = CGPoint(x: 700, y: 970), at = 1_000 + WidgetEntryGate.dwellMs
+    let entry = c.over(p, now: 1_000)
+    #expect(!entry && c.standsAt == at)
+    let early = [c.over(p, now: at - 1), c.stood(now: at - 1)]
+    #expect(early == [false, false])
+    let stood = c.stood(now: at)
+    #expect(stood && c.standsAt == nil)
+    let again = [c.stood(now: at + 500), c.over(CGPoint(x: 701, y: 970), now: at + 600)]
+    #expect(again == [false, false], "dalszy ruch nad panelem nie otwiera drugi raz")
+    c.left()
+    let back = c.over(p, now: 5_000)
+    #expect(!back && c.standsAt == 5_000 + WidgetEntryGate.dwellMs, "nowe wejście liczy się od nowa")
+  }
+
+  @Test func koniecZamykaTylkoSwojWidok() {
+    for (opened, stays, closes) in [(true, false, true), (true, true, false), (false, false, false), (false, true, false)] {
+      var c = FileCarry()
+      _ = c.over(.zero, now: 0)
+      if opened { c.openedView() }
+      c.left()
+      let end = c.ended(stays: stays), late = c.ended(stays: false)
+      #expect(end == closes && !late && c == FileCarry(), "drugi sygnał końca nic nie robi")
+    }
+  }
+}

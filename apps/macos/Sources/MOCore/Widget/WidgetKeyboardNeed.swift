@@ -87,3 +87,40 @@ public struct OutsideClick: Equatable, Sendable {
     return abs(p.x - s.x) <= Self.slop && abs(p.y - s.y) <= Self.slop
   }
 }
+
+/// Plik niesiony nad panelem (ROZSTRZYGNIECIA 49): kiedy otworzyć dla niego pełny widok i czy zamknąć go na końcu.
+public struct FileCarry: Equatable, Sendable {
+  /// Plik był już nad panelem, a przeciąganie trwa.
+  public private(set) var active = false
+  private var over = false
+  private var opened = false
+  private var gate = WidgetEntryGate()
+
+  public init() {}
+
+  /// Plik nad panelem w punkcie `p`; true = zwolnił, więc nie jest w drodze gdzie indziej. Najwyżej raz na wejście.
+  public mutating func over(_ p: CGPoint, now: Int) -> Bool {
+    let moved = gate.sample(p, now: now)
+    guard over else {
+      (over, active) = (true, true)
+      gate.enterCarrying()
+      return false
+    }
+    return moved && gate.reconsider(inside: true, shell: .zero, strip: 0, expanded: false, now: now)
+  }
+
+  /// Chwila, w której plik niesiony bez ruchu też się zatrzymał (nil = nic nie czeka).
+  public var standsAt: Int? { gate.dwellDeadline }
+  public mutating func stood(now: Int) -> Bool { gate.dwell(now: now) }
+
+  public mutating func left() { (over, gate) = (false, WidgetEntryGate()) }
+
+  /// Pełny widok otworzył się dla tego pliku.
+  public mutating func openedView() { opened = true }
+
+  /// Koniec przeciągania; true = zamknij widok, który otworzył ten plik.
+  public mutating func ended(stays: Bool) -> Bool {
+    defer { self = FileCarry() }
+    return opened && !stays
+  }
+}

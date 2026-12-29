@@ -202,6 +202,10 @@ test("lastActive: last real move of the conversation; live signs only while it w
   const seen = { ca: ca("t"), tr: { ...old, mtime: NOW - 70 * 60_000 }, helpers: true, seenAt: NOW - 60_000 };
   assert.equal(buildDockAgent(NOW, facts(seen)).group, "idle");
   assert.equal(at({ tr: old, helpers: true, session: rec({ phase: "waiting", lastHookAt: NOW - 10 * 60_000 }) }), NOW - 10 * 60_000);
+  // The helper's own hooks come in the same session, and its terminal draws: neither makes the wait shorter.
+  const asked = rec({ phase: "waiting", waitSince: NOW - 30 * 60_000, lastHookAt: NOW - 1000 });
+  assert.equal(at({ tr: old, helpers: true, terminal: redraw, session: asked }), NOW - 30 * 60_000);
+  assert.equal(at({ tr: old, helpers: true, terminal: redraw, session: { ...asked, phase: "working" } }), NOW, "at work the last hook counts");
   // Hook facts: a turn, Stop and a question are moves; the hook of a reopened, idle session is not.
   assert.equal(at({ tr: old, session: rec({ phase: "idle", lastHookAt: NOW - 500, lastStop: { at: NOW - 3 * H, messageHead: "" }, turnStartedAt: NOW - 4 * H }) }), NOW - 3 * H);
   assert.equal(at({ tr: old, session: rec({ phase: "idle", lastHookAt: NOW - 500, turnStartedAt: null }) }), NOW - 8 * H);

@@ -337,6 +337,8 @@ public enum WidgetFollowLines {
 /// z Ustawieniami i menu paska; nazwy stałych w kodzie zostają (porównania tytułów idą po stałych).
 public enum WidgetFollowCopy {
   public static let follow = "Pin"
+  /// Podpowiedź pinezki, której jeszcze nie wciśnięto: co ona daje.
+  public static let followHelp = "Pin: stays on your list and can alert you"
   public static let unfollow = "Unpin"
   public static let following = "Pinned"
   public static let customize = "Customize…"

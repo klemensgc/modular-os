@@ -175,7 +175,8 @@ test('three days without the yes: said so, and it can be sent again', async () =
 });
 
 // The worst case for 3.0.2, which took such a computer for the person on whose account it is: Ben's own.
-for (const v of fs.readdirSync(RELEASED).filter(d => /^\d+\.\d+\.\d+$/.test(d))) {
+// 3.4.0 knows such a computer, so it is not one of them.
+for (const v of fs.readdirSync(RELEASED).filter(d => /^\d+\.\d+\.\d+$/.test(d) && d.localeCompare('3.4.0', 'en', { numeric: true }) < 0)) {
   test(`${v} on Ben's Mac: nothing goes out to it, the reason is said, and after an update the question arrives by itself`, { skip: process.platform === 'linux' && 'the update of a Mac' }, async () => {
     const N = await start(path.join(ROOT, `v${v}`), { port: 48918, retryMs: 300, repos: { B: path.join(RELEASED, v) } });
     try {

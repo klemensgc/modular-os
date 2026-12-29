@@ -16,7 +16,8 @@ export interface Talk {
   /** Na co idzie tekst z pola: pytanie, którego „Answer” kliknięto albo od którego człowiek zaczął pisać; "" = nowe pytanie; null = pole
    *  jest puste, więc rozstrzygnie to, co czeka. Zaczęte słowa nigdy nie zmieniają adresata. */
   to: string | null;
-  file: File | null;
+  /** Wybrane, jeszcze niewysłane. */
+  files: File[];
   /** Prośba o szkic: pytanie i szkic, który już przy nim był. */
   draft: { id: string; was: string | null } | null;
 }
@@ -37,6 +38,9 @@ function called(p: Person, all: Person[]): string {
 
 /** Silnik milczy albo usługa zniknęła: lista zostaje, przyciski nie działają. */
 const off = (st: State) => st.lost || !st.data!.engine.ok;
+/** Czy tej osobie można teraz upuścić plik. Wspólny komputer, który dopiero prosi o zgodę, jeszcze nic nie dostaje. */
+export const takes = (st: State, p: Person) => !!st.data?.can.act && !off(st) && !p.needs.some((n) => n.kind === "computer");
+const more = (files: File[]) => (files.length > 1 ? `and ${files.length - 1} more` : "");
 const link = (label: string, onclick: () => void, at = {}) => h("button", { key: label, class: "link", onclick, ...at }, label);
 
 function last(p: Person, l: Last): Kid {
@@ -46,39 +50,47 @@ function last(p: Person, l: Last): Kid {
     case "lost": return h("p", { class: "lost" }, l.why ?? `Not delivered: ${l.text}`);
     case "accept": return h("p", {}, `Waiting for ${first(p)} to accept ${l.text}`);
     // Dlaczego stoi, choć osoba jest dostępna, trzeba powiedzieć: starsza wersja, zgoda, za dużo pytań.
-    case "sending": case "sent": case "shown": return h("p", {}, file ? (l.why ? `Waiting to send ${l.text}` : `${l.state === "sending" ? "Sending" : "Sent"} ${l.text}${l.state === "sending" ? "…" : ""}`) : `You ${l.kind === "answer" ? "answered" : "asked"}: ${l.text}`);
-    default: return null;
+    case "sending": case "sent": case "shown": case "done": return h("p", {}, file ? (l.why ? `Waiting to send ${l.text}` : `${l.state === "sending" ? "Sending" : "Sent"} ${l.text}${l.state === "sending" ? "…" : ""}`) : `You ${l.kind === "answer" ? "answered" : "asked"}: ${l.text}`);
   }
 }
 
 const wants = (n: Need) => (n.kind === "file" ? `Wants to send you ${n.text}` : n.text);
 /** `short` = w wynikach szukania: jedna linia, bez przycisków. */
 export function man(p: Person, st: State, does: Does, short = false): El {
-  const key = `p:${p.who}`, said = st.said.get(key), l = p.last, dead = { disabled: off(st) || st.busy.has(key) }, all = st.data!.people?.list ?? [p];
+  const key = `p:${p.who}`, said = st.said.get(key), l = p.last, going = st.going.get(p.who), dead = { disabled: off(st) || st.busy.has(key) || !!going }, all = st.data!.people?.list ?? [p], over = !st.talk && st.drag?.over === p.who;
   const asks = (short ? p.needs.slice(0, 1) : p.needs).map((n) => [h("p", { key: `text ${n.id}`, class: short ? "q one" : "q" }, wants(n)), short ? null : h("div", { key: n.id, class: "acts" },
     n.kind === "question" ? button("Answer", () => does.person(p.who, n.id), "", dead) : button("Open", () => does.request(p, n.id), "", dead))]);
-  const quiet = !p.online && !p.needs.length && (!l || l.state === "done");
-  return h("div", { key, "data-k": key, class: `man${quiet ? " off" : ""}${p.online ? "" : " away"}`, title: `${p.name === p.device ? p.name : `${p.name}, ${p.device}`}. ${p.online ? "Online." : "Offline. What you send goes out when it's back."}`, onclick: (e: MouseEvent) => { if (!(e.target as Element).closest(".btn, .link")) does.person(p.who); } },
+  // To, co skończone, znika z wiersza; plik, który właśnie doszedł, jeszcze przez chwilę widać.
+  const late = going ? undefined : st.lately.get(p.who), file = !!l?.mine && l.kind === "file", news = l && (l.state !== "done" || (file && !late?.many && l.text === late?.name)) ? l : null;
+  const quiet = !p.online && !p.needs.length && !going && !late && !news;
+  const sends = going ? h("p", { key: "go", class: "go" }, h("span", {}, going.stopped ? "Stopping…" : `Sending ${going.files[0]!.name}${going.files.length > 1 ? "" : "…"}`), !going.stopped && going.files.length > 1 ? h("span", { key: "more", class: "and" }, `${more(going.files)}…`) : null, going.stopped ? null : link("Stop", () => does.stop(p.who))) : null;
+  // Pod pytaniem stoi też mój plik: człowiek chce wiedzieć, czy poszedł.
+  const tail = sends ?? (news && (file || !asks.length) ? [news.state !== "sending" || !p.online || !news.why ? last(p, news) : h("p", { class: "two" }, news.why),
+    news.state === "lost" && news.again && !short ? link("Send again", () => does.again(p, news.id), dead) : null] : null);
+  const note = [late && (late.many || !(file && news?.text === late.name)) ? late.text : null, said].filter(Boolean).join("\n");
+  return h("div", { key, "data-k": key, class: `man${quiet ? " off" : ""}${p.online ? "" : " away"}${over ? " over" : ""}`, title: `${p.name === p.device ? p.name : `${p.name}, ${p.device}`}. ${p.online ? "Online." : "Offline. What you send goes out when it's back."}`, onclick: (e: MouseEvent) => { if (!(e.target as Element).closest(".btn, .link")) does.person(p.who); } },
     face(p), h("button", { key: "name", class: "nm" }, called(p, all)), p.mine ? h("span", { class: "net" }, "yours") : p.online ? h("span", { class: "net on" }, "online") : h("span", {}),
-    asks.length || l ? h("div", { key: "under", class: "under" }, asks.length ? asks : l!.state !== "sending" || !p.online || !l!.why ? last(p, l!) : h("p", { class: "two" }, l!.why),
-      l?.state === "lost" && !asks.length && l.again && !short ? link("Send again", () => does.again(p, l.id), dead) : null) : null,
-    said ? h("p", { key: "said", class: "note" }, said) : null);
+    // Zdanie staje na miejscu tego, co pod imieniem, a wiersz zachowuje wysokość: pod niesionym plikiem nic się nie rusza.
+    over ? h("p", { key: "drop", class: "drop" }, `Drop to send to ${called(p, all)}`) : null,
+    asks.length || tail ? h("div", { key: "under", class: "under" }, asks, tail) : null,
+    note ? h("p", { key: "said", class: "note" }, note) : null);
 }
 
 export const INVITE = "Install https://github.com/klemensgc/modular-os and join my Tailscale network, so that we can ask each other through modularOS.";
 
 export function people(st: State, d: NonNullable<Data["people"]>, does: Does): El {
-  const { shown, hidden } = crowd(d.list, st.others), open = st.set.fold.people !== true, n = d.list.filter((p) => p.needs.length).length, has = (state: string) => d.list.some((p) => !p.needs.length && p.last?.state === state);
+  const wide = st.others || !!st.drag?.others, { shown, hidden } = crowd(d.list, wide, (p) => st.going.has(p.who) || st.lately.has(p.who) || st.said.has(`p:${p.who}`)), open = st.set.fold.people !== true || st.unfold, n = d.list.filter((p) => p.needs.length).length, has = (state: string) => d.list.some((p) => !p.needs.length && p.last?.state === state);
   // Bez Tailscale nie ma drogi do ludzi; kto nikogo jeszcze nie ma, dowiaduje się, po co mu ono.
-  const offline = d.network === "ok" ? null : h("p", { key: "offline", class: `line${d.list.length ? "" : " only"}` }, d.network === "no-tailscale" && !d.tailscale && !d.list.length
+  const offline = d.network === "ok" ? null : h("p", { key: "offline", class: `line${d.list.length ? "" : " only"}` }, d.network === "needs-approval"
+    ? `Tailscale is waiting for approval. Ask whoever runs your team's network to approve this ${st.data!.can.takeOver ? "computer" : "Mac"}.${d.list.length ? " What you send goes out after that." : ""}` : d.network === "no-tailscale" && !d.tailscale && !d.list.length
     ? ["To ask teammates, you both need Tailscale. ", h("a", { class: "link", href: "https://tailscale.com/download", target: "_blank", rel: "noreferrer" }, "Get Tailscale")]
     : [`Tailscale is off. ${d.list.length ? "What you send goes out when it's back on. " : ""}`, d.tailscale ? link("Open Tailscale", does.tailscale) : null, st.said.get("network") ?? null]);
-  if (!d.list.length) return h("div", { key: "people", class: "ppl" }, offline ?? h("p", { class: "line only" }, st.said.has("invite") ? st.said.get("invite")! : ["No people yet. ", link(st.copied === INVITE ? "Copied" : "Copy an invite", () => does.copy(INVITE), { key: "invite" })]));
+  if (!d.list.length) return h("div", { key: "people", class: "ppl" }, offline ?? h("p", { class: "line only" }, st.said.has("invite") ? st.said.get("invite")! : [d.alone ? "No teammate's Mac in your network yet. " : "No people yet. ", link(st.copied === INVITE ? "Copied" : "Copy an invite", () => does.copy(INVITE), { key: "invite" })]));
   const sum = n > 1 || (n && !open) ? h("span", { class: "of q" }, `· ${n} need${n > 1 ? "" : "s"} you`) : open ? null : has("new") ? h("span", { class: "of" }, "· new answer") : has("lost") ? h("span", { class: "of" }, "· not delivered") : null;
-  return h("div", { key: "people", class: st.others && open ? "ppl big" : "ppl" },
+  return h("div", { key: "people", class: wide && open ? "ppl big" : "ppl" },
     h("button", { key: "head", class: "hd", "aria-expanded": String(open), onclick: () => does.set({ fold: { people: open } }) }, triangle(open), h("b", {}, "People"), sum),
     open ? h("div", { key: "list", class: "ls" }, h("div", { key: "in", class: "lin" }, offline, shown.map((p) => man(p, st, does)))) : null,
-    open && hidden ? h("button", { key: "others", class: "hd", "aria-expanded": String(st.others), onclick: does.others }, triangle(st.others), h("b", {}, st.others ? "Fewer" : `Others · ${hidden}`)) : null);
+    open && hidden ? h("button", { key: "others", class: "hd", "aria-expanded": String(wide), onclick: does.others }, triangle(wide), h("b", {}, wide ? "Fewer" : `Others · ${hidden}`)) : null);
 }
 
 // ── Rozmowa
@@ -115,7 +127,7 @@ function fate(i: Item, p: Person, now: string): string | null {
 
 function bubbles(st: State, t: Talk, does: Does): Kid[] {
   // Prośba wspólnego komputera o zgodę stoi już pod rozmową, z przyciskiem.
-  const p = t.person, items = (t.items ?? []).filter((i) => !p.needs.some((n) => n.kind === "computer" && n.id === i.id)), dead = { disabled: off(st) || st.busy.has(`p:${p.who}`) };
+  const p = t.person, items = (t.items ?? []).filter((i) => !p.needs.some((n) => n.kind === "computer" && n.id === i.id)), dead = { disabled: off(st) || st.busy.has(`p:${p.who}`) || st.going.has(p.who) };
   // Pytanie z odpowiedzią nie potrzebuje wiersza: odpowiedź stoi tuż pod nim.
   const newest = (f: (i: Item) => boolean) => items.filter(f).pop();
   const latest = newest((i) => i.mine && !(i.kind === "question" && i.state === "answered"))?.id, answer = newest((i) => !i.mine && i.kind === "answer")?.id;
@@ -132,7 +144,7 @@ function bubbles(st: State, t: Talk, does: Does): Kid[] {
 const size = (n: number) => (n < 1000 ? `${n} B` : n < 1e6 ? `${Math.round(n / 1e3)} KB` : n < 1e9 ? `${(n / 1e6).toFixed(1)} MB` : `${(n / 1e9).toFixed(1)} GB`);
 
 function say(st: State, t: Talk, does: Does): Kid {
-  const p = t.person, to = asked(t), busy = st.busy.has(`p:${p.who}`), dead = { disabled: off(st) || busy }, others = open(t).length - (to ? 1 : 0), writing = !!to && t.draft?.id === to.id;
+  const p = t.person, to = asked(t), going = st.going.get(p.who), busy = st.busy.has(`p:${p.who}`), dead = { disabled: off(st) || busy }, others = open(t).length - (to ? 1 : 0), writing = !!to && t.draft?.id === to.id;
   // Wspólny komputer, który dopiero prosi o zgodę: tę daje się w rozmowie superagenta.
   const wish = p.needs.find((n) => n.kind === "computer");
   if (wish) return h("div", { key: "wish", class: "say wish" }, h("p", {}, wish.text), button("Open", () => does.request(p, wish.id), "", dead));
@@ -140,15 +152,17 @@ function say(st: State, t: Talk, does: Does): Kid {
   const gone = settled(t) && !busy, old = gone ? t.items?.find((i) => i.id === t.to)?.text : null;
   const where = gone ? (old ? `Already settled: “${prose(old)}”` : SETTLED) : !others ? null : to ? `Answering: “${prose(to.text)}”` : t.to === "" ? `New question to ${first(p)}` : null;
   const words = p.mine ? "Ask the superagent there…" : `${to || t.to ? "Answer" : "Ask"} ${first(p)}…`;
-  return h("div", { key: "say", class: "say" },
-    where && !t.file ? h("p", { key: "to", class: "to" }, where) : null,
-    t.file ? h("div", { key: "file", class: "file" }, h("b", {}, t.file.name), h("span", {}, size(t.file.size)), h("button", { key: "x", class: "icon", "aria-label": "Remove", onclick: () => does.attach(null) }, cross()))
-      : h("textarea", { key: `box ${p.who}`, id: "words", class: "box", rows: 2, maxlength: 4000, value: "", "aria-label": words, placeholder: words, oninput: does.wrote, onkeydown: (e: KeyboardEvent) => sends(e, does.send) }),
+  const card = (key: string, files: File[], drop: () => void, how = size(files.reduce((n, f) => n + f.size, 0))) => h("div", { key, class: "file" }, h("b", {}, files[0]!.name), h("span", {}, [more(files), how].filter(Boolean).join(", ")), h("button", { key: "x", class: "icon", "aria-label": "Remove", onclick: drop }, cross()));
+  // Plik w drodze i pod nim ten, który dopiero czeka na „Send”.
+  const files = [going && card("going", going.files, () => does.stop(p.who), t.files.length ? "sending…" : undefined), t.files.length ? card("file", t.files, () => does.attach(null)) : null].filter(Boolean) as El[];
+  return h("div", { key: "say", class: st.drag?.over === p.who ? "say over" : "say" },
+    where && !files.length ? h("p", { key: "to", class: "to" }, where) : null,
+    files.length ? files : h("textarea", { key: `box ${p.who}`, id: "words", class: "box", rows: 2, maxlength: 4000, value: "", "aria-label": words, placeholder: words, oninput: does.wrote, onkeydown: (e: KeyboardEvent) => sends(e, does.send) }),
     st.said.has(`p:${p.who}`) ? h("p", { key: "said", class: "note" }, st.said.get(`p:${p.who}`)!) : null,
     h("div", { key: "do", class: "do" },
-      t.file ? null : [h("input", { key: "input", id: "file", type: "file", hidden: true, onchange: (e: Event) => { const el = e.target as HTMLInputElement; does.attach(el.files?.[0] ?? null); el.value = ""; } }),
+      files.length ? null : [h("input", { key: "input", id: "file", type: "file", hidden: true, onchange: (e: Event) => { const el = e.target as HTMLInputElement; if (el.files?.length) does.attach(Array.from(el.files)); el.value = ""; } }),
         button("File…", () => document.getElementById("file")?.click(), "quiet", dead), to ? button(writing ? "Drafting…" : "Draft it", does.draftIt, "quiet", { key: "draft", disabled: dead.disabled || writing }) : null],
-      h("span", { class: "end" }, button(busy && t.file ? "Sending…" : "Send", does.send, "", { key: "send", ...dead }))));
+      h("span", { class: "end" }, button(going && !t.files.length ? "Sending…" : "Send", does.send, "", { key: "send", disabled: dead.disabled || (!!going && !t.files.length) }))));
 }
 
 export function talk(st: State, t: Talk, does: Does): Kid[] {

@@ -1,6 +1,6 @@
 // Why something has not arrived yet: item.hold, and the one place with the sentences about it. Only
-// `offline` may say that somebody is away or could not be reached.
-import { status, trusted, isShared } from './tailnet.mjs';
+// `offline` may say that a computer is away or could not be reached.
+import { status, trusted, isShared, account, alone } from './tailnet.mjs';
 
 // code: what the other Mac answered, null when nothing did. No value: it answered something else (it does
 // not know this Mac, or has no such question), and no sentence here would be true.
@@ -14,7 +14,7 @@ const here = `this ${process.platform === 'linux' ? 'computer' : 'Mac'}`;
 function texts(it) {
   const n = it.to?.name || it.to?.device, box = isShared(it.to?.login), mac = box ? n : `${n}'s Mac`, dev = box ? n : `${mac} (${it.to?.device})`, again = 'It can be sent again';
   return {
-    offline: [`${n} isn't on the network`, `as soon as ${n} is back`, `${dev} could not be reached for 3 days`, `You will hear when ${n} is back`],
+    offline: [`${dev} isn't on the network`, 'as soon as it is back', `${dev} could not be reached for 3 days`, 'You will hear when it is back'], // the computer: its person may sit at another one
     box: [`${mac} doesn't answer. It waits in your team's mailbox and arrives when that Mac is back, also while this Mac is off`, '', `it waited in your team's mailbox for 3 days, but ${mac} has not said that it took it`, again],
     pull: [`it must not go out any more, but your team's mailbox doesn't answer, so the copy there is still to be taken back. ${mac} may get it before that`, ''],
     silent: [`${mac} is on the network, but modularOS doesn't answer there`, 'as soon as it does', `modularOS did not answer on ${dev} for 3 days`, 'It may be turned off there, or an older version. You will hear when it answers'],
@@ -36,5 +36,13 @@ export const whyNot = it => (it.state === 'approved' ? (it.hold || it.lastTry ? 
 export function reachable() {
   const s = status();
   if (s.self) return s.peers.filter(trusted);
-  throw new Error(`${here} isn't on the network: turn Tailscale on, then try again`);
+  throw new Error(noPeople(s));
+}
+
+// Why nobody can be asked from here and what helps, or nothing. The one place with these sentences.
+export function noPeople(st) {
+  const Here = here.replace('t', 'T');
+  if (st.network === 'needs-approval') return `${Here} is waiting for approval in Tailscale. Ask whoever runs your team's Tailscale to approve you and ${here}.`;
+  if (!st.self) return st.network === 'no-tailscale' ? `Tailscale is not on ${here}. You and your teammates need it, in the same network: https://tailscale.com/download` : `Tailscale is off or signed out on ${here}. Open Tailscale and turn it on.`;
+  return alone(st) && `You see no teammate's Mac in Tailscale. ${Here} is ${st.self.device}, signed in as ${account(st.self)}${st.tailnet ? `, network ${st.tailnet}` : ''}. Ask whoever runs your team's Tailscale if this is the right network and if you are approved.`;
 }

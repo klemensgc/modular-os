@@ -11,7 +11,7 @@ export interface Data {
   at: string; in: "window" | "browser" | null; can: { act: boolean; takeOver: boolean; clients: string[] }; engine: { ok: boolean };
   sessions?: Session[]; works?: Work[]; delegate?: { ready: boolean; why: string | null; allow: { name: string; run: string }[] } | null;
   superagent?: { home: string }; base?: { files: File[]; private: number; daily: boolean } | null;
-  settings: Settings; people?: { network: "ok" | "no-tailscale" | "signed-out"; tailscale: boolean; list: Person[] } | null;
+  settings: Settings; people?: { network: "ok" | "no-tailscale" | "signed-out" | "needs-approval"; /** W sieci nie ma Maca innego konta. */ alone?: true; tailscale: boolean; list: Person[] } | null;
 }
 export interface Note { text: string; sure: boolean; open: string[]; people: { path: string; title: string }[]; related: { path: string; title: string }[] }
 /** Odpowiadanie na jedno pytanie: która część, co już wybrano, zaznaczenia przy wielu odpowiedziach, własne słowa. */
@@ -39,6 +39,14 @@ export interface State {
   q: string; hits: { ready: boolean; list: { id: string; said: string | null }[] } | null; answer: { said: string | null; ids: string[] } | "looking" | null; owl: boolean;
   plus: Plus | null; cz: boolean;
   talk: Talk | null; others: boolean;
+  /** Pliki w drodze do usługi, osoba → kolejka: pierwszy właśnie idzie. `stopped` = człowiek go cofnął, czekamy na odpowiedź; `cut` przerywa jego żądanie. */
+  going: Map<string, { files: globalThis.File[]; stopped: boolean; cut: AbortController }>;
+  /** Komu przed chwilą poszły pliki: ostatni z nich i zdanie o całości. */
+  lately: Map<string, { name: string; many: boolean; text: string }>;
+  /** Plik niesiony nad stroną: do kogo poszedłby po upuszczeniu i czy rozwinął „Others”. */
+  drag: { over: string | null; others: boolean } | null;
+  /** „People” rozwinięte na chwilę, choć człowiek je zwinął: dla niesionego pliku i dopóki widać, co się z nim dzieje. */
+  unfold: boolean;
 }
 export interface Does {
   open(id: string): void; fold(g: Group): void; all(g: Group): void; talk(): void; files(): void; file(path: string): void; daily(on: boolean): void;
@@ -48,7 +56,7 @@ export interface Does {
   plus(change: Partial<Plus> | null): void; start(): void; folder(): void;
   customize(open: boolean): void; set(change: Partial<Omit<Settings, "fold">> & { fold?: Partial<Settings["fold"]> }): void; reset(): void;
   person(who: string | null, re?: string): void; others(): void; request(p: Person, id: string): void; again(p: Person, id: string): void;
-  wrote(): void; send(): void; draftIt(): void; attach(file: globalThis.File | null): void; show(id: string): void; origin(session: string): void; forget(): void; base(): void; tailscale(): void;
+  wrote(): void; send(): void; draftIt(): void; /** null = zdejmuje wybrane pliki. */ attach(files: globalThis.File[] | null): void; stop(who: string): void; show(id: string): void; origin(session: string): void; forget(): void; base(): void; tailscale(): void;
 }
 
 const TO = { terminal: "Open in Terminal", "claude-app": "Open in Claude", "chatgpt-app": "Open in ChatGPT", "new-terminal": "Open in Terminal" };
@@ -180,7 +188,8 @@ function row(r: Row, st: State, does: Does, why: Kid = null): El {
     h("i", { class: `dot ${s ? sessionDot(s) : workDot(w!)}` }), h("span", { class: "lg" }, !set.logo ? null : s?.superagent ? owl(17) : mark(s?.client ?? "claude")),
     h("span", { class: "n" }, h(go ? "button" : "span", { key: "title", class: "nm", "aria-expanded": opens ? String(st.report === w!.id) : null }, title),
       set.project && set.by === "time" && s?.project && !s.superagent ? h("span", { class: "pj" }, s.project) : null),
-    h("span", { class: "right" }, to ? h("span", { class: "to" }, to) : null, set.time ? h("time", {}, r.time) : null),
+    // Pod kursorem na miejscu czasu staje „Open in…”, więc zdanie o czasie ma całe to miejsce.
+    h("span", { class: "right", title: set.time ? r.about : null }, to ? h("span", { class: "to" }, to) : null, set.time ? h("time", {}, r.time) : null),
     // Inne pytanie w tym samym wierszu to nowe przyciski: „Allow” pod kursorem nigdy nie zmienia po cichu swojego polecenia.
     under.length ? h("div", { key: `under ${s?.ask && "request" in s.ask ? s.ask.request : ""}`, class: s?.state === "needs" ? "under q" : "under" }, under) : null);
 }
@@ -229,7 +238,7 @@ function group(g: Group, st: State, does: Does, first: boolean): El {
   return h("section", { key: g.key, class: `group${g.key === "needs" ? " need" : first ? " first" : ""}${g.day ? "" : " dir"}` },
     g.key === "needs" ? h("h2", {}, g.name)
       : h("button", { key: "name", class: `name${g.day ? " day" : g.owl ? " sup" : ""}${g.must && !g.day ? " must" : ""}`, title: g.path || null, "aria-expanded": String(g.open), "aria-disabled": g.must && !g.day ? "true" : null, onclick: () => does.fold(g) },
-        g.owl ? owl(27) : triangle(g.open), h("b", {}, g.name), count, g.open || g.day || !g.time ? null : h("time", {}, g.time)),
+        g.owl ? owl(27) : triangle(g.open), h("b", {}, g.name), count, g.open || g.day || !g.time ? null : h("time", { title: g.about }, g.time)),
     g.rows.map((r) => row(r, st, does)),
     !g.day && g.hidden ? h("button", { key: "more", class: "more", onclick: () => does.all(g) }, `Show ${g.hidden} more`) : null,
     g.owl && g.open ? files(st, does) : null);
@@ -272,7 +281,7 @@ function below(st: State, does: Does): Kid[] {
       : `Your agents show up here: Claude Code and Codex, from every folder.${d.can.takeOver || d.in === "browser" ? " So does what you send from a laptop with /delegate." : ""}`) : null,
     // Bez powodu: silnik dopiero sprawdza, czy umie zamknąć pokój.
     !d.can.takeOver || !d.delegate || d.delegate.ready ? null : !d.delegate.why ? (d.engine.ok ? say("why", "Checking whether laptops can send work here.") : null)
-      : d.delegate.why === "no-tailscale" ? say("why", "Tailscale is off on this computer. Laptops can send work here when it's on.")
+      : d.delegate.why === "no-tailscale" ? say("why", d.people?.network === "needs-approval" ? "Laptops can send work here once Tailscale is approved." : "Tailscale is off on this computer. Laptops can send work here when it's on.")
       : say("why", "Laptops can't send work here yet. ", why || d.delegate.why === "nobody" ? h("button", { key: "why", "aria-expanded": String(st.why), onclick: does.why }, "Why?") : null, st.why ? h("div", { key: "reason", class: "reason" }, reason()) : null),
     // Kod do czytania dostaje tylko przeglądarka otwarta przez program okna, któremu brakuje biblioteki (punkt 7.5).
     d.in === "browser" ? say("browser", "You can read here. To answer or open a conversation, install one package and open modularOS again:", command(WEBKIT)) : null,

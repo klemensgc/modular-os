@@ -142,7 +142,7 @@ test('what never leaves: excluded paths, modularOS data, keys, the whole home; a
   assert.match(e, /older modularOS without files; it has to be updated there/);
   A.setTailnet({ ...A.defaultTailnet, peers: [{ ...A.defaultTailnet.peers[0], port: 48953, online: false }] });
   const secret = put(path.join(A.home, 'w', 'later', 'x.txt'), 'X');
-  assert.match(send(A, ['--to', 'mac-b', ok, secret]).stdout, /^not sent yet: plan ü\.pdf: Ben B isn't on the network\. It goes out as soon as Ben B is back$/m);
+  assert.match(send(A, ['--to', 'mac-b', ok, secret]).stdout, /^not sent yet: plan ü\.pdf: Ben B's Mac \(mac-b\) isn't on the network\. It goes out as soon as it is back$/m);
   const queued = name => items(A).find(i => i.name === name && i.state !== 'delivered');
   // excluded while it waits: checked on the original's path, before every try
   assert.equal(A.cli(['exclude', 'add', path.dirname(secret)]).status, 0);
@@ -157,7 +157,21 @@ test('after a question from somebody else the file goes with --re, which the per
   const st = await new Promise(r => { const req = http.request({ host: '127.0.0.1', port: A.port, method: 'POST', path: '/v1/question', agent: false, headers: { 'content-length': body.length } }, x => { x.resume(); r(x.statusCode); }); req.end(body); });
   assert.equal(st, 200);
   const f = put(path.join(A.home, 'w', 're.txt'), 'RE');
-  assert.match(send(A, ['--to', 'mac-b', f]).stderr, new RegExp(`use file send --re ${q} <path>`));
+  const told = send(A, ['--to', 'mac-b', f]).stderr;
+  assert.ok(told.includes(`Ben B (ben@x, mac-b) asked you something today: use file send --re ${q} --to 'mac-b' <path>, so that the person confirms the file`), told);
+  // the name of somebody else's computer may hold a command; what is to be run stays one word of it
+  const [b] = A.defaultTailnet.peers, evil = "Ben's Mac; touch PWNED #";
+  A.setTailnet({ ...A.defaultTailnet, peers: [b, { ...b, id: 'nB2', device: evil }] });
+  const word = re => { const r = send(A, ['--to', evil, f]).stderr, part = re.exec(r)?.[1]; assert.ok(part, r); return spawnSync('/bin/sh', ['-c', `printf '%s|' ${part}`], { cwd: A.home, encoding: 'utf8' }).stdout; };
+  assert.equal(word(/asked you something today: use file send (--re .*) <path>/), `--re|${q}|--to|${evil}|`);
+  // a conversation that has seen it, and a file to somebody else
+  const meta = path.join(A.inbox, q, 'meta.json');
+  fs.writeFileSync(meta, JSON.stringify({ ...JSON.parse(fs.readFileSync(meta, 'utf8')), heldBy: { codex: new Date().toISOString() } }));
+  A.setTailnet({ ...A.defaultTailnet, peers: [b, { ...b, id: 'nC', login: 'cid@x', name: 'Cid C', device: evil }] });
+  assert.equal(word(/has seen a question from .*: use file send (--re .*) <path>/), `--re|${q}|--to|${evil}|`);
+  assert.ok(!fs.existsSync(path.join(A.home, 'PWNED')));
+  A.setTailnet();
+  assert.match(A.cli(['people']).stdout, new RegExp(`^Ben B \\| ben@x \\| mac-b \\| asked today, files: --re ${q}$`, 'm'), 'said before the first try');
   assert.match(send(A, [f, '--re', q]).stderr, /usage/, '--re has to come first: the rules match on it');
   assert.match(send(A, ['--re', q, f]).stdout, /^sent re\.txt/m);
   assert.ok(got(B).includes('re.txt'));

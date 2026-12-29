@@ -91,6 +91,7 @@ export const AGENT_ROUTES = {
   log: "/api/agent/log",
   report: "/api/agent/report",
   start: "/api/agent/start",
+  sessions: "/api/agent/sessions",
 } as const;
 
 export interface AgentProblem { id: string; fix: string }
@@ -180,6 +181,15 @@ export interface AgentStartRequest { project: string; engine: StartEngine; promp
 export interface AgentStartResponse { result: "started"; label: string }
 /** Najdłuższa nazwa projektu w `start` (etykieta tablicy albo id). */
 export const START_PROJECT_MAX = 64;
+
+/** `GET /api/agent/sessions` (WP-KARTA-PYTANIA §5): sesje, do których `POST /api/terminal/send` umie wpisać tekst.
+ *  Tylko dla otwartej rozmowy superagenta, bez niej samej. `id` = numer, który przyjmuje ta trasa; `working` = teraz
+ *  nie wejdzie (pracuje, pyta człowieka, ma szkic w polu), ale może wejść później. Najświeższe pierwsze. */
+export interface AgentSession { id: string; engine: StartEngine; project: string; title: string; state: AgentSessionState }
+export const AGENT_SESSION_STATES = ["free", "working"] as const;
+export type AgentSessionState = typeof AGENT_SESSION_STATES[number];
+export interface AgentSessionsResponse { sessions: AgentSession[] }
+export const AGENT_SESSIONS_MAX = 30;
 
 /** `POST /api/agent/report` `{kind, text}`: zgłoszenie do twórców, które agent wysyła po „tak” człowieka w rozmowie.
  *  Rodzaj z zamkniętej listy, tekst najwyżej `REPORT_TEXT_MAX` znaków; odpowiedź nigdy nie powtarza tekstu. */

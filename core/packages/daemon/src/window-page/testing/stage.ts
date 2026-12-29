@@ -198,6 +198,10 @@ export class Page {
   }
   /** Prawdziwe kliknięcie myszą. */
   async click(label: string, within?: string): Promise<void> { const p = await this.hover(label, within); await this.press(p.x, p.y); }
+  /** Prawdziwe zdarzenie niesienia z innego programu. `files` = ścieżki na dysku. */
+  async drag(type: "dragEnter" | "dragOver" | "drop", at: { x: number; y: number }, files: string[], items: object[] = []): Promise<void> {
+    await this.send("Input.dispatchDragEvent", { type, ...at, data: { items, files, dragOperationsMask: 1 } });
+  }
   async key(key: string, code = key, vk = 0, text?: string): Promise<void> {
     for (const type of ["keyDown", "keyUp"]) await this.send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: vk, ...(text && type === "keyDown" ? { text } : {}) });
   }

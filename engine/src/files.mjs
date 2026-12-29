@@ -9,11 +9,12 @@ import { pipeline } from 'node:stream/promises';
 import { spawnSync } from 'node:child_process';
 import { P, TOOL } from './paths.mjs';
 import { readJson, writeJson, out, now, canon, isUnder, tidy, fail, KEEP } from './util.mjs';
-import { ID_RE, newId, readItem, writeItem, listItems, questions, selfInfo, digest, isShared, refrain } from './tailnet.mjs';
-import { linkedPeople, letIn, recipient } from './people.mjs';
+import { ID_RE, newId, readItem, writeItem, listItems, selfInfo, digest, isShared, refrain } from './tailnet.mjs';
+import { linkedPeople, letIn, recipient, recentQuestion } from './people.mjs';
 import { parse, abs, who, blocked, sensitive, secretFile, held, SENDING } from './ask.mjs';
 import { keep, forget } from './outbox.mjs';
 import { holdOf, why as reason, reachable } from './why.mjs';
+import { q } from './open.mjs';
 
 export const bytes = n => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : n < 1e9 ? `${(n / 1e6).toFixed(1)} MB` : `${(n / 1e9).toFixed(2)} GB`);
 export async function sha(file) { const h = crypto.createHash('sha256'); for await (const c of fs.createReadStream(file)) h.update(c); return h.digest('hex'); }
@@ -96,8 +97,6 @@ export function upload(peer, url, size, from, signal) {
   });
 }
 
-const recentQuestion = login => questions().find(m => m.from.login === login && now() - Date.parse(m.receivedAt) < 86400e3);
-
 const secrets = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => {
   const f = path.join(dir, e.name);
   return secretFile(f) ? [f] : e.isDirectory() ? secrets(f) : [];
@@ -147,10 +146,11 @@ export async function fileCommand([sub, ...rest] = []) {
   // --re comes first: the permission rules (install.mjs) match on it.
   if (sub !== 'send' || !f._.length || !(f.to || f.re) || (f.re && rest[0] !== '--re')) fail(usage);
   const from = f.re && (readJson(path.join(P.inbox, ID_RE.test(f.re) ? f.re : fail(usage), 'meta.json'), null)?.from ?? fail(`no question ${f.re}`)), to = f.to ? await recipient(f.to) : from;
-  // Somebody else's question can talk an agent into sending things, so for a day the person confirms.
+  // Somebody else's question can talk an agent into sending things, so for a day the person confirms. The command to run holds
+  // what was typed here, as one word: the name of a computer comes from its owner and could hold a command of its own.
   const asked = !f.re && to.login !== selfInfo()?.login && recentQuestion(to.login), other = !f.re && !asked && held(to);
-  if (asked) fail(`${who(to)} asked you something today: use file send --re ${asked.id} <path>, so that the person confirms the file`);
-  if (other) fail(`this conversation has seen a question from ${who(other.from)}: use file send --re ${other.id} --to '${f.to}' <path>, so that the person confirms the file`);
+  if (asked) fail(`${who(to)} asked you something today: use file send --re ${asked.id} --to ${q(f.to)} <path>, so that the person confirms the file`);
+  if (other) fail(`this conversation has seen a question from ${who(other.from)}: use file send --re ${other.id} --to ${q(f.to)} <path>, so that the person confirms the file`);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `${TOOL}-`)), lines = [];
   try {
     for (const x of f._.map(p => pick(p, tmp))) {
